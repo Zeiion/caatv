@@ -107,6 +107,58 @@ go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 - `run.sh`：监听 `:4545`，适合手机同局域网访问
 - `run-local.sh`：监听 `127.0.0.1:4545`，适合只在当前电脑预览
 
+Windows 源码运行脚本：
+
+```powershell
+.\scripts\run-windows.ps1
+```
+
+```bat
+scripts\run-windows.bat
+```
+
+## Windows 打包 EXE
+
+当前项目已经把前端静态资源内嵌进 Go 二进制，打包结果是单个 `caatv.exe`，不依赖额外前端文件。
+
+### 在 Windows 上打包
+
+```powershell
+.\scripts\build-windows.ps1
+```
+
+或：
+
+```bat
+scripts\build-windows.bat
+```
+
+### 在 macOS / Linux 上交叉打包 Windows EXE
+
+```bash
+./scripts/build-windows.sh
+```
+
+默认产物：
+
+- `dist/caatv-windows-amd64/caatv.exe`
+- `dist/caatv-windows-amd64/start-caatv.bat`
+- `dist/caatv-windows-amd64/start-caatv.ps1`
+- `dist/caatv-windows-amd64/README.md`
+- `dist/caatv-windows-amd64.zip`
+
+打包后在 Windows 机器上直接双击：
+
+```bat
+start-caatv.bat
+```
+
+也可以命令行启动：
+
+```bat
+caatv.exe --addr :4545 --data-dir .caatv --name 客厅电脑
+```
+
 ## 配置
 
 程序首次启动会自动生成：
