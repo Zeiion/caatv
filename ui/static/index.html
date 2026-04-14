@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111723">
+  <title>CAATV Remote</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="remote-body">
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <main class="app-shell remote-shell">
+    <header class="shell-topbar">
+      <div>
+        <p class="eyebrow">Computer as a TV</p>
+        <h1>CAATV</h1>
+        <p class="subline">输入控制优先，不做远程桌面。</p>
+      </div>
+      <div class="topbar-side">
+        <span id="connectionBadge" class="status-pill status-pending">连接中</span>
+        <a href="/host" class="ghost-link">Host Console</a>
+      </div>
+    </header>
+
+    <section id="pairScreen" class="hero-stage">
+      <div class="hero-copy">
+        <p class="eyebrow">LAN Remote MVP</p>
+        <h2>把手机变成电视遥控器、触摸板和快捷输入器。</h2>
+        <p class="subline">
+          在大屏端打开 Host Console 扫码，或手动输入配对码。完成后会进入触摸板、浏览器、媒体、启动器和系统控制面板。
+        </p>
+      </div>
+
+      <form id="pairForm" class="pair-form">
+        <label class="field">
+          <span>配对码</span>
+          <input id="pairCodeInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字">
+        </label>
+        <label class="field">
+          <span>设备名称</span>
+          <input id="deviceLabelInput" type="text" maxlength="24" placeholder="例如：卧室 iPhone">
+        </label>
+        <button id="pairButton" class="primary-button" type="submit">开始配对</button>
+        <p id="pairError" class="inline-note is-error hidden"></p>
+      </form>
+    </section>
+
+    <section id="remoteScreen" class="remote-screen hidden">
+      <section class="status-strip">
+        <div>
+          <p class="eyebrow">当前主机</p>
+          <h2 id="deviceNameLabel" class="status-title">-</h2>
+        </div>
+        <div class="status-strip-side">
+          <span id="controllerState" class="mini-pill">主控未就绪</span>
+          <span id="executorNote" class="inline-note"></span>
+        </div>
+      </section>
+
+      <div id="lockBanner" class="banner hidden"></div>
+
+      <section class="control-stage">
+        <div class="surface-shell">
+          <div class="surface-meta">
+            <div>
+              <p class="eyebrow">Relative Touchpad</p>
+              <h3>单手优先的大触控区</h3>
+            </div>
+            <div class="surface-values">
+              <span id="dragState" class="mini-pill">拖拽未锁定</span>
+              <span id="sensitivityValue" class="mini-pill">1.20x</span>
+            </div>
+          </div>
+
+          <div id="touchpad" class="touchpad" aria-label="Touchpad">
+            <div class="touchpad-mesh"></div>
+            <div class="touchpad-copy">
+              <strong>滑动移动指针</strong>
+              <span>轻点单击 · 双击双击 · 长按右键 · 双指滚动 · 边缘手势</span>
+            </div>
+          </div>
+
+          <div class="surface-actions">
+            <button id="leftClickButton" class="action-button action-strong" type="button">左键</button>
+            <button id="rightClickButton" class="action-button" type="button">右键</button>
+            <button id="doubleClickButton" class="action-button" type="button">双击</button>
+            <button id="dragToggleButton" class="action-button" type="button">拖拽锁定</button>
+            <button id="openKeyboardButton" class="action-button action-wide" type="button">打开键盘面板</button>
+          </div>
+        </div>
+
+        <aside id="quickRail" class="quick-rail">
+          <button class="quick-button" data-action-type="shortcut" data-action="alt_tab" type="button">
+            <span>切换任务</span>
+            <small>Alt + Tab</small>
+          </button>
+          <button class="quick-button" data-action-type="shortcut" data-action="desktop" type="button">
+            <span>显示桌面</span>
+            <small>Win + D</small>
+          </button>
+          <button class="quick-button" data-action-type="media" data-action="mute" type="button">
+            <span>静音</span>
+            <small>Mute</small>
+          </button>
+          <button class="quick-button" data-action-type="media" data-action="volume_down" type="button">
+            <span>音量 -</span>
+            <small>Media</small>
+          </button>
+          <button class="quick-button action-strong" data-action-type="media" data-action="play_pause" type="button">
+            <span>播放 / 暂停</span>
+            <small>Media</small>
+          </button>
+          <button class="quick-button" data-action-type="media" data-action="volume_up" type="button">
+            <span>音量 +</span>
+            <small>Media</small>
+          </button>
+        </aside>
+      </section>
+
+      <nav class="tab-bar">
+        <button class="tab-button is-active" data-tab="keyboard" type="button">键盘</button>
+        <button class="tab-button" data-tab="browser" type="button">浏览器</button>
+        <button class="tab-button" data-tab="media" type="button">视频</button>
+        <button class="tab-button" data-tab="launch" type="button">启动器</button>
+        <button class="tab-button" data-tab="system" type="button">系统</button>
+        <button class="tab-button" data-tab="settings" type="button">设置</button>
+      </nav>
+
+      <section class="panel-stack">
+        <section id="panel-keyboard" class="panel is-active">
+          <div class="panel-header">
+            <h3>键盘输入</h3>
+            <p class="subline">适合发送一小段文本、回车、退格和方向键。</p>
+          </div>
+          <label class="field field-textarea">
+            <span>发送文本</span>
+            <textarea id="textInput" rows="4" placeholder="输入要发送到电脑前台窗口的文本"></textarea>
+          </label>
+          <button id="sendTextButton" class="primary-button" type="button">发送文本</button>
+          <div id="keyboardGrid" class="action-grid"></div>
+        </section>
+
+        <section id="panel-browser" class="panel hidden">
+          <div class="panel-header">
+            <h3>浏览器面板</h3>
+            <p class="subline">地址栏、前进后退、标签切换、缩放和全屏。</p>
+          </div>
+          <div id="browserGrid" class="action-grid"></div>
+        </section>
+
+        <section id="panel-media" class="panel hidden">
+          <div class="panel-header">
+            <h3>视频面板</h3>
+            <p class="subline">播放、音量、前后跳和常见在线视频快捷键。</p>
+          </div>
+          <div id="mediaGrid" class="action-grid"></div>
+        </section>
+
+        <section id="panel-launch" class="panel hidden">
+          <div class="panel-header">
+            <h3>启动器与 TV Mode</h3>
+            <p class="subline">先做简单版：启动目标，再尝试 F11 全屏。</p>
+          </div>
+          <div class="launch-columns">
+            <div>
+              <p class="section-label">TV Mode</p>
+              <div id="tvGrid" class="launch-grid"></div>
+            </div>
+            <div>
+              <p class="section-label">应用 / 页面</p>
+              <div id="launcherGrid" class="launch-grid"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="panel-system" class="panel hidden">
+          <div class="panel-header">
+            <h3>系统动作</h3>
+            <p class="subline">危险动作统一二次确认。</p>
+          </div>
+          <div id="systemGrid" class="action-grid"></div>
+        </section>
+
+        <section id="panel-settings" class="panel hidden">
+          <div class="panel-header">
+            <h3>设置</h3>
+            <p class="subline">调指针速度、切换左手模式、清除当前配对。</p>
+          </div>
+
+          <div class="settings-stack">
+            <label class="field">
+              <span>指针灵敏度</span>
+              <input id="sensitivityRange" type="range" min="0.6" max="2.4" step="0.05" value="1.2">
+            </label>
+
+            <label class="toggle-line">
+              <span>左手模式</span>
+              <input id="leftHandToggle" type="checkbox">
+            </label>
+
+            <button id="clearPairingButton" class="action-button action-danger action-wide" type="button">清除本机配对</button>
+          </div>
+        </section>
+      </section>
+    </section>
+
+    <div id="toast" class="toast hidden" aria-live="polite"></div>
+  </main>
+  <script defer src="/assets/app.js"></script>
+</body>
+</html>
+

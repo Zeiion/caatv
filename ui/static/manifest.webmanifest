@@ -1,0 +1,18 @@
+{
+  "name": "CAATV Remote",
+  "short_name": "CAATV",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a1018",
+  "theme_color": "#111723",
+  "description": "Computer as a TV remote MVP.",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

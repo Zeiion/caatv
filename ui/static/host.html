@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111723">
+  <title>CAATV Host Console</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="host-body">
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <main class="app-shell host-shell">
+    <header class="shell-topbar">
+      <div>
+        <p class="eyebrow">CAATV / Host Console</p>
+        <h1>桌面端配对与状态面板</h1>
+        <p class="subline">把这个页面放在大屏上，手机扫码后进入遥控页。</p>
+      </div>
+      <div class="topbar-side">
+        <button id="refreshPairCodeButton" class="primary-button" type="button">刷新配对码</button>
+      </div>
+    </header>
+
+    <section class="host-hero">
+      <div class="host-block">
+        <p class="section-label">Pair Code</p>
+        <div id="pairCodeValue" class="code-display">------</div>
+        <a id="pairUrlValue" class="ghost-link" href="#" target="_blank" rel="noreferrer">-</a>
+      </div>
+
+      <div class="host-block qr-block">
+        <p class="section-label">扫码进入</p>
+        <img id="qrImage" class="qr-image" alt="配对二维码">
+      </div>
+
+      <div class="host-block">
+        <p class="section-label">主控状态</p>
+        <div id="activeControllerValue" class="status-title">空闲</div>
+        <p id="hostMetaValue" class="subline"></p>
+        <div id="urlList" class="link-list"></div>
+      </div>
+    </section>
+
+    <section class="host-grid">
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>已配对设备</h3>
+          <p class="subline">当前实现允许多个配对，但同一时刻一个主控。</p>
+        </div>
+        <div id="pairedDeviceList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>启动器</h3>
+          <p class="subline">默认带几个 URL 示例，可直接改 `.caatv/state.json`。</p>
+        </div>
+        <div id="launcherList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>TV Mode</h3>
+          <p class="subline">简化为“启动器 + F11”。</p>
+        </div>
+        <div id="tvProfileList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>最近事件</h3>
+          <p class="subline">便于确认配对、连接和动作是否送达。</p>
+        </div>
+        <div id="eventList" class="stack-list"></div>
+      </section>
+    </section>
+  </main>
+  <script defer src="/assets/host.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,6 @@
+.caatv/
+dist/
+build/
+*.exe
+*.test
+
