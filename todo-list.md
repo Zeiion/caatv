@@ -16,6 +16,7 @@
 - [x] 本机桌面页 `/desktop`
 - [x] 本机动作接口 `/api/host/action`
 - [x] Tauri 壳骨架与 sidecar 构建脚本
+- [x] Tauri Rust 侧 `cargo check`
 - [ ] Tauri 真机联调与打包验证
 - [ ] Windows 真机验证亮度与显示器电源兼容性
 

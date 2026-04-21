@@ -5,3 +5,5 @@ build/
 *.test
 desktop/tauri-shell/src-tauri/binaries/*
 !desktop/tauri-shell/src-tauri/binaries/.gitkeep
+desktop/tauri-shell/src-tauri/gen/
+desktop/tauri-shell/src-tauri/target/
