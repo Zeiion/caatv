@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111723">
+  <title>CAATV Desktop</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="host-body">
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <main class="app-shell host-shell">
+    <header class="shell-topbar">
+      <div>
+        <p class="eyebrow">CAATV / Desktop</p>
+        <h1>大屏桌面主页</h1>
+        <p class="subline">这个页面适合直接挂在电视或显示器上，手机负责遥控，桌面页负责配对、启动和 TV Mode。</p>
+      </div>
+      <div class="topbar-side">
+        <button id="desktopRefreshButton" class="primary-button" type="button">刷新状态</button>
+      </div>
+    </header>
+
+    <section class="host-hero">
+      <div class="host-block">
+        <p class="section-label">Pair Code</p>
+        <div id="desktopPairCodeValue" class="code-display">------</div>
+        <a id="desktopPairUrlValue" class="ghost-link" href="#" target="_blank" rel="noreferrer">-</a>
+      </div>
+
+      <div class="host-block qr-block">
+        <p class="section-label">扫码进入</p>
+        <img id="desktopQrImage" class="qr-image" alt="配对二维码">
+      </div>
+
+      <div class="host-block">
+        <p class="section-label">主控状态</p>
+        <div id="desktopControllerValue" class="status-title">空闲</div>
+        <p id="desktopMetaValue" class="subline"></p>
+        <div id="desktopUrlList" class="link-list"></div>
+      </div>
+    </section>
+
+    <section class="host-grid">
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>TV Mode</h3>
+          <p class="subline">适合把 B 站、YouTube、Netflix 直接作为电视入口打开。</p>
+        </div>
+        <div id="desktopTvGrid" class="launch-grid"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>直接打开</h3>
+          <p class="subline">不全屏启动，适合日常桌面切换或临时打开浏览器入口。</p>
+        </div>
+        <div id="desktopLaunchGrid" class="launch-grid"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>系统快控</h3>
+          <p class="subline">这里是桌面侧的本机动作，不走手机配对令牌。</p>
+        </div>
+        <div id="desktopSystemGrid" class="action-grid"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>最近事件</h3>
+          <p class="subline">可以确认手机是否连上、启动器是否执行、系统动作是否送达。</p>
+        </div>
+        <div id="desktopEventList" class="stack-list"></div>
+      </section>
+    </section>
+  </main>
+  <script defer src="/assets/desktop.js"></script>
+</body>
+</html>

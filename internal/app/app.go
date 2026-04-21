@@ -179,8 +179,10 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/pair/refresh", a.handleRefreshPairCode)
 	mux.HandleFunc("/api/pair/qr.png", a.handleQRCode)
 	mux.HandleFunc("/api/host", a.handleHostInfo)
+	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/action", a.handleAction)
 	mux.HandleFunc("/ws", a.handleWS)
+	mux.HandleFunc("/desktop", a.handleDesktopPage)
 	mux.HandleFunc("/host", a.handleHostPage)
 	mux.HandleFunc("/manifest.webmanifest", a.handleStaticFile("manifest.webmanifest", "application/manifest+json"))
 	mux.HandleFunc("/sw.js", a.handleStaticFile("sw.js", "application/javascript; charset=utf-8"))
@@ -218,6 +220,10 @@ func (a *App) handleRemotePage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleHostPage(w http.ResponseWriter, r *http.Request) {
 	a.serveStatic(w, "host.html", "text/html; charset=utf-8")
+}
+
+func (a *App) handleDesktopPage(w http.ResponseWriter, r *http.Request) {
+	a.serveStatic(w, "desktop.html", "text/html; charset=utf-8")
 }
 
 func (a *App) handleStaticFile(name, contentType string) http.HandlerFunc {
@@ -258,7 +264,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		TVProfiles:       a.store.TVProfiles(),
 		HostConsoleURL:   a.primaryURL + "/host",
 		SupportsHaptics:  true,
-		DefaultTouchMode: "relative",
+		DefaultTouchMode: "button",
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -367,56 +373,7 @@ func (a *App) handleAction(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	var err error
-	switch req.Type {
-	case "text":
-		if strings.TrimSpace(req.Text) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文本不能为空"})
-			return
-		}
-		err = a.executor.SendText(ctx, req.Text)
-	case "key":
-		err = a.executor.KeyTap(ctx, req.Key, req.Modifiers)
-	case "shortcut":
-		err = a.runShortcut(ctx, req.Action)
-	case "media":
-		err = a.executor.MediaCommand(ctx, req.Action)
-	case "system":
-		if isDangerous(req.Action) && !req.Confirm {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "危险操作需要确认"})
-			return
-		}
-		err = a.executor.SystemCommand(ctx, req.Action)
-	case "launcher":
-		launcher, found := a.store.FindLauncher(req.TargetID)
-		if !found {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "启动器不存在"})
-			return
-		}
-		err = a.executor.Launch(ctx, launcher)
-		if err == nil {
-			_ = a.store.MarkLauncherUsed(launcher.ID)
-		}
-	case "tv":
-		profile, found := a.store.FindTVProfile(req.TargetID)
-		if !found {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "TV Mode 不存在"})
-			return
-		}
-		launcher, found := a.store.FindLauncher(profile.LauncherID)
-		if !found {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "TV Mode 目标启动器不存在"})
-			return
-		}
-		err = a.executor.StartTVMode(ctx, launcher, profile.FullscreenKey)
-		if err == nil {
-			_ = a.store.MarkLauncherUsed(launcher.ID)
-		}
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未知动作类型"})
-		return
-	}
-
+	err := a.performAction(ctx, req)
 	if err != nil {
 		a.logEvent("动作失败：%s %s (%v)", req.Type, req.Action, err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -426,6 +383,80 @@ func (a *App) handleAction(w http.ResponseWriter, r *http.Request) {
 	_ = a.store.TouchDevice(device.Token)
 	a.logEvent("动作执行：%s -> %s", device.Label, actionSummary(req))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleHostAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLoopbackRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var req actionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	if err := a.performAction(ctx, req); err != nil {
+		a.logEvent("桌面动作失败：%s %s (%v)", req.Type, req.Action, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	a.logEvent("桌面动作执行：%s", actionSummary(req))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) performAction(ctx context.Context, req actionRequest) error {
+	switch req.Type {
+	case "text":
+		if strings.TrimSpace(req.Text) == "" {
+			return errors.New("文本不能为空")
+		}
+		return a.executor.SendText(ctx, req.Text)
+	case "key":
+		return a.executor.KeyTap(ctx, req.Key, req.Modifiers)
+	case "shortcut":
+		return a.runShortcut(ctx, req.Action)
+	case "media":
+		return a.executor.MediaCommand(ctx, req.Action)
+	case "system":
+		if isDangerous(req.Action) && !req.Confirm {
+			return errors.New("危险操作需要确认")
+		}
+		return a.executor.SystemCommand(ctx, req.Action)
+	case "launcher":
+		launcher, found := a.store.FindLauncher(req.TargetID)
+		if !found {
+			return errors.New("启动器不存在")
+		}
+		if err := a.executor.Launch(ctx, launcher); err != nil {
+			return err
+		}
+		return a.store.MarkLauncherUsed(launcher.ID)
+	case "tv":
+		profile, found := a.store.FindTVProfile(req.TargetID)
+		if !found {
+			return errors.New("TV Mode 不存在")
+		}
+		launcher, found := a.store.FindLauncher(profile.LauncherID)
+		if !found {
+			return errors.New("TV Mode 目标启动器不存在")
+		}
+		if err := a.executor.StartTVMode(ctx, launcher, profile.FullscreenKey); err != nil {
+			return err
+		}
+		return a.store.MarkLauncherUsed(launcher.ID)
+	default:
+		return errors.New("未知动作类型")
+	}
 }
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -747,6 +778,15 @@ func parseHost(addr string) string {
 	return host
 }
 
+func isLoopbackRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func randomPairCode() string {
 	n, err := rand.Int(rand.Reader, big.NewInt(900000))
 	if err != nil {
@@ -796,7 +836,7 @@ func isDangerous(action string) bool {
 	case "sleep", "restart", "shutdown":
 		return true
 	default:
-		return false
+		return strings.HasPrefix(action, "shutdown_schedule_")
 	}
 }
 

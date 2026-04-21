@@ -2,36 +2,56 @@ const STORAGE_KEYS = {
   token: "caatv.token",
   deviceLabel: "caatv.deviceLabel",
   sensitivity: "caatv.sensitivity",
+  scrollSensitivity: "caatv.scrollSensitivity",
   hand: "caatv.hand",
+  tapToClick: "caatv.tapToClick",
+  threeFingerDrag: "caatv.threeFingerDrag",
+  naturalScroll: "caatv.naturalScroll",
   activeTab: "caatv.activeTab",
+  controlMode: "caatv.controlMode",
 };
 
 const state = {
   token: localStorage.getItem(STORAGE_KEYS.token) || "",
   deviceLabel: localStorage.getItem(STORAGE_KEYS.deviceLabel) || "",
   sensitivity: Number.parseFloat(localStorage.getItem(STORAGE_KEYS.sensitivity) || "1.2"),
+  scrollSensitivity: Number.parseFloat(localStorage.getItem(STORAGE_KEYS.scrollSensitivity) || "1.0"),
   leftHanded: localStorage.getItem(STORAGE_KEYS.hand) === "left",
+  tapToClick: localStorage.getItem(STORAGE_KEYS.tapToClick) !== "false",
+  threeFingerDrag: localStorage.getItem(STORAGE_KEYS.threeFingerDrag) !== "false",
+  naturalScroll: localStorage.getItem(STORAGE_KEYS.naturalScroll) !== "false",
   activeTab: localStorage.getItem(STORAGE_KEYS.activeTab) || "keyboard",
+  controlMode: localStorage.getItem(STORAGE_KEYS.controlMode) || "",
   bootstrap: null,
   ws: null,
   wsReady: false,
   reconnectTimer: 0,
   pollTimer: 0,
   toastTimer: 0,
+  autoPairCode: "",
   dragLocked: false,
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
+  okGesture: {
+    active: false,
+    lastX: 0,
+    lastY: 0,
+    startX: 0,
+    startY: 0,
+    dragging: false,
+    holdTimer: 0,
+  },
   touch: {
     mode: "idle",
     startX: 0,
     startY: 0,
     lastX: 0,
     lastY: 0,
+    lastAverageX: 0,
     lastAverageY: 0,
     moved: false,
     edge: "",
     edgeTriggered: false,
-    longPressTimer: 0,
-    longPressTriggered: false,
+    dragActive: false,
     lastTapAt: 0,
     singleTapTimer: 0,
     mouseActive: false,
@@ -84,9 +104,45 @@ const MEDIA_ACTIONS = [
 
 const SYSTEM_ACTIONS = [
   { label: "锁屏", hint: "立即锁定", type: "system", action: "lock" },
+  { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
+  { label: "30 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  { label: "取消定时关机", hint: "shutdown /a", type: "system", action: "shutdown_cancel" },
+  { label: "亮度 25%", hint: "显示器亮度", type: "system", action: "brightness_set_25" },
+  { label: "亮度 50%", hint: "显示器亮度", type: "system", action: "brightness_set_50" },
+  { label: "亮度 75%", hint: "显示器亮度", type: "system", action: "brightness_set_75" },
+  { label: "亮度 100%", hint: "显示器亮度", type: "system", action: "brightness_set_100" },
+  { label: "屏幕关闭", hint: "显示器电源", type: "system", action: "display_off" },
+  { label: "唤醒屏幕", hint: "显示器电源", type: "system", action: "display_on" },
   { label: "睡眠", hint: "需要确认", type: "system", action: "sleep", danger: true, confirm: "确认让电脑进入睡眠？" },
   { label: "重启", hint: "需要确认", type: "system", action: "restart", danger: true, confirm: "确认立即重启电脑？" },
   { label: "关机", hint: "需要确认", type: "system", action: "shutdown", danger: true, confirm: "确认立即关闭电脑？" },
+];
+
+const PRIMARY_ACTIONS = [
+  { label: "任务切换", hint: "Alt + Tab", type: "shortcut", action: "alt_tab", strong: true },
+  { label: "地址栏", hint: "Ctrl + L", type: "shortcut", action: "browser_address" },
+  { label: "播放 / 暂停", hint: "Media", type: "media", action: "play_pause", strong: true },
+  { label: "全屏", hint: "F11", type: "shortcut", action: "browser_fullscreen" },
+  { label: "显示桌面", hint: "Win + D", type: "shortcut", action: "desktop" },
+  { label: "ESC", hint: "返回", type: "key", key: "esc" },
+];
+
+const QUICK_BROWSER_ACTIONS = BROWSER_ACTIONS.slice(0, 6);
+const QUICK_MEDIA_ACTIONS = MEDIA_ACTIONS.slice(0, 6);
+const QUICK_SYSTEM_ACTIONS = [
+  { label: "锁屏", hint: "立即执行", type: "system", action: "lock" },
+  { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
+  { label: "屏幕关闭", hint: "显示器电源", type: "system", action: "display_off" },
+  { label: "唤醒屏幕", hint: "显示器电源", type: "system", action: "display_on" },
+];
+
+const SCENE_TABS = [
+  { tab: "keyboard", label: "键盘", hint: "文本 / Enter" },
+  { tab: "browser", label: "浏览器", hint: "地址栏 / 标签" },
+  { tab: "media", label: "视频", hint: "音量 / 快进" },
+  { tab: "launch", label: "启动", hint: "B 站 / YouTube" },
+  { tab: "system", label: "系统", hint: "关机 / 亮度" },
+  { tab: "settings", label: "设置", hint: "速度 / 手势" },
 ];
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -94,6 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bindStaticEvents();
   renderStaticPanels();
   applyPreferences();
+  syncViewportMode();
   hydratePairCode();
   refreshBootstrap();
   if ("serviceWorker" in navigator) {
@@ -114,12 +171,17 @@ function cacheUI() {
   ui.connectionBadge = document.getElementById("connectionBadge");
   ui.pairForm = document.getElementById("pairForm");
   ui.pairCodeInput = document.getElementById("pairCodeInput");
+  ui.pairCodeAssist = document.getElementById("pairCodeAssist");
   ui.deviceLabelInput = document.getElementById("deviceLabelInput");
   ui.pairError = document.getElementById("pairError");
   ui.deviceNameLabel = document.getElementById("deviceNameLabel");
   ui.controllerState = document.getElementById("controllerState");
   ui.executorNote = document.getElementById("executorNote");
   ui.lockBanner = document.getElementById("lockBanner");
+  ui.buttonModeButton = document.getElementById("buttonModeButton");
+  ui.touchModeButton = document.getElementById("touchModeButton");
+  ui.modePanelButton = document.getElementById("modePanelButton");
+  ui.modePanelTouch = document.getElementById("modePanelTouch");
   ui.touchpad = document.getElementById("touchpad");
   ui.dragState = document.getElementById("dragState");
   ui.sensitivityValue = document.getElementById("sensitivityValue");
@@ -127,7 +189,21 @@ function cacheUI() {
   ui.rightClickButton = document.getElementById("rightClickButton");
   ui.doubleClickButton = document.getElementById("doubleClickButton");
   ui.dragToggleButton = document.getElementById("dragToggleButton");
-  ui.openKeyboardButton = document.getElementById("openKeyboardButton");
+  ui.backRemoteButton = document.getElementById("backRemoteButton");
+  ui.homeRemoteButton = document.getElementById("homeRemoteButton");
+  ui.menuRemoteButton = document.getElementById("menuRemoteButton");
+  ui.dpadUp = document.getElementById("dpadUp");
+  ui.dpadLeft = document.getElementById("dpadLeft");
+  ui.dpadRight = document.getElementById("dpadRight");
+  ui.dpadDown = document.getElementById("dpadDown");
+  ui.okButton = document.getElementById("okButton");
+  ui.sceneGrid = document.getElementById("sceneGrid");
+  ui.quickLaunchGrid = document.getElementById("quickLaunchGrid");
+  ui.quickTvGrid = document.getElementById("quickTvGrid");
+  ui.primaryActionGrid = document.getElementById("primaryActionGrid");
+  ui.browserQuickGrid = document.getElementById("browserQuickGrid");
+  ui.mediaQuickGrid = document.getElementById("mediaQuickGrid");
+  ui.systemQuickGrid = document.getElementById("systemQuickGrid");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.browserGrid = document.getElementById("browserGrid");
   ui.mediaGrid = document.getElementById("mediaGrid");
@@ -137,7 +213,14 @@ function cacheUI() {
   ui.textInput = document.getElementById("textInput");
   ui.sendTextButton = document.getElementById("sendTextButton");
   ui.sensitivityRange = document.getElementById("sensitivityRange");
+  ui.sensitivityMeter = document.getElementById("sensitivityMeter");
+  ui.scrollSensitivityRange = document.getElementById("scrollSensitivityRange");
+  ui.scrollSensitivityValue = document.getElementById("scrollSensitivityValue");
   ui.leftHandToggle = document.getElementById("leftHandToggle");
+  ui.tapToClickToggle = document.getElementById("tapToClickToggle");
+  ui.threeFingerDragToggle = document.getElementById("threeFingerDragToggle");
+  ui.naturalScrollToggle = document.getElementById("naturalScrollToggle");
+  ui.settingsSummary = document.getElementById("settingsSummary");
   ui.clearPairingButton = document.getElementById("clearPairingButton");
   ui.toast = document.getElementById("toast");
   ui.tabButtons = Array.from(document.querySelectorAll(".tab-button"));
@@ -149,19 +232,30 @@ function bindStaticEvents() {
   ui.rightClickButton.addEventListener("click", () => sendPointer({ type: "pointer.click", button: "right" }));
   ui.doubleClickButton.addEventListener("click", () => sendPointer({ type: "pointer.double_click", button: "left" }));
   ui.dragToggleButton.addEventListener("click", toggleDragLock);
-  ui.openKeyboardButton.addEventListener("click", () => {
-    setActiveTab("keyboard");
-    ui.textInput.focus();
-  });
+  ui.buttonModeButton.addEventListener("click", () => setControlMode("button"));
+  ui.touchModeButton.addEventListener("click", () => setControlMode("touch"));
   ui.sendTextButton.addEventListener("click", sendText);
   ui.sensitivityRange.addEventListener("input", handleSensitivityChange);
+  ui.scrollSensitivityRange.addEventListener("input", handleScrollSensitivityChange);
   ui.leftHandToggle.addEventListener("change", handleHandToggle);
+  ui.tapToClickToggle.addEventListener("change", handleTapToClickToggle);
+  ui.threeFingerDragToggle.addEventListener("change", handleThreeFingerDragToggle);
+  ui.naturalScrollToggle.addEventListener("change", handleNaturalScrollToggle);
   ui.clearPairingButton.addEventListener("click", clearPairing);
   ui.tabButtons.forEach((button) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tab));
   });
-  document.getElementById("quickRail").addEventListener("click", handleRailClick);
+  bindRemoteButton(ui.backRemoteButton, () => executeAction({ type: "key", key: "esc" }));
+  bindRemoteButton(ui.homeRemoteButton, () => executeAction({ type: "shortcut", action: "desktop" }));
+  bindRemoteButton(ui.menuRemoteButton, () => sendPointer({ type: "pointer.click", button: "right" }));
+  bindRemoteButton(ui.dpadUp, () => executeAction({ type: "key", key: "up" }), true);
+  bindRemoteButton(ui.dpadDown, () => executeAction({ type: "key", key: "down" }), true);
+  bindRemoteButton(ui.dpadLeft, () => executeAction({ type: "key", key: "left" }), true);
+  bindRemoteButton(ui.dpadRight, () => executeAction({ type: "key", key: "right" }), true);
+  bindOKButton();
   configureTouchpad();
+  window.addEventListener("resize", syncViewportMode);
+  window.addEventListener("orientationchange", syncViewportMode);
   window.addEventListener("beforeunload", () => {
     if (state.dragLocked) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
@@ -174,7 +268,33 @@ function renderStaticPanels() {
   renderActionGrid(ui.browserGrid, BROWSER_ACTIONS);
   renderActionGrid(ui.mediaGrid, MEDIA_ACTIONS);
   renderActionGrid(ui.systemGrid, SYSTEM_ACTIONS);
+  renderActionGrid(ui.primaryActionGrid, PRIMARY_ACTIONS);
+  renderActionGrid(ui.browserQuickGrid, QUICK_BROWSER_ACTIONS);
+  renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
+  renderActionGrid(ui.systemQuickGrid, QUICK_SYSTEM_ACTIONS);
+  renderSceneGrid();
+  setControlMode(state.controlMode || "button", true);
   setActiveTab(state.activeTab);
+}
+
+function renderSceneGrid() {
+  ui.sceneGrid.replaceChildren(...SCENE_TABS.map((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rail-scene-button";
+    button.dataset.tab = item.tab;
+
+    const title = document.createElement("span");
+    title.textContent = item.label;
+    button.appendChild(title);
+
+    const hint = document.createElement("small");
+    hint.textContent = item.hint;
+    button.appendChild(hint);
+
+    button.addEventListener("click", () => setActiveTab(item.tab));
+    return button;
+  }));
 }
 
 function renderActionGrid(container, actions) {
@@ -292,6 +412,9 @@ function renderBootstrap(data) {
   ui.deviceNameLabel.textContent = data.deviceName || "-";
   ui.executorNote.textContent = data.noopDescription || `${data.platform} · ${data.executor}`;
   ui.deviceLabelInput.value = state.deviceLabel || guessDeviceLabel();
+  if (!state.controlMode && data.defaultTouchMode) {
+    setControlMode(data.defaultTouchMode === "button" ? "button" : "touch", true);
+  }
 
   if (data.paired) {
     ui.pairScreen.classList.add("hidden");
@@ -310,8 +433,13 @@ function renderBootstrap(data) {
     ui.remoteScreen.classList.add("hidden");
     setConnectionState("等待配对", "status-pending");
     ui.lockBanner.classList.add("hidden");
-    if (!ui.pairCodeInput.value) {
-      ui.pairCodeInput.placeholder = data.pairCode || "6 位数字";
+    if (data.pairCode) {
+      ui.pairCodeAssist.textContent = `当前主机配对码 ${data.pairCode}，已自动填入`;
+      ui.pairCodeAssist.classList.remove("hidden");
+      if (!ui.pairCodeInput.value || ui.pairCodeInput.value === state.autoPairCode) {
+        ui.pairCodeInput.value = data.pairCode;
+        state.autoPairCode = data.pairCode;
+      }
     }
   }
 
@@ -322,11 +450,13 @@ function renderBootstrap(data) {
 function renderLaunchers(launchers, tvProfiles) {
   ui.launcherGrid.replaceChildren(...launchers.map((launcher) => createLaunchCard(launcher, "launcher")));
   ui.tvGrid.replaceChildren(...tvProfiles.map((profile) => createLaunchCard(profile, "tv")));
+  ui.quickLaunchGrid.replaceChildren(...launchers.slice(0, 3).map((launcher) => createLaunchCard(launcher, "launcher")));
+  ui.quickTvGrid.replaceChildren(...tvProfiles.slice(0, 3).map((profile) => createLaunchCard(profile, "tv")));
 }
 
 function createLaunchCard(item, type) {
   const card = document.createElement("div");
-  card.className = "launch-card";
+  card.className = type === "tv" ? "quick-card" : "launch-card";
 
   const title = document.createElement("strong");
   title.textContent = item.name;
@@ -339,8 +469,8 @@ function createLaunchCard(item, type) {
 
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "action-button";
-  button.textContent = type === "tv" ? "进入 TV Mode" : "启动";
+  button.className = "dock-button";
+  button.textContent = type === "tv" ? "打开并全屏" : "直接打开";
   button.addEventListener("click", () => executeAction({ type, targetId: item.id }));
   card.appendChild(button);
 
@@ -456,21 +586,16 @@ function setConnectionState(label, className) {
   ui.connectionBadge.classList.add(className);
 }
 
-function handleRailClick(event) {
-  const button = event.target.closest("[data-action-type]");
-  if (!button) {
-    return;
-  }
-  executeAction({
-    type: button.dataset.actionType,
-    action: button.dataset.action,
-  });
-}
-
 function handleSensitivityChange(event) {
   state.sensitivity = Number.parseFloat(event.target.value);
   localStorage.setItem(STORAGE_KEYS.sensitivity, String(state.sensitivity));
-  ui.sensitivityValue.textContent = `${state.sensitivity.toFixed(2)}x`;
+  applyPreferences();
+}
+
+function handleScrollSensitivityChange(event) {
+  state.scrollSensitivity = Number.parseFloat(event.target.value);
+  localStorage.setItem(STORAGE_KEYS.scrollSensitivity, String(state.scrollSensitivity));
+  applyPreferences();
 }
 
 function handleHandToggle(event) {
@@ -479,11 +604,36 @@ function handleHandToggle(event) {
   applyPreferences();
 }
 
+function handleTapToClickToggle(event) {
+  state.tapToClick = event.target.checked;
+  localStorage.setItem(STORAGE_KEYS.tapToClick, state.tapToClick ? "true" : "false");
+  applyPreferences();
+}
+
+function handleThreeFingerDragToggle(event) {
+  state.threeFingerDrag = event.target.checked;
+  localStorage.setItem(STORAGE_KEYS.threeFingerDrag, state.threeFingerDrag ? "true" : "false");
+  applyPreferences();
+}
+
+function handleNaturalScrollToggle(event) {
+  state.naturalScroll = event.target.checked;
+  localStorage.setItem(STORAGE_KEYS.naturalScroll, state.naturalScroll ? "true" : "false");
+  applyPreferences();
+}
+
 function applyPreferences() {
   ui.sensitivityRange.value = String(state.sensitivity);
+  ui.scrollSensitivityRange.value = String(state.scrollSensitivity);
   ui.sensitivityValue.textContent = `${state.sensitivity.toFixed(2)}x`;
+  ui.sensitivityMeter.textContent = `当前 ${state.sensitivity.toFixed(2)}x`;
+  ui.scrollSensitivityValue.textContent = `当前 ${state.scrollSensitivity.toFixed(2)}x`;
   ui.leftHandToggle.checked = state.leftHanded;
+  ui.tapToClickToggle.checked = state.tapToClick;
+  ui.threeFingerDragToggle.checked = state.threeFingerDrag;
+  ui.naturalScrollToggle.checked = state.naturalScroll;
   document.body.classList.toggle("left-handed", state.leftHanded);
+  ui.settingsSummary.textContent = `默认模式：${state.controlMode === "touch" ? "触控板" : "遥控盘"}；轻点左键 ${state.tapToClick ? "已开启" : "已关闭"}；三指拖动 ${state.threeFingerDrag ? "已开启" : "已关闭"}。`;
 }
 
 function setActiveTab(tab) {
@@ -496,6 +646,22 @@ function setActiveTab(tab) {
     panel.classList.toggle("hidden", panel.id !== `panel-${tab}`);
     panel.classList.toggle("is-active", panel.id === `panel-${tab}`);
   });
+  document.querySelectorAll(".rail-scene-button").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.tab === tab);
+  });
+}
+
+function setControlMode(mode, silent = false) {
+  state.controlMode = mode === "touch" ? "touch" : "button";
+  localStorage.setItem(STORAGE_KEYS.controlMode, state.controlMode);
+  ui.buttonModeButton.classList.toggle("is-active", state.controlMode === "button");
+  ui.touchModeButton.classList.toggle("is-active", state.controlMode === "touch");
+  ui.modePanelButton.classList.toggle("hidden", state.controlMode !== "button");
+  ui.modePanelTouch.classList.toggle("hidden", state.controlMode !== "touch");
+  applyPreferences();
+  if (!silent) {
+    showToast(state.controlMode === "touch" ? "已切到触控板模式" : "已切到遥控盘模式");
+  }
 }
 
 function clearPairing() {
@@ -519,6 +685,9 @@ function hydratePairCode() {
   const pairCode = url.searchParams.get("pairCode");
   if (pairCode) {
     ui.pairCodeInput.value = pairCode;
+    state.autoPairCode = pairCode;
+    ui.pairCodeAssist.textContent = `已带入配对码 ${pairCode}`;
+    ui.pairCodeAssist.classList.remove("hidden");
   }
   if (!ui.deviceLabelInput.value) {
     ui.deviceLabelInput.value = state.deviceLabel || guessDeviceLabel();
@@ -538,11 +707,15 @@ function setPairError(message) {
   ui.pairError.classList.toggle("hidden", !message);
 }
 
+function syncViewportMode() {
+  document.body.classList.toggle("is-landscape", window.innerWidth > window.innerHeight);
+}
+
 function configureTouchpad() {
   ui.touchpad.addEventListener("touchstart", handleTouchStart, { passive: false });
   ui.touchpad.addEventListener("touchmove", handleTouchMove, { passive: false });
   ui.touchpad.addEventListener("touchend", handleTouchEnd, { passive: false });
-  ui.touchpad.addEventListener("touchcancel", resetTouchGesture, { passive: false });
+  ui.touchpad.addEventListener("touchcancel", handleTouchCancel, { passive: false });
 
   ui.touchpad.addEventListener("mousedown", handleMouseDown);
   window.addEventListener("mousemove", handleMouseMove);
@@ -553,12 +726,117 @@ function configureTouchpad() {
   });
 }
 
+function bindRemoteButton(button, handler, repeat = false) {
+  let delayTimer = 0;
+  let repeatTimer = 0;
+
+  const clearTimers = () => {
+    button.classList.remove("is-pressed");
+    window.clearTimeout(delayTimer);
+    window.clearInterval(repeatTimer);
+    delayTimer = 0;
+    repeatTimer = 0;
+  };
+
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    button.classList.add("is-pressed");
+    handler();
+    if (!repeat) {
+      return;
+    }
+    delayTimer = window.setTimeout(() => {
+      repeatTimer = window.setInterval(handler, 120);
+    }, 320);
+  });
+
+  button.addEventListener("pointerup", clearTimers);
+  button.addEventListener("pointercancel", clearTimers);
+  button.addEventListener("pointerleave", clearTimers);
+}
+
+function bindOKButton() {
+  ui.okButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    state.okGesture.active = true;
+    state.okGesture.dragging = false;
+    state.okGesture.startX = event.clientX;
+    state.okGesture.startY = event.clientY;
+    state.okGesture.lastX = event.clientX;
+    state.okGesture.lastY = event.clientY;
+    window.clearTimeout(state.okGesture.holdTimer);
+    state.okGesture.holdTimer = window.setTimeout(() => {
+      startOKDrag();
+    }, 180);
+  });
+
+  ui.okButton.addEventListener("pointermove", (event) => {
+    if (!state.okGesture.active) {
+      return;
+    }
+    const dx = event.clientX - state.okGesture.lastX;
+    const dy = event.clientY - state.okGesture.lastY;
+    state.okGesture.lastX = event.clientX;
+    state.okGesture.lastY = event.clientY;
+    if (!state.okGesture.dragging && (Math.abs(event.clientX - state.okGesture.startX) > 6 || Math.abs(event.clientY - state.okGesture.startY) > 6)) {
+      startOKDrag();
+    }
+    if (state.okGesture.dragging) {
+      queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
+    }
+  });
+
+  const finish = () => {
+    window.clearTimeout(state.okGesture.holdTimer);
+    if (!state.okGesture.active) {
+      return;
+    }
+    if (state.okGesture.dragging) {
+      sendPointer({ type: "pointer.up", button: "left" }, true);
+    } else {
+      sendPointer({ type: "pointer.click", button: "left" });
+    }
+    state.okGesture.active = false;
+    state.okGesture.dragging = false;
+    ui.okButton.classList.remove("is-holding");
+  };
+
+  ui.okButton.addEventListener("pointerup", finish);
+  ui.okButton.addEventListener("pointercancel", finish);
+}
+
+function startOKDrag() {
+  window.clearTimeout(state.okGesture.holdTimer);
+  if (state.okGesture.dragging || !state.okGesture.active) {
+    return;
+  }
+  if (!sendPointer({ type: "pointer.down", button: "left" }, true)) {
+    return;
+  }
+  state.okGesture.dragging = true;
+  ui.okButton.classList.add("is-holding");
+  vibrate([10, 18, 10]);
+}
+
 function handleTouchStart(event) {
+  if (event.touches.length >= 3 && state.threeFingerDrag && !state.dragLocked) {
+    const average = averagePoint(event.touches);
+    state.touch.mode = "drag";
+    state.touch.dragActive = sendPointer({ type: "pointer.down", button: "left" }, true);
+    state.touch.lastAverageX = average.x;
+    state.touch.lastAverageY = average.y;
+    state.touch.moved = false;
+    syncDragState();
+    event.preventDefault();
+    return;
+  }
+
   if (event.touches.length === 2) {
-    clearLongPress();
+    const average = averagePoint(event.touches);
     state.touch.mode = "scroll";
-    state.touch.lastAverageY = averageY(event.touches);
-    state.touch.moved = true;
+    state.touch.lastAverageX = average.x;
+    state.touch.lastAverageY = average.y;
+    state.touch.moved = false;
     event.preventDefault();
     return;
   }
@@ -577,30 +855,32 @@ function handleTouchStart(event) {
   state.touch.moved = false;
   state.touch.edge = detectEdge(touch.clientX, touch.clientY, rect);
   state.touch.edgeTriggered = false;
-  state.touch.longPressTriggered = false;
-
-  if (!state.dragLocked) {
-    state.touch.longPressTimer = window.setTimeout(() => {
-      if (!state.touch.moved) {
-        state.touch.longPressTriggered = true;
-        sendPointer({ type: "pointer.click", button: "right" });
-        showToast("右键");
-        vibrate([10, 20, 10]);
-      }
-    }, 420);
-  }
-
   event.preventDefault();
 }
 
 function handleTouchMove(event) {
+  if (state.touch.mode === "drag" && state.touch.dragActive) {
+    const average = averagePoint(event.touches);
+    const dx = average.x - state.touch.lastAverageX;
+    const dy = average.y - state.touch.lastAverageY;
+    state.touch.lastAverageX = average.x;
+    state.touch.lastAverageY = average.y;
+    if (dx !== 0 || dy !== 0) {
+      state.touch.moved = true;
+      queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
+    }
+    event.preventDefault();
+    return;
+  }
+
   if (event.touches.length === 2) {
-    clearLongPress();
-    const average = averageY(event.touches);
-    const delta = state.touch.lastAverageY - average;
-    state.touch.lastAverageY = average;
+    const average = averagePoint(event.touches);
+    const delta = state.touch.lastAverageY - average.y;
+    state.touch.lastAverageX = average.x;
+    state.touch.lastAverageY = average.y;
     if (Math.abs(delta) > 0.35) {
-      queuePointerScroll(delta * 18);
+      state.touch.moved = true;
+      queuePointerScroll(delta * 18 * state.scrollSensitivity * (state.naturalScroll ? -1 : 1));
     }
     event.preventDefault();
     return;
@@ -618,7 +898,6 @@ function handleTouchMove(event) {
 
   if (Math.abs(touch.clientX - state.touch.startX) > 4 || Math.abs(touch.clientY - state.touch.startY) > 4) {
     state.touch.moved = true;
-    clearLongPress();
   }
 
   maybeTriggerEdgeGesture(touch.clientX, touch.clientY);
@@ -629,19 +908,45 @@ function handleTouchMove(event) {
 }
 
 function handleTouchEnd(event) {
-  clearLongPress();
-  if (state.touch.longPressTriggered || state.touch.edgeTriggered) {
+  if (state.touch.mode === "drag" && state.touch.dragActive) {
+    if (event.touches.length < 3) {
+      sendPointer({ type: "pointer.up", button: "left" }, true);
+      state.touch.dragActive = false;
+      resetTouchGesture();
+      syncDragState();
+    }
+    event.preventDefault();
+    return;
+  }
+
+  if (state.touch.edgeTriggered) {
     resetTouchGesture();
     event.preventDefault();
     return;
   }
 
-  if (!state.touch.moved && state.touch.mode === "pointer" && !state.dragLocked) {
+  if (!state.touch.moved && state.touch.mode === "scroll") {
+    sendPointer({ type: "pointer.click", button: "right" });
+    resetTouchGesture();
+    event.preventDefault();
+    return;
+  }
+
+  if (!state.touch.moved && state.touch.mode === "pointer" && !state.dragLocked && state.tapToClick) {
     triggerTap();
   }
 
   resetTouchGesture();
   event.preventDefault();
+}
+
+function handleTouchCancel() {
+  if (state.touch.dragActive) {
+    sendPointer({ type: "pointer.up", button: "left" }, true);
+  }
+  state.touch.dragActive = false;
+  resetTouchGesture();
+  syncDragState();
 }
 
 function triggerTap() {
@@ -720,26 +1025,17 @@ function handleMouseUp() {
   if (!state.touch.mouseActive) {
     return;
   }
-  if (!state.touch.moved && !state.dragLocked) {
+  if (!state.touch.moved && !state.dragLocked && state.tapToClick) {
     sendPointer({ type: "pointer.click", button: "left" }, true);
   }
   state.touch.mouseActive = false;
 }
 
 function resetTouchGesture() {
-  clearLongPress();
   state.touch.mode = "idle";
   state.touch.moved = false;
   state.touch.edge = "";
   state.touch.edgeTriggered = false;
-  state.touch.longPressTriggered = false;
-}
-
-function clearLongPress() {
-  if (state.touch.longPressTimer) {
-    window.clearTimeout(state.touch.longPressTimer);
-    state.touch.longPressTimer = 0;
-  }
 }
 
 function detectEdge(x, y, rect) {
@@ -749,15 +1045,17 @@ function detectEdge(x, y, rect) {
   return "";
 }
 
-function averageY(touches) {
+function averagePoint(touches) {
   if (!touches.length) {
-    return 0;
+    return { x: 0, y: 0 };
   }
-  let total = 0;
+  let totalX = 0;
+  let totalY = 0;
   for (const touch of touches) {
-    total += touch.clientY;
+    totalX += touch.clientX;
+    totalY += touch.clientY;
   }
-  return total / touches.length;
+  return { x: totalX / touches.length, y: totalY / touches.length };
 }
 
 function queuePointerMove(dx, dy) {
@@ -827,7 +1125,11 @@ function toggleDragLock() {
 }
 
 function syncDragState() {
-  ui.dragState.textContent = state.dragLocked ? "拖拽已锁定" : "拖拽未锁定";
+  if (state.touch.dragActive) {
+    ui.dragState.textContent = "三指拖动中";
+  } else {
+    ui.dragState.textContent = state.dragLocked ? "拖拽已锁定" : "拖拽未锁定";
+  }
   ui.dragToggleButton.classList.toggle("action-strong", state.dragLocked);
 }
 
@@ -877,4 +1179,3 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   }
   return data;
 }
-

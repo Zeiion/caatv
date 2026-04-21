@@ -3,4 +3,5 @@ dist/
 build/
 *.exe
 *.test
-
+desktop/tauri-shell/src-tauri/binaries/*
+!desktop/tauri-shell/src-tauri/binaries/.gitkeep

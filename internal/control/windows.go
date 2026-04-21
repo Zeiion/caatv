@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,7 @@ var (
 	procGetCursor  = user32.NewProc("GetCursorPos")
 	procSetCursor  = user32.NewProc("SetCursorPos")
 	procMouseEvent = user32.NewProc("mouse_event")
+	procSendMessage = user32.NewProc("SendMessageW")
 	procKeybdEvent = user32.NewProc("keybd_event")
 	errUnsupported = fmt.Errorf("unsupported key")
 )
@@ -42,6 +44,10 @@ const (
 	mouseEventWheel     = 0x0800
 
 	keyEventFKeyUp = 0x0002
+
+	hwndBroadcast  = 0xffff
+	wmSysCommand   = 0x0112
+	scMonitorPower = 0xF170
 )
 
 func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
@@ -177,6 +183,27 @@ func (w *WindowsExecutor) MediaCommand(ctx context.Context, action string) error
 }
 
 func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) error {
+	if strings.HasPrefix(action, "shutdown_schedule_") {
+		seconds, err := strconv.Atoi(strings.TrimPrefix(action, "shutdown_schedule_"))
+		if err != nil || seconds <= 0 {
+			return fmt.Errorf("invalid shutdown schedule: %s", action)
+		}
+		_ = exec.CommandContext(ctx, "shutdown.exe", "/a").Run()
+		cmd := exec.CommandContext(ctx, "shutdown.exe", "/s", "/t", strconv.Itoa(seconds))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("schedule shutdown: %w (%s)", err, strings.TrimSpace(string(output)))
+		}
+		return nil
+	}
+
+	if strings.HasPrefix(action, "brightness_set_") {
+		level, err := strconv.Atoi(strings.TrimPrefix(action, "brightness_set_"))
+		if err != nil {
+			return fmt.Errorf("invalid brightness action: %s", action)
+		}
+		return w.setBrightness(ctx, level)
+	}
+
 	var cmd *exec.Cmd
 	switch action {
 	case "lock":
@@ -187,6 +214,12 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		cmd = exec.CommandContext(ctx, "shutdown.exe", "/r", "/t", "0")
 	case "shutdown":
 		cmd = exec.CommandContext(ctx, "shutdown.exe", "/s", "/t", "0")
+	case "shutdown_cancel":
+		cmd = exec.CommandContext(ctx, "shutdown.exe", "/a")
+	case "display_off":
+		return w.setDisplayPower(2)
+	case "display_on":
+		return w.wakeDisplay()
 	default:
 		return fmt.Errorf("unsupported system action: %s", action)
 	}
@@ -228,6 +261,50 @@ func (w *WindowsExecutor) fireMouse(_ context.Context, flag uintptr) error {
 	if err != syscall.Errno(0) {
 		return fmt.Errorf("mouse event: %w", err)
 	}
+	return nil
+}
+
+func (w *WindowsExecutor) setBrightness(ctx context.Context, level int) error {
+	if level < 0 {
+		level = 0
+	}
+	if level > 100 {
+		level = 100
+	}
+	script := fmt.Sprintf(
+		`$m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop; if (-not $m) { throw 'brightness control unavailable' }; $m.WmiSetBrightness(1, %d) | Out-Null`,
+		level,
+	)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("set brightness: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) setDisplayPower(power int32) error {
+	_, _, err := procSendMessage.Call(
+		uintptr(hwndBroadcast),
+		uintptr(wmSysCommand),
+		uintptr(scMonitorPower),
+		uintptr(uint32(power)),
+	)
+	if err != syscall.Errno(0) {
+		return fmt.Errorf("display power: %w", err)
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) wakeDisplay() error {
+	if err := w.setDisplayPower(-1); err != nil {
+		return err
+	}
+	pos, err := currentPointer()
+	if err != nil {
+		return nil
+	}
+	_, _, _ = procSetCursor.Call(uintptr(pos.X+1), uintptr(pos.Y))
+	_, _, _ = procSetCursor.Call(uintptr(pos.X), uintptr(pos.Y))
 	return nil
 }
 

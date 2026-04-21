@@ -3,9 +3,10 @@
   "short_name": "CAATV",
   "start_url": "/",
   "display": "standalone",
+  "orientation": "landscape",
   "background_color": "#0a1018",
   "theme_color": "#111723",
-  "description": "Computer as a TV remote MVP.",
+  "description": "Landscape-first remote and desktop shell for Computer as a TV.",
   "icons": [
     {
       "src": "/assets/icon.svg",
@@ -15,4 +16,3 @@
     }
   ]
 }
-

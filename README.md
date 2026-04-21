@@ -17,8 +17,14 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 音量 / 媒体控制
 - TV Mode 启动入口
 - 启动器
+- 遥控盘 / 触控板双模式
+- 三指拖动与控制端持久化触控配置
+- 定时关机 / 取消
+- 显示器亮度预设与开关屏幕
 - 锁屏 / 睡眠 / 重启 / 关机二次确认
 - 桌面 Host Console：二维码、地址、配对设备、主控状态、最近事件
+- 桌面大屏页：`/desktop`
+- Tauri 桌面壳骨架：`desktop/tauri-shell`
 
 ## 项目结构
 
@@ -70,6 +76,7 @@ caatv_requirements_for_codex.md
   - 系统与设置页
 - 电脑端：
   - Host Console（二维码、配对状态、设备列表、最近事件）
+  - Desktop Page（大屏主页、启动器、TV Mode、本机系统动作）
 
 ### 关键交互
 
@@ -78,7 +85,9 @@ caatv_requirements_for_codex.md
 - 右缘左滑：浏览器前进
 - 底部上滑：显示桌面
 - 双指上下滑：滚动
-- 点击轻震、长按提示、拖拽锁定反馈
+- 双指轻点：右键
+- 三指拖动：左键按住拖动
+- 遥控盘模式：D-pad + OK，OK 可按住拖动鼠标
 
 ## 运行
 
@@ -90,6 +99,7 @@ go run ./cmd/caatv-server
 
 - 手机端入口：`/`
 - 桌面 Host Console：`/host`
+- 桌面大屏页：`/desktop`
 
 可选参数：
 
@@ -146,6 +156,39 @@ scripts\build-windows.bat
 - `dist/caatv-windows-amd64/start-caatv.ps1`
 - `dist/caatv-windows-amd64/README.md`
 - `dist/caatv-windows-amd64.zip`
+
+## Tauri 桌面壳
+
+桌面壳位于：
+
+- `desktop/tauri-shell`
+
+它的职责是：
+
+- 启动本地 Go sidecar
+- 载入 `http://127.0.0.1:4545/desktop`
+- 把桌面主页作为电视端外壳使用
+
+当前已提供：
+
+- `desktop/tauri-shell/scripts/prepare-sidecar.mjs`
+- `desktop/tauri-shell/src-tauri/*`
+- `desktop/tauri-shell/ui/*`
+
+本机准备 sidecar：
+
+```bash
+cd desktop/tauri-shell
+node ./scripts/prepare-sidecar.mjs
+```
+
+安装依赖后启动 Tauri：
+
+```bash
+cd desktop/tauri-shell
+npm install
+npm run tauri:dev
+```
 
 打包后在 Windows 机器上直接双击：
 

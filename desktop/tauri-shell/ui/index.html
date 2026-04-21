@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAATV Desktop Shell</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="shell-header">
+      <div>
+        <p class="eyebrow">CAATV / Tauri</p>
+        <h1>桌面电视壳</h1>
+        <p id="statusText" class="subline">正在拉起本地服务…</p>
+      </div>
+      <div class="shell-actions">
+        <button id="reloadButton" type="button">重载</button>
+        <button id="fullscreenButton" type="button">全屏</button>
+      </div>
+    </header>
+
+    <section class="shell-stage">
+      <div id="loadingCard" class="loading-card">
+        <strong>正在启动 CAATV 服务</strong>
+        <span>首次启动会先编译 sidecar，然后加载桌面主页。</span>
+      </div>
+      <iframe id="desktopFrame" class="desktop-frame hidden" title="CAATV Desktop"></iframe>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
