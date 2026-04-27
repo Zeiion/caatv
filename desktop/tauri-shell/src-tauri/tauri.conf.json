@@ -24,7 +24,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app"
+    ],
     "externalBin": [
       "binaries/caatv-server"
     ]

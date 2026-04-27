@@ -175,28 +175,59 @@ scripts\build-windows.bat
 - `desktop/tauri-shell/src-tauri/*`
 - `desktop/tauri-shell/ui/*`
 
-本机准备 sidecar：
+从仓库根目录启动桌面壳开发模式：
 
 ```bash
-cd desktop/tauri-shell
-node ./scripts/prepare-sidecar.mjs
+./scripts/run-tauri-dev.sh
 ```
 
-安装依赖后启动 Tauri：
+Windows 开发模式：
+
+```bat
+scripts\run-tauri-dev.bat
+```
+
+从仓库根目录打包桌面壳：
+
+```bash
+./scripts/build-tauri-app.sh
+```
+
+Windows 打包桌面壳：
+
+```bat
+scripts\build-tauri-app.bat
+```
+
+脚本会自动执行 `npm install`，并调用 `desktop/tauri-shell/scripts/prepare-sidecar.mjs` 生成 Tauri sidecar。
+
+也可以手动进入 Tauri 目录执行：
 
 ```bash
 cd desktop/tauri-shell
 npm install
 npm run tauri:dev
+npm run tauri:build
 ```
 
-打包后在 Windows 机器上直接双击：
+macOS 默认产物：
+
+- `desktop/tauri-shell/src-tauri/target/release/bundle/macos/CAATV Desktop.app`
+
+Windows 默认产物：
+
+- `desktop\tauri-shell\src-tauri\target\release\bundle\nsis\*.exe`
+- `desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe`
+
+如需额外打 DMG 包，可在 `desktop/tauri-shell` 下执行 `npm run tauri:build:dmg`。
+
+如果只使用 Go 常驻服务打包产物，在 Windows 机器上直接双击：
 
 ```bat
 start-caatv.bat
 ```
 
-也可以命令行启动：
+Go 常驻服务也可以命令行启动：
 
 ```bat
 caatv.exe --addr :4545 --data-dir .caatv --name 客厅电脑

@@ -1,5 +1,12 @@
 # CAATV Todo List
 
+## 2026-04-28 当前迭代
+
+- [x] Tauri 桌面壳依赖安装与锁文件校验
+- [x] Tauri 桌面壳本机打包验证
+- [x] 桌面壳启动脚本与文档补齐
+- [x] Windows 真机验证项保持显式待办
+
 ## 2026-04-21 当前迭代
 
 - [x] 恢复并重写手机端 `app.js`
@@ -17,7 +24,7 @@
 - [x] 本机动作接口 `/api/host/action`
 - [x] Tauri 壳骨架与 sidecar 构建脚本
 - [x] Tauri Rust 侧 `cargo check`
-- [ ] Tauri 真机联调与打包验证
+- [ ] Tauri Windows 真机联调与打包验证
 - [ ] Windows 真机验证亮度与显示器电源兼容性
 
 ## 既有一期范围

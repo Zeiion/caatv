@@ -1,8 +1,10 @@
 .caatv/
 dist/
 build/
+node_modules/
 *.exe
 *.test
+desktop/tauri-shell/node_modules/
 desktop/tauri-shell/src-tauri/binaries/*
 !desktop/tauri-shell/src-tauri/binaries/.gitkeep
 desktop/tauri-shell/src-tauri/gen/
