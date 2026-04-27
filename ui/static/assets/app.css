@@ -60,6 +60,19 @@ textarea {
   font: inherit;
 }
 
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+.ok-button:focus-visible {
+  outline: 2px solid rgba(121, 229, 198, 0.75);
+  outline-offset: 3px;
+}
+
 a {
   color: inherit;
 }
@@ -319,6 +332,14 @@ h3 {
   transform: translateY(-1px);
 }
 
+.action-button.is-feedback,
+.dock-button.is-feedback,
+.rail-scene-button.is-feedback,
+.remote-key-button.is-feedback,
+.dpad-button.is-feedback {
+  animation: control-feedback 360ms ease;
+}
+
 .inline-note.is-error {
   color: var(--danger);
 }
@@ -512,6 +533,23 @@ body.is-landscape .rotate-note {
   touch-action: none;
 }
 
+.touchpad.is-touching {
+  border-color: rgba(121, 229, 198, 0.32);
+  box-shadow: inset 0 0 0 1px rgba(121, 229, 198, 0.14), 0 20px 60px rgba(0, 0, 0, 0.28);
+}
+
+.touchpad.is-scrolling {
+  border-color: rgba(255, 155, 84, 0.38);
+}
+
+.touchpad.is-dragging {
+  border-color: rgba(139, 240, 187, 0.44);
+  background:
+    radial-gradient(circle at 20% 20%, rgba(139, 240, 187, 0.14), transparent 34%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
+    rgba(255, 255, 255, 0.02);
+}
+
 .touchpad-mesh {
   position: absolute;
   inset: 0;
@@ -520,6 +558,85 @@ body.is-landscape .rotate-note {
     linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
   background-size: 28px 28px;
   mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85), transparent 96%);
+}
+
+.touchpad-edge {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  color: rgba(245, 239, 231, 0.62);
+  font-size: 0.76rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease, background 160ms ease;
+}
+
+.touchpad-edge-left,
+.touchpad-edge-right {
+  top: 18px;
+  bottom: 18px;
+  width: 34px;
+  border-radius: 999px;
+  writing-mode: vertical-rl;
+  background: rgba(255, 255, 255, 0.035);
+  opacity: 0.55;
+}
+
+.touchpad-edge-left {
+  left: 14px;
+}
+
+.touchpad-edge-right {
+  right: 14px;
+}
+
+.touchpad-edge-bottom {
+  left: 64px;
+  right: 64px;
+  bottom: 14px;
+  min-height: 32px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  opacity: 0.55;
+}
+
+.touchpad.edge-left-active .touchpad-edge-left,
+.touchpad.edge-right-active .touchpad-edge-right,
+.touchpad.edge-bottom-active .touchpad-edge-bottom,
+.touchpad.edge-fired .touchpad-edge {
+  opacity: 1;
+  color: var(--text);
+  background: rgba(121, 229, 198, 0.14);
+}
+
+.touchpad-cursor {
+  position: absolute;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(121, 229, 198, 0.85);
+  border-radius: 50%;
+  background: rgba(121, 229, 198, 0.12);
+  box-shadow: 0 0 0 10px rgba(121, 229, 198, 0.06);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.gesture-hint {
+  position: absolute;
+  z-index: 3;
+  left: 18px;
+  top: 18px;
+  max-width: min(72%, 520px);
+  padding: 8px 12px;
+  border: 1px solid rgba(121, 229, 198, 0.2);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.68);
+  color: #d8fff0;
+  font-size: 0.88rem;
+  backdrop-filter: blur(12px);
 }
 
 .touchpad-copy {
@@ -635,10 +752,26 @@ body.is-landscape .rotate-note {
   box-shadow: 0 0 0 12px rgba(121, 229, 198, 0.08);
 }
 
+.ok-button.is-confirming {
+  border-color: rgba(255, 155, 84, 0.5);
+  box-shadow: 0 0 0 12px rgba(255, 155, 84, 0.08);
+}
+
 .mode-help {
   margin: 10px 0 0;
   color: var(--muted);
   line-height: 1.55;
+}
+
+.remote-hint {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border: 1px solid rgba(121, 229, 198, 0.16);
+  border-radius: 999px;
+  background: rgba(121, 229, 198, 0.07);
+  color: #c9ffe9;
+  font-size: 0.92rem;
+  line-height: 1.4;
 }
 
 .center-actions-panel {
@@ -755,6 +888,82 @@ body.is-landscape .rotate-note {
   box-shadow: var(--shadow);
 }
 
+.confirm-sheet {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  padding: 20px;
+}
+
+.confirm-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.54);
+  backdrop-filter: blur(12px);
+}
+
+.confirm-card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 520px);
+  padding: 22px;
+  border: 1px solid rgba(255, 111, 97, 0.28);
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at top left, rgba(255, 111, 97, 0.13), transparent 42%),
+    linear-gradient(180deg, rgba(18, 24, 36, 0.98), rgba(9, 13, 20, 0.98));
+  box-shadow: var(--shadow);
+  animation: sheet-in 180ms ease;
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.45fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.confirm-hold-button {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: center;
+  min-height: 66px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 111, 97, 0.42);
+  border-radius: var(--radius-md);
+  background: rgba(255, 111, 97, 0.12);
+  color: #fff0ee;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.confirm-hold-button strong,
+.confirm-hold-button small {
+  position: relative;
+  z-index: 1;
+}
+
+.confirm-hold-button small {
+  color: rgba(255, 240, 238, 0.72);
+}
+
+.confirm-hold-fill {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: linear-gradient(90deg, rgba(255, 111, 97, 0.72), rgba(255, 155, 84, 0.62));
+  transition: transform 60ms linear;
+}
+
+.confirm-hold-button.is-holding {
+  box-shadow: 0 0 0 8px rgba(255, 111, 97, 0.08);
+}
+
 .host-hero,
 .host-grid {
   margin-top: 18px;
@@ -809,6 +1018,31 @@ body.is-landscape .rotate-note {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes control-feedback {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  42% {
+    transform: translateY(-1px) scale(0.985);
+    border-color: rgba(121, 229, 198, 0.45);
+    background: rgba(121, 229, 198, 0.1);
+  }
+  100% {
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -906,7 +1140,35 @@ body.is-landscape .rotate-note {
 
 @media (orientation: landscape) and (max-height: 560px) {
   .app-shell {
-    padding-top: 14px;
+    width: min(100% - 16px, var(--page-width));
+    padding-top: 10px;
+  }
+
+  .shell-topbar {
+    margin-bottom: 10px;
+  }
+
+  .shell-topbar h1,
+  .shell-topbar .subline,
+  .center-actions-panel {
+    display: none;
+  }
+
+  .status-strip {
+    padding: 12px 14px;
+  }
+
+  .remote-cockpit {
+    grid-template-columns: minmax(160px, 0.72fr) minmax(360px, 1.4fr) minmax(170px, 0.78fr);
+    gap: 10px;
+  }
+
+  .remote-rail {
+    gap: 10px;
+  }
+
+  .mini-panel-head {
+    margin-bottom: 10px;
   }
 
   .touchpad {
@@ -917,6 +1179,36 @@ body.is-landscape .rotate-note {
   .panel,
   .mode-panel,
   .center-actions-panel {
-    padding: 16px;
+    padding: 14px;
+  }
+
+  .dpad-shell {
+    grid-template-columns: 72px 136px 72px;
+    grid-template-rows: 62px 136px 62px;
+    margin-top: 14px;
+  }
+
+  .ok-button {
+    width: 136px;
+    height: 136px;
+  }
+
+  .mode-help,
+  .remote-hint {
+    font-size: 0.84rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .confirm-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .touchpad-copy {
+    right: 14px;
+  }
+
+  .gesture-hint {
+    max-width: calc(100% - 36px);
   }
 }

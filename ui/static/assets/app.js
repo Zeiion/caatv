@@ -28,6 +28,10 @@ const state = {
   reconnectTimer: 0,
   pollTimer: 0,
   toastTimer: 0,
+  confirmResolve: null,
+  confirmHoldTimer: 0,
+  confirmProgressTimer: 0,
+  confirmHoldStartedAt: 0,
   autoPairCode: "",
   dragLocked: false,
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
@@ -38,6 +42,7 @@ const state = {
     startX: 0,
     startY: 0,
     dragging: false,
+    longPress: false,
     holdTimer: 0,
   },
   touch: {
@@ -197,6 +202,9 @@ function cacheUI() {
   ui.dpadRight = document.getElementById("dpadRight");
   ui.dpadDown = document.getElementById("dpadDown");
   ui.okButton = document.getElementById("okButton");
+  ui.remoteHint = document.getElementById("remoteHint");
+  ui.gestureHint = document.getElementById("gestureHint");
+  ui.touchpadCursor = document.getElementById("touchpadCursor");
   ui.sceneGrid = document.getElementById("sceneGrid");
   ui.quickLaunchGrid = document.getElementById("quickLaunchGrid");
   ui.quickTvGrid = document.getElementById("quickTvGrid");
@@ -223,6 +231,12 @@ function cacheUI() {
   ui.settingsSummary = document.getElementById("settingsSummary");
   ui.clearPairingButton = document.getElementById("clearPairingButton");
   ui.toast = document.getElementById("toast");
+  ui.confirmSheet = document.getElementById("confirmSheet");
+  ui.confirmTitle = document.getElementById("confirmTitle");
+  ui.confirmMessage = document.getElementById("confirmMessage");
+  ui.confirmCancel = document.getElementById("confirmCancel");
+  ui.confirmHoldButton = document.getElementById("confirmHoldButton");
+  ui.confirmHoldFill = document.getElementById("confirmHoldFill");
   ui.tabButtons = Array.from(document.querySelectorAll(".tab-button"));
 }
 
@@ -242,6 +256,7 @@ function bindStaticEvents() {
   ui.threeFingerDragToggle.addEventListener("change", handleThreeFingerDragToggle);
   ui.naturalScrollToggle.addEventListener("change", handleNaturalScrollToggle);
   ui.clearPairingButton.addEventListener("click", clearPairing);
+  bindConfirmSheet();
   ui.tabButtons.forEach((button) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tab));
   });
@@ -322,35 +337,120 @@ function createActionButton(config) {
     button.appendChild(hint);
   }
 
-  button.addEventListener("click", () => executeAction(config));
+  button.addEventListener("click", () => executeAction(config, button));
   return button;
 }
 
-async function executeAction(config) {
-  if (config.confirm && !window.confirm(config.confirm)) {
-    return;
+async function executeAction(config, sourceElement) {
+  if (config.confirm) {
+    const confirmed = await confirmWithHold(config.label || "确认执行", config.confirm);
+    if (!confirmed) {
+      return false;
+    }
   }
 
+  let ok = false;
   switch (config.type) {
     case "key":
-      await postAction({ type: "key", key: config.key, modifiers: config.modifiers || [] });
+      ok = await postAction({ type: "key", key: config.key, modifiers: config.modifiers || [] });
       break;
     case "shortcut":
     case "media":
-      await postAction({ type: config.type, action: config.action });
+      ok = await postAction({ type: config.type, action: config.action });
       break;
     case "system":
-      await postAction({ type: "system", action: config.action, confirm: Boolean(config.confirm) });
+      ok = await postAction({ type: "system", action: config.action, confirm: Boolean(config.confirm) });
       break;
     case "launcher":
-      await postAction({ type: "launcher", targetId: config.targetId });
+      ok = await postAction({ type: "launcher", targetId: config.targetId });
       break;
     case "tv":
-      await postAction({ type: "tv", targetId: config.targetId });
+      ok = await postAction({ type: "tv", targetId: config.targetId });
       break;
     default:
       break;
   }
+  if (ok) {
+    flashElement(sourceElement);
+    announceAction(config);
+  }
+  return ok;
+}
+
+function bindConfirmSheet() {
+  ui.confirmCancel.addEventListener("click", () => resolveConfirm(false));
+  ui.confirmSheet.addEventListener("pointerup", (event) => {
+    if (event.target?.dataset?.confirmCancel !== undefined) {
+      resolveConfirm(false);
+    }
+  });
+  ui.confirmHoldButton.addEventListener("pointerdown", startConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointerup", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointerleave", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointercancel", cancelConfirmHold);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.confirmResolve) {
+      resolveConfirm(false);
+    }
+  });
+}
+
+function confirmWithHold(title, message) {
+  return new Promise((resolve) => {
+    cancelConfirmHold();
+    state.confirmResolve = resolve;
+    ui.confirmTitle.textContent = title;
+    ui.confirmMessage.textContent = message;
+    ui.confirmHoldFill.style.transform = "scaleX(0)";
+    ui.confirmSheet.classList.remove("hidden");
+    ui.confirmCancel.focus({ preventScroll: true });
+  });
+}
+
+function startConfirmHold(event) {
+  if (!state.confirmResolve) {
+    return;
+  }
+  event.preventDefault();
+  const holdMs = 1000;
+  state.confirmHoldStartedAt = performance.now();
+  ui.confirmHoldButton.classList.add("is-holding");
+  ui.confirmHoldButton.setPointerCapture?.(event.pointerId);
+  const tick = () => {
+    const progress = Math.min(1, (performance.now() - state.confirmHoldStartedAt) / holdMs);
+    ui.confirmHoldFill.style.transform = `scaleX(${progress})`;
+  };
+  tick();
+  state.confirmProgressTimer = window.setInterval(tick, 50);
+  state.confirmHoldTimer = window.setTimeout(() => {
+    resolveConfirm(true);
+  }, holdMs);
+}
+
+function cancelConfirmHold() {
+  window.clearTimeout(state.confirmHoldTimer);
+  window.clearInterval(state.confirmProgressTimer);
+  state.confirmHoldTimer = 0;
+  state.confirmProgressTimer = 0;
+  ui.confirmHoldButton?.classList.remove("is-holding");
+  if (ui.confirmHoldFill) {
+    ui.confirmHoldFill.style.transform = "scaleX(0)";
+  }
+}
+
+function resolveConfirm(confirmed) {
+  if (!state.confirmResolve) {
+    cancelConfirmHold();
+    return;
+  }
+  const resolve = state.confirmResolve;
+  state.confirmResolve = null;
+  cancelConfirmHold();
+  ui.confirmSheet.classList.add("hidden");
+  if (confirmed) {
+    vibrate([12, 24, 12]);
+  }
+  resolve(confirmed);
 }
 
 async function handlePairSubmit(event) {
@@ -471,7 +571,7 @@ function createLaunchCard(item, type) {
   button.type = "button";
   button.className = "dock-button";
   button.textContent = type === "tv" ? "打开并全屏" : "直接打开";
-  button.addEventListener("click", () => executeAction({ type, targetId: item.id }));
+  button.addEventListener("click", () => executeAction({ type, targetId: item.id, label: item.name }, button));
   card.appendChild(button);
 
   return card;
@@ -664,8 +764,9 @@ function setControlMode(mode, silent = false) {
   }
 }
 
-function clearPairing() {
-  if (!window.confirm("确认清除当前设备的配对信息？")) {
+async function clearPairing() {
+  const confirmed = await confirmWithHold("清除本机配对", "清除后需要重新扫码或输入配对码才能控制这台电脑。");
+  if (!confirmed) {
     return;
   }
   closeSocket();
@@ -742,6 +843,7 @@ function bindRemoteButton(button, handler, repeat = false) {
     event.preventDefault();
     button.classList.add("is-pressed");
     handler();
+    flashElement(button);
     if (!repeat) {
       return;
     }
@@ -760,14 +862,21 @@ function bindOKButton() {
     event.preventDefault();
     state.okGesture.active = true;
     state.okGesture.dragging = false;
+    state.okGesture.longPress = false;
     state.okGesture.startX = event.clientX;
     state.okGesture.startY = event.clientY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
+    ui.okButton.setPointerCapture?.(event.pointerId);
+    ui.okButton.classList.add("is-confirming");
+    setRemoteHint("按住中：松手确认；移动手指才会开始拖动鼠标。");
     window.clearTimeout(state.okGesture.holdTimer);
     state.okGesture.holdTimer = window.setTimeout(() => {
-      startOKDrag();
-    }, 180);
+      state.okGesture.longPress = true;
+      ui.okButton.classList.add("is-confirming");
+      setRemoteHint("已进入长按确认态，松手发送 OK。继续拖动才会按住鼠标左键。");
+      vibrate([8, 18, 8]);
+    }, 420);
   });
 
   ui.okButton.addEventListener("pointermove", (event) => {
@@ -778,7 +887,7 @@ function bindOKButton() {
     const dy = event.clientY - state.okGesture.lastY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
-    if (!state.okGesture.dragging && (Math.abs(event.clientX - state.okGesture.startX) > 6 || Math.abs(event.clientY - state.okGesture.startY) > 6)) {
+    if (!state.okGesture.dragging && (Math.abs(event.clientX - state.okGesture.startX) > 10 || Math.abs(event.clientY - state.okGesture.startY) > 10)) {
       startOKDrag();
     }
     if (state.okGesture.dragging) {
@@ -786,23 +895,32 @@ function bindOKButton() {
     }
   });
 
-  const finish = () => {
+  const finish = (shouldConfirm = true) => {
     window.clearTimeout(state.okGesture.holdTimer);
     if (!state.okGesture.active) {
       return;
     }
     if (state.okGesture.dragging) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
-    } else {
+      setRemoteHint("拖动完成。OK 已松开鼠标左键。");
+    } else if (shouldConfirm) {
       sendPointer({ type: "pointer.click", button: "left" });
+      if (state.okGesture.longPress) {
+        setRemoteHint("OK 长按确认已发送。");
+      } else {
+        setRemoteHint("OK 确认已发送。");
+      }
+    } else {
+      setRemoteHint("OK 已取消，没有发送确认。");
     }
     state.okGesture.active = false;
     state.okGesture.dragging = false;
-    ui.okButton.classList.remove("is-holding");
+    state.okGesture.longPress = false;
+    ui.okButton.classList.remove("is-holding", "is-confirming");
   };
 
-  ui.okButton.addEventListener("pointerup", finish);
-  ui.okButton.addEventListener("pointercancel", finish);
+  ui.okButton.addEventListener("pointerup", () => finish(true));
+  ui.okButton.addEventListener("pointercancel", () => finish(false));
 }
 
 function startOKDrag() {
@@ -814,8 +932,16 @@ function startOKDrag() {
     return;
   }
   state.okGesture.dragging = true;
+  ui.okButton.classList.remove("is-confirming");
   ui.okButton.classList.add("is-holding");
+  setRemoteHint("正在拖动鼠标：松手释放左键。");
   vibrate([10, 18, 10]);
+}
+
+function setRemoteHint(message) {
+  if (ui.remoteHint) {
+    ui.remoteHint.textContent = message;
+  }
 }
 
 function handleTouchStart(event) {
@@ -826,6 +952,8 @@ function handleTouchStart(event) {
     state.touch.lastAverageX = average.x;
     state.touch.lastAverageY = average.y;
     state.touch.moved = false;
+    setTouchpadMode("drag", "三指拖动中：正在按住鼠标左键。");
+    updateTouchpadCursor(average.x, average.y);
     syncDragState();
     event.preventDefault();
     return;
@@ -837,6 +965,8 @@ function handleTouchStart(event) {
     state.touch.lastAverageX = average.x;
     state.touch.lastAverageY = average.y;
     state.touch.moved = false;
+    setTouchpadMode("scroll", "双指滚动：上下滑动滚动页面。轻点双指是右键。");
+    updateTouchpadCursor(average.x, average.y);
     event.preventDefault();
     return;
   }
@@ -855,6 +985,8 @@ function handleTouchStart(event) {
   state.touch.moved = false;
   state.touch.edge = detectEdge(touch.clientX, touch.clientY, rect);
   state.touch.edgeTriggered = false;
+  setTouchpadMode("pointer", edgeHint(state.touch.edge));
+  updateTouchpadCursor(touch.clientX, touch.clientY);
   event.preventDefault();
 }
 
@@ -868,6 +1000,7 @@ function handleTouchMove(event) {
     if (dx !== 0 || dy !== 0) {
       state.touch.moved = true;
       queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
+      updateTouchpadCursor(average.x, average.y);
     }
     event.preventDefault();
     return;
@@ -881,6 +1014,7 @@ function handleTouchMove(event) {
     if (Math.abs(delta) > 0.35) {
       state.touch.moved = true;
       queuePointerScroll(delta * 18 * state.scrollSensitivity * (state.naturalScroll ? -1 : 1));
+      updateTouchpadCursor(average.x, average.y);
     }
     event.preventDefault();
     return;
@@ -901,6 +1035,7 @@ function handleTouchMove(event) {
   }
 
   maybeTriggerEdgeGesture(touch.clientX, touch.clientY);
+  updateTouchpadCursor(touch.clientX, touch.clientY);
   if (!state.touch.edgeTriggered) {
     queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
   }
@@ -913,6 +1048,7 @@ function handleTouchEnd(event) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
       state.touch.dragActive = false;
       resetTouchGesture();
+      resetTouchpadVisual();
       syncDragState();
     }
     event.preventDefault();
@@ -921,6 +1057,7 @@ function handleTouchEnd(event) {
 
   if (state.touch.edgeTriggered) {
     resetTouchGesture();
+    resetTouchpadVisual();
     event.preventDefault();
     return;
   }
@@ -937,6 +1074,7 @@ function handleTouchEnd(event) {
   }
 
   resetTouchGesture();
+  resetTouchpadVisual();
   event.preventDefault();
 }
 
@@ -946,6 +1084,7 @@ function handleTouchCancel() {
   }
   state.touch.dragActive = false;
   resetTouchGesture();
+  resetTouchpadVisual();
   syncDragState();
 }
 
@@ -991,6 +1130,8 @@ function maybeTriggerEdgeGesture(currentX, currentY) {
   }
 
   state.touch.edgeTriggered = true;
+  ui.touchpad.classList.add("edge-fired");
+  setGestureHint(`已触发：${label}`);
   postAction({ type: "shortcut", action: shortcut });
   showToast(label);
   vibrate([10, 30, 10]);
@@ -1004,6 +1145,8 @@ function handleMouseDown(event) {
   state.touch.lastX = event.clientX;
   state.touch.lastY = event.clientY;
   state.touch.moved = false;
+  setTouchpadMode("pointer", "鼠标调试：拖动移动远端指针。");
+  updateTouchpadCursor(event.clientX, event.clientY);
   event.preventDefault();
 }
 
@@ -1018,6 +1161,7 @@ function handleMouseMove(event) {
   if (dx !== 0 || dy !== 0) {
     state.touch.moved = true;
     queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
+    updateTouchpadCursor(event.clientX, event.clientY);
   }
 }
 
@@ -1029,6 +1173,61 @@ function handleMouseUp() {
     sendPointer({ type: "pointer.click", button: "left" }, true);
   }
   state.touch.mouseActive = false;
+  resetTouchpadVisual();
+}
+
+function setTouchpadMode(mode, hint) {
+  ui.touchpad.classList.toggle("is-touching", mode === "pointer");
+  ui.touchpad.classList.toggle("is-scrolling", mode === "scroll");
+  ui.touchpad.classList.toggle("is-dragging", mode === "drag");
+  ui.touchpad.classList.toggle("edge-left-active", mode === "pointer" && state.touch.edge === "left");
+  ui.touchpad.classList.toggle("edge-right-active", mode === "pointer" && state.touch.edge === "right");
+  ui.touchpad.classList.toggle("edge-bottom-active", mode === "pointer" && state.touch.edge === "bottom");
+  ui.touchpad.classList.remove("edge-fired");
+  setGestureHint(hint);
+}
+
+function setGestureHint(message) {
+  if (ui.gestureHint) {
+    ui.gestureHint.textContent = message || "单指移动鼠标；双指滚动；三指拖动。";
+  }
+}
+
+function updateTouchpadCursor(clientX, clientY) {
+  if (!ui.touchpadCursor) {
+    return;
+  }
+  const rect = ui.touchpad.getBoundingClientRect();
+  ui.touchpadCursor.style.left = `${clientX - rect.left}px`;
+  ui.touchpadCursor.style.top = `${clientY - rect.top}px`;
+  ui.touchpadCursor.classList.remove("hidden");
+}
+
+function resetTouchpadVisual() {
+  ui.touchpad.classList.remove(
+    "is-touching",
+    "is-scrolling",
+    "is-dragging",
+    "edge-left-active",
+    "edge-right-active",
+    "edge-bottom-active",
+    "edge-fired",
+  );
+  ui.touchpadCursor?.classList.add("hidden");
+  setGestureHint("");
+}
+
+function edgeHint(edge) {
+  switch (edge) {
+    case "left":
+      return "从左边缘向内滑：浏览器后退。";
+    case "right":
+      return "从右边缘向内滑：浏览器前进。";
+    case "bottom":
+      return "从底部上滑：显示桌面。";
+    default:
+      return "单指移动鼠标；轻点左键；双指滚动；三指拖动。";
+  }
 }
 
 function resetTouchGesture() {
@@ -1142,6 +1341,28 @@ function showToast(message) {
   state.toastTimer = window.setTimeout(() => {
     ui.toast.classList.add("hidden");
   }, 2200);
+}
+
+function flashElement(element) {
+  if (!element) {
+    return;
+  }
+  element.classList.remove("is-feedback");
+  void element.offsetWidth;
+  element.classList.add("is-feedback");
+  window.setTimeout(() => {
+    element.classList.remove("is-feedback");
+  }, 380);
+}
+
+function announceAction(config) {
+  if (config.type === "launcher") {
+    showToast(`已打开：${config.label || "启动器"}`);
+  } else if (config.type === "tv") {
+    showToast(`TV Mode：${config.label || "已启动"}`);
+  } else if (config.type === "system" && config.confirm) {
+    showToast("高风险动作已确认发送");
+  }
 }
 
 function vibrate(pattern) {

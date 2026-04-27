@@ -134,6 +134,7 @@
             <p class="mode-help">
               方向键用于导航，中间 OK 轻点发左键；按住再拖动，会进入拖动鼠标的确认态。
             </p>
+            <div id="remoteHint" class="remote-hint">OK 轻点确认；按住会给反馈，真正拖动只在手指移动后开始。</div>
           </section>
 
           <section id="modePanelTouch" class="mode-panel hidden">
@@ -150,6 +151,11 @@
 
               <div id="touchpad" class="touchpad" aria-label="Touchpad">
                 <div class="touchpad-mesh"></div>
+                <div class="touchpad-edge touchpad-edge-left">后退</div>
+                <div class="touchpad-edge touchpad-edge-right">前进</div>
+                <div class="touchpad-edge touchpad-edge-bottom">桌面</div>
+                <div id="touchpadCursor" class="touchpad-cursor hidden"></div>
+                <div id="gestureHint" class="gesture-hint">单指移动鼠标；双指滚动；三指拖动。</div>
                 <div class="touchpad-copy">
                   <strong>滑动移动鼠标</strong>
                   <span>轻点左键 · 双指轻点右键 · 双指滚动 · 三指拖动 · 边缘返回 / 前进 / 桌面</span>
@@ -341,6 +347,22 @@
     </section>
 
     <div id="toast" class="toast hidden" aria-live="polite"></div>
+    <div id="confirmSheet" class="confirm-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="confirm-backdrop" data-confirm-cancel></div>
+      <section class="confirm-card">
+        <p class="section-label">高风险动作</p>
+        <h3 id="confirmTitle">确认执行？</h3>
+        <p id="confirmMessage" class="subline"></p>
+        <div class="confirm-actions">
+          <button id="confirmCancel" class="action-button" type="button">取消</button>
+          <button id="confirmHoldButton" class="confirm-hold-button" type="button">
+            <span id="confirmHoldFill" class="confirm-hold-fill"></span>
+            <strong>按住确认</strong>
+            <small>保持 1 秒执行</small>
+          </button>
+        </div>
+      </section>
+    </div>
   </main>
   <script defer src="/assets/app.js"></script>
 </body>
