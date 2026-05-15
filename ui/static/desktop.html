@@ -65,6 +65,23 @@
           <h3>系统快控</h3>
           <p class="subline">这里是桌面侧的本机动作，不走手机配对令牌。</p>
         </div>
+        <section class="scheduler-card">
+          <div class="setting-head">
+            <div>
+              <p class="section-label">定时关机</p>
+              <h3>本机自定义</h3>
+            </div>
+            <span id="desktopShutdownStatus" class="inline-note">未设置定时关机</span>
+          </div>
+          <div class="scheduler-row">
+            <label class="field scheduler-field">
+              <span>分钟</span>
+              <input id="desktopShutdownMinutesInput" type="number" min="1" max="720" step="1" value="30">
+            </label>
+            <button id="desktopScheduleShutdownButton" class="primary-button" type="button">定时关机</button>
+            <button id="desktopCancelShutdownButton" class="action-button" type="button">取消定时</button>
+          </div>
+        </section>
         <div id="desktopSystemGrid" class="action-grid"></div>
       </section>
 

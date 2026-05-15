@@ -1,9 +1,11 @@
 const desktopUI = {};
+let desktopShutdownTimer = 0;
 
 const DESKTOP_SYSTEM_ACTIONS = [
   { label: "锁屏", hint: "本机动作", type: "system", action: "lock" },
   { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
   { label: "30 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  { label: "60 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
   { label: "取消定时关机", hint: "shutdown /a", type: "system", action: "shutdown_cancel" },
   { label: "亮度 25%", hint: "显示器亮度", type: "system", action: "brightness_set_25" },
   { label: "亮度 50%", hint: "显示器亮度", type: "system", action: "brightness_set_50" },
@@ -32,11 +34,17 @@ function cacheDesktopUI() {
   desktopUI.tvGrid = document.getElementById("desktopTvGrid");
   desktopUI.launchGrid = document.getElementById("desktopLaunchGrid");
   desktopUI.systemGrid = document.getElementById("desktopSystemGrid");
+  desktopUI.shutdownStatus = document.getElementById("desktopShutdownStatus");
+  desktopUI.shutdownMinutesInput = document.getElementById("desktopShutdownMinutesInput");
+  desktopUI.scheduleShutdownButton = document.getElementById("desktopScheduleShutdownButton");
+  desktopUI.cancelShutdownButton = document.getElementById("desktopCancelShutdownButton");
   desktopUI.eventList = document.getElementById("desktopEventList");
 }
 
 function bindDesktopEvents() {
   desktopUI.refreshButton.addEventListener("click", refreshDesktopInfo);
+  desktopUI.scheduleShutdownButton.addEventListener("click", scheduleDesktopShutdown);
+  desktopUI.cancelShutdownButton.addEventListener("click", cancelDesktopShutdown);
 }
 
 function renderDesktopSystemGrid() {
@@ -89,7 +97,57 @@ function renderDesktopInfo(data) {
   renderDesktopUrls(data.urls || []);
   renderDesktopLaunchGrid(desktopUI.tvGrid, data.tvProfiles || [], data.launchers || [], true);
   renderDesktopLaunchGrid(desktopUI.launchGrid, data.launchers || [], data.launchers || [], false);
+  renderDesktopShutdown(data.scheduledShutdown);
   renderDesktopEvents(data.events || []);
+}
+
+async function scheduleDesktopShutdown() {
+  const minutes = Math.round(Number.parseFloat(desktopUI.shutdownMinutesInput.value));
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+    window.alert("请输入 1 到 720 分钟");
+    return;
+  }
+  if (!window.confirm(`确认 ${minutes} 分钟后自动关机？`)) {
+    return;
+  }
+  await desktopRequest("/api/host/action", {
+    method: "POST",
+    body: { type: "system", action: `shutdown_schedule_${minutes * 60}`, confirm: true },
+  });
+  await refreshDesktopInfo();
+}
+
+async function cancelDesktopShutdown() {
+  await desktopRequest("/api/host/action", {
+    method: "POST",
+    body: { type: "system", action: "shutdown_cancel" },
+  });
+  await refreshDesktopInfo();
+}
+
+function renderDesktopShutdown(info) {
+  const shutdown = info?.active ? info : null;
+  window.clearInterval(desktopShutdownTimer);
+  desktopShutdownTimer = 0;
+
+  const render = () => {
+    if (!shutdown) {
+      desktopUI.shutdownStatus.textContent = "未设置定时关机";
+      return;
+    }
+    const shutdownAt = new Date(shutdown.shutdownAt);
+    const remainingMs = shutdownAt.getTime() - Date.now();
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+      desktopUI.shutdownStatus.textContent = "定时关机即将执行";
+      return;
+    }
+    desktopUI.shutdownStatus.textContent = `已设置 ${formatTime(shutdownAt)} 关机，剩余 ${formatRemaining(remainingMs)}`;
+  };
+
+  render();
+  if (shutdown) {
+    desktopShutdownTimer = window.setInterval(render, 1000);
+  }
 }
 
 function renderDesktopUrls(urls) {
@@ -181,6 +239,20 @@ function formatTime(value) {
   } catch {
     return value;
   }
+}
+
+function formatRemaining(ms) {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours} 小时 ${minutes} 分钟`;
+  }
+  if (minutes > 0) {
+    return `${minutes} 分钟 ${seconds} 秒`;
+  }
+  return `${seconds} 秒`;
 }
 
 async function desktopRequest(path, { method = "GET", body } = {}) {

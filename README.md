@@ -19,7 +19,7 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 启动器
 - 遥控盘 / 触控板双模式
 - 三指拖动与控制端持久化触控配置
-- 定时关机 / 取消
+- 定时关机自定义分钟数 / 状态 / 取消
 - 显示器亮度预设与开关屏幕
 - 锁屏 / 睡眠 / 重启 / 关机二次确认
 - 桌面 Host Console：二维码、地址、配对设备、主控状态、最近事件
@@ -127,6 +127,12 @@ Windows 源码运行脚本：
 scripts\run-windows.bat
 ```
 
+Windows 脚本默认会先构建 `.caatv\bin\caatv-local.exe`，再后台启动服务、写入 `.caatv\caatv.pid` 和 `.caatv\logs\`，并快速返回。需要前台调试时使用：
+
+```powershell
+.\scripts\run-windows.ps1 -Foreground
+```
+
 ## Windows 打包 EXE
 
 当前项目已经把前端静态资源内嵌进 Go 二进制，打包结果是单个 `caatv.exe`，不依赖额外前端文件。
@@ -199,7 +205,7 @@ Windows 打包桌面壳：
 scripts\build-tauri-app.bat
 ```
 
-脚本会自动执行 `npm install`，并调用 `desktop/tauri-shell/scripts/prepare-sidecar.mjs` 生成 Tauri sidecar。
+Windows bat 脚本仅在缺少 `node_modules` 时执行 `npm ci --no-audit --no-fund`；如需强制重装依赖，先设置 `CAATV_NPM_INSTALL=1`。随后会调用 `desktop/tauri-shell/scripts/prepare-sidecar.mjs` 生成 Tauri sidecar。
 
 也可以手动进入 Tauri 目录执行：
 

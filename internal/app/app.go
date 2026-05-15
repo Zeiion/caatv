@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,9 @@ type App struct {
 
 	eventMu sync.Mutex
 	events  []Event
+
+	shutdownMu        sync.Mutex
+	scheduledShutdown ScheduledShutdownInfo
 }
 
 type Event struct {
@@ -64,39 +68,48 @@ type Event struct {
 }
 
 type bootstrapResponse struct {
-	DeviceName       string            `json:"deviceName"`
-	Executor         string            `json:"executor"`
-	Platform         string            `json:"platform"`
-	PairCode         string            `json:"pairCode"`
-	PairURL          string            `json:"pairURL"`
-	PrimaryURL       string            `json:"primaryURL"`
-	URLs             []string          `json:"urls"`
-	Paired           bool              `json:"paired"`
-	DeviceLabel      string            `json:"deviceLabel,omitempty"`
-	CanControl       bool              `json:"canControl"`
-	ControllerLabel  string            `json:"controllerLabel,omitempty"`
-	Launchers        []store.Launcher  `json:"launchers"`
-	TVProfiles       []store.TVProfile `json:"tvProfiles"`
-	NoopDescription  string            `json:"noopDescription,omitempty"`
-	HostConsoleURL   string            `json:"hostConsoleURL"`
-	SupportsHaptics  bool              `json:"supportsHaptics"`
-	DefaultTouchMode string            `json:"defaultTouchMode"`
+	DeviceName        string                `json:"deviceName"`
+	Executor          string                `json:"executor"`
+	Platform          string                `json:"platform"`
+	PairCode          string                `json:"pairCode"`
+	PairURL           string                `json:"pairURL"`
+	PrimaryURL        string                `json:"primaryURL"`
+	URLs              []string              `json:"urls"`
+	Paired            bool                  `json:"paired"`
+	DeviceLabel       string                `json:"deviceLabel,omitempty"`
+	CanControl        bool                  `json:"canControl"`
+	ControllerLabel   string                `json:"controllerLabel,omitempty"`
+	Launchers         []store.Launcher      `json:"launchers"`
+	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
+	NoopDescription   string                `json:"noopDescription,omitempty"`
+	HostConsoleURL    string                `json:"hostConsoleURL"`
+	SupportsHaptics   bool                  `json:"supportsHaptics"`
+	DefaultTouchMode  string                `json:"defaultTouchMode"`
+	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
 }
 
 type hostResponse struct {
-	DeviceName       string               `json:"deviceName"`
-	Executor         string               `json:"executor"`
-	Platform         string               `json:"platform"`
-	PairCode         string               `json:"pairCode"`
-	PairURL          string               `json:"pairURL"`
-	QRCodeURL        string               `json:"qrCodeURL"`
-	PrimaryURL       string               `json:"primaryURL"`
-	URLs             []string             `json:"urls"`
-	ActiveController string               `json:"activeController,omitempty"`
-	PairedDevices    []store.PairedDevice `json:"pairedDevices"`
-	Launchers        []store.Launcher     `json:"launchers"`
-	TVProfiles       []store.TVProfile    `json:"tvProfiles"`
-	Events           []Event              `json:"events"`
+	DeviceName        string                `json:"deviceName"`
+	Executor          string                `json:"executor"`
+	Platform          string                `json:"platform"`
+	PairCode          string                `json:"pairCode"`
+	PairURL           string                `json:"pairURL"`
+	QRCodeURL         string                `json:"qrCodeURL"`
+	PrimaryURL        string                `json:"primaryURL"`
+	URLs              []string              `json:"urls"`
+	ActiveController  string                `json:"activeController,omitempty"`
+	PairedDevices     []store.PairedDevice  `json:"pairedDevices"`
+	Launchers         []store.Launcher      `json:"launchers"`
+	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
+	Events            []Event               `json:"events"`
+	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
+}
+
+type ScheduledShutdownInfo struct {
+	Active      bool      `json:"active"`
+	Seconds     int       `json:"seconds,omitempty"`
+	ScheduledAt time.Time `json:"scheduledAt,omitempty"`
+	ShutdownAt  time.Time `json:"shutdownAt,omitempty"`
 }
 
 type pairRequest struct {
@@ -250,21 +263,22 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	canControl, controllerLabel := a.canControl(tokenFromRequest(r))
 
 	resp := bootstrapResponse{
-		DeviceName:       a.deviceName,
-		Executor:         a.executor.Name(),
-		Platform:         runtime.GOOS,
-		PairCode:         a.pairCodeValue(),
-		PairURL:          a.pairURL(),
-		PrimaryURL:       a.primaryURL,
-		URLs:             a.ListenURLs(),
-		Paired:           paired,
-		CanControl:       canControl,
-		ControllerLabel:  controllerLabel,
-		Launchers:        a.store.Launchers(),
-		TVProfiles:       a.store.TVProfiles(),
-		HostConsoleURL:   a.primaryURL + "/host",
-		SupportsHaptics:  true,
-		DefaultTouchMode: "button",
+		DeviceName:        a.deviceName,
+		Executor:          a.executor.Name(),
+		Platform:          runtime.GOOS,
+		PairCode:          a.pairCodeValue(),
+		PairURL:           a.pairURL(),
+		PrimaryURL:        a.primaryURL,
+		URLs:              a.ListenURLs(),
+		Paired:            paired,
+		CanControl:        canControl,
+		ControllerLabel:   controllerLabel,
+		Launchers:         a.store.Launchers(),
+		TVProfiles:        a.store.TVProfiles(),
+		HostConsoleURL:    a.primaryURL + "/host",
+		SupportsHaptics:   true,
+		DefaultTouchMode:  "button",
+		ScheduledShutdown: a.currentScheduledShutdown(),
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -279,19 +293,20 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	_, controllerLabel := a.activeController()
 	resp := hostResponse{
-		DeviceName:       a.deviceName,
-		Executor:         a.executor.Name(),
-		Platform:         runtime.GOOS,
-		PairCode:         a.pairCodeValue(),
-		PairURL:          a.pairURL(),
-		QRCodeURL:        "/api/pair/qr.png",
-		PrimaryURL:       a.primaryURL,
-		URLs:             a.ListenURLs(),
-		ActiveController: controllerLabel,
-		PairedDevices:    a.store.ListPairedDevices(),
-		Launchers:        a.store.Launchers(),
-		TVProfiles:       a.store.TVProfiles(),
-		Events:           a.listEvents(),
+		DeviceName:        a.deviceName,
+		Executor:          a.executor.Name(),
+		Platform:          runtime.GOOS,
+		PairCode:          a.pairCodeValue(),
+		PairURL:           a.pairURL(),
+		QRCodeURL:         "/api/pair/qr.png",
+		PrimaryURL:        a.primaryURL,
+		URLs:              a.ListenURLs(),
+		ActiveController:  controllerLabel,
+		PairedDevices:     a.store.ListPairedDevices(),
+		Launchers:         a.store.Launchers(),
+		TVProfiles:        a.store.TVProfiles(),
+		Events:            a.listEvents(),
+		ScheduledShutdown: a.currentScheduledShutdown(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -431,7 +446,11 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		if isDangerous(req.Action) && !req.Confirm {
 			return errors.New("危险操作需要确认")
 		}
-		return a.executor.SystemCommand(ctx, req.Action)
+		if err := a.executor.SystemCommand(ctx, req.Action); err != nil {
+			return err
+		}
+		a.recordSystemAction(req.Action)
+		return nil
 	case "launcher":
 		launcher, found := a.store.FindLauncher(req.TargetID)
 		if !found {
@@ -829,6 +848,49 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (a *App) currentScheduledShutdown() ScheduledShutdownInfo {
+	a.shutdownMu.Lock()
+	defer a.shutdownMu.Unlock()
+
+	if a.scheduledShutdown.Active && !a.scheduledShutdown.ShutdownAt.IsZero() && time.Now().After(a.scheduledShutdown.ShutdownAt) {
+		a.scheduledShutdown = ScheduledShutdownInfo{}
+	}
+	return a.scheduledShutdown
+}
+
+func (a *App) recordSystemAction(action string) {
+	if seconds, ok := shutdownScheduleSeconds(action); ok {
+		now := time.Now()
+		a.shutdownMu.Lock()
+		a.scheduledShutdown = ScheduledShutdownInfo{
+			Active:      true,
+			Seconds:     seconds,
+			ScheduledAt: now,
+			ShutdownAt:  now.Add(time.Duration(seconds) * time.Second),
+		}
+		a.shutdownMu.Unlock()
+		return
+	}
+
+	switch action {
+	case "shutdown_cancel", "shutdown", "restart":
+		a.shutdownMu.Lock()
+		a.scheduledShutdown = ScheduledShutdownInfo{}
+		a.shutdownMu.Unlock()
+	}
+}
+
+func shutdownScheduleSeconds(action string) (int, bool) {
+	if !strings.HasPrefix(action, "shutdown_schedule_") {
+		return 0, false
+	}
+	seconds, err := strconv.Atoi(strings.TrimPrefix(action, "shutdown_schedule_"))
+	if err != nil || seconds <= 0 {
+		return 0, false
+	}
+	return seconds, true
 }
 
 func isDangerous(action string) bool {

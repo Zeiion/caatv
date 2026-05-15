@@ -28,6 +28,7 @@ const state = {
   reconnectTimer: 0,
   pollTimer: 0,
   toastTimer: 0,
+  shutdownStatusTimer: 0,
   confirmResolve: null,
   confirmHoldTimer: 0,
   confirmProgressTimer: 0,
@@ -111,6 +112,7 @@ const SYSTEM_ACTIONS = [
   { label: "锁屏", hint: "立即锁定", type: "system", action: "lock" },
   { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
   { label: "30 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  { label: "60 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
   { label: "取消定时关机", hint: "shutdown /a", type: "system", action: "shutdown_cancel" },
   { label: "亮度 25%", hint: "显示器亮度", type: "system", action: "brightness_set_25" },
   { label: "亮度 50%", hint: "显示器亮度", type: "system", action: "brightness_set_50" },
@@ -137,6 +139,7 @@ const QUICK_MEDIA_ACTIONS = MEDIA_ACTIONS.slice(0, 6);
 const QUICK_SYSTEM_ACTIONS = [
   { label: "锁屏", hint: "立即执行", type: "system", action: "lock" },
   { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
+  { label: "60 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
   { label: "屏幕关闭", hint: "显示器电源", type: "system", action: "display_off" },
   { label: "唤醒屏幕", hint: "显示器电源", type: "system", action: "display_on" },
 ];
@@ -153,6 +156,7 @@ const SCENE_TABS = [
 document.addEventListener("DOMContentLoaded", () => {
   cacheUI();
   bindStaticEvents();
+  installInteractionGuards();
   renderStaticPanels();
   applyPreferences();
   syncViewportMode();
@@ -216,6 +220,10 @@ function cacheUI() {
   ui.browserGrid = document.getElementById("browserGrid");
   ui.mediaGrid = document.getElementById("mediaGrid");
   ui.systemGrid = document.getElementById("systemGrid");
+  ui.shutdownMinutesInput = document.getElementById("shutdownMinutesInput");
+  ui.scheduleShutdownButton = document.getElementById("scheduleShutdownButton");
+  ui.cancelShutdownButton = document.getElementById("cancelShutdownButton");
+  ui.shutdownStatus = document.getElementById("shutdownStatus");
   ui.launcherGrid = document.getElementById("launcherGrid");
   ui.tvGrid = document.getElementById("tvGrid");
   ui.textInput = document.getElementById("textInput");
@@ -255,6 +263,8 @@ function bindStaticEvents() {
   ui.tapToClickToggle.addEventListener("change", handleTapToClickToggle);
   ui.threeFingerDragToggle.addEventListener("change", handleThreeFingerDragToggle);
   ui.naturalScrollToggle.addEventListener("change", handleNaturalScrollToggle);
+  ui.scheduleShutdownButton.addEventListener("click", scheduleCustomShutdown);
+  ui.cancelShutdownButton.addEventListener("click", cancelScheduledShutdown);
   ui.clearPairingButton.addEventListener("click", clearPairing);
   bindConfirmSheet();
   ui.tabButtons.forEach((button) => {
@@ -373,6 +383,9 @@ async function executeAction(config, sourceElement) {
   if (ok) {
     flashElement(sourceElement);
     announceAction(config);
+    if (config.type === "system") {
+      refreshBootstrap(true);
+    }
   }
   return ok;
 }
@@ -544,6 +557,7 @@ function renderBootstrap(data) {
   }
 
   renderLaunchers(data.launchers || [], data.tvProfiles || []);
+  renderScheduledShutdown(data.scheduledShutdown);
   syncDragState();
 }
 
@@ -588,6 +602,85 @@ async function sendText() {
     ui.textInput.value = "";
     showToast("文本已发送");
   }
+}
+
+async function scheduleCustomShutdown() {
+  const minutes = Math.round(Number.parseFloat(ui.shutdownMinutesInput.value));
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+    showToast("请输入 1 到 720 分钟");
+    return;
+  }
+  const confirmed = await confirmWithHold("定时关机", `确认 ${minutes} 分钟后自动关机？`);
+  if (!confirmed) {
+    return;
+  }
+  const ok = await postAction({
+    type: "system",
+    action: `shutdown_schedule_${minutes * 60}`,
+    confirm: true,
+  });
+  if (ok) {
+    showToast(`已设置 ${minutes} 分钟后关机`);
+    refreshBootstrap(true);
+  }
+}
+
+async function cancelScheduledShutdown() {
+  const ok = await postAction({ type: "system", action: "shutdown_cancel" });
+  if (ok) {
+    showToast("已取消定时关机");
+    refreshBootstrap(true);
+  }
+}
+
+function renderScheduledShutdown(info) {
+  const shutdown = info?.active ? info : null;
+  window.clearInterval(state.shutdownStatusTimer);
+  state.shutdownStatusTimer = 0;
+
+  const render = () => {
+    if (!shutdown) {
+      ui.shutdownStatus.textContent = "未设置定时关机";
+      ui.cancelShutdownButton.disabled = false;
+      return;
+    }
+    const shutdownAt = new Date(shutdown.shutdownAt);
+    const remainingMs = shutdownAt.getTime() - Date.now();
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+      ui.shutdownStatus.textContent = "定时关机即将执行";
+      return;
+    }
+    ui.shutdownStatus.textContent = `已设置 ${formatDateTime(shutdownAt)} 关机，剩余 ${formatRemaining(remainingMs)}`;
+  };
+
+  render();
+  if (shutdown) {
+    state.shutdownStatusTimer = window.setInterval(render, 1000);
+  }
+}
+
+function formatRemaining(ms) {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours} 小时 ${minutes} 分钟`;
+  }
+  if (minutes > 0) {
+    return `${minutes} 分钟 ${seconds} 秒`;
+  }
+  return `${seconds} 秒`;
+}
+
+function formatDateTime(value) {
+  return value.toLocaleString("zh-CN", {
+    hour12: false,
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 async function postAction(payload) {
@@ -812,6 +905,83 @@ function syncViewportMode() {
   document.body.classList.toggle("is-landscape", window.innerWidth > window.innerHeight);
 }
 
+function installInteractionGuards() {
+  installHistoryGuard();
+
+  const touchOptions = { passive: false };
+  document.addEventListener("touchstart", blockBrowserGesture, touchOptions);
+  document.addEventListener("touchmove", blockBrowserGesture, touchOptions);
+  document.addEventListener("gesturestart", preventRemoteGesture, touchOptions);
+  document.addEventListener("gesturechange", preventRemoteGesture, touchOptions);
+  document.addEventListener("gestureend", preventRemoteGesture, touchOptions);
+  document.addEventListener("selectstart", preventRemoteSelection);
+  document.addEventListener("dragstart", preventRemoteSelection);
+}
+
+function installHistoryGuard() {
+  if (!window.history?.pushState) {
+    return;
+  }
+
+  const pushGuard = () => {
+    window.history.pushState({ caatvHistoryGuard: true }, "", window.location.href);
+  };
+
+  try {
+    pushGuard();
+  } catch {
+    return;
+  }
+
+  window.addEventListener("popstate", () => {
+    if (!isRemoteActive()) {
+      return;
+    }
+    try {
+      pushGuard();
+      showToast("浏览器返回已拦截");
+    } catch {
+      // noop
+    }
+  });
+}
+
+function blockBrowserGesture(event) {
+  if (!isRemoteActive() || isEditableTarget(event.target)) {
+    return;
+  }
+
+  const firstTouch = event.touches?.[0];
+  if (!firstTouch) {
+    return;
+  }
+
+  const nearHorizontalEdge = firstTouch.clientX <= 24 || window.innerWidth - firstTouch.clientX <= 24;
+  if (nearHorizontalEdge || event.touches.length >= 3) {
+    event.preventDefault();
+  }
+}
+
+function preventRemoteGesture(event) {
+  if (isRemoteActive() && !isEditableTarget(event.target)) {
+    event.preventDefault();
+  }
+}
+
+function preventRemoteSelection(event) {
+  if (isRemoteActive() && !isEditableTarget(event.target)) {
+    event.preventDefault();
+  }
+}
+
+function isRemoteActive() {
+  return Boolean(ui.remoteScreen && !ui.remoteScreen.classList.contains("hidden"));
+}
+
+function isEditableTarget(target) {
+  return Boolean(target?.closest?.("input, textarea, select, [contenteditable='true']"));
+}
+
 function configureTouchpad() {
   ui.touchpad.addEventListener("touchstart", handleTouchStart, { passive: false });
   ui.touchpad.addEventListener("touchmove", handleTouchMove, { passive: false });
@@ -945,16 +1115,21 @@ function setRemoteHint(message) {
 }
 
 function handleTouchStart(event) {
-  if (event.touches.length >= 3 && state.threeFingerDrag && !state.dragLocked) {
-    const average = averagePoint(event.touches);
-    state.touch.mode = "drag";
-    state.touch.dragActive = sendPointer({ type: "pointer.down", button: "left" }, true);
-    state.touch.lastAverageX = average.x;
-    state.touch.lastAverageY = average.y;
-    state.touch.moved = false;
-    setTouchpadMode("drag", "三指拖动中：正在按住鼠标左键。");
-    updateTouchpadCursor(average.x, average.y);
-    syncDragState();
+  if (event.touches.length >= 3) {
+    if (state.threeFingerDrag && !state.dragLocked) {
+      const average = averagePoint(event.touches);
+      state.touch.mode = "drag";
+      state.touch.dragActive = sendPointer({ type: "pointer.down", button: "left" }, true);
+      state.touch.lastAverageX = average.x;
+      state.touch.lastAverageY = average.y;
+      state.touch.moved = false;
+      setTouchpadMode("drag", "三指拖动中：正在按住鼠标左键。");
+      updateTouchpadCursor(average.x, average.y);
+      syncDragState();
+    } else {
+      state.touch.mode = "idle";
+      setTouchpadMode("idle", "三指系统手势已拦截。");
+    }
     event.preventDefault();
     return;
   }
@@ -991,6 +1166,11 @@ function handleTouchStart(event) {
 }
 
 function handleTouchMove(event) {
+  if (event.touches.length >= 3 && state.touch.mode !== "drag") {
+    event.preventDefault();
+    return;
+  }
+
   if (state.touch.mode === "drag" && state.touch.dragActive) {
     const average = averagePoint(event.touches);
     const dx = average.x - state.touch.lastAverageX;

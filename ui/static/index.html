@@ -267,6 +267,23 @@
             <h3>系统动作</h3>
             <p class="subline">这里除了锁屏和危险系统动作，也能做定时关机、取消、亮度切换和显示器开关。</p>
           </div>
+          <section class="scheduler-card">
+            <div class="setting-head">
+              <div>
+                <p class="section-label">定时关机</p>
+                <h3>自定义分钟数</h3>
+              </div>
+              <span id="shutdownStatus" class="inline-note">未设置定时关机</span>
+            </div>
+            <div class="scheduler-row">
+              <label class="field scheduler-field">
+                <span>分钟</span>
+                <input id="shutdownMinutesInput" type="number" inputmode="numeric" min="1" max="720" step="1" value="30">
+              </label>
+              <button id="scheduleShutdownButton" class="primary-button" type="button">定时关机</button>
+              <button id="cancelShutdownButton" class="action-button" type="button">取消定时</button>
+            </div>
+          </section>
           <div id="systemGrid" class="action-grid"></div>
         </section>
 

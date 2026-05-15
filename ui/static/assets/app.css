@@ -30,6 +30,7 @@ html,
 body {
   min-height: 100%;
   margin: 0;
+  overscroll-behavior: none;
 }
 
 body {
@@ -40,6 +41,8 @@ body {
     radial-gradient(circle at bottom center, rgba(74, 100, 196, 0.16), transparent 40%),
     var(--bg);
   color: var(--text);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 body::before {
@@ -58,6 +61,12 @@ button,
 input,
 textarea {
   font: inherit;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 button {
@@ -531,6 +540,7 @@ body.is-landscape .rotate-note {
     linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01)),
     rgba(255, 255, 255, 0.02);
   touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .touchpad.is-touching {
@@ -659,6 +669,27 @@ body.is-landscape .rotate-note {
 
 .touch-actions .action-button {
   flex: 1 1 160px;
+}
+
+.scheduler-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.scheduler-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.7fr) minmax(140px, 1fr) minmax(130px, 0.9fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.scheduler-field {
+  margin: 0;
 }
 
 .remote-key-row {
@@ -1134,6 +1165,10 @@ body.is-landscape .rotate-note {
   }
 
   .remote-key-row {
+    grid-template-columns: 1fr;
+  }
+
+  .scheduler-row {
     grid-template-columns: 1fr;
   }
 }

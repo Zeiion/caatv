@@ -27,13 +27,13 @@ type point struct {
 }
 
 var (
-	user32         = syscall.NewLazyDLL("user32.dll")
-	procGetCursor  = user32.NewProc("GetCursorPos")
-	procSetCursor  = user32.NewProc("SetCursorPos")
-	procMouseEvent = user32.NewProc("mouse_event")
+	user32          = syscall.NewLazyDLL("user32.dll")
+	procGetCursor   = user32.NewProc("GetCursorPos")
+	procSetCursor   = user32.NewProc("SetCursorPos")
+	procMouseEvent  = user32.NewProc("mouse_event")
 	procSendMessage = user32.NewProc("SendMessageW")
-	procKeybdEvent = user32.NewProc("keybd_event")
-	errUnsupported = fmt.Errorf("unsupported key")
+	procKeybdEvent  = user32.NewProc("keybd_event")
+	errUnsupported  = fmt.Errorf("unsupported key")
 )
 
 const (
@@ -216,6 +216,13 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		cmd = exec.CommandContext(ctx, "shutdown.exe", "/s", "/t", "0")
 	case "shutdown_cancel":
 		cmd = exec.CommandContext(ctx, "shutdown.exe", "/a")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			if isShutdownCancelNoop(err, string(output)) {
+				return nil
+			}
+			return fmt.Errorf("system action: %w (%s)", err, strings.TrimSpace(string(output)))
+		}
+		return nil
 	case "display_off":
 		return w.setDisplayPower(2)
 	case "display_on":
@@ -227,6 +234,19 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		return fmt.Errorf("system action: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func isShutdownCancelNoop(err error, output string) bool {
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.ExitStatus() == 1116 {
+			return true
+		}
+	}
+	text := strings.ToLower(strings.TrimSpace(output))
+	return strings.Contains(text, "no shutdown") ||
+		strings.Contains(text, "shutdown was in progress") ||
+		strings.Contains(text, "没有正在进行") ||
+		strings.Contains(text, "没有系统关机")
 }
 
 func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) error {
