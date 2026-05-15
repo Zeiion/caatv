@@ -29,6 +29,7 @@ const state = {
   pollTimer: 0,
   toastTimer: 0,
   shutdownStatusTimer: 0,
+  smartBatch: 0,
   confirmResolve: null,
   confirmHoldTimer: 0,
   confirmProgressTimer: 0,
@@ -67,91 +68,132 @@ const state = {
 const ui = {};
 
 const KEYBOARD_ACTIONS = [
-  { label: "Enter", hint: "回车", type: "key", key: "enter" },
-  { label: "Backspace", hint: "退格", type: "key", key: "backspace" },
-  { label: "ESC", hint: "退出", type: "key", key: "esc" },
-  { label: "Tab", hint: "切换焦点", type: "key", key: "tab" },
-  { label: "Space", hint: "空格", type: "key", key: "space" },
-  { label: "上", hint: "方向键", type: "key", key: "up" },
-  { label: "下", hint: "方向键", type: "key", key: "down" },
-  { label: "左", hint: "方向键", type: "key", key: "left" },
-  { label: "右", hint: "方向键", type: "key", key: "right" },
-  { label: "地址栏", hint: "Ctrl + L", type: "shortcut", action: "browser_address" },
-  { label: "切任务", hint: "Alt + Tab", type: "shortcut", action: "alt_tab" },
-  { label: "桌面", hint: "Win + D", type: "shortcut", action: "desktop" },
+  { label: "Enter", hint: "回车", icon: "↵", type: "key", key: "enter" },
+  { label: "Backspace", hint: "退格", icon: "⌫", type: "key", key: "backspace" },
+  { label: "ESC", hint: "退出", icon: "Esc", type: "key", key: "esc" },
+  { label: "Tab", hint: "切换焦点", icon: "⇥", type: "key", key: "tab" },
+  { label: "Space", hint: "空格", icon: "␣", type: "key", key: "space" },
+  { label: "上", hint: "方向键", icon: "↑", type: "key", key: "up" },
+  { label: "下", hint: "方向键", icon: "↓", type: "key", key: "down" },
+  { label: "左", hint: "方向键", icon: "←", type: "key", key: "left" },
+  { label: "右", hint: "方向键", icon: "→", type: "key", key: "right" },
+  { label: "地址栏", hint: "Ctrl + L", icon: "⌘L", type: "shortcut", action: "browser_address" },
+  { label: "切任务", hint: "Alt + Tab", icon: "▣", type: "shortcut", action: "alt_tab" },
+  { label: "桌面", hint: "Win + D", icon: "⌂", type: "shortcut", action: "desktop" },
 ];
 
 const BROWSER_ACTIONS = [
-  { label: "后退", hint: "Alt + ←", type: "shortcut", action: "browser_back" },
-  { label: "前进", hint: "Alt + →", type: "shortcut", action: "browser_forward" },
-  { label: "刷新", hint: "Ctrl + R", type: "shortcut", action: "browser_refresh" },
-  { label: "新标签", hint: "Ctrl + T", type: "shortcut", action: "browser_new_tab" },
-  { label: "关标签", hint: "Ctrl + W", type: "shortcut", action: "browser_close_tab" },
-  { label: "下一标签", hint: "Ctrl + Tab", type: "shortcut", action: "browser_next_tab" },
-  { label: "上一标签", hint: "Ctrl + Shift + Tab", type: "shortcut", action: "browser_prev_tab" },
-  { label: "地址栏", hint: "Ctrl + L", type: "shortcut", action: "browser_address" },
-  { label: "全屏", hint: "F11", type: "shortcut", action: "browser_fullscreen" },
-  { label: "放大", hint: "Ctrl + +", type: "shortcut", action: "browser_zoom_in" },
-  { label: "缩小", hint: "Ctrl + -", type: "shortcut", action: "browser_zoom_out" },
-  { label: "翻页", hint: "Page Up / Down", type: "shortcut", action: "browser_page_down" },
+  { label: "后退", hint: "Alt + ←", icon: "←", type: "shortcut", action: "browser_back" },
+  { label: "前进", hint: "Alt + →", icon: "→", type: "shortcut", action: "browser_forward" },
+  { label: "刷新", hint: "Ctrl + R", icon: "↻", type: "shortcut", action: "browser_refresh" },
+  { label: "新标签", hint: "Ctrl + T", icon: "+", type: "shortcut", action: "browser_new_tab" },
+  { label: "关标签", hint: "Ctrl + W", icon: "×", type: "shortcut", action: "browser_close_tab" },
+  { label: "下一标签", hint: "Ctrl + Tab", icon: "⇥", type: "shortcut", action: "browser_next_tab" },
+  { label: "上一标签", hint: "Ctrl + Shift + Tab", icon: "⇤", type: "shortcut", action: "browser_prev_tab" },
+  { label: "地址栏", hint: "Ctrl + L", icon: "◎", type: "shortcut", action: "browser_address" },
+  { label: "全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen" },
+  { label: "放大", hint: "Ctrl + +", icon: "+", type: "shortcut", action: "browser_zoom_in" },
+  { label: "缩小", hint: "Ctrl + -", icon: "−", type: "shortcut", action: "browser_zoom_out" },
+  { label: "下翻页", hint: "Page Down", icon: "↓", type: "shortcut", action: "browser_page_down" },
+  { label: "上翻页", hint: "Page Up", icon: "↑", type: "shortcut", action: "browser_page_up" },
 ];
 
 const MEDIA_ACTIONS = [
-  { label: "播放 / 暂停", hint: "Media", type: "media", action: "play_pause", strong: true },
-  { label: "上一首", hint: "Media", type: "media", action: "previous" },
-  { label: "下一首", hint: "Media", type: "media", action: "next" },
-  { label: "快退", hint: "←", type: "shortcut", action: "video_seek_back" },
-  { label: "快进", hint: "→", type: "shortcut", action: "video_seek_forward" },
-  { label: "音量 +", hint: "Media", type: "media", action: "volume_up" },
-  { label: "音量 -", hint: "Media", type: "media", action: "volume_down" },
-  { label: "静音", hint: "Media", type: "media", action: "mute" },
-  { label: "全屏", hint: "F11", type: "shortcut", action: "browser_fullscreen" },
+  { label: "播放 / 暂停", hint: "Media", icon: "▶", type: "media", action: "play_pause", strong: true },
+  { label: "上一首", hint: "Media", icon: "⏮", type: "media", action: "previous" },
+  { label: "下一首", hint: "Media", icon: "⏭", type: "media", action: "next" },
+  { label: "快退", hint: "←", icon: "−10", type: "shortcut", action: "video_seek_back" },
+  { label: "快进", hint: "→", icon: "+10", type: "shortcut", action: "video_seek_forward" },
+  { label: "音量 +", hint: "Media", icon: "＋", type: "media", action: "volume_up" },
+  { label: "音量 -", hint: "Media", icon: "−", type: "media", action: "volume_down" },
+  { label: "静音", hint: "Media", icon: "⌁", type: "media", action: "mute" },
+  { label: "全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen" },
 ];
 
 const SYSTEM_ACTIONS = [
-  { label: "锁屏", hint: "立即锁定", type: "system", action: "lock" },
-  { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
-  { label: "30 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
-  { label: "60 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
-  { label: "取消定时关机", hint: "shutdown /a", type: "system", action: "shutdown_cancel" },
-  { label: "亮度 25%", hint: "显示器亮度", type: "system", action: "brightness_set_25" },
-  { label: "亮度 50%", hint: "显示器亮度", type: "system", action: "brightness_set_50" },
-  { label: "亮度 75%", hint: "显示器亮度", type: "system", action: "brightness_set_75" },
-  { label: "亮度 100%", hint: "显示器亮度", type: "system", action: "brightness_set_100" },
-  { label: "屏幕关闭", hint: "显示器电源", type: "system", action: "display_off" },
-  { label: "唤醒屏幕", hint: "显示器电源", type: "system", action: "display_on" },
-  { label: "睡眠", hint: "需要确认", type: "system", action: "sleep", danger: true, confirm: "确认让电脑进入睡眠？" },
-  { label: "重启", hint: "需要确认", type: "system", action: "restart", danger: true, confirm: "确认立即重启电脑？" },
-  { label: "关机", hint: "需要确认", type: "system", action: "shutdown", danger: true, confirm: "确认立即关闭电脑？" },
+  { label: "锁屏", hint: "立即锁定", icon: "⌘", type: "system", action: "lock" },
+  { label: "15 分钟关机", hint: "可取消", icon: "15", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
+  { label: "30 分钟关机", hint: "可取消", icon: "30", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  { label: "60 分钟关机", hint: "可取消", icon: "60", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
+  { label: "取消定时关机", hint: "shutdown /a", icon: "×", type: "system", action: "shutdown_cancel" },
+  { label: "亮度 25%", hint: "显示器亮度", icon: "25", type: "system", action: "brightness_set_25" },
+  { label: "亮度 50%", hint: "显示器亮度", icon: "50", type: "system", action: "brightness_set_50" },
+  { label: "亮度 75%", hint: "显示器亮度", icon: "75", type: "system", action: "brightness_set_75" },
+  { label: "亮度 100%", hint: "显示器亮度", icon: "100", type: "system", action: "brightness_set_100" },
+  { label: "屏幕关闭", hint: "显示器电源", icon: "▭", type: "system", action: "display_off" },
+  { label: "唤醒屏幕", hint: "显示器电源", icon: "▣", type: "system", action: "display_on" },
+  { label: "睡眠", hint: "需要确认", icon: "⏻", type: "system", action: "sleep", danger: true, confirm: "确认让电脑进入睡眠？" },
+  { label: "重启", hint: "需要确认", icon: "↻", type: "system", action: "restart", danger: true, confirm: "确认立即重启电脑？" },
+  { label: "关机", hint: "需要确认", icon: "⏻", type: "system", action: "shutdown", danger: true, confirm: "确认立即关闭电脑？" },
 ];
 
 const PRIMARY_ACTIONS = [
-  { label: "任务切换", hint: "Alt + Tab", type: "shortcut", action: "alt_tab", strong: true },
-  { label: "地址栏", hint: "Ctrl + L", type: "shortcut", action: "browser_address" },
-  { label: "播放 / 暂停", hint: "Media", type: "media", action: "play_pause", strong: true },
-  { label: "全屏", hint: "F11", type: "shortcut", action: "browser_fullscreen" },
-  { label: "显示桌面", hint: "Win + D", type: "shortcut", action: "desktop" },
-  { label: "ESC", hint: "返回", type: "key", key: "esc" },
+  { label: "播放 / 暂停", hint: "Media", icon: "▶", type: "media", action: "play_pause", strong: true },
+  { label: "音量 +", hint: "Media", icon: "＋", type: "media", action: "volume_up" },
+  { label: "全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen" },
+  { label: "地址栏", hint: "Ctrl + L", icon: "◎", type: "shortcut", action: "browser_address" },
+  { label: "任务切换", hint: "Alt + Tab", icon: "▣", type: "shortcut", action: "alt_tab", strong: true },
+  { label: "ESC", hint: "返回", icon: "Esc", type: "key", key: "esc" },
 ];
 
 const QUICK_BROWSER_ACTIONS = BROWSER_ACTIONS.slice(0, 6);
 const QUICK_MEDIA_ACTIONS = MEDIA_ACTIONS.slice(0, 6);
 const QUICK_SYSTEM_ACTIONS = [
-  { label: "锁屏", hint: "立即执行", type: "system", action: "lock" },
-  { label: "15 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
-  { label: "60 分钟关机", hint: "可取消", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
-  { label: "屏幕关闭", hint: "显示器电源", type: "system", action: "display_off" },
-  { label: "唤醒屏幕", hint: "显示器电源", type: "system", action: "display_on" },
+  { label: "锁屏", hint: "立即执行", icon: "⌘", type: "system", action: "lock" },
+  { label: "15 分钟关机", hint: "可取消", icon: "15", type: "system", action: "shutdown_schedule_900", confirm: "确认 15 分钟后自动关机？" },
+  { label: "60 分钟关机", hint: "可取消", icon: "60", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
+  { label: "屏幕关闭", hint: "显示器电源", icon: "▭", type: "system", action: "display_off" },
+  { label: "唤醒屏幕", hint: "显示器电源", icon: "▣", type: "system", action: "display_on" },
 ];
 
 const SCENE_TABS = [
-  { tab: "keyboard", label: "键盘", hint: "文本 / Enter" },
-  { tab: "browser", label: "浏览器", hint: "地址栏 / 标签" },
-  { tab: "media", label: "视频", hint: "音量 / 快进" },
-  { tab: "launch", label: "启动", hint: "B 站 / YouTube" },
-  { tab: "system", label: "系统", hint: "关机 / 亮度" },
-  { tab: "settings", label: "设置", hint: "速度 / 手势" },
+  { tab: "keyboard", label: "键盘", hint: "文本 / Enter", icon: "⌨" },
+  { tab: "browser", label: "浏览器", hint: "地址栏 / 标签", icon: "◎" },
+  { tab: "media", label: "视频", hint: "音量 / 快进", icon: "▶" },
+  { tab: "launch", label: "启动", hint: "B 站 / YouTube", icon: "▦" },
+  { tab: "system", label: "系统", hint: "关机 / 亮度", icon: "⚙" },
+  { tab: "settings", label: "设置", hint: "速度 / 手势", icon: "◌" },
 ];
+
+const SMART_ACTIONS = {
+  keyboard: [
+    { label: "输入网址", hint: "聚焦地址栏", icon: "◎", type: "shortcut", action: "browser_address", strong: true },
+    { label: "发送回车", hint: "确认输入", icon: "↵", type: "key", key: "enter" },
+    { label: "撤回焦点", hint: "ESC", icon: "Esc", type: "key", key: "esc" },
+    { label: "切任务", hint: "Alt + Tab", icon: "▣", type: "shortcut", action: "alt_tab" },
+  ],
+  browser: [
+    { label: "输入网址", hint: "Ctrl + L", icon: "◎", type: "shortcut", action: "browser_address", strong: true },
+    { label: "新标签", hint: "Ctrl + T", icon: "+", type: "shortcut", action: "browser_new_tab" },
+    { label: "关当前页", hint: "Ctrl + W", icon: "×", type: "shortcut", action: "browser_close_tab" },
+    { label: "全屏浏览", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen" },
+    { label: "下翻页", hint: "Page Down", icon: "↓", type: "shortcut", action: "browser_page_down" },
+  ],
+  media: [
+    { label: "继续播放", hint: "Media", icon: "▶", type: "media", action: "play_pause", strong: true },
+    { label: "快进 10 秒", hint: "→", icon: "+10", type: "shortcut", action: "video_seek_forward" },
+    { label: "快退 10 秒", hint: "←", icon: "−10", type: "shortcut", action: "video_seek_back" },
+    { label: "静音", hint: "Media", icon: "⌁", type: "media", action: "mute" },
+    { label: "睡前关机", hint: "30 分钟", icon: "30", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  ],
+  launch: [
+    { label: "进入全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen", strong: true },
+    { label: "切回桌面", hint: "Win + D", icon: "⌂", type: "shortcut", action: "desktop" },
+    { label: "打开地址栏", hint: "Ctrl + L", icon: "◎", type: "shortcut", action: "browser_address" },
+    { label: "播放 / 暂停", hint: "Media", icon: "▶", type: "media", action: "play_pause" },
+  ],
+  system: [
+    { label: "睡前关机", hint: "30 分钟", icon: "30", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？", strong: true },
+    { label: "取消定时", hint: "shutdown /a", icon: "×", type: "system", action: "shutdown_cancel" },
+    { label: "屏幕关闭", hint: "显示器电源", icon: "▭", type: "system", action: "display_off" },
+    { label: "锁屏", hint: "立即执行", icon: "⌘", type: "system", action: "lock" },
+  ],
+  settings: [
+    { label: "测试播放键", hint: "Media", icon: "▶", type: "media", action: "play_pause" },
+    { label: "测试后退", hint: "Alt + ←", icon: "←", type: "shortcut", action: "browser_back" },
+    { label: "显示桌面", hint: "Win + D", icon: "⌂", type: "shortcut", action: "desktop" },
+  ],
+};
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheUI();
@@ -216,6 +258,8 @@ function cacheUI() {
   ui.browserQuickGrid = document.getElementById("browserQuickGrid");
   ui.mediaQuickGrid = document.getElementById("mediaQuickGrid");
   ui.systemQuickGrid = document.getElementById("systemQuickGrid");
+  ui.smartActionGrid = document.getElementById("smartActionGrid");
+  ui.smartNextButton = document.getElementById("smartNextButton");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.browserGrid = document.getElementById("browserGrid");
   ui.mediaGrid = document.getElementById("mediaGrid");
@@ -266,6 +310,7 @@ function bindStaticEvents() {
   ui.scheduleShutdownButton.addEventListener("click", scheduleCustomShutdown);
   ui.cancelShutdownButton.addEventListener("click", cancelScheduledShutdown);
   ui.clearPairingButton.addEventListener("click", clearPairing);
+  ui.smartNextButton.addEventListener("click", cycleSmartActions);
   bindConfirmSheet();
   ui.tabButtons.forEach((button) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tab));
@@ -298,6 +343,7 @@ function renderStaticPanels() {
   renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
   renderActionGrid(ui.systemQuickGrid, QUICK_SYSTEM_ACTIONS);
   renderSceneGrid();
+  renderSmartActions();
   setControlMode(state.controlMode || "button", true);
   setActiveTab(state.activeTab);
 }
@@ -308,6 +354,12 @@ function renderSceneGrid() {
     button.type = "button";
     button.className = "rail-scene-button";
     button.dataset.tab = item.tab;
+
+    const icon = document.createElement("span");
+    icon.className = "scene-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = item.icon;
+    button.appendChild(icon);
 
     const title = document.createElement("span");
     title.textContent = item.label;
@@ -337,7 +389,17 @@ function createActionButton(config) {
     button.classList.add("action-danger");
   }
 
+  if (config.icon) {
+    button.classList.add("has-icon");
+    const icon = document.createElement("span");
+    icon.className = "action-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = config.icon;
+    button.appendChild(icon);
+  }
+
   const title = document.createElement("span");
+  title.className = "action-title";
   title.textContent = config.label;
   button.appendChild(title);
 
@@ -349,6 +411,21 @@ function createActionButton(config) {
 
   button.addEventListener("click", () => executeAction(config, button));
   return button;
+}
+
+function renderSmartActions() {
+  const actions = SMART_ACTIONS[state.activeTab] || SMART_ACTIONS.keyboard;
+  const pageSize = 3;
+  const pages = Math.max(1, Math.ceil(actions.length / pageSize));
+  const start = (state.smartBatch % pages) * pageSize;
+  const visible = actions.slice(start, start + pageSize);
+  ui.smartActionGrid.replaceChildren(...visible.map(createActionButton));
+}
+
+function cycleSmartActions() {
+  state.smartBatch += 1;
+  renderSmartActions();
+  flashElement(ui.smartNextButton);
 }
 
 async function executeAction(config, sourceElement) {
@@ -532,6 +609,7 @@ function renderBootstrap(data) {
   if (data.paired) {
     ui.pairScreen.classList.add("hidden");
     ui.remoteScreen.classList.remove("hidden");
+    document.body.classList.add("is-remote-active");
     ui.controllerState.textContent = data.canControl ? `已配对：${data.deviceLabel || state.deviceLabel}` : `主控被 ${data.controllerLabel || "其他设备"} 占用`;
     if (data.canControl) {
       setConnectionState(state.wsReady ? "主控已连接" : "等待主控连接", state.wsReady ? "status-ok" : "status-pending");
@@ -544,6 +622,7 @@ function renderBootstrap(data) {
   } else {
     ui.pairScreen.classList.remove("hidden");
     ui.remoteScreen.classList.add("hidden");
+    document.body.classList.remove("is-remote-active");
     setConnectionState("等待配对", "status-pending");
     ui.lockBanner.classList.add("hidden");
     if (data.pairCode) {
@@ -832,6 +911,7 @@ function applyPreferences() {
 function setActiveTab(tab) {
   state.activeTab = tab;
   localStorage.setItem(STORAGE_KEYS.activeTab, tab);
+  state.smartBatch = 0;
   ui.tabButtons.forEach((button) => {
     button.classList.toggle("is-active", button.dataset.tab === tab);
   });
@@ -842,6 +922,7 @@ function setActiveTab(tab) {
   document.querySelectorAll(".rail-scene-button").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.tab === tab);
   });
+  renderSmartActions();
 }
 
 function setControlMode(mode, silent = false) {

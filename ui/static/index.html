@@ -59,11 +59,14 @@
     <section id="remoteScreen" class="remote-screen hidden">
       <div id="rotateNote" class="rotate-note">横屏是主交互布局。安装到主屏幕后会优先按横屏启动；浏览器里也建议先横过来再用。</div>
 
-      <section class="status-strip">
-        <div>
+      <section class="status-strip control-header">
+        <div class="host-status">
+          <span class="host-glyph" aria-hidden="true">▣</span>
+          <div>
           <p class="eyebrow">当前主机</p>
           <h2 id="deviceNameLabel" class="status-title">-</h2>
           <p id="executorNote" class="subline compact"></p>
+          </div>
         </div>
 
         <div class="status-strip-side">
@@ -170,12 +173,23 @@
             </div>
           </section>
 
-          <section class="center-actions-panel">
+          <section class="center-actions-panel quick-strip">
             <div class="mini-panel-head">
-              <p class="section-label">常用动作</p>
-              <h3>不切面板也能直达</h3>
+              <p class="section-label">快捷操作条</p>
+              <h3>拇指区一键直达</h3>
             </div>
             <div id="primaryActionGrid" class="action-grid compact-grid"></div>
+          </section>
+
+          <section class="smart-panel">
+            <div class="smart-panel-head">
+              <div>
+                <p class="section-label">智能动作</p>
+                <h3>跟随当前场景换一组</h3>
+              </div>
+              <button id="smartNextButton" class="smart-cycle-button" type="button" aria-label="换一批智能动作">换一批</button>
+            </div>
+            <div id="smartActionGrid" class="smart-action-grid"></div>
           </section>
         </section>
 
@@ -207,12 +221,12 @@
       </section>
 
       <nav class="tab-bar">
-        <button class="tab-button is-active" data-tab="keyboard" type="button">键盘</button>
-        <button class="tab-button" data-tab="browser" type="button">浏览器</button>
-        <button class="tab-button" data-tab="media" type="button">视频</button>
-        <button class="tab-button" data-tab="launch" type="button">启动</button>
-        <button class="tab-button" data-tab="system" type="button">系统</button>
-        <button class="tab-button" data-tab="settings" type="button">设置</button>
+        <button class="tab-button is-active" data-tab="keyboard" type="button"><span class="tab-icon" aria-hidden="true">⌨</span><span>键盘</span></button>
+        <button class="tab-button" data-tab="browser" type="button"><span class="tab-icon" aria-hidden="true">◎</span><span>浏览器</span></button>
+        <button class="tab-button" data-tab="media" type="button"><span class="tab-icon" aria-hidden="true">▶</span><span>视频</span></button>
+        <button class="tab-button" data-tab="launch" type="button"><span class="tab-icon" aria-hidden="true">▦</span><span>启动</span></button>
+        <button class="tab-button" data-tab="system" type="button"><span class="tab-icon" aria-hidden="true">⚙</span><span>系统</span></button>
+        <button class="tab-button" data-tab="settings" type="button"><span class="tab-icon" aria-hidden="true">◌</span><span>设置</span></button>
       </nav>
 
       <section class="panel-stack">
