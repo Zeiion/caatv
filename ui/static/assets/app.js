@@ -366,6 +366,10 @@ function cacheUI() {
   ui.smartActionGrid = document.getElementById("smartActionGrid");
   ui.routineGrid = document.getElementById("routineGrid");
   ui.smartNextButton = document.getElementById("smartNextButton");
+  ui.commandDrawer = document.getElementById("commandDrawer");
+  ui.commandDrawerTitle = document.getElementById("commandDrawerTitle");
+  ui.commandDrawerHint = document.getElementById("commandDrawerHint");
+  ui.commandDrawerClose = document.getElementById("commandDrawerClose");
   ui.subCategoryBar = document.getElementById("subCategoryBar");
   ui.textComposer = document.getElementById("textComposer");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
@@ -432,9 +436,15 @@ function bindStaticEvents() {
   ui.customSleepButton.addEventListener("click", openCustomShutdown);
   ui.clearPairingButton.addEventListener("click", clearPairing);
   ui.smartNextButton.addEventListener("click", cycleSmartActions);
+  ui.commandDrawerClose.addEventListener("click", closeCommandDrawer);
+  ui.commandDrawer.addEventListener("pointerup", (event) => {
+    if (event.target?.dataset?.commandClose !== undefined) {
+      closeCommandDrawer();
+    }
+  });
   bindConfirmSheet();
   ui.tabButtons.forEach((button) => {
-    button.addEventListener("click", () => setActiveTab(button.dataset.tab, { focusPanel: true }));
+    button.addEventListener("click", () => setActiveTab(button.dataset.tab, { openDrawer: true }));
   });
   bindRemoteButton(ui.backRemoteButton, () => executeAction({ type: "key", key: "esc" }));
   bindRemoteButton(ui.homeRemoteButton, () => executeAction({ type: "shortcut", action: "desktop" }));
@@ -488,7 +498,7 @@ function renderSceneGrid() {
     hint.textContent = item.hint;
     button.appendChild(hint);
 
-    button.addEventListener("click", () => setActiveTab(item.tab, { focusPanel: true }));
+    button.addEventListener("click", () => setActiveTab(item.tab, { openDrawer: true }));
     return button;
   }));
 }
@@ -576,7 +586,7 @@ function getActiveGroup(tab) {
   return groups.find((group) => group.id === saved) || groups[0];
 }
 
-function setActiveSubcategory(tab, groupId, focusPanel = false) {
+function setActiveSubcategory(tab, groupId, keepDrawerOpen = false) {
   const group = getGroupsForTab(tab).find((item) => item.id === groupId);
   if (!group) {
     return;
@@ -584,8 +594,8 @@ function setActiveSubcategory(tab, groupId, focusPanel = false) {
   state.activeSubcategories = { ...state.activeSubcategories, [tab]: groupId };
   localStorage.setItem(STORAGE_KEYS.activeSubcategories, JSON.stringify(state.activeSubcategories));
   renderCommandPanel();
-  if (focusPanel) {
-    focusActivePanel();
+  if (keepDrawerOpen) {
+    openCommandDrawer();
   }
 }
 
@@ -615,6 +625,9 @@ function renderSubCategoryBar(tab) {
 function renderCommandPanel() {
   const tab = state.activeTab || "keyboard";
   const group = getActiveGroup(tab);
+  const scene = SCENE_TABS.find((item) => item.tab === tab) || SCENE_TABS[0];
+  ui.commandDrawerTitle.textContent = scene.label;
+  ui.commandDrawerHint.textContent = group.hint || scene.hint;
   renderSubCategoryBar(tab);
   renderKeyboardPanel(tab, group);
   renderBrowserPanel(tab, group);
@@ -819,6 +832,8 @@ function bindConfirmSheet() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.confirmResolve) {
       resolveConfirm(false);
+    } else if (event.key === "Escape" && !ui.commandDrawer.classList.contains("hidden")) {
+      closeCommandDrawer();
     }
   });
 }
@@ -1080,7 +1095,7 @@ async function schedulePresetShutdown(button) {
 }
 
 function openCustomShutdown() {
-  setActiveTab("system", { focusPanel: true });
+  setActiveTab("system", { openDrawer: true });
   setActiveSubcategory("system", "timer", true);
 }
 
@@ -1332,8 +1347,8 @@ function setActiveTab(tab, options = {}) {
   });
   renderCommandPanel();
   renderSmartActions();
-  if (options.focusPanel) {
-    focusActivePanel();
+  if (options.openDrawer) {
+    openCommandDrawer();
   }
   if (!options.silent) {
     const scene = SCENE_TABS.find((item) => item.tab === normalizedTab);
@@ -1343,12 +1358,16 @@ function setActiveTab(tab, options = {}) {
   }
 }
 
-function focusActivePanel() {
-  const panel = document.getElementById(`panel-${state.activeTab}`);
-  if (!panel) {
-    return;
-  }
-  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+function openCommandDrawer() {
+  ui.commandDrawer.classList.remove("hidden");
+  ui.commandDrawer.setAttribute("aria-hidden", "false");
+  document.body.classList.add("command-drawer-open");
+}
+
+function closeCommandDrawer() {
+  ui.commandDrawer.classList.add("hidden");
+  ui.commandDrawer.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("command-drawer-open");
 }
 
 function setControlMode(mode, silent = false) {

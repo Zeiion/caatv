@@ -89,156 +89,170 @@
         <button class="tab-button" data-tab="settings" type="button"><span class="tab-icon" aria-hidden="true">◌</span><span>设置</span></button>
       </nav>
 
-      <div id="subCategoryBar" class="sub-category-bar" aria-label="二级功能分类"></div>
-
-      <section class="panel-stack command-stack">
-        <section id="panel-keyboard" class="panel is-active">
-          <div class="panel-header">
-            <h3>键盘输入</h3>
-            <p class="subline">用来发文本、确认和常见编辑键。</p>
-          </div>
-          <div id="textComposer" class="text-composer">
-            <label class="field field-textarea">
-              <span>发送文本</span>
-              <textarea id="textInput" rows="4" placeholder="输入要发送到电脑前台窗口的文本"></textarea>
-            </label>
-            <button id="sendTextButton" class="primary-button" type="button">发送文本</button>
-          </div>
-          <div id="keyboardGrid" class="action-grid"></div>
-        </section>
-
-        <section id="panel-browser" class="panel hidden">
-          <div class="panel-header">
-            <h3>浏览器控制</h3>
-            <p class="subline">按导航、标签、页面分组，避免在一堆按钮里上下找。</p>
-          </div>
-          <div id="browserGrid" class="action-grid"></div>
-        </section>
-
-        <section id="panel-media" class="panel hidden">
-          <div class="panel-header">
-            <h3>视频控制</h3>
-            <p class="subline">播放、进度和音量分开，适合大屏观影时单手操作。</p>
-          </div>
-          <div id="mediaGrid" class="action-grid"></div>
-        </section>
-
-        <section id="panel-launch" class="panel hidden">
-          <div class="panel-header">
-            <h3>启动器与 TV Mode</h3>
-            <p class="subline">先选 TV Mode 或直接启动，再点具体目标。</p>
-          </div>
-          <div class="launch-columns">
-            <div id="launchTvColumn">
-              <p class="section-label">TV Mode</p>
-              <div id="tvGrid" class="launch-grid"></div>
+      <div id="commandDrawer" class="command-drawer hidden" aria-hidden="true">
+        <div class="command-drawer-backdrop" data-command-close></div>
+        <section class="command-sheet" role="dialog" aria-modal="true" aria-labelledby="commandDrawerTitle">
+          <div class="command-sheet-head">
+            <div>
+              <p class="section-label">快捷操作</p>
+              <h3 id="commandDrawerTitle">键盘</h3>
+              <p id="commandDrawerHint" class="subline compact">文本 / Enter</p>
             </div>
-            <div id="launchLauncherColumn">
-              <p class="section-label">直接打开</p>
-              <div id="launcherGrid" class="launch-grid"></div>
-            </div>
+            <button id="commandDrawerClose" class="smart-cycle-button" type="button">收起</button>
           </div>
-        </section>
 
-        <section id="panel-system" class="panel hidden">
-          <div class="panel-header">
-            <h3>系统动作</h3>
-            <p class="subline">定时、显示器、电源动作拆成二级菜单。</p>
-          </div>
-          <section id="shutdownScheduler" class="scheduler-card">
-            <div class="setting-head">
-              <div>
-                <p class="section-label">定时关机</p>
-                <h3>自定义分钟数</h3>
+          <div id="subCategoryBar" class="sub-category-bar" aria-label="二级功能分类"></div>
+
+          <section class="panel-stack command-stack">
+            <section id="panel-keyboard" class="panel is-active">
+              <div class="panel-header">
+                <h3>键盘输入</h3>
+                <p class="subline">用来发文本、确认和常见编辑键。</p>
               </div>
-              <span id="shutdownStatus" class="inline-note">未设置定时关机</span>
-            </div>
-            <div class="scheduler-row">
-              <label class="field scheduler-field">
-                <span>分钟</span>
-                <input id="shutdownMinutesInput" type="number" inputmode="numeric" min="1" max="720" step="1" value="30">
-              </label>
-              <button id="scheduleShutdownButton" class="primary-button" type="button">定时关机</button>
-              <button id="cancelShutdownButton" class="action-button" type="button">取消定时</button>
-            </div>
+              <div id="textComposer" class="text-composer">
+                <label class="field field-textarea">
+                  <span>发送文本</span>
+                  <textarea id="textInput" rows="4" placeholder="输入要发送到电脑前台窗口的文本"></textarea>
+                </label>
+                <button id="sendTextButton" class="primary-button" type="button">发送文本</button>
+              </div>
+              <div id="keyboardGrid" class="action-grid"></div>
+            </section>
+
+            <section id="panel-browser" class="panel hidden">
+              <div class="panel-header">
+                <h3>浏览器控制</h3>
+                <p class="subline">按导航、标签、页面分组，避免在一堆按钮里上下找。</p>
+              </div>
+              <div id="browserGrid" class="action-grid"></div>
+            </section>
+
+            <section id="panel-media" class="panel hidden">
+              <div class="panel-header">
+                <h3>视频控制</h3>
+                <p class="subline">播放、进度和音量分开，适合大屏观影时单手操作。</p>
+              </div>
+              <div id="mediaGrid" class="action-grid"></div>
+            </section>
+
+            <section id="panel-launch" class="panel hidden">
+              <div class="panel-header">
+                <h3>启动器与 TV Mode</h3>
+                <p class="subline">先选 TV Mode 或直接启动，再点具体目标。</p>
+              </div>
+              <div class="launch-columns">
+                <div id="launchTvColumn">
+                  <p class="section-label">TV Mode</p>
+                  <div id="tvGrid" class="launch-grid"></div>
+                </div>
+                <div id="launchLauncherColumn">
+                  <p class="section-label">直接打开</p>
+                  <div id="launcherGrid" class="launch-grid"></div>
+                </div>
+              </div>
+            </section>
+
+            <section id="panel-system" class="panel hidden">
+              <div class="panel-header">
+                <h3>系统动作</h3>
+                <p class="subline">定时、显示器、电源动作拆成二级菜单。</p>
+              </div>
+              <section id="shutdownScheduler" class="scheduler-card">
+                <div class="setting-head">
+                  <div>
+                    <p class="section-label">定时关机</p>
+                    <h3>自定义分钟数</h3>
+                  </div>
+                  <span id="shutdownStatus" class="inline-note">未设置定时关机</span>
+                </div>
+                <div class="scheduler-row">
+                  <label class="field scheduler-field">
+                    <span>分钟</span>
+                    <input id="shutdownMinutesInput" type="number" inputmode="numeric" min="1" max="720" step="1" value="30">
+                  </label>
+                  <button id="scheduleShutdownButton" class="primary-button" type="button">定时关机</button>
+                  <button id="cancelShutdownButton" class="action-button" type="button">取消定时</button>
+                </div>
+              </section>
+              <div id="systemGrid" class="action-grid"></div>
+            </section>
+
+            <section id="panel-settings" class="panel hidden">
+              <div class="panel-header">
+                <h3>设置</h3>
+                <p class="subline">指针、手势和配对分开，减少滚动距离。</p>
+              </div>
+
+              <div class="settings-stack">
+                <section id="settingsPointerCard" class="setting-card">
+                  <div class="setting-head">
+                    <div>
+                      <p class="section-label">灵敏度</p>
+                      <h3>指针与滚动速度</h3>
+                    </div>
+                    <span class="inline-note">控制端持久化</span>
+                  </div>
+
+                  <label class="field">
+                    <span>指针灵敏度</span>
+                    <input id="sensitivityRange" type="range" min="0.6" max="2.4" step="0.05" value="1.2">
+                  </label>
+                  <div id="sensitivityMeter" class="inline-note">当前 1.20x</div>
+
+                  <label class="field">
+                    <span>滚动灵敏度</span>
+                    <input id="scrollSensitivityRange" type="range" min="0.6" max="2.4" step="0.05" value="1.0">
+                  </label>
+                  <div id="scrollSensitivityValue" class="inline-note">当前 1.00x</div>
+                </section>
+
+                <section id="settingsGestureCard" class="setting-card">
+                  <div class="setting-head">
+                    <div>
+                      <p class="section-label">触控板习惯</p>
+                      <h3>更接近 Mac 触控板</h3>
+                    </div>
+                    <span class="inline-note">可随时切换</span>
+                  </div>
+
+                  <label class="toggle-line">
+                    <span>轻点即左键</span>
+                    <input id="tapToClickToggle" type="checkbox">
+                  </label>
+
+                  <label class="toggle-line">
+                    <span>三指拖动</span>
+                    <input id="threeFingerDragToggle" type="checkbox">
+                  </label>
+
+                  <label class="toggle-line">
+                    <span>自然滚动</span>
+                    <input id="naturalScrollToggle" type="checkbox">
+                  </label>
+
+                  <label class="toggle-line">
+                    <span>左手模式</span>
+                    <input id="leftHandToggle" type="checkbox">
+                  </label>
+                </section>
+
+                <section id="settingsPairingCard" class="setting-card">
+                  <div class="setting-head">
+                    <div>
+                      <p class="section-label">控制模式</p>
+                      <h3>记住上次使用习惯</h3>
+                    </div>
+                    <span class="inline-note">遥控盘 / 触控板</span>
+                  </div>
+
+                  <div id="settingsSummary" class="inline-note"></div>
+                  <button id="clearPairingButton" class="action-button action-danger action-wide" type="button">清除本机配对</button>
+                </section>
+              </div>
+            </section>
           </section>
-          <div id="systemGrid" class="action-grid"></div>
         </section>
-
-        <section id="panel-settings" class="panel hidden">
-          <div class="panel-header">
-            <h3>设置</h3>
-            <p class="subline">指针、手势和配对分开，减少滚动距离。</p>
-          </div>
-
-          <div class="settings-stack">
-            <section id="settingsPointerCard" class="setting-card">
-              <div class="setting-head">
-                <div>
-                  <p class="section-label">灵敏度</p>
-                  <h3>指针与滚动速度</h3>
-                </div>
-                <span class="inline-note">控制端持久化</span>
-              </div>
-
-              <label class="field">
-                <span>指针灵敏度</span>
-                <input id="sensitivityRange" type="range" min="0.6" max="2.4" step="0.05" value="1.2">
-              </label>
-              <div id="sensitivityMeter" class="inline-note">当前 1.20x</div>
-
-              <label class="field">
-                <span>滚动灵敏度</span>
-                <input id="scrollSensitivityRange" type="range" min="0.6" max="2.4" step="0.05" value="1.0">
-              </label>
-              <div id="scrollSensitivityValue" class="inline-note">当前 1.00x</div>
-            </section>
-
-            <section id="settingsGestureCard" class="setting-card">
-              <div class="setting-head">
-                <div>
-                  <p class="section-label">触控板习惯</p>
-                  <h3>更接近 Mac 触控板</h3>
-                </div>
-                <span class="inline-note">可随时切换</span>
-              </div>
-
-              <label class="toggle-line">
-                <span>轻点即左键</span>
-                <input id="tapToClickToggle" type="checkbox">
-              </label>
-
-              <label class="toggle-line">
-                <span>三指拖动</span>
-                <input id="threeFingerDragToggle" type="checkbox">
-              </label>
-
-              <label class="toggle-line">
-                <span>自然滚动</span>
-                <input id="naturalScrollToggle" type="checkbox">
-              </label>
-
-              <label class="toggle-line">
-                <span>左手模式</span>
-                <input id="leftHandToggle" type="checkbox">
-              </label>
-            </section>
-
-            <section id="settingsPairingCard" class="setting-card">
-              <div class="setting-head">
-                <div>
-                  <p class="section-label">控制模式</p>
-                  <h3>记住上次使用习惯</h3>
-                </div>
-                <span class="inline-note">遥控盘 / 触控板</span>
-              </div>
-
-              <div id="settingsSummary" class="inline-note"></div>
-              <button id="clearPairingButton" class="action-button action-danger action-wide" type="button">清除本机配对</button>
-            </section>
-          </div>
-        </section>
-      </section>
+      </div>
 
       <section class="remote-cockpit">
         <aside class="remote-rail">
