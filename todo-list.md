@@ -8,6 +8,7 @@
 - [x] 将前端样式迁移为 Tailwind CSS 构建，避免继续手写普通 CSS
 - [x] 增加睡前定时区、定时预设与观影场景动作
 - [x] 补充更多后续能力脑暴并同步 PRD
+- [x] Tauri sidecar、Rust check 与 macOS app 打包验证
 - [x] 本轮构建与浏览器视觉验证
 - [x] 本轮完成后提交 main 并推送
 
