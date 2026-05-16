@@ -792,7 +792,7 @@
   }
 
   .toast {
-    @apply fixed bottom-6 left-1/2 z-[60] max-w-[min(90vw,460px)] -translate-x-1/2 rounded-full border border-caa-accent/30 bg-[rgba(12,17,25,0.95)] px-[18px] py-3.5 shadow-panel;
+    @apply pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[min(90vw,460px)] -translate-x-1/2 rounded-full border border-caa-accent/30 bg-[rgba(12,17,25,0.95)] px-[18px] py-3.5 shadow-panel;
   }
 
   .confirm-sheet {
@@ -926,7 +926,6 @@
     }
 
     .shell-topbar,
-    .mode-header,
     .status-strip-side,
     .setting-head {
       @apply flex-col;
@@ -984,20 +983,106 @@
       @apply grid-cols-3;
     }
 
+    .center-stage {
+      @apply gap-2.5;
+    }
+
+    #modePanelButton,
+    #modePanelTouch {
+      @apply order-1;
+    }
+
+    .thumb-flow-panel {
+      @apply order-2 p-2;
+    }
+
+    .thumb-flow-panel .mini-panel-head {
+      @apply hidden;
+    }
+
+    .sleep-card {
+      @apply order-3;
+    }
+
+    .center-actions-panel {
+      @apply order-4;
+    }
+
+    .smart-panel {
+      @apply order-5;
+    }
+
+    .mode-panel {
+      @apply p-3;
+    }
+
+    .mode-header {
+      @apply flex-row items-center gap-2;
+    }
+
+    .mode-header > div {
+      @apply min-w-0;
+    }
+
+    .mode-header h3 {
+      @apply text-[1.08rem];
+    }
+
+    .mode-header .eyebrow {
+      @apply mb-1;
+    }
+
     body.is-remote-active .remote-screen {
-      @apply pb-28;
+      @apply pb-24;
     }
 
     body.is-remote-active .tab-bar {
-      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20;
+      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 p-1;
     }
 
     .remote-key-row {
-      @apply grid-cols-3 gap-1.5;
+      @apply mt-2 grid-cols-3 gap-1.5;
     }
 
     .remote-key-button {
-      @apply min-h-[46px] p-2 text-[0.88rem];
+      @apply min-h-[40px] p-1.5 text-[0.82rem];
+    }
+
+    .dpad-shell {
+      @apply mt-2 mb-1 max-w-[246px];
+    }
+
+    .dpad-button {
+      @apply text-lg;
+    }
+
+    .ok-button {
+      @apply gap-1 p-3;
+    }
+
+    .ok-button strong {
+      @apply text-[1.55rem];
+    }
+
+    .ok-button span {
+      @apply text-[0.76rem];
+    }
+
+    .mode-help,
+    .remote-hint {
+      @apply hidden;
+    }
+
+    .tab-button {
+      @apply min-h-[46px] basis-[52px] px-1 py-1 text-[0.72rem];
+    }
+
+    .tab-icon {
+      @apply h-5 w-5 text-[0.72rem];
+    }
+
+    body.is-remote-active .toast {
+      @apply top-3 bottom-auto max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
     }
 
     .scheduler-row {
@@ -1228,11 +1313,11 @@
     }
 
     .dpad-shell {
-      @apply mt-2.5 w-full max-w-[272px] grid-cols-[58px_112px_58px] grid-rows-[58px_112px_58px];
+      @apply mt-2.5 w-full max-w-[246px] grid-cols-[52px_104px_52px] grid-rows-[52px_104px_52px];
     }
 
     .ok-button {
-      @apply h-28 w-28;
+      @apply h-[104px] w-[104px];
     }
 
     .action-icon {
