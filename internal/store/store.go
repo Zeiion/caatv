@@ -42,6 +42,7 @@ type State struct {
 	PairedDevices []PairedDevice `json:"pairedDevices"`
 	Launchers     []Launcher     `json:"launchers"`
 	TVProfiles    []TVProfile    `json:"tvProfiles"`
+	TrustedLAN    *bool          `json:"trustedLAN,omitempty"`
 }
 
 type Store struct {
@@ -142,6 +143,28 @@ func (s *Store) ListPairedDevices() []PairedDevice {
 		out[i].Token = ""
 	}
 	return out
+}
+
+func (s *Store) TrustedLANEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.data.TrustedLAN == nil {
+		return true
+	}
+	return *s.data.TrustedLAN
+}
+
+func (s *Store) SetTrustedLANEnabled(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.data.TrustedLAN = boolPtr(enabled)
+	return s.persistLocked()
+}
+
+func boolPtr(value bool) *bool {
+	return &value
 }
 
 func (s *Store) Launchers() []Launcher {
@@ -248,11 +271,15 @@ func normalizeState(state *State) {
 	if state.PairedDevices == nil {
 		state.PairedDevices = []PairedDevice{}
 	}
+	if state.TrustedLAN == nil {
+		state.TrustedLAN = boolPtr(true)
+	}
 }
 
 func defaultState() State {
 	return State{
 		PairedDevices: []PairedDevice{},
+		TrustedLAN:    boolPtr(true),
 		Launchers: []Launcher{
 			{
 				ID:          "bilibili",

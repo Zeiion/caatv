@@ -39,6 +39,13 @@
         <p class="section-label">主控状态</p>
         <div id="activeControllerValue" class="status-title">空闲</div>
         <p id="hostMetaValue" class="subline"></p>
+        <label class="toggle-line host-trust-toggle">
+          <span>
+            <strong>信任当前局域网</strong>
+            <small id="trustedLanNote">开启后局域网设备免配对码连接</small>
+          </span>
+          <input id="trustedLanToggle" type="checkbox">
+        </label>
         <div id="urlList" class="link-list"></div>
       </div>
     </section>
@@ -80,4 +87,3 @@
   <script defer src="/assets/host.js"></script>
 </body>
 </html>
-

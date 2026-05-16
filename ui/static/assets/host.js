@@ -14,6 +14,8 @@ function cacheHostUI() {
   hostUI.qrImage = document.getElementById("qrImage");
   hostUI.activeControllerValue = document.getElementById("activeControllerValue");
   hostUI.hostMetaValue = document.getElementById("hostMetaValue");
+  hostUI.trustedLanToggle = document.getElementById("trustedLanToggle");
+  hostUI.trustedLanNote = document.getElementById("trustedLanNote");
   hostUI.urlList = document.getElementById("urlList");
   hostUI.pairedDeviceList = document.getElementById("pairedDeviceList");
   hostUI.launcherList = document.getElementById("launcherList");
@@ -29,6 +31,21 @@ function bindHostEvents() {
       await refreshHostInfo();
     } finally {
       hostUI.refreshPairCodeButton.disabled = false;
+    }
+  });
+  hostUI.trustedLanToggle.addEventListener("change", async () => {
+    hostUI.trustedLanToggle.disabled = true;
+    try {
+      await hostRequest("/api/security/trusted-lan", {
+        method: "POST",
+        body: { enabled: hostUI.trustedLanToggle.checked },
+      });
+      await refreshHostInfo();
+    } catch (error) {
+      hostUI.trustedLanNote.textContent = error.message;
+      await refreshHostInfo();
+    } finally {
+      hostUI.trustedLanToggle.disabled = false;
     }
   });
 }
@@ -48,7 +65,10 @@ function renderHostInfo(data) {
   hostUI.pairUrlValue.textContent = data.pairURL;
   hostUI.qrImage.src = `${data.qrCodeURL}?pair=${encodeURIComponent(data.pairCode)}&ts=${Date.now()}`;
   hostUI.activeControllerValue.textContent = data.activeController || "空闲";
-  hostUI.hostMetaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform}`;
+  hostUI.hostMetaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform} · ${data.trustedLAN ? "可信局域网" : "验证码模式"}`;
+  hostUI.trustedLanToggle.checked = Boolean(data.trustedLAN);
+  hostUI.trustedLanNote.textContent = data.trustedLAN ? "开启后局域网设备免配对码连接" : "关闭后新设备需要输入配对码";
+  hostUI.refreshPairCodeButton.disabled = Boolean(data.trustedLAN);
 
   renderURLList(data.urls || []);
   renderStack(hostUI.pairedDeviceList, data.pairedDevices || [], (device) => {
@@ -136,10 +156,18 @@ function formatTime(value) {
   }
 }
 
-async function hostRequest(path, { method = "GET" } = {}) {
+async function hostRequest(path, { method = "GET", body } = {}) {
+  const headers = { Accept: "application/json" };
+  let payload;
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+
   const response = await fetch(path, {
     method,
-    headers: { Accept: "application/json" },
+    headers,
+    body: payload,
   });
 
   const contentType = response.headers.get("content-type") || "";

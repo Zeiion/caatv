@@ -57,15 +57,15 @@
     </section>
 
     <section id="remoteScreen" class="remote-screen hidden">
-      <div id="rotateNote" class="rotate-note">横屏是主交互布局。安装到主屏幕后会优先按横屏启动；浏览器里也建议先横过来再用。</div>
+      <div id="rotateNote" class="rotate-note">竖屏已优先适配；横屏时会展开两侧快捷区。</div>
 
       <section class="status-strip control-header">
         <div class="host-status">
           <span class="host-glyph" aria-hidden="true">▣</span>
           <div>
-          <p class="eyebrow">当前主机</p>
-          <h2 id="deviceNameLabel" class="status-title">-</h2>
-          <p id="executorNote" class="subline compact"></p>
+            <p class="eyebrow">当前主机</p>
+            <h2 id="deviceNameLabel" class="status-title">-</h2>
+            <p id="executorNote" class="subline compact"></p>
           </div>
         </div>
 
@@ -108,13 +108,21 @@
         </aside>
 
         <section class="center-stage">
+          <section class="thumb-flow-panel">
+            <div class="mini-panel-head">
+              <p class="section-label">场景直选</p>
+              <h3>先做什么</h3>
+            </div>
+            <div id="thumbFlowGrid" class="thumb-flow-grid"></div>
+          </section>
+
           <section id="modePanelButton" class="mode-panel">
             <div class="mode-header">
               <div>
-                <p class="eyebrow">Button Mode</p>
-                <h3>方向键 + OK 的电视遥控盘</h3>
+                <p class="eyebrow">遥控盘</p>
+                <h3>方向键 + OK</h3>
               </div>
-              <span class="mini-pill">轻点 OK = 左键</span>
+              <span class="mini-pill">OK = 确认</span>
             </div>
 
             <div class="remote-key-row">
@@ -134,17 +142,15 @@
               <button id="dpadDown" class="dpad-button dpad-down" type="button" aria-label="下">▼</button>
             </div>
 
-            <p class="mode-help">
-              方向键用于导航，中间 OK 轻点发左键；按住再拖动，会进入拖动鼠标的确认态。
-            </p>
+            <p class="mode-help">方向键导航；OK 轻点确认，按住移动可临时拖动鼠标。</p>
             <div id="remoteHint" class="remote-hint">OK 轻点确认；按住会给反馈，真正拖动只在手指移动后开始。</div>
           </section>
 
           <section id="modePanelTouch" class="mode-panel hidden">
             <div class="mode-header">
               <div>
-                <p class="eyebrow">Touchpad Mode</p>
-                <h3>相对位移触控板</h3>
+                <p class="eyebrow">触控板</p>
+                <h3>相对位移</h3>
               </div>
               <div class="mode-values">
                 <span id="dragState" class="mini-pill">拖拽未锁定</span>
@@ -173,10 +179,27 @@
             </div>
           </section>
 
+          <section class="sleep-card">
+            <div class="sleep-status-row">
+              <div>
+                <p class="section-label">睡前定时</p>
+                <h3>定时关机</h3>
+              </div>
+              <span id="shutdownStatusMini" class="inline-note">未设置定时关机</span>
+            </div>
+            <div class="sleep-preset-grid" aria-label="定时关机预设">
+              <button class="sleep-preset-button" data-shutdown-minutes="15" type="button"><strong>15</strong><span>分钟</span></button>
+              <button class="sleep-preset-button" data-shutdown-minutes="30" type="button"><strong>30</strong><span>分钟</span></button>
+              <button class="sleep-preset-button" data-shutdown-minutes="60" type="button"><strong>60</strong><span>分钟</span></button>
+              <button class="sleep-preset-button" data-shutdown-minutes="90" type="button"><strong>90</strong><span>分钟</span></button>
+              <button id="customSleepButton" class="sleep-preset-button sleep-preset-custom" type="button"><strong>自定</strong><span>1-720</span></button>
+            </div>
+          </section>
+
           <section class="center-actions-panel quick-strip">
             <div class="mini-panel-head">
-              <p class="section-label">快捷操作条</p>
-              <h3>拇指区一键直达</h3>
+              <p class="section-label">常用键</p>
+              <h3>拇指区</h3>
             </div>
             <div id="primaryActionGrid" class="action-grid compact-grid"></div>
           </section>
@@ -184,11 +207,12 @@
           <section class="smart-panel">
             <div class="smart-panel-head">
               <div>
-                <p class="section-label">智能动作</p>
-                <h3>跟随当前场景换一组</h3>
+                <p class="section-label">场景动作</p>
+                <h3>一键组合</h3>
               </div>
               <button id="smartNextButton" class="smart-cycle-button" type="button" aria-label="换一批智能动作">换一批</button>
             </div>
+            <div id="routineGrid" class="routine-grid"></div>
             <div id="smartActionGrid" class="smart-action-grid"></div>
           </section>
         </section>

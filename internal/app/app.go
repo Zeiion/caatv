@@ -79,6 +79,8 @@ type bootstrapResponse struct {
 	DeviceLabel       string                `json:"deviceLabel,omitempty"`
 	CanControl        bool                  `json:"canControl"`
 	ControllerLabel   string                `json:"controllerLabel,omitempty"`
+	TrustedLAN        bool                  `json:"trustedLAN"`
+	RequiresPairCode  bool                  `json:"requiresPairCode"`
 	Launchers         []store.Launcher      `json:"launchers"`
 	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
 	NoopDescription   string                `json:"noopDescription,omitempty"`
@@ -98,6 +100,8 @@ type hostResponse struct {
 	PrimaryURL        string                `json:"primaryURL"`
 	URLs              []string              `json:"urls"`
 	ActiveController  string                `json:"activeController,omitempty"`
+	TrustedLAN        bool                  `json:"trustedLAN"`
+	RequiresPairCode  bool                  `json:"requiresPairCode"`
 	PairedDevices     []store.PairedDevice  `json:"pairedDevices"`
 	Launchers         []store.Launcher      `json:"launchers"`
 	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
@@ -115,6 +119,10 @@ type ScheduledShutdownInfo struct {
 type pairRequest struct {
 	Code  string `json:"code"`
 	Label string `json:"label"`
+}
+
+type trustedLANRequest struct {
+	Enabled bool `json:"enabled"`
 }
 
 type pairResponse struct {
@@ -191,6 +199,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/pair", a.handlePair)
 	mux.HandleFunc("/api/pair/refresh", a.handleRefreshPairCode)
 	mux.HandleFunc("/api/pair/qr.png", a.handleQRCode)
+	mux.HandleFunc("/api/security/trusted-lan", a.handleTrustedLAN)
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/action", a.handleAction)
@@ -261,6 +270,8 @@ func (a *App) serveStatic(w http.ResponseWriter, name, contentType string) {
 func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	device, paired := a.currentDevice(r)
 	canControl, controllerLabel := a.canControl(tokenFromRequest(r))
+	trustedLAN := a.store.TrustedLANEnabled()
+	requiresPairCode := !a.trustedLANPairAllowed(r)
 
 	resp := bootstrapResponse{
 		DeviceName:        a.deviceName,
@@ -273,6 +284,8 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Paired:            paired,
 		CanControl:        canControl,
 		ControllerLabel:   controllerLabel,
+		TrustedLAN:        trustedLAN,
+		RequiresPairCode:  requiresPairCode,
 		Launchers:         a.store.Launchers(),
 		TVProfiles:        a.store.TVProfiles(),
 		HostConsoleURL:    a.primaryURL + "/host",
@@ -292,6 +305,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	_, controllerLabel := a.activeController()
+	trustedLAN := a.store.TrustedLANEnabled()
 	resp := hostResponse{
 		DeviceName:        a.deviceName,
 		Executor:          a.executor.Name(),
@@ -302,6 +316,8 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		PrimaryURL:        a.primaryURL,
 		URLs:              a.ListenURLs(),
 		ActiveController:  controllerLabel,
+		TrustedLAN:        trustedLAN,
+		RequiresPairCode:  !trustedLAN,
 		PairedDevices:     a.store.ListPairedDevices(),
 		Launchers:         a.store.Launchers(),
 		TVProfiles:        a.store.TVProfiles(),
@@ -309,6 +325,36 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		ScheduledShutdown: a.currentScheduledShutdown(),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *App) handleTrustedLAN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var req trustedLANRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if err := a.store.SetTrustedLANEnabled(req.Enabled); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存可信局域网设置失败"})
+		return
+	}
+	if req.Enabled {
+		a.logEvent("可信局域网已开启，局域网设备可免配对码连接")
+	} else {
+		a.logEvent("可信局域网已关闭，新设备需要配对码")
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"trustedLAN":       req.Enabled,
+		"requiresPairCode": !req.Enabled,
+	})
 }
 
 func (a *App) handleRefreshPairCode(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +392,8 @@ func (a *App) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.TrimSpace(req.Code) != a.pairCodeValue() {
+	trustedPair := strings.TrimSpace(req.Code) == "" && a.trustedLANPairAllowed(r)
+	if strings.TrimSpace(req.Code) != a.pairCodeValue() && !trustedPair {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "配对码不正确"})
 		return
 	}
@@ -358,7 +405,11 @@ func (a *App) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.logEvent("新设备配对成功：%s", device.Label)
+	if trustedPair {
+		a.logEvent("可信局域网设备连接：%s", device.Label)
+	} else {
+		a.logEvent("新设备配对成功：%s", device.Label)
+	}
 	writeJSON(w, http.StatusCreated, pairResponse{
 		Token: device.Token,
 		Label: device.Label,
@@ -405,7 +456,7 @@ func (a *App) handleHostAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !isLoopbackRequest(r) {
+	if !isHostLocalRequest(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -804,6 +855,73 @@ func isLoopbackRequest(r *http.Request) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isHostLocalRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	return isLocalInterfaceIP(ip)
+}
+
+func isLocalInterfaceIP(ip net.IP) bool {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, rawAddr := range addrs {
+			var candidate net.IP
+			switch addr := rawAddr.(type) {
+			case *net.IPNet:
+				candidate = addr.IP
+			case *net.IPAddr:
+				candidate = addr.IP
+			}
+			if candidate != nil && candidate.Equal(ip) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *App) trustedLANPairAllowed(r *http.Request) bool {
+	return a.store.TrustedLANEnabled() && isLocalNetworkRequest(r)
+}
+
+func isLocalNetworkRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
 }
 
 func randomPairCode() string {

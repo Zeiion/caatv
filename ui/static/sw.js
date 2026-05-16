@@ -1,4 +1,4 @@
-const CACHE_NAME = "caatv-shell-v1";
+const CACHE_NAME = "caatv-shell-v3";
 const STATIC_ASSETS = [
   "/",
   "/host",
@@ -54,4 +54,3 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
-

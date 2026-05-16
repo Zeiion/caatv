@@ -1,0 +1,11 @@
+{
+  "name": "caatv-web",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}

@@ -1,0 +1,1193 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    @apply m-0 min-h-full overscroll-none;
+  }
+
+  body {
+    @apply bg-caa-bg text-caa-text font-body select-none;
+  }
+
+  button,
+  input,
+  textarea {
+    @apply font-[inherit];
+  }
+
+  input,
+  textarea {
+    @apply select-text;
+  }
+
+  button {
+    @apply [-webkit-tap-highlight-color:transparent];
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  .ok-button:focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-caa-cool/70;
+  }
+}
+
+@layer components {
+  .ambient {
+    @apply hidden;
+  }
+
+  .app-shell {
+    @apply relative z-[1] mx-auto w-[calc(100%_-_32px)] max-w-[1440px] py-6;
+  }
+
+  body.is-remote-active .remote-shell {
+    @apply w-[calc(100%_-_14px)] max-w-[1440px] pt-2 pb-6;
+  }
+
+  body.is-remote-active .remote-shell > .shell-topbar {
+    @apply hidden;
+  }
+
+  .shell-topbar,
+  .status-strip,
+  .panel-header,
+  .topbar-side,
+  .status-strip-side,
+  .host-hero,
+  .launch-columns {
+    @apply flex items-start justify-between gap-4;
+  }
+
+  .shell-topbar {
+    @apply mb-5;
+  }
+
+  .eyebrow,
+  .section-label {
+    @apply m-0 mb-2 text-xs uppercase tracking-normal text-caa-cool;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply m-0 font-display tracking-normal;
+  }
+
+  h1 {
+    @apply text-[3.2rem] leading-none;
+  }
+
+  h2 {
+    @apply text-[2rem] leading-tight;
+  }
+
+  h3 {
+    @apply text-[1.12rem] leading-tight;
+  }
+
+  .subline,
+  .inline-note,
+  .touchpad-copy span,
+  .touchpad-copy strong {
+    @apply text-caa-muted;
+  }
+
+  .subline {
+    @apply mt-2 leading-relaxed;
+  }
+
+  .subline.compact {
+    @apply mt-1 text-sm leading-snug;
+  }
+
+  .inline-note {
+    @apply text-[0.95rem];
+  }
+
+  .ghost-link {
+    @apply inline-flex min-h-11 items-center rounded-full border border-caa-line px-3.5 text-inherit no-underline transition hover:border-caa-lineStrong hover:bg-white/5;
+  }
+
+  .pair-stage,
+  .status-strip,
+  .mode-panel,
+  .mini-panel,
+  .panel,
+  .sleep-card,
+  .host-panel,
+  .host-block {
+    @apply rounded-lg border border-caa-line bg-caa-strong shadow-panel backdrop-blur-xl;
+  }
+
+  .pair-stage {
+    @apply grid grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)] gap-6 p-7;
+  }
+
+  .pair-poster {
+    @apply grid min-h-[280px] content-start gap-3.5;
+  }
+
+  .poster-points {
+    @apply flex flex-wrap gap-2.5;
+  }
+
+  .pair-form,
+  .field,
+  .remote-screen,
+  .remote-rail,
+  .center-stage,
+  .panel-stack,
+  .settings-stack,
+  .stack-list,
+  .mini-panel-head,
+  .scheduler-card,
+  .sleep-card,
+  .smart-panel,
+  .link-list {
+    @apply grid;
+  }
+
+  .pair-form {
+    @apply gap-3.5;
+  }
+
+  .field {
+    @apply gap-2.5;
+  }
+
+  .field span {
+    @apply text-[0.95rem] text-caa-muted;
+  }
+
+  .field input,
+  .field textarea {
+    @apply w-full rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5 text-caa-text outline-none transition focus:border-caa-accent/60 focus:bg-caa-accent/10;
+  }
+
+  .field textarea {
+    @apply min-h-[116px] resize-y leading-relaxed;
+  }
+
+  .primary-button,
+  .action-button,
+  .tab-button,
+  .mode-switch-button,
+  .remote-key-button,
+  .dpad-button,
+  .dock-button,
+  .rail-scene-button,
+  .routine-button,
+  .thumb-flow-button,
+  .sleep-preset-button {
+    @apply cursor-pointer rounded-lg border-none text-caa-text transition hover:-translate-y-px;
+  }
+
+  .primary-button {
+    @apply min-h-[52px] bg-gradient-to-br from-caa-accent to-[#ffbf7c] px-[18px] font-bold text-[#17120d];
+  }
+
+  .action-button.is-feedback,
+  .dock-button.is-feedback,
+  .rail-scene-button.is-feedback,
+  .routine-button.is-feedback,
+  .thumb-flow-button.is-feedback,
+  .sleep-preset-button.is-feedback,
+  .remote-key-button.is-feedback,
+  .dpad-button.is-feedback {
+    @apply animate-feedback border-caa-cool/40 bg-caa-cool/10;
+  }
+
+  .inline-note.is-error {
+    @apply text-caa-danger;
+  }
+
+  .remote-screen {
+    @apply gap-2 pb-[86px] animate-rise;
+  }
+
+  .rotate-note {
+    @apply rounded-lg border border-caa-accent/25 bg-caa-accent/10 px-3 py-2.5 text-[0.88rem] text-[#ffd9b0];
+  }
+
+  body.is-landscape .rotate-note,
+  body.is-remote-active .rotate-note {
+    @apply hidden;
+  }
+
+  .status-strip {
+    @apply p-3;
+  }
+
+  .control-header {
+    @apply sticky top-1.5 z-10 grid grid-cols-[minmax(0,1fr)_auto] items-center rounded-lg bg-[#090d12]/95 shadow-none;
+  }
+
+  .status-title {
+    @apply mt-0.5 text-[1.2rem];
+  }
+
+  .host-status {
+    @apply flex min-w-0 items-center;
+  }
+
+  .host-status > div {
+    @apply min-w-0;
+  }
+
+  .host-glyph {
+    @apply mr-2.5 grid h-[42px] w-[42px] flex-none place-items-center rounded-lg border border-caa-lineStrong bg-white/[0.04] text-caa-cool;
+  }
+
+  .mode-switch {
+    @apply inline-grid grid-cols-2 gap-2 rounded-full border border-caa-line bg-white/[0.03] p-1.5;
+  }
+
+  .mode-switch-button {
+    @apply min-h-[38px] min-w-24 rounded-full border border-transparent bg-transparent px-3.5;
+  }
+
+  .mode-switch-button.is-active {
+    @apply border-caa-accent/30 bg-caa-accent/20;
+  }
+
+  .banner {
+    @apply rounded-lg border border-caa-danger/30 bg-caa-danger/10 px-4 py-3.5 text-[#ffd4d0];
+  }
+
+  .remote-cockpit {
+    @apply grid grid-cols-1 items-start gap-2.5;
+  }
+
+  .remote-cockpit > .center-stage {
+    @apply order-first;
+  }
+
+  .remote-cockpit > .remote-rail:first-of-type {
+    @apply order-1;
+  }
+
+  .remote-cockpit > .remote-rail:last-of-type {
+    @apply order-2;
+  }
+
+  .remote-rail,
+  .center-stage,
+  .panel-stack,
+  .settings-stack,
+  .stack-list {
+    @apply gap-4;
+  }
+
+  .mini-panel,
+  .panel {
+    @apply p-3.5;
+  }
+
+  .mini-panel-head {
+    @apply mb-3.5 gap-1;
+  }
+
+  .scene-grid,
+  .action-grid,
+  .launch-grid,
+  .compact-grid,
+  .quick-card-grid,
+  .thumb-flow-grid,
+  .smart-action-grid,
+  .routine-grid {
+    @apply grid gap-2;
+  }
+
+  .scene-grid,
+  .action-grid,
+  .compact-grid {
+    @apply grid-cols-2;
+  }
+
+  .quick-card-grid {
+    @apply grid-cols-1;
+  }
+
+  .smart-action-grid,
+  .routine-grid {
+    @apply grid-cols-3;
+  }
+
+  .thumb-flow-grid {
+    @apply grid-cols-4;
+  }
+
+  .compact-grid .action-button,
+  .scene-grid .rail-scene-button {
+    @apply min-h-[58px];
+  }
+
+  .action-button,
+  .tab-button,
+  .remote-key-button,
+  .dpad-button,
+  .dock-button,
+  .rail-scene-button,
+  .routine-button,
+  .thumb-flow-button {
+    @apply min-h-[54px] border border-caa-line bg-white/[0.04] px-3 py-2.5;
+  }
+
+  .action-button,
+  .dock-button,
+  .rail-scene-button,
+  .routine-button,
+  .thumb-flow-button {
+    @apply grid min-w-0 content-center items-center gap-x-2 gap-y-1 text-left;
+  }
+
+  .action-button {
+    @apply grid-cols-1;
+  }
+
+  .action-button.has-icon,
+  .rail-scene-button,
+  .routine-button,
+  .thumb-flow-button {
+    @apply grid-cols-[auto_minmax(0,1fr)];
+  }
+
+  .action-icon,
+  .scene-icon,
+  .tab-icon {
+    @apply grid place-items-center rounded-full border border-caa-line bg-white/[0.045] text-caa-cool;
+  }
+
+  .action-icon {
+    @apply row-span-2 h-[30px] w-[30px] text-[0.86rem] font-bold;
+  }
+
+  .scene-icon {
+    @apply row-span-2 h-7 w-7 text-[0.82rem];
+  }
+
+  .action-title {
+    @apply min-w-0 break-words;
+  }
+
+  .action-button small,
+  .dock-button small,
+  .rail-scene-button small,
+  .routine-button small,
+  .thumb-flow-button small {
+    @apply min-w-0 text-[0.76rem] text-caa-muted;
+  }
+
+  .action-button.action-strong,
+  .dock-button.action-strong,
+  .routine-button.action-strong,
+  .thumb-flow-button.action-strong {
+    @apply border-caa-accent/30 bg-caa-accent/20;
+  }
+
+  .action-button.action-danger {
+    @apply border-caa-danger/30 bg-caa-danger/10 text-[#ffd8d4];
+  }
+
+  .action-wide {
+    @apply col-span-2;
+  }
+
+  .mode-panel {
+    @apply overflow-hidden p-4;
+  }
+
+  .thumb-flow-panel {
+    @apply rounded-lg border border-caa-accent/25 bg-[rgba(16,22,28,0.92)] p-3.5 shadow-none;
+  }
+
+  .thumb-flow-button {
+    @apply min-h-[68px];
+  }
+
+  .mode-header,
+  .mode-values,
+  .touch-actions,
+  .remote-key-row,
+  .tab-bar,
+  .launch-columns,
+  .smart-panel-head {
+    @apply flex gap-3;
+  }
+
+  .mode-header,
+  .smart-panel-head {
+    @apply items-start justify-between;
+  }
+
+  .mode-values,
+  .touch-actions {
+    @apply flex-wrap;
+  }
+
+  .mini-pill {
+    @apply inline-flex min-h-[34px] items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+  }
+
+  .status-pill {
+    @apply inline-flex min-h-[36px] items-center rounded-full border border-caa-line px-3 text-sm;
+  }
+
+  .status-pending {
+    @apply border-caa-accent/25 bg-caa-accent/10 text-[#ffd9b0];
+  }
+
+  .status-ok {
+    @apply border-caa-ok/25 bg-caa-ok/10 text-[#c9ffe9];
+  }
+
+  .status-danger {
+    @apply border-caa-danger/30 bg-caa-danger/10 text-[#ffd4d0];
+  }
+
+  .pair-assist {
+    @apply rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-3 text-sm text-[#c9ffe9];
+  }
+
+  .touchpad {
+    @apply relative my-3 min-h-[clamp(220px,32svh,340px)] overflow-hidden rounded-lg border border-caa-line bg-white/[0.03] [touch-action:none];
+  }
+
+  .touchpad.is-touching {
+    @apply border-caa-cool/40 shadow-[inset_0_0_0_1px_rgba(121,229,198,0.14),0_20px_60px_rgba(0,0,0,0.28)];
+  }
+
+  .touchpad.is-scrolling {
+    @apply border-caa-accent/40;
+  }
+
+  .touchpad.is-dragging {
+    @apply border-caa-ok/40 bg-caa-ok/10;
+  }
+
+  .touchpad-mesh {
+    @apply absolute inset-0 opacity-60;
+  }
+
+  .touchpad-edge {
+    @apply absolute z-[1] grid min-h-9 place-items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-[0.8rem] text-[#d8fff0] backdrop-blur-md;
+  }
+
+  .touchpad-edge-left {
+    @apply left-3 top-1/2 -translate-y-1/2;
+  }
+
+  .touchpad-edge-right {
+    @apply right-3 top-1/2 -translate-y-1/2;
+  }
+
+  .touchpad-edge-bottom {
+    @apply bottom-3 left-1/2 -translate-x-1/2;
+  }
+
+  .touchpad-cursor {
+    @apply absolute h-5 w-5 rounded-full border border-caa-cool/70 bg-caa-cool/20;
+  }
+
+  .gesture-hint {
+    @apply absolute left-3 top-3 z-[2] max-w-[calc(100%_-_24px)] rounded-full border border-caa-line bg-black/25 px-3 py-1.5 text-xs text-caa-muted backdrop-blur-md;
+  }
+
+  .touchpad-copy {
+    @apply absolute bottom-3.5 left-3.5 right-3.5 grid gap-1.5;
+  }
+
+  .touchpad-copy strong {
+    @apply text-[1.03rem] text-caa-text;
+  }
+
+  .touch-actions .action-button {
+    @apply flex-1 basis-40;
+  }
+
+  .scheduler-card {
+    @apply mb-4 gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
+  }
+
+  .scheduler-row {
+    @apply grid grid-cols-[minmax(120px,0.7fr)_minmax(140px,1fr)_minmax(130px,0.9fr)] items-end gap-3;
+  }
+
+  .scheduler-field {
+    @apply m-0;
+  }
+
+  .sleep-card {
+    @apply gap-3 bg-[rgba(16,22,28,0.92)] p-3.5 shadow-none;
+  }
+
+  .sleep-status-row {
+    @apply flex items-start justify-between gap-3;
+  }
+
+  .sleep-status-row .inline-note {
+    @apply max-w-[58%] text-right leading-snug;
+  }
+
+  .sleep-preset-grid {
+    @apply grid grid-cols-5 gap-2;
+  }
+
+  .sleep-preset-button {
+    @apply grid min-h-[62px] content-center justify-items-center border border-caa-accent/25 bg-white/[0.045] px-1.5 py-2 text-center;
+  }
+
+  .sleep-preset-button strong {
+    @apply font-display text-[1.08rem];
+  }
+
+  .sleep-preset-button span {
+    @apply text-[0.74rem] text-caa-muted;
+  }
+
+  .sleep-preset-custom {
+    @apply border-caa-cool/25;
+  }
+
+  .remote-key-row {
+    @apply mt-3 grid grid-cols-3 gap-2;
+  }
+
+  .remote-key-button {
+    @apply min-h-[52px];
+  }
+
+  .dpad-shell {
+    @apply mx-auto mt-3.5 mb-2 grid w-full max-w-[330px] grid-cols-[70px_146px_70px] grid-rows-[70px_146px_70px] items-center justify-center;
+  }
+
+  .dpad-up {
+    @apply col-start-2 row-start-1;
+  }
+
+  .dpad-left {
+    @apply col-start-1 row-start-2;
+  }
+
+  .dpad-right {
+    @apply col-start-3 row-start-2;
+  }
+
+  .dpad-down {
+    @apply col-start-2 row-start-3;
+  }
+
+  .dpad-button {
+    @apply h-full min-h-0 w-full self-stretch justify-self-stretch rounded-lg bg-white/[0.06] text-[1.24rem];
+  }
+
+  .dpad-button.is-pressed,
+  .remote-key-button.is-pressed {
+    @apply border-caa-accent/30 bg-caa-accent/15;
+  }
+
+  .ok-button {
+    @apply col-start-2 row-start-2 mx-auto grid h-[146px] w-[146px] select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:none];
+  }
+
+  .ok-button strong {
+    @apply font-display text-[1.8rem];
+  }
+
+  .ok-button span {
+    @apply text-[0.92rem] leading-snug text-caa-muted;
+  }
+
+  .ok-button.is-holding {
+    @apply border-caa-cool/50 shadow-[0_0_0_12px_rgba(121,229,198,0.08)];
+  }
+
+  .ok-button.is-confirming {
+    @apply border-caa-accent/50 shadow-[0_0_0_12px_rgba(255,155,84,0.08)];
+  }
+
+  .mode-help {
+    @apply mt-2.5 text-caa-muted leading-relaxed;
+  }
+
+  .remote-hint {
+    @apply mt-3 rounded-lg border border-caa-cool/20 bg-caa-cool/10 px-3.5 py-3 text-[0.92rem] leading-snug text-[#c9ffe9];
+  }
+
+  .center-actions-panel {
+    @apply rounded-lg border border-caa-line bg-[rgba(16,22,28,0.84)] p-3.5 shadow-none;
+  }
+
+  .quick-strip .compact-grid {
+    @apply grid-cols-6;
+  }
+
+  .quick-strip .action-button {
+    @apply min-h-[68px];
+  }
+
+  .smart-panel {
+    @apply gap-3 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-3.5;
+  }
+
+  .smart-cycle-button {
+    @apply min-h-9 cursor-pointer rounded-full border border-caa-lineStrong bg-white/[0.04] px-3 text-caa-text;
+  }
+
+  .smart-panel .action-button,
+  .routine-button {
+    @apply min-h-[72px];
+  }
+
+  .tab-bar {
+    @apply sticky bottom-2 z-10 flex flex-wrap gap-1.5 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.92)] p-2 backdrop-blur-xl;
+  }
+
+  .tab-button {
+    @apply grid min-h-[54px] flex-1 basis-[76px] justify-items-center gap-1 px-2 py-1.5 text-[0.82rem];
+  }
+
+  .tab-button.is-active,
+  .rail-scene-button.is-active {
+    @apply border-caa-cool/40 bg-caa-cool/10;
+  }
+
+  .tab-icon {
+    @apply h-6 w-6 text-[0.78rem];
+  }
+
+  .panel {
+    @apply p-5;
+  }
+
+  .panel.is-active {
+    @apply grid;
+  }
+
+  .launch-columns > div {
+    @apply min-w-0 w-full;
+  }
+
+  .launch-grid {
+    @apply grid-cols-2;
+  }
+
+  .launch-card,
+  .quick-card,
+  .stack-item,
+  .setting-card {
+    @apply grid gap-2.5 rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5;
+  }
+
+  .launch-card strong,
+  .quick-card strong,
+  .stack-item strong,
+  .setting-card strong {
+    @apply font-display;
+  }
+
+  .setting-card {
+    @apply gap-3.5;
+  }
+
+  .setting-head {
+    @apply flex items-start justify-between gap-3;
+  }
+
+  .launch-card .card-actions,
+  .quick-card .card-actions {
+    @apply flex flex-wrap gap-2.5;
+  }
+
+  .quick-card .dock-button,
+  .launch-card .dock-button {
+    @apply min-h-11 px-3 py-2.5;
+  }
+
+  .toggle-line {
+    @apply flex items-center justify-between gap-3.5 rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5;
+  }
+
+  .toggle-line input {
+    @apply h-[22px] w-[22px];
+  }
+
+  .host-trust-toggle {
+    @apply mt-3.5;
+  }
+
+  .host-trust-toggle span {
+    @apply grid gap-1;
+  }
+
+  .host-trust-toggle small {
+    @apply text-caa-muted;
+  }
+
+  #settingsSummary,
+  #sensitivityMeter,
+  #scrollSensitivityValue {
+    @apply leading-relaxed;
+  }
+
+  .toast {
+    @apply fixed bottom-6 left-1/2 max-w-[min(90vw,460px)] -translate-x-1/2 rounded-full border border-caa-accent/30 bg-[rgba(12,17,25,0.95)] px-[18px] py-3.5 shadow-panel;
+  }
+
+  .confirm-sheet {
+    @apply fixed inset-0 z-20 grid items-end justify-items-center p-5;
+  }
+
+  .confirm-backdrop {
+    @apply absolute inset-0 bg-black/55 backdrop-blur-md;
+  }
+
+  .confirm-card {
+    @apply relative z-[1] w-full max-w-[520px] animate-sheet rounded-lg border border-caa-danger/30 bg-[rgba(18,24,36,0.98)] p-5 shadow-panel;
+  }
+
+  .confirm-actions {
+    @apply mt-[18px] grid grid-cols-[minmax(110px,0.45fr)_minmax(0,1fr)] gap-3;
+  }
+
+  .confirm-hold-button {
+    @apply relative grid min-h-[66px] cursor-pointer content-center gap-1 overflow-hidden rounded-lg border border-caa-danger/40 bg-caa-danger/10 text-[#fff0ee] [touch-action:none];
+  }
+
+  .confirm-hold-button strong,
+  .confirm-hold-button small {
+    @apply relative z-[1];
+  }
+
+  .confirm-hold-button small {
+    @apply text-[#fff0ee]/70;
+  }
+
+  .confirm-hold-fill {
+    @apply absolute inset-0 origin-left scale-x-0 bg-gradient-to-r from-caa-danger/70 to-caa-accent/60 transition-transform duration-[60ms] ease-linear;
+  }
+
+  .confirm-hold-button.is-holding {
+    @apply shadow-[0_0_0_8px_rgba(255,111,97,0.08)];
+  }
+
+  .host-hero,
+  .host-grid {
+    @apply mt-[18px];
+  }
+
+  .host-hero {
+    @apply grid grid-cols-[minmax(240px,0.8fr)_minmax(280px,0.8fr)_minmax(260px,1fr)] gap-[18px];
+  }
+
+  .host-block {
+    @apply p-5;
+  }
+
+  .qr-block {
+    @apply grid justify-items-center;
+  }
+
+  .qr-image {
+    @apply aspect-square w-full max-w-60 rounded-lg bg-white p-3;
+  }
+
+  .code-display {
+    @apply font-display text-5xl tracking-normal;
+  }
+
+  .link-list {
+    @apply mt-3.5 gap-2.5;
+  }
+
+  .host-grid {
+    @apply grid grid-cols-2 gap-[18px];
+  }
+}
+
+@layer utilities {
+  @media (min-width: 1181px) {
+    .remote-cockpit {
+      @apply grid-cols-[minmax(380px,1.08fr)_minmax(260px,0.78fr)_minmax(280px,0.86fr)];
+    }
+
+    .remote-cockpit > .center-stage {
+      @apply order-1;
+    }
+
+    .remote-cockpit > .remote-rail:first-of-type {
+      @apply order-2;
+    }
+
+    .remote-cockpit > .remote-rail:last-of-type {
+      @apply order-3;
+    }
+  }
+
+  @media (max-width: 1180px) {
+    .remote-cockpit {
+      @apply grid-cols-1;
+    }
+
+    .remote-rail {
+      @apply grid grid-cols-3 items-start gap-2.5;
+    }
+
+    .launch-columns,
+    .host-hero,
+    .host-grid,
+    .pair-stage {
+      @apply grid-cols-1;
+    }
+  }
+
+  @media (orientation: portrait) {
+    .remote-cockpit {
+      @apply grid-cols-1;
+    }
+
+    .remote-rail {
+      @apply grid grid-cols-1 gap-2.5;
+    }
+
+    .dpad-shell {
+      @apply grid-cols-[80px_144px_80px] grid-rows-[80px_144px_80px];
+    }
+
+    .ok-button {
+      @apply h-36 w-36;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .app-shell {
+      @apply w-[calc(100%_-_18px)] max-w-[1440px] pt-4;
+    }
+
+    h1 {
+      @apply text-[2.4rem];
+    }
+
+    h2 {
+      @apply text-[1.55rem];
+    }
+
+    .shell-topbar,
+    .mode-header,
+    .status-strip-side,
+    .setting-head {
+      @apply flex-col;
+    }
+
+    .status-strip {
+      @apply items-stretch;
+    }
+
+    .control-header {
+      @apply grid-cols-1 gap-2 px-2.5 py-2.5;
+    }
+
+    .control-header .eyebrow,
+    .control-header .subline {
+      @apply hidden;
+    }
+
+    .control-header .status-title {
+      @apply overflow-hidden text-ellipsis whitespace-nowrap text-base;
+    }
+
+    .control-header .status-strip-side {
+      @apply w-full flex-row items-center justify-between gap-2;
+    }
+
+    .host-glyph {
+      @apply mr-2 h-[34px] w-[34px];
+    }
+
+    #controllerState {
+      @apply min-h-[34px] px-2.5 text-[0.78rem];
+    }
+
+    .mode-switch {
+      @apply flex-none gap-1 p-1;
+    }
+
+    .mode-switch-button {
+      @apply min-h-[34px] min-w-[74px] px-2.5;
+    }
+
+    .action-grid,
+    .scene-grid,
+    .launch-grid,
+    .compact-grid,
+    .thumb-flow-grid,
+    .smart-action-grid,
+    .routine-grid {
+      @apply grid-cols-2;
+    }
+
+    .quick-strip .compact-grid {
+      @apply grid-cols-3;
+    }
+
+    body.is-remote-active .remote-screen {
+      @apply pb-28;
+    }
+
+    body.is-remote-active .tab-bar {
+      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20;
+    }
+
+    .remote-key-row {
+      @apply grid-cols-3 gap-1.5;
+    }
+
+    .remote-key-button {
+      @apply min-h-[46px] p-2 text-[0.88rem];
+    }
+
+    .scheduler-row {
+      @apply grid-cols-1;
+    }
+
+    .sleep-status-row {
+      @apply flex-col;
+    }
+
+    .sleep-status-row .inline-note {
+      @apply max-w-full text-left;
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 560px) {
+    .app-shell {
+      @apply w-[calc(100%_-_16px)] max-w-[1440px] pt-2.5;
+    }
+
+    .remote-screen {
+      @apply pb-4;
+    }
+
+    .shell-topbar {
+      @apply mb-2.5;
+    }
+
+    .shell-topbar h1,
+    .shell-topbar .subline {
+      @apply hidden;
+    }
+
+    .status-strip {
+      @apply px-3.5 py-3;
+    }
+
+    .control-header {
+      @apply order-none grid-cols-[minmax(0,1fr)_auto] px-2.5 py-2;
+    }
+
+    #lockBanner {
+      @apply order-1;
+    }
+
+    .control-header .eyebrow,
+    .control-header .subline {
+      @apply hidden;
+    }
+
+    .control-header .status-title {
+      @apply text-base;
+    }
+
+    .control-header .status-strip-side {
+      @apply flex-row items-center;
+    }
+
+    .host-glyph {
+      @apply h-[34px] w-[34px];
+    }
+
+    .remote-cockpit {
+      @apply order-3 grid-cols-[minmax(320px,1fr)_minmax(244px,0.78fr)_minmax(220px,0.7fr)] gap-2;
+    }
+
+    .remote-cockpit > .center-stage {
+      @apply order-1;
+    }
+
+    .remote-cockpit > .remote-rail:first-of-type {
+      @apply order-2;
+    }
+
+    .remote-cockpit > .remote-rail:last-of-type {
+      @apply order-3;
+    }
+
+    .remote-rail {
+      @apply grid-cols-1 gap-2.5;
+    }
+
+    .mini-panel-head {
+      @apply mb-2.5;
+    }
+
+    .touchpad {
+      @apply min-h-[min(30svh,230px)];
+    }
+
+    .mini-panel,
+    .panel,
+    .mode-panel,
+    .center-actions-panel {
+      @apply p-2.5;
+    }
+
+    .thumb-flow-panel {
+      @apply p-2.5;
+    }
+
+    .thumb-flow-panel .mini-panel-head {
+      @apply hidden;
+    }
+
+    .thumb-flow-grid {
+      @apply grid-cols-2;
+    }
+
+    .thumb-flow-button {
+      @apply min-h-[50px] px-2 py-1.5;
+    }
+
+    .thumb-flow-button small {
+      @apply hidden;
+    }
+
+    .mode-header {
+      @apply gap-2;
+    }
+
+    .mode-header h3 {
+      @apply text-base;
+    }
+
+    .remote-key-row {
+      @apply hidden;
+    }
+
+    .dpad-shell {
+      @apply mt-1.5 w-full max-w-[196px] grid-cols-[42px_78px_42px] grid-rows-[42px_78px_42px];
+    }
+
+    .ok-button {
+      @apply h-[78px] w-[78px] p-2;
+    }
+
+    .ok-button strong {
+      @apply text-xl;
+    }
+
+    .ok-button span,
+    .mode-help,
+    .remote-hint {
+      @apply hidden;
+    }
+
+    body.is-remote-active .tab-bar,
+    .tab-bar {
+      @apply static left-auto right-auto bottom-auto order-2 p-1.5;
+    }
+
+    .panel-stack {
+      @apply order-4;
+    }
+
+    .tab-button {
+      @apply min-h-[42px] px-2 py-1 text-[0.74rem];
+    }
+
+    .tab-icon {
+      @apply h-5 w-5;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .confirm-actions {
+      @apply grid-cols-1;
+    }
+
+    .touchpad-copy {
+      @apply right-3.5;
+    }
+
+    .gesture-hint {
+      @apply max-w-[calc(100%_-_36px)];
+    }
+
+    .quick-strip .compact-grid,
+    .smart-action-grid,
+    .routine-grid {
+      @apply grid-cols-3;
+    }
+
+    .thumb-flow-panel {
+      @apply p-2;
+    }
+
+    .thumb-flow-panel .mini-panel-head {
+      @apply hidden;
+    }
+
+    .thumb-flow-grid {
+      @apply grid-cols-4;
+    }
+
+    .thumb-flow-button {
+      @apply min-h-[58px] grid-cols-1 justify-items-center px-1.5 py-2 text-center;
+    }
+
+    .thumb-flow-button .action-icon {
+      @apply row-span-1;
+    }
+
+    .thumb-flow-button .action-title {
+      @apply text-[0.78rem];
+    }
+
+    .thumb-flow-button small {
+      @apply hidden;
+    }
+
+    .mode-help {
+      @apply hidden;
+    }
+
+    .tab-bar {
+      @apply grid grid-cols-6 overflow-visible;
+    }
+
+    .tab-button {
+      @apply min-w-0 flex-auto px-1 text-[0.72rem];
+    }
+
+    .quick-strip .action-button,
+    .smart-panel .action-button {
+      @apply min-h-[66px] px-2 py-2.5;
+    }
+
+    .dpad-shell {
+      @apply mt-2.5 w-full max-w-[272px] grid-cols-[58px_112px_58px] grid-rows-[58px_112px_58px];
+    }
+
+    .ok-button {
+      @apply h-28 w-28;
+    }
+
+    .action-icon {
+      @apply h-[26px] w-[26px] whitespace-nowrap text-[0.68rem] leading-none;
+    }
+  }
+}

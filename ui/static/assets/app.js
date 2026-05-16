@@ -35,6 +35,7 @@ const state = {
   confirmProgressTimer: 0,
   confirmHoldStartedAt: 0,
   autoPairCode: "",
+  autoTrustPairing: false,
   dragLocked: false,
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
   okGesture: {
@@ -129,10 +130,10 @@ const SYSTEM_ACTIONS = [
 
 const PRIMARY_ACTIONS = [
   { label: "播放 / 暂停", hint: "Media", icon: "▶", type: "media", action: "play_pause", strong: true },
+  { label: "音量 -", hint: "Media", icon: "−", type: "media", action: "volume_down" },
   { label: "音量 +", hint: "Media", icon: "＋", type: "media", action: "volume_up" },
+  { label: "静音", hint: "Media", icon: "⌁", type: "media", action: "mute" },
   { label: "全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen" },
-  { label: "地址栏", hint: "Ctrl + L", icon: "◎", type: "shortcut", action: "browser_address" },
-  { label: "任务切换", hint: "Alt + Tab", icon: "▣", type: "shortcut", action: "alt_tab", strong: true },
   { label: "ESC", hint: "返回", icon: "Esc", type: "key", key: "esc" },
 ];
 
@@ -144,6 +145,62 @@ const QUICK_SYSTEM_ACTIONS = [
   { label: "60 分钟关机", hint: "可取消", icon: "60", type: "system", action: "shutdown_schedule_3600", confirm: "确认 60 分钟后自动关机？" },
   { label: "屏幕关闭", hint: "显示器电源", icon: "▭", type: "system", action: "display_off" },
   { label: "唤醒屏幕", hint: "显示器电源", icon: "▣", type: "system", action: "display_on" },
+];
+
+const ROUTINES = [
+  {
+    id: "cinema",
+    label: "观影启动",
+    hint: "全屏 + 播放",
+    icon: "▶",
+    strong: true,
+    steps: [
+      { type: "shortcut", action: "browser_fullscreen" },
+      { type: "media", action: "play_pause", delay: 180 },
+    ],
+  },
+  {
+    id: "sleep_30",
+    label: "睡前 30",
+    hint: "低亮度 + 定时",
+    icon: "30",
+    confirm: "确认切到低亮度，并在 30 分钟后自动关机？",
+    steps: [
+      { type: "system", action: "brightness_set_25" },
+      { type: "system", action: "shutdown_schedule_1800", confirm: true, delay: 160 },
+    ],
+  },
+  {
+    id: "away",
+    label: "离开屏幕",
+    hint: "关闭显示器",
+    icon: "▭",
+    steps: [
+      { type: "system", action: "display_off" },
+    ],
+  },
+  {
+    id: "desktop",
+    label: "回到桌面",
+    hint: "Win + D",
+    icon: "⌂",
+    steps: [
+      { type: "shortcut", action: "desktop" },
+    ],
+  },
+];
+
+const THUMB_FLOWS = [
+  { label: "观影", hint: "全屏播放", icon: "▶", routineId: "cinema", strong: true },
+  {
+    label: "找片",
+    hint: "地址栏 + 键盘",
+    icon: "◎",
+    tab: "keyboard",
+    action: { label: "输入网址", type: "shortcut", action: "browser_address" },
+  },
+  { label: "触控", hint: "滑动鼠标", icon: "◌", mode: "touch" },
+  { label: "睡前", hint: "30 分钟", icon: "30", routineId: "sleep_30" },
 ];
 
 const SCENE_TABS = [
@@ -224,6 +281,7 @@ function cacheUI() {
   ui.pairCodeInput = document.getElementById("pairCodeInput");
   ui.pairCodeAssist = document.getElementById("pairCodeAssist");
   ui.deviceLabelInput = document.getElementById("deviceLabelInput");
+  ui.pairButton = document.getElementById("pairButton");
   ui.pairError = document.getElementById("pairError");
   ui.deviceNameLabel = document.getElementById("deviceNameLabel");
   ui.controllerState = document.getElementById("controllerState");
@@ -254,11 +312,13 @@ function cacheUI() {
   ui.sceneGrid = document.getElementById("sceneGrid");
   ui.quickLaunchGrid = document.getElementById("quickLaunchGrid");
   ui.quickTvGrid = document.getElementById("quickTvGrid");
+  ui.thumbFlowGrid = document.getElementById("thumbFlowGrid");
   ui.primaryActionGrid = document.getElementById("primaryActionGrid");
   ui.browserQuickGrid = document.getElementById("browserQuickGrid");
   ui.mediaQuickGrid = document.getElementById("mediaQuickGrid");
   ui.systemQuickGrid = document.getElementById("systemQuickGrid");
   ui.smartActionGrid = document.getElementById("smartActionGrid");
+  ui.routineGrid = document.getElementById("routineGrid");
   ui.smartNextButton = document.getElementById("smartNextButton");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.browserGrid = document.getElementById("browserGrid");
@@ -268,6 +328,9 @@ function cacheUI() {
   ui.scheduleShutdownButton = document.getElementById("scheduleShutdownButton");
   ui.cancelShutdownButton = document.getElementById("cancelShutdownButton");
   ui.shutdownStatus = document.getElementById("shutdownStatus");
+  ui.shutdownStatusMini = document.getElementById("shutdownStatusMini");
+  ui.shutdownPresetButtons = Array.from(document.querySelectorAll("[data-shutdown-minutes]"));
+  ui.customSleepButton = document.getElementById("customSleepButton");
   ui.launcherGrid = document.getElementById("launcherGrid");
   ui.tvGrid = document.getElementById("tvGrid");
   ui.textInput = document.getElementById("textInput");
@@ -309,6 +372,10 @@ function bindStaticEvents() {
   ui.naturalScrollToggle.addEventListener("change", handleNaturalScrollToggle);
   ui.scheduleShutdownButton.addEventListener("click", scheduleCustomShutdown);
   ui.cancelShutdownButton.addEventListener("click", cancelScheduledShutdown);
+  ui.shutdownPresetButtons.forEach((button) => {
+    button.addEventListener("click", () => schedulePresetShutdown(button));
+  });
+  ui.customSleepButton.addEventListener("click", openCustomShutdown);
   ui.clearPairingButton.addEventListener("click", clearPairing);
   ui.smartNextButton.addEventListener("click", cycleSmartActions);
   bindConfirmSheet();
@@ -343,6 +410,8 @@ function renderStaticPanels() {
   renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
   renderActionGrid(ui.systemQuickGrid, QUICK_SYSTEM_ACTIONS);
   renderSceneGrid();
+  renderThumbFlows();
+  renderRoutineGrid();
   renderSmartActions();
   setControlMode(state.controlMode || "button", true);
   setActiveTab(state.activeTab);
@@ -372,6 +441,37 @@ function renderSceneGrid() {
     button.addEventListener("click", () => setActiveTab(item.tab));
     return button;
   }));
+}
+
+function renderThumbFlows() {
+  ui.thumbFlowGrid.replaceChildren(...THUMB_FLOWS.map(createThumbFlowButton));
+}
+
+function createThumbFlowButton(flow) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "thumb-flow-button";
+  if (flow.strong) {
+    button.classList.add("action-strong");
+  }
+
+  const icon = document.createElement("span");
+  icon.className = "action-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = flow.icon;
+  button.appendChild(icon);
+
+  const title = document.createElement("span");
+  title.className = "action-title";
+  title.textContent = flow.label;
+  button.appendChild(title);
+
+  const hint = document.createElement("small");
+  hint.textContent = flow.hint;
+  button.appendChild(hint);
+
+  button.addEventListener("click", () => executeThumbFlow(flow, button));
+  return button;
 }
 
 function renderActionGrid(container, actions) {
@@ -413,6 +513,37 @@ function createActionButton(config) {
   return button;
 }
 
+function renderRoutineGrid() {
+  ui.routineGrid.replaceChildren(...ROUTINES.map(createRoutineButton));
+}
+
+function createRoutineButton(routine) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "routine-button";
+  if (routine.strong) {
+    button.classList.add("action-strong");
+  }
+
+  const icon = document.createElement("span");
+  icon.className = "action-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = routine.icon;
+  button.appendChild(icon);
+
+  const title = document.createElement("span");
+  title.className = "action-title";
+  title.textContent = routine.label;
+  button.appendChild(title);
+
+  const hint = document.createElement("small");
+  hint.textContent = routine.hint;
+  button.appendChild(hint);
+
+  button.addEventListener("click", () => executeRoutine(routine, button));
+  return button;
+}
+
 function renderSmartActions() {
   const actions = SMART_ACTIONS[state.activeTab] || SMART_ACTIONS.keyboard;
   const pageSize = 3;
@@ -428,6 +559,27 @@ function cycleSmartActions() {
   flashElement(ui.smartNextButton);
 }
 
+async function executeThumbFlow(flow, sourceElement) {
+  if (flow.mode) {
+    setControlMode(flow.mode, true);
+  }
+  if (flow.tab) {
+    setActiveTab(flow.tab);
+  }
+  if (flow.action) {
+    return executeAction(flow.action, sourceElement);
+  }
+  if (flow.routineId) {
+    const routine = ROUTINES.find((item) => item.id === flow.routineId);
+    if (routine) {
+      return executeRoutine(routine, sourceElement);
+    }
+  }
+  flashElement(sourceElement);
+  showToast(flow.label);
+  return true;
+}
+
 async function executeAction(config, sourceElement) {
   if (config.confirm) {
     const confirmed = await confirmWithHold(config.label || "确认执行", config.confirm);
@@ -436,27 +588,7 @@ async function executeAction(config, sourceElement) {
     }
   }
 
-  let ok = false;
-  switch (config.type) {
-    case "key":
-      ok = await postAction({ type: "key", key: config.key, modifiers: config.modifiers || [] });
-      break;
-    case "shortcut":
-    case "media":
-      ok = await postAction({ type: config.type, action: config.action });
-      break;
-    case "system":
-      ok = await postAction({ type: "system", action: config.action, confirm: Boolean(config.confirm) });
-      break;
-    case "launcher":
-      ok = await postAction({ type: "launcher", targetId: config.targetId });
-      break;
-    case "tv":
-      ok = await postAction({ type: "tv", targetId: config.targetId });
-      break;
-    default:
-      break;
-  }
+  const ok = await postAction(actionPayload(config));
   if (ok) {
     flashElement(sourceElement);
     announceAction(config);
@@ -465,6 +597,54 @@ async function executeAction(config, sourceElement) {
     }
   }
   return ok;
+}
+
+async function executeRoutine(routine, sourceElement) {
+  if (routine.confirm) {
+    const confirmed = await confirmWithHold(routine.label, routine.confirm);
+    if (!confirmed) {
+      return false;
+    }
+  }
+
+  for (const step of routine.steps) {
+    const ok = await postAction(actionPayload(step));
+    if (!ok) {
+      return false;
+    }
+    if (step.delay) {
+      await wait(step.delay);
+    }
+  }
+
+  flashElement(sourceElement);
+  showToast(`${routine.label}已执行`);
+  if (routine.steps.some((step) => step.type === "system")) {
+    refreshBootstrap(true);
+  }
+  return true;
+}
+
+function actionPayload(config) {
+  switch (config.type) {
+    case "key":
+      return { type: "key", key: config.key, modifiers: config.modifiers || [] };
+    case "shortcut":
+    case "media":
+      return { type: config.type, action: config.action };
+    case "system":
+      return { type: "system", action: config.action, confirm: Boolean(config.confirm) };
+    case "launcher":
+      return { type: "launcher", targetId: config.targetId };
+    case "tv":
+      return { type: "tv", targetId: config.targetId };
+    default:
+      return { type: config.type, action: config.action };
+  }
+}
+
+function wait(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function bindConfirmSheet() {
@@ -549,7 +729,7 @@ async function handlePairSubmit(event) {
 
   const code = ui.pairCodeInput.value.trim();
   const label = (ui.deviceLabelInput.value.trim() || guessDeviceLabel()).slice(0, 24);
-  if (!code) {
+  if (state.bootstrap?.requiresPairCode !== false && !code) {
     setPairError("请输入配对码。");
     return;
   }
@@ -585,6 +765,11 @@ async function refreshBootstrap(silent = false) {
       resetStoredPairing();
     }
 
+    if (!data.paired && data.trustedLAN && data.requiresPairCode === false) {
+      await pairTrustedLANDevice(silent);
+      return;
+    }
+
     if (data.paired && data.canControl) {
       ensureSocket();
     } else if (!data.canControl) {
@@ -595,6 +780,36 @@ async function refreshBootstrap(silent = false) {
       showToast(error.message);
     }
     setConnectionState("服务不可达", "status-danger");
+  }
+}
+
+async function pairTrustedLANDevice(silent = false) {
+  if (state.autoTrustPairing) {
+    return;
+  }
+  state.autoTrustPairing = true;
+  try {
+    const label = (ui.deviceLabelInput.value.trim() || state.deviceLabel || guessDeviceLabel()).slice(0, 24);
+    const response = await request("/api/pair", {
+      method: "POST",
+      auth: false,
+      body: { code: "", label },
+    });
+    state.token = response.token;
+    state.deviceLabel = response.label;
+    localStorage.setItem(STORAGE_KEYS.token, state.token);
+    localStorage.setItem(STORAGE_KEYS.deviceLabel, state.deviceLabel);
+    ui.deviceLabelInput.value = state.deviceLabel;
+    if (!silent) {
+      showToast("可信局域网已连接");
+    }
+    await refreshBootstrap(true);
+  } catch (error) {
+    if (!silent) {
+      setPairError(error.message);
+    }
+  } finally {
+    state.autoTrustPairing = false;
   }
 }
 
@@ -623,9 +838,17 @@ function renderBootstrap(data) {
     ui.pairScreen.classList.remove("hidden");
     ui.remoteScreen.classList.add("hidden");
     document.body.classList.remove("is-remote-active");
-    setConnectionState("等待配对", "status-pending");
+    setConnectionState(data.requiresPairCode === false ? "可信局域网连接中" : "等待配对", "status-pending");
     ui.lockBanner.classList.add("hidden");
-    if (data.pairCode) {
+    if (data.trustedLAN && data.requiresPairCode === false) {
+      ui.pairCodeAssist.textContent = "可信局域网已开启，当前设备会免验证码连接。";
+      ui.pairCodeAssist.classList.remove("hidden");
+      ui.pairCodeInput.value = "";
+      ui.pairCodeInput.disabled = true;
+      ui.pairButton.textContent = "免验证码连接";
+    } else if (data.pairCode) {
+      ui.pairCodeInput.disabled = false;
+      ui.pairButton.textContent = "确认配对";
       ui.pairCodeAssist.textContent = `当前主机配对码 ${data.pairCode}，已自动填入`;
       ui.pairCodeAssist.classList.remove("hidden");
       if (!ui.pairCodeInput.value || ui.pairCodeInput.value === state.autoPairCode) {
@@ -685,6 +908,20 @@ async function sendText() {
 
 async function scheduleCustomShutdown() {
   const minutes = Math.round(Number.parseFloat(ui.shutdownMinutesInput.value));
+  await scheduleShutdownMinutes(minutes, ui.scheduleShutdownButton);
+}
+
+async function schedulePresetShutdown(button) {
+  const minutes = Number.parseInt(button.dataset.shutdownMinutes || "", 10);
+  await scheduleShutdownMinutes(minutes, button);
+}
+
+function openCustomShutdown() {
+  setActiveTab("system");
+  document.getElementById("panel-system")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function scheduleShutdownMinutes(minutes, sourceElement) {
   if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
     showToast("请输入 1 到 720 分钟");
     return;
@@ -699,6 +936,7 @@ async function scheduleCustomShutdown() {
     confirm: true,
   });
   if (ok) {
+    flashElement(sourceElement);
     showToast(`已设置 ${minutes} 分钟后关机`);
     refreshBootstrap(true);
   }
@@ -716,20 +954,26 @@ function renderScheduledShutdown(info) {
   const shutdown = info?.active ? info : null;
   window.clearInterval(state.shutdownStatusTimer);
   state.shutdownStatusTimer = 0;
+  const statusTargets = [ui.shutdownStatus, ui.shutdownStatusMini].filter(Boolean);
+  const setStatusText = (text) => {
+    statusTargets.forEach((target) => {
+      target.textContent = text;
+    });
+  };
 
   const render = () => {
     if (!shutdown) {
-      ui.shutdownStatus.textContent = "未设置定时关机";
+      setStatusText("未设置定时关机");
       ui.cancelShutdownButton.disabled = false;
       return;
     }
     const shutdownAt = new Date(shutdown.shutdownAt);
     const remainingMs = shutdownAt.getTime() - Date.now();
     if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
-      ui.shutdownStatus.textContent = "定时关机即将执行";
+      setStatusText("定时关机即将执行");
       return;
     }
-    ui.shutdownStatus.textContent = `已设置 ${formatDateTime(shutdownAt)} 关机，剩余 ${formatRemaining(remainingMs)}`;
+    setStatusText(`已设置 ${formatDateTime(shutdownAt)} 关机，剩余 ${formatRemaining(remainingMs)}`);
   };
 
   render();
