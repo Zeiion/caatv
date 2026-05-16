@@ -8,8 +8,18 @@ const STORAGE_KEYS = {
   threeFingerDrag: "caatv.threeFingerDrag",
   naturalScroll: "caatv.naturalScroll",
   activeTab: "caatv.activeTab",
+  activeSubcategories: "caatv.activeSubcategories",
   controlMode: "caatv.controlMode",
 };
+
+function readStoredSubcategories() {
+  try {
+    const value = JSON.parse(localStorage.getItem(STORAGE_KEYS.activeSubcategories) || "{}");
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
 
 const state = {
   token: localStorage.getItem(STORAGE_KEYS.token) || "",
@@ -21,8 +31,11 @@ const state = {
   threeFingerDrag: localStorage.getItem(STORAGE_KEYS.threeFingerDrag) !== "false",
   naturalScroll: localStorage.getItem(STORAGE_KEYS.naturalScroll) !== "false",
   activeTab: localStorage.getItem(STORAGE_KEYS.activeTab) || "keyboard",
+  activeSubcategories: readStoredSubcategories(),
   controlMode: localStorage.getItem(STORAGE_KEYS.controlMode) || "",
   bootstrap: null,
+  launchers: [],
+  tvProfiles: [],
   ws: null,
   wsReady: false,
   reconnectTimer: 0,
@@ -252,6 +265,39 @@ const SMART_ACTIONS = {
   ],
 };
 
+const ACTION_GROUPS = {
+  keyboard: [
+    { id: "all", label: "全部", hint: "文本 + 原键盘按钮", type: "all", actions: KEYBOARD_ACTIONS },
+    { id: "text", label: "文本", hint: "发送一段文字", type: "text" },
+    { id: "keys", label: "基础键", hint: "Enter / ESC / 方向", actions: KEYBOARD_ACTIONS.slice(0, 9) },
+    { id: "shortcuts", label: "快捷键", hint: "地址栏 / 切任务 / 桌面", actions: KEYBOARD_ACTIONS.slice(9) },
+  ],
+  browser: [
+    { id: "nav", label: "导航", hint: "后退 / 前进 / 刷新", actions: BROWSER_ACTIONS.slice(0, 3) },
+    { id: "tabs", label: "标签", hint: "新建 / 关闭 / 切换", actions: BROWSER_ACTIONS.slice(3, 8) },
+    { id: "page", label: "页面", hint: "全屏 / 缩放 / 翻页", actions: BROWSER_ACTIONS.slice(8) },
+  ],
+  media: [
+    { id: "playback", label: "播放", hint: "播放暂停 / 上下首", actions: MEDIA_ACTIONS.slice(0, 3) },
+    { id: "seek", label: "进度", hint: "快进 / 快退 / 全屏", actions: [MEDIA_ACTIONS[3], MEDIA_ACTIONS[4], MEDIA_ACTIONS[8]] },
+    { id: "volume", label: "音量", hint: "音量与静音", actions: MEDIA_ACTIONS.slice(5, 8) },
+  ],
+  launch: [
+    { id: "tv", label: "TV Mode", hint: "打开并尝试全屏", type: "tv" },
+    { id: "launcher", label: "启动器", hint: "直接打开目标", type: "launcher" },
+  ],
+  system: [
+    { id: "timer", label: "定时", hint: "睡前关机与取消", type: "timer", actions: SYSTEM_ACTIONS.slice(1, 5) },
+    { id: "display", label: "显示器", hint: "亮度 / 开关屏", actions: SYSTEM_ACTIONS.slice(5, 11) },
+    { id: "power", label: "电源", hint: "锁屏 / 睡眠 / 重启 / 关机", actions: [SYSTEM_ACTIONS[0], ...SYSTEM_ACTIONS.slice(11)] },
+  ],
+  settings: [
+    { id: "pointer", label: "指针", hint: "移动与滚动速度", type: "settings-pointer" },
+    { id: "gesture", label: "手势", hint: "点击 / 三指 / 左手", type: "settings-gesture" },
+    { id: "pairing", label: "配对", hint: "控制模式与清除", type: "settings-pairing" },
+  ],
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   cacheUI();
   bindStaticEvents();
@@ -320,10 +366,13 @@ function cacheUI() {
   ui.smartActionGrid = document.getElementById("smartActionGrid");
   ui.routineGrid = document.getElementById("routineGrid");
   ui.smartNextButton = document.getElementById("smartNextButton");
+  ui.subCategoryBar = document.getElementById("subCategoryBar");
+  ui.textComposer = document.getElementById("textComposer");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.browserGrid = document.getElementById("browserGrid");
   ui.mediaGrid = document.getElementById("mediaGrid");
   ui.systemGrid = document.getElementById("systemGrid");
+  ui.shutdownScheduler = document.getElementById("shutdownScheduler");
   ui.shutdownMinutesInput = document.getElementById("shutdownMinutesInput");
   ui.scheduleShutdownButton = document.getElementById("scheduleShutdownButton");
   ui.cancelShutdownButton = document.getElementById("cancelShutdownButton");
@@ -333,6 +382,8 @@ function cacheUI() {
   ui.customSleepButton = document.getElementById("customSleepButton");
   ui.launcherGrid = document.getElementById("launcherGrid");
   ui.tvGrid = document.getElementById("tvGrid");
+  ui.launchTvColumn = document.getElementById("launchTvColumn");
+  ui.launchLauncherColumn = document.getElementById("launchLauncherColumn");
   ui.textInput = document.getElementById("textInput");
   ui.sendTextButton = document.getElementById("sendTextButton");
   ui.sensitivityRange = document.getElementById("sensitivityRange");
@@ -344,6 +395,9 @@ function cacheUI() {
   ui.threeFingerDragToggle = document.getElementById("threeFingerDragToggle");
   ui.naturalScrollToggle = document.getElementById("naturalScrollToggle");
   ui.settingsSummary = document.getElementById("settingsSummary");
+  ui.settingsPointerCard = document.getElementById("settingsPointerCard");
+  ui.settingsGestureCard = document.getElementById("settingsGestureCard");
+  ui.settingsPairingCard = document.getElementById("settingsPairingCard");
   ui.clearPairingButton = document.getElementById("clearPairingButton");
   ui.toast = document.getElementById("toast");
   ui.confirmSheet = document.getElementById("confirmSheet");
@@ -380,7 +434,7 @@ function bindStaticEvents() {
   ui.smartNextButton.addEventListener("click", cycleSmartActions);
   bindConfirmSheet();
   ui.tabButtons.forEach((button) => {
-    button.addEventListener("click", () => setActiveTab(button.dataset.tab));
+    button.addEventListener("click", () => setActiveTab(button.dataset.tab, { focusPanel: true }));
   });
   bindRemoteButton(ui.backRemoteButton, () => executeAction({ type: "key", key: "esc" }));
   bindRemoteButton(ui.homeRemoteButton, () => executeAction({ type: "shortcut", action: "desktop" }));
@@ -401,10 +455,6 @@ function bindStaticEvents() {
 }
 
 function renderStaticPanels() {
-  renderActionGrid(ui.keyboardGrid, KEYBOARD_ACTIONS);
-  renderActionGrid(ui.browserGrid, BROWSER_ACTIONS);
-  renderActionGrid(ui.mediaGrid, MEDIA_ACTIONS);
-  renderActionGrid(ui.systemGrid, SYSTEM_ACTIONS);
   renderActionGrid(ui.primaryActionGrid, PRIMARY_ACTIONS);
   renderActionGrid(ui.browserQuickGrid, QUICK_BROWSER_ACTIONS);
   renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
@@ -414,7 +464,7 @@ function renderStaticPanels() {
   renderRoutineGrid();
   renderSmartActions();
   setControlMode(state.controlMode || "button", true);
-  setActiveTab(state.activeTab);
+  setActiveTab(state.activeTab, { silent: true });
 }
 
 function renderSceneGrid() {
@@ -438,7 +488,7 @@ function renderSceneGrid() {
     hint.textContent = item.hint;
     button.appendChild(hint);
 
-    button.addEventListener("click", () => setActiveTab(item.tab));
+    button.addEventListener("click", () => setActiveTab(item.tab, { focusPanel: true }));
     return button;
   }));
 }
@@ -475,6 +525,9 @@ function createThumbFlowButton(flow) {
 }
 
 function renderActionGrid(container, actions) {
+  if (!container) {
+    return;
+  }
   container.replaceChildren(...actions.map(createActionButton));
 }
 
@@ -511,6 +564,111 @@ function createActionButton(config) {
 
   button.addEventListener("click", () => executeAction(config, button));
   return button;
+}
+
+function getGroupsForTab(tab) {
+  return ACTION_GROUPS[tab] || ACTION_GROUPS.keyboard;
+}
+
+function getActiveGroup(tab) {
+  const groups = getGroupsForTab(tab);
+  const saved = state.activeSubcategories[tab];
+  return groups.find((group) => group.id === saved) || groups[0];
+}
+
+function setActiveSubcategory(tab, groupId, focusPanel = false) {
+  const group = getGroupsForTab(tab).find((item) => item.id === groupId);
+  if (!group) {
+    return;
+  }
+  state.activeSubcategories = { ...state.activeSubcategories, [tab]: groupId };
+  localStorage.setItem(STORAGE_KEYS.activeSubcategories, JSON.stringify(state.activeSubcategories));
+  renderCommandPanel();
+  if (focusPanel) {
+    focusActivePanel();
+  }
+}
+
+function renderSubCategoryBar(tab) {
+  const groups = getGroupsForTab(tab);
+  const activeGroup = getActiveGroup(tab);
+  ui.subCategoryBar.replaceChildren(...groups.map((group) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sub-category-button";
+    button.classList.toggle("is-active", group.id === activeGroup.id);
+    button.dataset.group = group.id;
+
+    const title = document.createElement("span");
+    title.textContent = group.label;
+    button.appendChild(title);
+
+    const hint = document.createElement("small");
+    hint.textContent = group.hint;
+    button.appendChild(hint);
+
+    button.addEventListener("click", () => setActiveSubcategory(tab, group.id, true));
+    return button;
+  }));
+}
+
+function renderCommandPanel() {
+  const tab = state.activeTab || "keyboard";
+  const group = getActiveGroup(tab);
+  renderSubCategoryBar(tab);
+  renderKeyboardPanel(tab, group);
+  renderBrowserPanel(tab, group);
+  renderMediaPanel(tab, group);
+  renderLaunchPanel(tab, group);
+  renderSystemPanel(tab, group);
+  renderSettingsPanel(tab, group);
+}
+
+function renderKeyboardPanel(tab, group) {
+  if (tab !== "keyboard") {
+    return;
+  }
+  ui.textComposer.classList.toggle("hidden", group.type !== "text" && group.type !== "all");
+  renderActionGrid(ui.keyboardGrid, group.actions || []);
+}
+
+function renderBrowserPanel(tab, group) {
+  if (tab !== "browser") {
+    return;
+  }
+  renderActionGrid(ui.browserGrid, group.actions || []);
+}
+
+function renderMediaPanel(tab, group) {
+  if (tab !== "media") {
+    return;
+  }
+  renderActionGrid(ui.mediaGrid, group.actions || []);
+}
+
+function renderLaunchPanel(tab, group) {
+  const isLaunch = tab === "launch";
+  ui.launchTvColumn?.classList.toggle("hidden", !(isLaunch && group.type === "tv"));
+  ui.launchLauncherColumn?.classList.toggle("hidden", !(isLaunch && group.type === "launcher"));
+  if (!isLaunch) {
+    return;
+  }
+  renderLaunchers(state.launchers, state.tvProfiles, false);
+}
+
+function renderSystemPanel(tab, group) {
+  if (tab !== "system") {
+    return;
+  }
+  ui.shutdownScheduler.classList.toggle("hidden", group.type !== "timer");
+  renderActionGrid(ui.systemGrid, group.actions || []);
+}
+
+function renderSettingsPanel(tab, group) {
+  const isSettings = tab === "settings";
+  ui.settingsPointerCard?.classList.toggle("hidden", !(isSettings && group.type === "settings-pointer"));
+  ui.settingsGestureCard?.classList.toggle("hidden", !(isSettings && group.type === "settings-gesture"));
+  ui.settingsPairingCard?.classList.toggle("hidden", !(isSettings && group.type === "settings-pairing"));
 }
 
 function renderRoutineGrid() {
@@ -863,11 +1021,16 @@ function renderBootstrap(data) {
   syncDragState();
 }
 
-function renderLaunchers(launchers, tvProfiles) {
+function renderLaunchers(launchers, tvProfiles, syncPanel = true) {
+  state.launchers = launchers;
+  state.tvProfiles = tvProfiles;
   ui.launcherGrid.replaceChildren(...launchers.map((launcher) => createLaunchCard(launcher, "launcher")));
   ui.tvGrid.replaceChildren(...tvProfiles.map((profile) => createLaunchCard(profile, "tv")));
   ui.quickLaunchGrid.replaceChildren(...launchers.slice(0, 3).map((launcher) => createLaunchCard(launcher, "launcher")));
   ui.quickTvGrid.replaceChildren(...tvProfiles.slice(0, 3).map((profile) => createLaunchCard(profile, "tv")));
+  if (syncPanel && state.activeTab === "launch") {
+    renderCommandPanel();
+  }
 }
 
 function createLaunchCard(item, type) {
@@ -917,8 +1080,8 @@ async function schedulePresetShutdown(button) {
 }
 
 function openCustomShutdown() {
-  setActiveTab("system");
-  document.getElementById("panel-system")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  setActiveTab("system", { focusPanel: true });
+  setActiveSubcategory("system", "timer", true);
 }
 
 async function scheduleShutdownMinutes(minutes, sourceElement) {
@@ -1152,21 +1315,40 @@ function applyPreferences() {
   ui.settingsSummary.textContent = `默认模式：${state.controlMode === "touch" ? "触控板" : "遥控盘"}；轻点左键 ${state.tapToClick ? "已开启" : "已关闭"}；三指拖动 ${state.threeFingerDrag ? "已开启" : "已关闭"}。`;
 }
 
-function setActiveTab(tab) {
-  state.activeTab = tab;
-  localStorage.setItem(STORAGE_KEYS.activeTab, tab);
+function setActiveTab(tab, options = {}) {
+  const normalizedTab = ACTION_GROUPS[tab] ? tab : "keyboard";
+  state.activeTab = normalizedTab;
+  localStorage.setItem(STORAGE_KEYS.activeTab, normalizedTab);
   state.smartBatch = 0;
   ui.tabButtons.forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.tab === tab);
+    button.classList.toggle("is-active", button.dataset.tab === normalizedTab);
   });
   document.querySelectorAll(".panel").forEach((panel) => {
-    panel.classList.toggle("hidden", panel.id !== `panel-${tab}`);
-    panel.classList.toggle("is-active", panel.id === `panel-${tab}`);
+    panel.classList.toggle("hidden", panel.id !== `panel-${normalizedTab}`);
+    panel.classList.toggle("is-active", panel.id === `panel-${normalizedTab}`);
   });
   document.querySelectorAll(".rail-scene-button").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.tab === tab);
+    button.classList.toggle("is-active", button.dataset.tab === normalizedTab);
   });
+  renderCommandPanel();
   renderSmartActions();
+  if (options.focusPanel) {
+    focusActivePanel();
+  }
+  if (!options.silent) {
+    const scene = SCENE_TABS.find((item) => item.tab === normalizedTab);
+    if (scene) {
+      showToast(`已切到${scene.label}`);
+    }
+  }
+}
+
+function focusActivePanel() {
+  const panel = document.getElementById(`panel-${state.activeTab}`);
+  if (!panel) {
+    return;
+  }
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function setControlMode(mode, silent = false) {
@@ -1867,6 +2049,8 @@ function announceAction(config) {
     showToast(`TV Mode：${config.label || "已启动"}`);
   } else if (config.type === "system" && config.confirm) {
     showToast("高风险动作已确认发送");
+  } else {
+    showToast(`${config.label || "动作"}已发送`);
   }
 }
 

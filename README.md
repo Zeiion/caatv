@@ -91,77 +91,76 @@ caatv_requirements_for_codex.md
 
 ## 运行
 
-```bash
-go run ./cmd/caatv-server
-```
-
-默认监听 `0.0.0.0:4545`。
-
-- 手机端入口：`/`
-- 桌面 Host Console：`/host`
-- 桌面大屏页：`/desktop`
-
-可选参数：
+本地 demo 最推荐：
 
 ```bash
-go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
+pnpm dev
 ```
 
-也可以直接用脚本：
+等脚本输出 `health check passed` 后打开：
+
+- 手机端入口：`http://127.0.0.1:4545/`
+- 桌面 Host Console：`http://127.0.0.1:4545/host`
+- 桌面大屏页：`http://127.0.0.1:4545/desktop`
+
+如需让同一局域网手机访问，使用 `--lan`：
 
 ```bash
-./scripts/run.sh
-./scripts/run-local.sh
+pnpm dev -- --lan
 ```
 
-- `run.sh`：监听 `:4545`，适合手机同局域网访问
-- `run-local.sh`：监听 `127.0.0.1:4545`，适合只在当前电脑预览
+### 统一脚本入口
 
-Windows 源码运行脚本：
+用户可见脚本只保留两份：
+
+- Windows：`scripts\caatv.ps1`
+- macOS / Linux：`scripts/caatv.sh`
+
+两份脚本都支持同一组模式：`dev`、`build`、`package-start`、`status`、`logs`、`stop`、`tauri-dev`、`tauri-build`。
+
+Windows：
 
 ```powershell
-.\scripts\run-windows.ps1
+.\scripts\caatv.ps1 dev
+.\scripts\caatv.ps1 build
+.\scripts\caatv.ps1 package-start
+.\scripts\caatv.ps1 status
+.\scripts\caatv.ps1 logs
+.\scripts\caatv.ps1 stop
 ```
 
-```bat
-scripts\run-windows.bat
-```
-
-Windows 脚本默认会先构建 `.caatv\bin\caatv-local.exe`，再后台启动服务、写入 `.caatv\caatv.pid` 和 `.caatv\logs\`，并快速返回。需要前台调试时使用：
-
-```powershell
-.\scripts\run-windows.ps1 -Foreground
-```
-
-## Windows 打包 EXE
-
-当前项目已经把前端静态资源内嵌进 Go 二进制，打包结果是单个 `caatv.exe`，不依赖额外前端文件。
-
-### 在 Windows 上打包
-
-```powershell
-.\scripts\build-windows.ps1
-```
-
-或：
-
-```bat
-scripts\build-windows.bat
-```
-
-### 在 macOS / Linux 上交叉打包 Windows EXE
+macOS / Linux：
 
 ```bash
-./scripts/build-windows.sh
+./scripts/caatv.sh dev
+./scripts/caatv.sh build
+./scripts/caatv.sh package-start
+./scripts/caatv.sh status
+./scripts/caatv.sh logs
+./scripts/caatv.sh stop
 ```
 
-默认产物：
+常用选项：
 
-- `dist/caatv-windows-amd64/caatv.exe`
-- `dist/caatv-windows-amd64/start-caatv.bat`
-- `dist/caatv-windows-amd64/start-caatv.ps1`
-- `dist/caatv-windows-amd64/README.md`
-- `dist/caatv-windows-amd64.zip`
+- `--local` / `-Local`：只监听 `127.0.0.1:4545`
+- `--lan` / `-Lan`：监听 `:4545`，方便手机同局域网访问
+- `--addr` / `-Addr`：自定义监听地址
+- `--open` / `-Open`：健康检查通过后打开 Host Console
+- `--follow` / `-Follow`：启动后继续跟随日志
+- `--foreground` / `-Foreground`：前台运行，适合调试
+
+脚本启动过程中会输出阶段日志、PID、日志文件位置和 `/api/host` 健康检查进度。若启动失败，会直接打印最近的 stdout / stderr 日志，避免 Windows 端看起来“卡住但不知道发生了什么”。
+
+### Dev 与打包产物
+
+`dev` 模式会构建本地开发二进制、使用文件系统里的 `ui/static` 资源，并启动 Tailwind watch。修改 HTML / JS / CSS 后刷新浏览器即可看到变化。
+
+`build` 会生成内嵌静态资源的 Go 常驻服务产物：
+
+- Windows 默认产物：`dist\caatv-windows-amd64\caatv.exe` 和 `dist\caatv-windows-amd64.zip`
+- macOS / Linux 默认产物：`dist/caatv-<goos>-<goarch>/caatv` 和 `.tar.gz`
+
+`package-start` 会运行打包后的产物；如果产物不存在，会先自动执行 `build`。
 
 ## Tauri 桌面壳
 
@@ -184,28 +183,14 @@ scripts\build-windows.bat
 从仓库根目录启动桌面壳开发模式：
 
 ```bash
-./scripts/run-tauri-dev.sh
-```
-
-Windows 开发模式：
-
-```bat
-scripts\run-tauri-dev.bat
+pnpm tauri:dev
 ```
 
 从仓库根目录打包桌面壳：
 
 ```bash
-./scripts/build-tauri-app.sh
+pnpm tauri:build
 ```
-
-Windows 打包桌面壳：
-
-```bat
-scripts\build-tauri-app.bat
-```
-
-Windows bat 脚本仅在缺少 `node_modules` 时执行 `npm ci --no-audit --no-fund`；如需强制重装依赖，先设置 `CAATV_NPM_INSTALL=1`。随后会调用 `desktop/tauri-shell/scripts/prepare-sidecar.mjs` 生成 Tauri sidecar。
 
 也可以手动进入 Tauri 目录执行：
 
@@ -227,16 +212,10 @@ Windows 默认产物：
 
 如需额外打 DMG 包，可在 `desktop/tauri-shell` 下执行 `npm run tauri:build:dmg`。
 
-如果只使用 Go 常驻服务打包产物，在 Windows 机器上直接双击：
+Go 常驻服务也可以绕过脚本直接启动：
 
-```bat
-start-caatv.bat
-```
-
-Go 常驻服务也可以命令行启动：
-
-```bat
-caatv.exe --addr :4545 --data-dir .caatv --name 客厅电脑
+```bash
+go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 ```
 
 ## 配置

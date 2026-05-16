@@ -7,9 +7,12 @@
 - [x] 新增拇指 Flow Dock：观影、找片、触控、睡前
 - [x] 将前端样式迁移为 Tailwind CSS 构建，避免继续手写普通 CSS
 - [x] 增加睡前定时区、定时预设与观影场景动作
+- [x] 遥控器改为一级分类 + 二级操作分组，保留键盘默认全部按钮行为
 - [x] 补充更多后续能力脑暴并同步 PRD
 - [x] Tauri sidecar、Rust check 与 macOS app 打包验证
-- [x] 本轮构建与浏览器视觉验证
+- [x] 梳理 Windows 与 macOS/Linux 统一启动、打包脚本入口
+- [x] 同步 README、PRD 与本地 demo 命令
+- [x] 本轮构建与交互验证
 - [x] 本轮完成后提交 main 并推送
 
 ## 2026-05-16 已完成迭代

@@ -259,12 +259,40 @@
     @apply rounded-lg border border-caa-danger/30 bg-caa-danger/10 px-4 py-3.5 text-[#ffd4d0];
   }
 
+  .primary-command-bar {
+    @apply order-2 top-[74px] bottom-auto z-10;
+  }
+
+  .sub-category-bar {
+    @apply order-3 grid grid-cols-3 gap-2 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.88)] p-2 backdrop-blur-xl;
+  }
+
+  .sub-category-button {
+    @apply grid min-h-[54px] cursor-pointer content-center gap-0.5 rounded-lg border border-caa-line bg-white/[0.035] px-3 py-2 text-left text-caa-text transition hover:-translate-y-px hover:border-caa-lineStrong;
+  }
+
+  .sub-category-button span {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-bold;
+  }
+
+  .sub-category-button small {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.74rem] text-caa-muted;
+  }
+
+  .sub-category-button.is-active {
+    @apply border-caa-accent/35 bg-caa-accent/15;
+  }
+
+  .command-stack {
+    @apply order-4;
+  }
+
   .remote-cockpit {
-    @apply grid grid-cols-1 items-start gap-2.5;
+    @apply order-5 grid grid-cols-1 items-start gap-2.5;
   }
 
   .remote-cockpit > .center-stage {
-    @apply order-first;
+    @apply order-first mx-auto w-full max-w-[760px];
   }
 
   .remote-cockpit > .remote-rail:first-of-type {
@@ -273,6 +301,10 @@
 
   .remote-cockpit > .remote-rail:last-of-type {
     @apply order-2;
+  }
+
+  .remote-rail {
+    @apply hidden;
   }
 
   .remote-rail,
@@ -512,6 +544,10 @@
 
   .scheduler-card {
     @apply mb-4 gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
+  }
+
+  .text-composer {
+    @apply mb-4 grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
   }
 
   .scheduler-row {
@@ -813,7 +849,7 @@
 @layer utilities {
   @media (min-width: 1181px) {
     .remote-cockpit {
-      @apply grid-cols-[minmax(380px,1.08fr)_minmax(260px,0.78fr)_minmax(280px,0.86fr)];
+      @apply grid-cols-1;
     }
 
     .remote-cockpit > .center-stage {
@@ -835,7 +871,7 @@
     }
 
     .remote-rail {
-      @apply grid grid-cols-3 items-start gap-2.5;
+      @apply hidden;
     }
 
     .launch-columns,
@@ -852,7 +888,7 @@
     }
 
     .remote-rail {
-      @apply grid grid-cols-1 gap-2.5;
+      @apply hidden;
     }
 
     .dpad-shell {
@@ -925,6 +961,7 @@
     .scene-grid,
     .launch-grid,
     .compact-grid,
+    .sub-category-bar,
     .thumb-flow-grid,
     .smart-action-grid,
     .routine-grid {
@@ -1012,7 +1049,7 @@
     }
 
     .remote-cockpit {
-      @apply order-3 grid-cols-[minmax(320px,1fr)_minmax(244px,0.78fr)_minmax(220px,0.7fr)] gap-2;
+      @apply order-5 grid-cols-1 gap-2;
     }
 
     .remote-cockpit > .center-stage {
@@ -1028,7 +1065,7 @@
     }
 
     .remote-rail {
-      @apply grid-cols-1 gap-2.5;
+      @apply hidden;
     }
 
     .mini-panel-head {

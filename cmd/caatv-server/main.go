@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -19,10 +20,11 @@ import (
 
 func main() {
 	var (
-		addr     = flag.String("addr", ":4545", "listen address")
-		dataDir  = flag.String("data-dir", ".caatv", "directory for state")
-		name     = flag.String("name", "", "device display name")
-		shutdown = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
+		addr      = flag.String("addr", ":4545", "listen address")
+		dataDir   = flag.String("data-dir", ".caatv", "directory for state")
+		name      = flag.String("name", "", "device display name")
+		assetsDir = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
+		shutdown  = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
 	)
 	flag.Parse()
 
@@ -42,13 +44,19 @@ func main() {
 		logger.Fatalf("init store: %v", err)
 	}
 
+	var assets fs.FS = ui.Files
+	if *assetsDir != "" {
+		assets = os.DirFS(*assetsDir)
+		logger.Printf("assets-dir=%s", *assetsDir)
+	}
+
 	application, err := app.New(app.Options{
 		Addr:       *addr,
 		DeviceName: deviceName,
 		Store:      stateStore,
 		Executor:   control.NewDefaultExecutor(logger),
 		Logger:     logger,
-		Assets:     ui.Files,
+		Assets:     assets,
 	})
 	if err != nil {
 		logger.Fatalf("init app: %v", err)

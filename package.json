@@ -3,7 +3,16 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify"
+    "dev": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" dev",
+    "build": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" build",
+    "package:start": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" package-start",
+    "status": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" status",
+    "logs": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" logs",
+    "stop": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" stop",
+    "tauri:dev": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-dev",
+    "tauri:build": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-build",
+    "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
+    "watch:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --watch"
   },
   "devDependencies": {
     "tailwindcss": "3.4.17"
