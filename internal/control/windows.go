@@ -27,13 +27,18 @@ type point struct {
 }
 
 var (
-	user32          = syscall.NewLazyDLL("user32.dll")
-	procGetCursor   = user32.NewProc("GetCursorPos")
-	procSetCursor   = user32.NewProc("SetCursorPos")
-	procMouseEvent  = user32.NewProc("mouse_event")
-	procSendMessage = user32.NewProc("SendMessageW")
-	procKeybdEvent  = user32.NewProc("keybd_event")
-	errUnsupported  = fmt.Errorf("unsupported key")
+	user32                  = syscall.NewLazyDLL("user32.dll")
+	procGetCursor           = user32.NewProc("GetCursorPos")
+	procSetCursor           = user32.NewProc("SetCursorPos")
+	procMouseEvent          = user32.NewProc("mouse_event")
+	procSendMessage         = user32.NewProc("SendMessageW")
+	procKeybdEvent          = user32.NewProc("keybd_event")
+	procEnumDisplayDevices  = user32.NewProc("EnumDisplayDevicesW")
+	procEnumDisplaySettings = user32.NewProc("EnumDisplaySettingsW")
+	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procMoveWindow          = user32.NewProc("MoveWindow")
+	procShowWindow          = user32.NewProc("ShowWindow")
+	errUnsupported          = fmt.Errorf("unsupported key")
 )
 
 const (
@@ -48,7 +53,56 @@ const (
 	hwndBroadcast  = 0xffff
 	wmSysCommand   = 0x0112
 	scMonitorPower = 0xF170
+
+	displayDeviceAttachedToDesktop = 0x00000001
+	displayDevicePrimaryDevice     = 0x00000004
+	enumCurrentSettings            = 0xffffffff
+
+	showWindowRestore  = 9
+	showWindowMaximize = 3
 )
+
+type displayDevice struct {
+	Cb           uint32
+	DeviceName   [32]uint16
+	DeviceString [128]uint16
+	StateFlags   uint32
+	DeviceID     [128]uint16
+	DeviceKey    [128]uint16
+}
+
+type devMode struct {
+	DeviceName         [32]uint16
+	SpecVersion        uint16
+	DriverVersion      uint16
+	Size               uint16
+	DriverExtra        uint16
+	Fields             uint32
+	PositionX          int32
+	PositionY          int32
+	DisplayOrientation uint32
+	DisplayFixedOutput uint32
+	Color              int16
+	Duplex             int16
+	YResolution        int16
+	TTOption           int16
+	Collate            int16
+	FormName           [32]uint16
+	LogPixels          uint16
+	BitsPerPel         uint32
+	PelsWidth          uint32
+	PelsHeight         uint32
+	DisplayFlags       uint32
+	DisplayFrequency   uint32
+	ICMMethod          uint32
+	ICMIntent          uint32
+	MediaType          uint32
+	DitherType         uint32
+	Reserved1          uint32
+	Reserved2          uint32
+	PanningWidth       uint32
+	PanningHeight      uint32
+}
 
 func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
 	return &WindowsExecutor{logger: logger}
@@ -56,6 +110,78 @@ func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
 
 func (w *WindowsExecutor) Name() string {
 	return "windows"
+}
+
+func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
+	displays := []DisplayInfo{}
+	for adapterIndex := uint32(0); ; adapterIndex++ {
+		var adapter displayDevice
+		adapter.Cb = uint32(unsafe.Sizeof(adapter))
+		result, _, _ := procEnumDisplayDevices.Call(0, uintptr(adapterIndex), uintptr(unsafe.Pointer(&adapter)), 0)
+		if result == 0 {
+			break
+		}
+		if adapter.StateFlags&displayDeviceAttachedToDesktop == 0 {
+			continue
+		}
+
+		deviceName := utf16String(adapter.DeviceName[:])
+		if deviceName == "" {
+			continue
+		}
+
+		display := DisplayInfo{
+			ID:         fmt.Sprintf("display-%d", len(displays)+1),
+			Index:      len(displays) + 1,
+			DeviceName: deviceName,
+			Adapter:    utf16String(adapter.DeviceString[:]),
+			Primary:    adapter.StateFlags&displayDevicePrimaryDevice != 0,
+		}
+
+		var monitor displayDevice
+		monitor.Cb = uint32(unsafe.Sizeof(monitor))
+		deviceNamePtr, err := syscall.UTF16PtrFromString(deviceName)
+		if err == nil {
+			monitorResult, _, _ := procEnumDisplayDevices.Call(
+				uintptr(unsafe.Pointer(deviceNamePtr)),
+				0,
+				uintptr(unsafe.Pointer(&monitor)),
+				0,
+			)
+			if monitorResult != 0 {
+				display.Name = utf16String(monitor.DeviceString[:])
+				display.MonitorID = utf16String(monitor.DeviceID[:])
+			}
+		}
+		if display.Name == "" {
+			display.Name = display.Adapter
+		}
+		if display.Name == "" {
+			display.Name = fmt.Sprintf("显示器 %d", display.Index)
+		}
+
+		var mode devMode
+		mode.Size = uint16(unsafe.Sizeof(mode))
+		if deviceNamePtr != nil {
+			settingsResult, _, _ := procEnumDisplaySettings.Call(
+				uintptr(unsafe.Pointer(deviceNamePtr)),
+				uintptr(enumCurrentSettings),
+				uintptr(unsafe.Pointer(&mode)),
+			)
+			if settingsResult != 0 {
+				display.X = int(mode.PositionX)
+				display.Y = int(mode.PositionY)
+				display.Width = int(mode.PelsWidth)
+				display.Height = int(mode.PelsHeight)
+			}
+		}
+
+		displays = append(displays, display)
+	}
+	if len(displays) == 0 {
+		return nil, fmt.Errorf("no active display found")
+	}
+	return displays, nil
 }
 
 func (w *WindowsExecutor) MovePointer(_ context.Context, dx, dy float64) error {
@@ -204,6 +330,13 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		return w.setBrightness(ctx, level)
 	}
 
+	if strings.HasPrefix(action, "display_identify_") {
+		return w.identifyDisplay(ctx, strings.TrimPrefix(action, "display_identify_"))
+	}
+	if strings.HasPrefix(action, "window_move_display_") {
+		return w.moveForegroundWindowToDisplay(ctx, strings.TrimPrefix(action, "window_move_display_"))
+	}
+
 	var cmd *exec.Cmd
 	switch action {
 	case "lock":
@@ -227,6 +360,18 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		return w.setDisplayPower(2)
 	case "display_on":
 		return w.wakeDisplay()
+	case "display_settings":
+		cmd = exec.CommandContext(ctx, "explorer.exe", "ms-settings:display")
+	case "display_mode_extend":
+		cmd = exec.CommandContext(ctx, "DisplaySwitch.exe", "/extend")
+	case "display_mode_clone":
+		cmd = exec.CommandContext(ctx, "DisplaySwitch.exe", "/clone")
+	case "display_mode_internal":
+		cmd = exec.CommandContext(ctx, "DisplaySwitch.exe", "/internal")
+	case "display_mode_external":
+		cmd = exec.CommandContext(ctx, "DisplaySwitch.exe", "/external")
+	case "window_maximize":
+		return w.maximizeForegroundWindow(ctx)
 	default:
 		return fmt.Errorf("unsupported system action: %s", action)
 	}
@@ -315,6 +460,77 @@ func (w *WindowsExecutor) setDisplayPower(power int32) error {
 	return nil
 }
 
+func (w *WindowsExecutor) identifyDisplay(ctx context.Context, target string) error {
+	display, err := w.displayByID(ctx, target)
+	if err != nil {
+		return err
+	}
+	label := fmt.Sprintf("E%d", display.Index)
+	if display.Name != "" {
+		label = fmt.Sprintf("%s  %s", label, escapePowerShellSingle(display.Name))
+	}
+	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.TopMost = $true; $f.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $f.Bounds = New-Object Drawing.Rectangle(%d, %d, %d, %d); $label = New-Object Windows.Forms.Label; $label.Dock = 'Fill'; $label.TextAlign = 'MiddleCenter'; $label.ForeColor = [Drawing.Color]::White; $label.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $label.Font = New-Object Drawing.Font('Segoe UI', 64, [Drawing.FontStyle]::Bold); $label.Text = '%s'; $f.Controls.Add($label); $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1800; $timer.Add_Tick({ $timer.Stop(); $f.Close() }); $timer.Start(); [Windows.Forms.Application]::Run($f)`,
+		display.X, display.Y, maxInt(display.Width, 640), maxInt(display.Height, 360), label)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("identify display: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) moveForegroundWindowToDisplay(ctx context.Context, target string) error {
+	display, err := w.displayByID(ctx, target)
+	if err != nil {
+		return err
+	}
+	_ = ctx
+	hwnd, _, callErr := procGetForegroundWindow.Call()
+	if hwnd == 0 {
+		return fmt.Errorf("get foreground window: %w", callErr)
+	}
+	_, _, _ = procShowWindow.Call(hwnd, uintptr(showWindowRestore))
+	result, _, moveErr := procMoveWindow.Call(
+		hwnd,
+		uintptr(int32(display.X)),
+		uintptr(int32(display.Y)),
+		uintptr(int32(maxInt(display.Width, 800))),
+		uintptr(int32(maxInt(display.Height, 600))),
+		1,
+	)
+	if result == 0 {
+		return fmt.Errorf("move foreground window: %w", moveErr)
+	}
+	_, _, _ = procShowWindow.Call(hwnd, uintptr(showWindowMaximize))
+	return nil
+}
+
+func (w *WindowsExecutor) maximizeForegroundWindow(_ context.Context) error {
+	hwnd, _, callErr := procGetForegroundWindow.Call()
+	if hwnd == 0 {
+		return fmt.Errorf("get foreground window: %w", callErr)
+	}
+	result, _, showErr := procShowWindow.Call(hwnd, uintptr(showWindowMaximize))
+	if result == 0 {
+		return fmt.Errorf("maximize foreground window: %w", showErr)
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) displayByID(ctx context.Context, target string) (DisplayInfo, error) {
+	target = strings.ToLower(strings.TrimSpace(target))
+	displays, err := w.Displays(ctx)
+	if err != nil {
+		return DisplayInfo{}, err
+	}
+	for _, display := range displays {
+		index := strconv.Itoa(display.Index)
+		if target == display.ID || target == index || target == "e"+index || target == strings.ToLower(display.DeviceName) {
+			return display, nil
+		}
+	}
+	return DisplayInfo{}, fmt.Errorf("display not found: %s", target)
+}
+
 func (w *WindowsExecutor) wakeDisplay() error {
 	if err := w.setDisplayPower(-1); err != nil {
 		return err
@@ -326,6 +542,26 @@ func (w *WindowsExecutor) wakeDisplay() error {
 	_, _, _ = procSetCursor.Call(uintptr(pos.X+1), uintptr(pos.Y))
 	_, _, _ = procSetCursor.Call(uintptr(pos.X), uintptr(pos.Y))
 	return nil
+}
+
+func utf16String(values []uint16) string {
+	for idx, value := range values {
+		if value == 0 {
+			return syscall.UTF16ToString(values[:idx])
+		}
+	}
+	return syscall.UTF16ToString(values)
+}
+
+func escapePowerShellSingle(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func currentPointer() (point, error) {

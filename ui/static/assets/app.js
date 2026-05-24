@@ -36,6 +36,7 @@ const state = {
   bootstrap: null,
   launchers: [],
   tvProfiles: [],
+  cast: null,
   ws: null,
   wsReady: false,
   reconnectTimer: 0,
@@ -212,6 +213,7 @@ const THUMB_FLOWS = [
     tab: "keyboard",
     action: { label: "输入网址", type: "shortcut", action: "browser_address" },
   },
+  { label: "投屏", hint: "链接到大屏", icon: "▣", tab: "cast" },
   { label: "触控", hint: "滑动鼠标", icon: "◌", mode: "touch" },
   { label: "睡前", hint: "30 分钟", icon: "30", routineId: "sleep_30" },
 ];
@@ -220,6 +222,7 @@ const SCENE_TABS = [
   { tab: "keyboard", label: "键盘", hint: "文本 / Enter", icon: "⌨" },
   { tab: "browser", label: "浏览器", hint: "地址栏 / 标签", icon: "◎" },
   { tab: "media", label: "视频", hint: "音量 / 快进", icon: "▶" },
+  { tab: "cast", label: "投屏", hint: "链接 / 播控", icon: "▣" },
   { tab: "launch", label: "启动", hint: "B 站 / YouTube", icon: "▦" },
   { tab: "system", label: "系统", hint: "关机 / 亮度", icon: "⚙" },
   { tab: "settings", label: "设置", hint: "速度 / 手势", icon: "◌" },
@@ -245,6 +248,12 @@ const SMART_ACTIONS = {
     { label: "快退 10 秒", hint: "←", icon: "−10", type: "shortcut", action: "video_seek_back" },
     { label: "静音", hint: "Media", icon: "⌁", type: "media", action: "mute" },
     { label: "睡前关机", hint: "30 分钟", icon: "30", type: "system", action: "shutdown_schedule_1800", confirm: "确认 30 分钟后自动关机？" },
+  ],
+  cast: [
+    { label: "播放 / 暂停", hint: "投屏控制", icon: "▶", type: "cast-control", action: "play_pause", strong: true },
+    { label: "快退 10 秒", hint: "投屏控制", icon: "−10", type: "cast-control", action: "seek_back" },
+    { label: "快进 10 秒", hint: "投屏控制", icon: "+10", type: "cast-control", action: "seek_forward" },
+    { label: "投屏全屏", hint: "接收页", icon: "⛶", type: "cast-control", action: "fullscreen" },
   ],
   launch: [
     { label: "进入全屏", hint: "F11", icon: "⛶", type: "shortcut", action: "browser_fullscreen", strong: true },
@@ -281,6 +290,10 @@ const ACTION_GROUPS = {
     { id: "playback", label: "播放", hint: "播放暂停 / 上下首", actions: MEDIA_ACTIONS.slice(0, 3) },
     { id: "seek", label: "进度", hint: "快进 / 快退 / 全屏", actions: [MEDIA_ACTIONS[3], MEDIA_ACTIONS[4], MEDIA_ACTIONS[8]] },
     { id: "volume", label: "音量", hint: "音量与静音", actions: MEDIA_ACTIONS.slice(5, 8) },
+  ],
+  cast: [
+    { id: "start", label: "发起", hint: "粘贴视频 / 网页链接", type: "cast-start" },
+    { id: "control", label: "播控", hint: "播放 / 进度 / 全屏", type: "cast-control" },
   ],
   launch: [
     { id: "tv", label: "TV Mode", hint: "打开并尝试全屏", type: "tv" },
@@ -375,6 +388,15 @@ function cacheUI() {
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.browserGrid = document.getElementById("browserGrid");
   ui.mediaGrid = document.getElementById("mediaGrid");
+  ui.castStartCard = document.getElementById("castStartCard");
+  ui.castControlCard = document.getElementById("castControlCard");
+  ui.castUrlInput = document.getElementById("castUrlInput");
+  ui.castTitleInput = document.getElementById("castTitleInput");
+  ui.castStartButton = document.getElementById("castStartButton");
+  ui.castStatusTitle = document.getElementById("castStatusTitle");
+  ui.castStatusMeta = document.getElementById("castStatusMeta");
+  ui.castControlGrid = document.getElementById("castControlGrid");
+  ui.castStopButton = document.getElementById("castStopButton");
   ui.systemGrid = document.getElementById("systemGrid");
   ui.shutdownScheduler = document.getElementById("shutdownScheduler");
   ui.shutdownMinutesInput = document.getElementById("shutdownMinutesInput");
@@ -422,6 +444,8 @@ function bindStaticEvents() {
   ui.buttonModeButton.addEventListener("click", () => setControlMode("button"));
   ui.touchModeButton.addEventListener("click", () => setControlMode("touch"));
   ui.sendTextButton.addEventListener("click", sendText);
+  ui.castStartButton.addEventListener("click", startRemoteCast);
+  ui.castStopButton.addEventListener("click", stopRemoteCast);
   ui.sensitivityRange.addEventListener("input", handleSensitivityChange);
   ui.scrollSensitivityRange.addEventListener("input", handleScrollSensitivityChange);
   ui.leftHandToggle.addEventListener("change", handleHandToggle);
@@ -632,6 +656,7 @@ function renderCommandPanel() {
   renderKeyboardPanel(tab, group);
   renderBrowserPanel(tab, group);
   renderMediaPanel(tab, group);
+  renderCastPanel(tab, group);
   renderLaunchPanel(tab, group);
   renderSystemPanel(tab, group);
   renderSettingsPanel(tab, group);
@@ -657,6 +682,15 @@ function renderMediaPanel(tab, group) {
     return;
   }
   renderActionGrid(ui.mediaGrid, group.actions || []);
+}
+
+function renderCastPanel(tab, group) {
+  if (tab !== "cast") {
+    return;
+  }
+  ui.castStartCard.classList.toggle("hidden", group.type !== "cast-start");
+  ui.castControlCard.classList.toggle("hidden", group.type !== "cast-control");
+  renderRemoteCast(state.cast);
 }
 
 function renderLaunchPanel(tab, group) {
@@ -752,6 +786,15 @@ async function executeThumbFlow(flow, sourceElement) {
 }
 
 async function executeAction(config, sourceElement) {
+  if (config.type === "cast-control") {
+    const ok = await controlRemoteCast(config.action);
+    if (ok) {
+      flashElement(sourceElement);
+      announceAction(config);
+    }
+    return ok;
+  }
+
   if (config.confirm) {
     const confirmed = await confirmWithHold(config.label || "确认执行", config.confirm);
     if (!confirmed) {
@@ -987,6 +1030,7 @@ async function pairTrustedLANDevice(silent = false) {
 }
 
 function renderBootstrap(data) {
+  state.cast = data.cast || null;
   ui.deviceNameLabel.textContent = data.deviceName || "-";
   ui.executorNote.textContent = data.noopDescription || `${data.platform} · ${data.executor}`;
   ui.deviceLabelInput.value = state.deviceLabel || guessDeviceLabel();
@@ -1032,6 +1076,7 @@ function renderBootstrap(data) {
   }
 
   renderLaunchers(data.launchers || [], data.tvProfiles || []);
+  renderRemoteCast(state.cast);
   renderScheduledShutdown(data.scheduledShutdown);
   syncDragState();
 }
@@ -1069,6 +1114,76 @@ function createLaunchCard(item, type) {
   card.appendChild(button);
 
   return card;
+}
+
+function renderRemoteCast(status) {
+  if (!ui.castStatusTitle || !ui.castControlGrid) {
+    return;
+  }
+  const active = Boolean(status?.active);
+  ui.castStatusTitle.textContent = active ? (status.title || "未命名投屏") : "未投屏";
+  ui.castStatusMeta.textContent = active
+    ? `${status.source || "CAATV Cast"} · ${status.status || "loading"}`
+    : "等待链接";
+  ui.castControlCard.classList.toggle("hidden", state.activeTab !== "cast" || getActiveGroup("cast").type !== "cast-control");
+  renderActionGrid(ui.castControlGrid, SMART_ACTIONS.cast);
+}
+
+async function startRemoteCast() {
+  const castURL = ui.castUrlInput.value.trim();
+  const title = ui.castTitleInput.value.trim();
+  if (!castURL) {
+    showToast("请输入投屏链接");
+    return;
+  }
+  try {
+    const status = await request("/api/cast/start", {
+      method: "POST",
+      auth: true,
+      body: { url: castURL, title, source: "手机遥控器" },
+    });
+    state.cast = status;
+    renderRemoteCast(status);
+    ui.castUrlInput.value = "";
+    ui.castTitleInput.value = "";
+    setActiveSubcategory("cast", "control", true);
+    showToast("已发送到桌面端投屏");
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+async function controlRemoteCast(action) {
+  if (!state.cast?.active) {
+    showToast("当前没有投屏内容");
+    return false;
+  }
+  try {
+    state.cast = await request("/api/cast/control", {
+      method: "POST",
+      auth: true,
+      body: { action },
+    });
+    renderRemoteCast(state.cast);
+    return true;
+  } catch (error) {
+    showToast(error.message);
+    return false;
+  }
+}
+
+async function stopRemoteCast() {
+  if (!state.cast?.active) {
+    showToast("当前没有投屏内容");
+    return;
+  }
+  try {
+    state.cast = await request("/api/cast/stop", { method: "POST", auth: true });
+    renderRemoteCast(state.cast);
+    showToast("已停止投屏");
+  } catch (error) {
+    showToast(error.message);
+  }
 }
 
 async function sendText() {
@@ -2011,7 +2126,17 @@ function sendPointer(payload, quiet = false) {
     }
     return false;
   }
-  state.ws.send(JSON.stringify(payload));
+  try {
+    state.ws.send(JSON.stringify(payload));
+  } catch {
+    state.wsReady = false;
+    setConnectionState("主控通道异常", "status-danger");
+    scheduleReconnect();
+    if (!quiet) {
+      showToast("主控通道异常，正在重连");
+    }
+    return false;
+  }
   if (!quiet) {
     vibrate(8);
   }

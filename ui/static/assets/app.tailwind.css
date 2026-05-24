@@ -864,6 +864,66 @@
   .host-grid {
     @apply grid grid-cols-2 gap-[18px];
   }
+
+  .cast-body {
+    @apply min-h-screen bg-caa-bg text-caa-text;
+  }
+
+  .cast-shell {
+    @apply min-h-screen bg-[#05080b];
+  }
+
+  .cast-standby {
+    @apply mx-auto grid min-h-screen w-[min(100%_-_36px,900px)] content-center gap-5 py-10;
+  }
+
+  .cast-standby h1 {
+    @apply text-[clamp(2.2rem,8vw,6.4rem)] leading-none;
+  }
+
+  .cast-stage {
+    @apply relative min-h-screen overflow-hidden bg-[#05080b];
+  }
+
+  .cast-player-frame {
+    @apply absolute inset-0;
+  }
+
+  .cast-video,
+  .cast-frame {
+    @apply h-full w-full border-0 bg-[#05080b];
+  }
+
+  .cast-video {
+    @apply object-contain;
+  }
+
+  .cast-overlay {
+    @apply pointer-events-auto absolute left-5 top-5 grid max-w-[520px] gap-4 rounded-lg border border-caa-line bg-[rgba(7,11,15,0.78)] p-4 backdrop-blur-xl;
+  }
+
+  .cast-overlay h2 {
+    @apply text-[1.45rem];
+  }
+
+  .cast-controls {
+    @apply grid grid-cols-3 gap-2;
+  }
+
+  .cast-controls .action-button {
+    @apply min-h-[48px];
+  }
+
+  .cast-control-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .cast-control-card > .setting-head,
+  .cast-control-card > .cast-control-grid,
+  .cast-control-card > .action-wide {
+    grid-column: 1 / -1;
+  }
 }
 
 @layer utilities {
@@ -1096,6 +1156,18 @@
     .sleep-status-row .inline-note {
       @apply max-w-full text-left;
     }
+
+    .cast-overlay {
+      @apply left-3 right-3 top-3 max-w-none p-3;
+    }
+
+    .cast-controls {
+      @apply grid-cols-1;
+    }
+
+    .cast-control-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   @media (orientation: landscape) and (max-height: 560px) {
@@ -1276,7 +1348,7 @@
     }
 
     .thumb-flow-grid {
-      @apply grid-cols-4;
+      @apply grid-cols-5;
     }
 
     .thumb-flow-button {
@@ -1300,7 +1372,7 @@
     }
 
     .tab-bar {
-      @apply grid grid-cols-6 overflow-visible;
+      @apply grid grid-cols-7 overflow-visible;
     }
 
     .tab-button {

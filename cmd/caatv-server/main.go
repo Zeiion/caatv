@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -28,7 +30,9 @@ func main() {
 	)
 	flag.Parse()
 
-	logger := log.New(os.Stdout, "[caatv] ", log.LstdFlags|log.Lmsgprefix)
+	logger, closeLog := newLogger(*dataDir)
+	defer closeLog()
+	defer logUnhandledPanic(logger)
 
 	deviceName := *name
 	if deviceName == "" {
@@ -68,6 +72,7 @@ func main() {
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
+		ErrorLog:     logger,
 	}
 
 	logger.Printf("device=%s executor=%s", deviceName, application.ExecutorName())
@@ -92,5 +97,41 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Printf("shutdown: %v", err)
+	}
+}
+
+func newLogger(dataDir string) (*log.Logger, func()) {
+	writers := []io.Writer{os.Stdout}
+	cleanup := func() {}
+	logPath := filepath.Join(dataDir, "logs", "caatv.log")
+	var logFileErr error
+
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		logFileErr = err
+	} else {
+		file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			logFileErr = err
+		} else {
+			writers = append(writers, file)
+			cleanup = func() {
+				_ = file.Close()
+			}
+		}
+	}
+
+	logger := log.New(io.MultiWriter(writers...), "[caatv] ", log.LstdFlags|log.Lmsgprefix)
+	if logFileErr != nil {
+		logger.Printf("log-file unavailable: %v", logFileErr)
+	} else {
+		logger.Printf("log-file=%s", logPath)
+	}
+	return logger, cleanup
+}
+
+func logUnhandledPanic(logger *log.Logger) {
+	if recovered := recover(); recovered != nil {
+		logger.Printf("panic: %v\n%s", recovered, debug.Stack())
+		panic(recovered)
 	}
 }

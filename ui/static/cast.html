@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b0f">
+  <title>CAATV Cast</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="cast-body">
+  <main class="cast-shell">
+    <section id="castIdle" class="cast-standby">
+      <p class="eyebrow">CAATV Cast</p>
+      <h1>等待手机投屏</h1>
+      <p id="castIdleHint" class="subline">在手机遥控器打开“投屏”，粘贴视频或网页链接后，这里会自动进入播放。</p>
+      <a class="ghost-link" href="/desktop">返回桌面主页</a>
+    </section>
+
+    <section id="castStage" class="cast-stage hidden">
+      <div class="cast-player-frame">
+        <video id="castVideo" class="cast-video hidden" controls playsinline autoplay></video>
+        <iframe id="castFrame" class="cast-frame hidden" title="CAATV Cast content" allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </div>
+
+      <aside class="cast-overlay">
+        <div>
+          <p class="section-label">正在投屏</p>
+          <h2 id="castTitle">-</h2>
+          <p id="castSource" class="subline compact">-</p>
+        </div>
+        <div class="cast-controls">
+          <button id="castPlayButton" class="action-button" type="button">播放 / 暂停</button>
+          <button id="castFullscreenButton" class="action-button" type="button">全屏</button>
+          <button id="castStopButton" class="action-button action-danger" type="button">停止</button>
+        </div>
+        <a id="castOpenLink" class="ghost-link" href="#" target="_blank" rel="noreferrer">浏览器打开</a>
+      </aside>
+    </section>
+  </main>
+  <script defer src="/assets/cast.js"></script>
+</body>
+</html>

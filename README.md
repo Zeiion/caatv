@@ -16,6 +16,8 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 浏览器快捷控制
 - 音量 / 媒体控制
 - TV Mode 启动入口
+- CAATV Cast 局域网内容投屏：手机提交视频 / 网页链接，桌面端 `/cast` 自主播放
+- DLNA / UPnP MediaRenderer 基础兼容：SSDP 发现、设备描述、AVTransport 基础控制
 - 启动器
 - 遥控盘 / 触控板双模式
 - 三指拖动与控制端持久化触控配置
@@ -72,11 +74,13 @@ caatv_requirements_for_codex.md
   - 键盘输入页
   - 浏览器控制页
   - 媒体控制页
+  - 投屏页
   - 启动器 / TV Mode 页
   - 系统与设置页
 - 电脑端：
   - Host Console（二维码、配对状态、设备列表、最近事件）
   - Desktop Page（大屏主页、启动器、TV Mode、本机系统动作）
+  - Cast Receiver（投屏接收页）
 
 ### 关键交互
 
@@ -88,6 +92,28 @@ caatv_requirements_for_codex.md
 - 双指轻点：右键
 - 三指拖动：左键按住拖动
 - 遥控盘模式：D-pad + OK，OK 可按住拖动鼠标
+
+### 局域网投屏
+
+CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“播放这个链接”的意图，桌面端在本机打开内容并进入接收页。
+
+阶段 1 是 CAATV 自有 Cast 协议：
+
+- 手机遥控器新增“投屏”一级入口
+- `/api/cast/start`：开始投屏 URL
+- `/api/cast/control`：播放 / 暂停、快退、快进、全屏、音量类控制
+- `/api/cast/stop`：停止投屏
+- `/api/cast/status`：读取当前投屏状态
+- `/cast`：桌面端投屏接收页
+
+阶段 2 是 DLNA / UPnP MediaRenderer 基础兼容：
+
+- SSDP 响应 `M-SEARCH`
+- `/dlna/description.xml` 设备描述
+- AVTransport `SetAVTransportURI` 会映射到 CAATV Cast
+- Play / Pause / Stop / Seek / GetTransportInfo / GetPositionInfo 有基础响应
+
+限制：受登录态、会员、DRM、App 私有播放地址和站点跨域策略影响的内容不作为当前稳定承诺。优先支持桌面端可直接访问的公开视频链接、网页入口和本地服务媒体地址。
 
 ## 运行
 
@@ -102,6 +128,7 @@ pnpm dev
 - 手机端入口：`http://127.0.0.1:4545/`
 - 桌面 Host Console：`http://127.0.0.1:4545/host`
 - 桌面大屏页：`http://127.0.0.1:4545/desktop`
+- 投屏接收页：`http://127.0.0.1:4545/cast`
 
 如需让同一局域网手机访问，使用 `--lan`：
 
@@ -151,6 +178,8 @@ macOS / Linux：
 
 脚本启动过程中会输出阶段日志、PID、日志文件位置和 `/api/host` 健康检查进度。若启动失败，会直接打印最近的 stdout / stderr 日志，避免 Windows 端看起来“卡住但不知道发生了什么”。
 
+Go 服务也会追加写入 `<data-dir>/logs/caatv.log`。这个日志包含服务启动信息、HTTP panic 堆栈、WebSocket 断开原因和主控连接事件；Windows 脚本的 stderr 日志仍会保留底层 panic 输出。
+
 ### Dev 与打包产物
 
 `dev` 模式会构建本地开发二进制、使用文件系统里的 `ui/static` 资源，并启动 Tailwind watch。修改 HTML / JS / CSS 后刷新浏览器即可看到变化。
@@ -173,6 +202,7 @@ macOS / Linux：
 - 启动本地 Go sidecar
 - 载入 `http://127.0.0.1:4545/desktop`
 - 把桌面主页作为电视端外壳使用
+- 监听 sidecar stdout / stderr / 退出事件，异常退出后尝试重启本地服务
 
 当前已提供：
 

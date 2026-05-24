@@ -19,6 +19,29 @@ func (n *NoopExecutor) Name() string {
 	return "noop"
 }
 
+func (n *NoopExecutor) Displays(context.Context) ([]DisplayInfo, error) {
+	return []DisplayInfo{
+		{
+			ID:         "display-1",
+			Index:      1,
+			DeviceName: "NOOP-DISPLAY1",
+			Name:       "演示显示器 1",
+			Primary:    true,
+			Width:      1920,
+			Height:     1080,
+		},
+		{
+			ID:         "display-2",
+			Index:      2,
+			DeviceName: "NOOP-DISPLAY2",
+			Name:       "演示显示器 E2",
+			X:          1920,
+			Width:      3840,
+			Height:     2160,
+		},
+	}, nil
+}
+
 func (n *NoopExecutor) MovePointer(context.Context, float64, float64) error {
 	n.logger.Printf("noop: move pointer")
 	return nil

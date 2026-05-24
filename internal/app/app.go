@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +61,10 @@ type App struct {
 
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
+
+	castMu      sync.RWMutex
+	castSession CastStatus
+	dlnaUUID    string
 }
 
 type Event struct {
@@ -88,6 +93,7 @@ type bootstrapResponse struct {
 	SupportsHaptics   bool                  `json:"supportsHaptics"`
 	DefaultTouchMode  string                `json:"defaultTouchMode"`
 	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
+	Cast              CastStatus            `json:"cast"`
 }
 
 type hostResponse struct {
@@ -107,6 +113,7 @@ type hostResponse struct {
 	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
 	Events            []Event               `json:"events"`
 	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
+	Cast              CastStatus            `json:"cast"`
 }
 
 type ScheduledShutdownInfo struct {
@@ -189,7 +196,9 @@ func New(opts Options) (*App, error) {
 		},
 		activeConnCount: map[string]int{},
 	}
+	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
+	app.startDLNAResponder()
 	return app, nil
 }
 
@@ -203,7 +212,17 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/action", a.handleAction)
+	mux.HandleFunc("/api/cast/status", a.handleCastStatus)
+	mux.HandleFunc("/api/cast/start", a.handleCastStart)
+	mux.HandleFunc("/api/cast/control", a.handleCastControl)
+	mux.HandleFunc("/api/cast/stop", a.handleCastStop)
+	mux.HandleFunc("/dlna/description.xml", a.handleDLNADescription)
+	mux.HandleFunc("/dlna/avtransport.xml", a.handleDLNAAVTransportSCPD)
+	mux.HandleFunc("/dlna/renderingcontrol.xml", a.handleDLNARenderingControlSCPD)
+	mux.HandleFunc("/dlna/control/avtransport", a.handleDLNAAVTransportControl)
+	mux.HandleFunc("/dlna/control/renderingcontrol", a.handleDLNARenderingControl)
 	mux.HandleFunc("/ws", a.handleWS)
+	mux.HandleFunc("/cast", a.handleCastPage)
 	mux.HandleFunc("/desktop", a.handleDesktopPage)
 	mux.HandleFunc("/host", a.handleHostPage)
 	mux.HandleFunc("/manifest.webmanifest", a.handleStaticFile("manifest.webmanifest", "application/manifest+json"))
@@ -211,11 +230,12 @@ func (a *App) Routes() http.Handler {
 	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(mustSub(a.staticFS, "assets")))))
 	mux.HandleFunc("/", a.handleRemotePage)
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		mux.ServeHTTP(w, r)
 		a.logger.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
 	})
+	return a.recoverHTTP(handler)
 }
 
 func (a *App) PrimaryRemoteURL() string {
@@ -232,6 +252,18 @@ func (a *App) ExecutorName() string {
 	return a.executor.Name()
 }
 
+func (a *App) recoverHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				a.logger.Printf("http panic: %s %s: %v\n%s", r.Method, r.URL.Path, recovered, debug.Stack())
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (a *App) handleRemotePage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -246,6 +278,10 @@ func (a *App) handleHostPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleDesktopPage(w http.ResponseWriter, r *http.Request) {
 	a.serveStatic(w, "desktop.html", "text/html; charset=utf-8")
+}
+
+func (a *App) handleCastPage(w http.ResponseWriter, r *http.Request) {
+	a.serveStatic(w, "cast.html", "text/html; charset=utf-8")
 }
 
 func (a *App) handleStaticFile(name, contentType string) http.HandlerFunc {
@@ -292,6 +328,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		SupportsHaptics:   true,
 		DefaultTouchMode:  "button",
 		ScheduledShutdown: a.currentScheduledShutdown(),
+		Cast:              a.currentCastStatus(),
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -323,6 +360,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		TVProfiles:        a.store.TVProfiles(),
 		Events:            a.listEvents(),
 		ScheduledShutdown: a.currentScheduledShutdown(),
+		Cast:              a.currentCastStatus(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -545,10 +583,24 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		a.releaseControl(device.Token)
 		return
 	}
+
+	var writeMu sync.Mutex
+	writeWSJSON := func(payload any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		return conn.WriteJSON(payload)
+	}
+
+	done := make(chan struct{})
+	pingTicker := time.NewTicker(30 * time.Second)
+	disconnectReason := "连接结束"
 	defer func() {
+		close(done)
+		pingTicker.Stop()
 		_ = conn.Close()
 		a.releaseControl(device.Token)
-		a.logEvent("主控断开：%s", device.Label)
+		a.logEvent("主控断开：%s（%s）", device.Label, disconnectReason)
 	}()
 
 	a.logEvent("主控连接：%s", device.Label)
@@ -559,17 +611,44 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	})
-	_ = conn.WriteJSON(map[string]string{"type": "ready"})
+	if err := writeWSJSON(map[string]string{"type": "ready"}); err != nil {
+		disconnectReason = "写入就绪消息失败：" + err.Error()
+		return
+	}
+
+	go func() {
+		for {
+			select {
+			case <-pingTicker.C:
+				writeMu.Lock()
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				err := conn.WriteMessage(websocket.PingMessage, nil)
+				writeMu.Unlock()
+				if err != nil {
+					a.logger.Printf("ws ping failed: label=%q remote=%s err=%v", device.Label, r.RemoteAddr, err)
+					_ = conn.Close()
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
 
 	for {
 		var msg wsMessage
 		if err := conn.ReadJSON(&msg); err != nil {
+			disconnectReason = describeWSClose(err)
+			a.logger.Printf("ws disconnected: label=%q remote=%s reason=%s", device.Label, r.RemoteAddr, disconnectReason)
 			break
 		}
 
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 		if err := a.handleWSMessage(r.Context(), msg); err != nil {
-			_ = conn.WriteJSON(map[string]string{"type": "error", "message": err.Error()})
+			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": err.Error()}); writeErr != nil {
+				disconnectReason = "写入错误消息失败：" + writeErr.Error()
+				break
+			}
 		}
 	}
 }
@@ -596,6 +675,33 @@ func (a *App) handleWSMessage(ctx context.Context, msg wsMessage) error {
 	default:
 		return fmt.Errorf("unknown ws message: %s", msg.Type)
 	}
+}
+
+func describeWSClose(err error) string {
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		switch closeErr.Code {
+		case websocket.CloseNormalClosure:
+			return "客户端正常关闭"
+		case websocket.CloseGoingAway:
+			return "客户端离开页面或网络切换"
+		case websocket.CloseNoStatusReceived:
+			return "连接关闭，未提供关闭码"
+		}
+		if closeErr.Text != "" {
+			return fmt.Sprintf("关闭码 %d：%s", closeErr.Code, closeErr.Text)
+		}
+		return fmt.Sprintf("关闭码 %d", closeErr.Code)
+	}
+
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "读超时或心跳超时"
+	}
+	if errors.Is(err, net.ErrClosed) {
+		return "连接已关闭"
+	}
+	return err.Error()
 }
 
 func (a *App) runShortcut(ctx context.Context, action string) error {

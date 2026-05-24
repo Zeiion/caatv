@@ -87,6 +87,10 @@ async function refreshDesktopInfo() {
 }
 
 function renderDesktopInfo(data) {
+  if (shouldEnterCastReceiver(data.cast)) {
+    window.location.href = "/cast";
+    return;
+  }
   desktopUI.pairCodeValue.textContent = data.pairCode;
   desktopUI.pairUrlValue.href = data.pairURL;
   desktopUI.pairUrlValue.textContent = data.pairURL;
@@ -99,6 +103,19 @@ function renderDesktopInfo(data) {
   renderDesktopLaunchGrid(desktopUI.launchGrid, data.launchers || [], data.launchers || [], false);
   renderDesktopShutdown(data.scheduledShutdown);
   renderDesktopEvents(data.events || []);
+}
+
+function shouldEnterCastReceiver(cast) {
+  if (!cast?.active || window.location.pathname === "/cast") {
+    return false;
+  }
+  try {
+    const target = new URL(cast.url, window.location.href);
+    const selfCastPath = target.origin === window.location.origin && ["/desktop", "/cast"].includes(target.pathname);
+    return !selfCastPath;
+  } catch {
+    return true;
+  }
 }
 
 async function scheduleDesktopShutdown() {

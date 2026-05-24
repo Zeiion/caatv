@@ -84,6 +84,7 @@
         <button class="tab-button is-active" data-tab="keyboard" type="button"><span class="tab-icon" aria-hidden="true">⌨</span><span>键盘</span></button>
         <button class="tab-button" data-tab="browser" type="button"><span class="tab-icon" aria-hidden="true">◎</span><span>浏览器</span></button>
         <button class="tab-button" data-tab="media" type="button"><span class="tab-icon" aria-hidden="true">▶</span><span>视频</span></button>
+        <button class="tab-button" data-tab="cast" type="button"><span class="tab-icon" aria-hidden="true">▣</span><span>投屏</span></button>
         <button class="tab-button" data-tab="launch" type="button"><span class="tab-icon" aria-hidden="true">▦</span><span>启动</span></button>
         <button class="tab-button" data-tab="system" type="button"><span class="tab-icon" aria-hidden="true">⚙</span><span>系统</span></button>
         <button class="tab-button" data-tab="settings" type="button"><span class="tab-icon" aria-hidden="true">◌</span><span>设置</span></button>
@@ -133,6 +134,35 @@
                 <p class="subline">播放、进度和音量分开，适合大屏观影时单手操作。</p>
               </div>
               <div id="mediaGrid" class="action-grid"></div>
+            </section>
+
+            <section id="panel-cast" class="panel hidden">
+              <div class="panel-header">
+                <h3>局域网投屏</h3>
+                <p class="subline">把视频或网页链接交给桌面端播放，手机继续做遥控器。</p>
+              </div>
+              <section id="castStartCard" class="text-composer">
+                <label class="field">
+                  <span>投屏链接</span>
+                  <input id="castUrlInput" type="url" inputmode="url" placeholder="https://www.bilibili.com/video/...">
+                </label>
+                <label class="field">
+                  <span>标题</span>
+                  <input id="castTitleInput" type="text" maxlength="80" placeholder="可选，默认使用链接名称">
+                </label>
+                <button id="castStartButton" class="primary-button" type="button">投到桌面端</button>
+              </section>
+              <section id="castControlCard" class="setting-card cast-control-card hidden">
+                <div class="setting-head">
+                  <div>
+                    <p class="section-label">当前投屏</p>
+                    <h3 id="castStatusTitle">未投屏</h3>
+                  </div>
+                  <span id="castStatusMeta" class="inline-note">等待链接</span>
+                </div>
+                <div id="castControlGrid" class="action-grid compact-grid cast-control-grid"></div>
+                <button id="castStopButton" class="action-button action-danger action-wide" type="button">停止投屏</button>
+              </section>
             </section>
 
             <section id="panel-launch" class="panel hidden">
