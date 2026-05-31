@@ -1,17 +1,21 @@
 package app
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -36,6 +40,8 @@ type Options struct {
 	Assets     fs.FS
 }
 
+const authCookieName = "caatv_token"
+
 type App struct {
 	deviceName string
 	store      *store.Store
@@ -55,6 +61,7 @@ type App struct {
 	activeToken     string
 	activeLabel     string
 	activeConnCount map[string]int
+	takeoverRequest *controlTakeoverRequest
 
 	eventMu sync.Mutex
 	events  []Event
@@ -62,9 +69,36 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castMu      sync.RWMutex
-	castSession CastStatus
-	dlnaUUID    string
+	castMu         sync.RWMutex
+	castSession    CastStatus
+	castQueue      []CastQueueItem
+	castBackStack  []CastQueueItem
+	browserMu      sync.RWMutex
+	browserSource  BrowserSource
+	browserCommand BrowserCommand
+	dlnaUUID       string
+
+	renderingMu     sync.Mutex
+	renderingVolume int
+	renderingMuted  bool
+
+	dlnaEventMu            sync.Mutex
+	dlnaEventSubscriptions map[string]dlnaEventSubscription
+
+	done             chan struct{}
+	closeOnce        sync.Once
+	dlnaMu           sync.Mutex
+	dlnaStatus       string
+	dlnaLastSearch   *SSDPSearchInfo
+	dlnaLastAnnounce *SSDPAnnounceInfo
+	dlnaConn         ssdpPacketConn
+	dlnaGroup        *net.UDPAddr
+
+	mdnsMu      sync.RWMutex
+	mdnsID      string
+	mdnsStatus  string
+	mdnsConn    *net.UDPConn
+	mdnsDevices map[string]DiscoveryDevice
 }
 
 type Event struct {
@@ -72,52 +106,183 @@ type Event struct {
 	Message string    `json:"message"`
 }
 
+type LogSnapshot struct {
+	Path  string   `json:"path"`
+	Lines []string `json:"lines"`
+}
+
+type ControlTakeoverInfo struct {
+	Active            bool      `json:"active"`
+	ID                string    `json:"id,omitempty"`
+	RequesterLabel    string    `json:"requesterLabel,omitempty"`
+	CurrentController string    `json:"currentController,omitempty"`
+	RequestedAt       time.Time `json:"requestedAt,omitempty"`
+	ExpiresAt         time.Time `json:"expiresAt,omitempty"`
+}
+
+type controlTakeoverRequest struct {
+	ID           string
+	Token        string
+	Label        string
+	CurrentLabel string
+	RequestedAt  time.Time
+	ExpiresAt    time.Time
+}
+
+type SceneSuggestion struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	Hint       string `json:"hint"`
+	Tab        string `json:"tab"`
+	Group      string `json:"group,omitempty"`
+	Confidence string `json:"confidence"`
+}
+
 type bootstrapResponse struct {
-	DeviceName        string                `json:"deviceName"`
-	Executor          string                `json:"executor"`
-	Platform          string                `json:"platform"`
-	PairCode          string                `json:"pairCode"`
-	PairURL           string                `json:"pairURL"`
-	PrimaryURL        string                `json:"primaryURL"`
-	URLs              []string              `json:"urls"`
-	Paired            bool                  `json:"paired"`
-	DeviceLabel       string                `json:"deviceLabel,omitempty"`
-	CanControl        bool                  `json:"canControl"`
-	ControllerLabel   string                `json:"controllerLabel,omitempty"`
-	TrustedLAN        bool                  `json:"trustedLAN"`
-	RequiresPairCode  bool                  `json:"requiresPairCode"`
-	Launchers         []store.Launcher      `json:"launchers"`
-	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
-	NoopDescription   string                `json:"noopDescription,omitempty"`
-	HostConsoleURL    string                `json:"hostConsoleURL"`
-	SupportsHaptics   bool                  `json:"supportsHaptics"`
-	DefaultTouchMode  string                `json:"defaultTouchMode"`
-	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
-	Cast              CastStatus            `json:"cast"`
+	HostID            string                       `json:"hostId"`
+	DeviceName        string                       `json:"deviceName"`
+	Executor          string                       `json:"executor"`
+	Platform          string                       `json:"platform"`
+	PairCode          string                       `json:"pairCode"`
+	PairURL           string                       `json:"pairURL"`
+	PrimaryURL        string                       `json:"primaryURL"`
+	URLs              []string                     `json:"urls"`
+	Paired            bool                         `json:"paired"`
+	DeviceLabel       string                       `json:"deviceLabel,omitempty"`
+	CanControl        bool                         `json:"canControl"`
+	ControllerLabel   string                       `json:"controllerLabel,omitempty"`
+	ControlTakeover   *ControlTakeoverInfo         `json:"controlTakeover,omitempty"`
+	TrustedLAN        bool                         `json:"trustedLAN"`
+	RequiresPairCode  bool                         `json:"requiresPairCode"`
+	Launchers         []store.Launcher             `json:"launchers"`
+	TVProfiles        []store.TVProfile            `json:"tvProfiles"`
+	Macros            []store.Macro                `json:"macros"`
+	WakeTargets       []store.WakeTarget           `json:"wakeTargets"`
+	WakeAdapters      []WakeAdapter                `json:"wakeAdapters"`
+	Files             []SharedFile                 `json:"files"`
+	Displays          []control.DisplayInfo        `json:"displays"`
+	DisplayError      string                       `json:"displayError,omitempty"`
+	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
+	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
+	ForegroundError   string                       `json:"foregroundError,omitempty"`
+	NoopDescription   string                       `json:"noopDescription,omitempty"`
+	HostConsoleURL    string                       `json:"hostConsoleURL"`
+	SupportsHaptics   bool                         `json:"supportsHaptics"`
+	DefaultTouchMode  string                       `json:"defaultTouchMode"`
+	ScheduledShutdown ScheduledShutdownInfo        `json:"scheduledShutdown"`
+	Cast              CastStatus                   `json:"cast"`
+	CastQueue         CastQueueResponse            `json:"castQueue"`
+	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
+	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
+	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
+	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
+	Discovery         DiscoveryInfo                `json:"discovery"`
 }
 
 type hostResponse struct {
-	DeviceName        string                `json:"deviceName"`
-	Executor          string                `json:"executor"`
-	Platform          string                `json:"platform"`
-	PairCode          string                `json:"pairCode"`
-	PairURL           string                `json:"pairURL"`
-	QRCodeURL         string                `json:"qrCodeURL"`
-	PrimaryURL        string                `json:"primaryURL"`
-	URLs              []string              `json:"urls"`
-	ActiveController  string                `json:"activeController,omitempty"`
-	TrustedLAN        bool                  `json:"trustedLAN"`
-	RequiresPairCode  bool                  `json:"requiresPairCode"`
-	PairedDevices     []store.PairedDevice  `json:"pairedDevices"`
-	Launchers         []store.Launcher      `json:"launchers"`
-	TVProfiles        []store.TVProfile     `json:"tvProfiles"`
-	Events            []Event               `json:"events"`
-	ScheduledShutdown ScheduledShutdownInfo `json:"scheduledShutdown"`
-	Cast              CastStatus            `json:"cast"`
+	HostID            string                       `json:"hostId"`
+	DeviceName        string                       `json:"deviceName"`
+	Executor          string                       `json:"executor"`
+	Platform          string                       `json:"platform"`
+	PairCode          string                       `json:"pairCode"`
+	PairURL           string                       `json:"pairURL"`
+	QRCodeURL         string                       `json:"qrCodeURL"`
+	PrimaryURL        string                       `json:"primaryURL"`
+	URLs              []string                     `json:"urls"`
+	ActiveController  string                       `json:"activeController,omitempty"`
+	ControlTakeover   *ControlTakeoverInfo         `json:"controlTakeover,omitempty"`
+	TrustedLAN        bool                         `json:"trustedLAN"`
+	RequiresPairCode  bool                         `json:"requiresPairCode"`
+	PairedDevices     []store.PairedDevice         `json:"pairedDevices"`
+	Launchers         []store.Launcher             `json:"launchers"`
+	TVProfiles        []store.TVProfile            `json:"tvProfiles"`
+	Macros            []store.Macro                `json:"macros"`
+	WakeTargets       []store.WakeTarget           `json:"wakeTargets"`
+	WakeAdapters      []WakeAdapter                `json:"wakeAdapters"`
+	Files             []SharedFile                 `json:"files"`
+	Displays          []control.DisplayInfo        `json:"displays"`
+	DisplayError      string                       `json:"displayError,omitempty"`
+	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
+	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
+	ForegroundError   string                       `json:"foregroundError,omitempty"`
+	Events            []Event                      `json:"events"`
+	ScheduledShutdown ScheduledShutdownInfo        `json:"scheduledShutdown"`
+	Cast              CastStatus                   `json:"cast"`
+	CastQueue         CastQueueResponse            `json:"castQueue"`
+	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
+	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
+	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
+	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
+	Discovery         DiscoveryInfo                `json:"discovery"`
+}
+
+type CastCompatibilityInfo struct {
+	SSDPAvailable      bool              `json:"ssdpAvailable"`
+	DIALAvailable      bool              `json:"dialAvailable"`
+	Status             string            `json:"status"`
+	UUID               string            `json:"uuid"`
+	DLNADescriptionURL string            `json:"dlnaDescriptionURL"`
+	DIALDescriptionURL string            `json:"dialDescriptionURL"`
+	DIALApplicationURL string            `json:"dialApplicationURL"`
+	DIALAppURL         string            `json:"dialAppURL"`
+	Services           []string          `json:"services"`
+	Routes             []CastRouteInfo   `json:"routes"`
+	EventSubscribers   int               `json:"eventSubscribers"`
+	LastSSDPSearch     *SSDPSearchInfo   `json:"lastSSDPSearch,omitempty"`
+	LastSSDPAnnounce   *SSDPAnnounceInfo `json:"lastSSDPAnnounce,omitempty"`
+}
+
+type CastRouteInfo struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Status   string `json:"status"`
+	UseCase  string `json:"useCase"`
+	Boundary string `json:"boundary"`
+}
+
+type SSDPSearchInfo struct {
+	At         time.Time `json:"at"`
+	RemoteAddr string    `json:"remoteAddr,omitempty"`
+	ST         string    `json:"st"`
+	Matched    bool      `json:"matched"`
+	Responses  int       `json:"responses"`
+}
+
+type SSDPAnnounceInfo struct {
+	At      time.Time `json:"at"`
+	Actor   string    `json:"actor,omitempty"`
+	Targets int       `json:"targets"`
+}
+
+type DiscoveryInfo struct {
+	Available bool              `json:"available"`
+	Status    string            `json:"status"`
+	Devices   []DiscoveryDevice `json:"devices"`
+}
+
+type DiscoveryDevice struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Hostname   string    `json:"hostname,omitempty"`
+	Address    string    `json:"address,omitempty"`
+	Port       int       `json:"port,omitempty"`
+	PrimaryURL string    `json:"primaryURL,omitempty"`
+	URLs       []string  `json:"urls,omitempty"`
+	Source     string    `json:"source"`
+	LastSeen   time.Time `json:"lastSeen"`
+}
+
+type WakeAdapter struct {
+	Name      string `json:"name"`
+	MAC       string `json:"mac"`
+	Address   string `json:"address,omitempty"`
+	Broadcast string `json:"broadcast,omitempty"`
 }
 
 type ScheduledShutdownInfo struct {
 	Active      bool      `json:"active"`
+	Action      string    `json:"action,omitempty"`
+	Label       string    `json:"label,omitempty"`
 	Seconds     int       `json:"seconds,omitempty"`
 	ScheduledAt time.Time `json:"scheduledAt,omitempty"`
 	ShutdownAt  time.Time `json:"shutdownAt,omitempty"`
@@ -132,6 +297,71 @@ type trustedLANRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+type takeoverRespondRequest struct {
+	ID      string `json:"id"`
+	Approve bool   `json:"approve"`
+}
+
+type macroDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+type launcherDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+type launcherReorderRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type pairedDeviceUpdateRequest struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type pairedDeviceDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+type wakeTargetDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+type wakeRequest struct {
+	TargetID  string `json:"targetId"`
+	MAC       string `json:"mac"`
+	Broadcast string `json:"broadcast"`
+	Port      int    `json:"port"`
+	Name      string `json:"name"`
+}
+
+type displayAliasRequest struct {
+	TargetID string `json:"targetId"`
+	Alias    string `json:"alias"`
+}
+
+type fileDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+type fileDeleteBatchRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type fileMoveBatchRequest struct {
+	IDs    []string `json:"ids"`
+	Folder string   `json:"folder"`
+}
+
+type fileDownloadBatchRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type fileRenameRequest struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type pairResponse struct {
 	Token string `json:"token"`
 	Label string `json:"label"`
@@ -144,7 +374,12 @@ type actionRequest struct {
 	Modifiers []string `json:"modifiers,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	TargetID  string   `json:"targetId,omitempty"`
+	Value     float64  `json:"value,omitempty"`
 	Confirm   bool     `json:"confirm,omitempty"`
+	DX        float64  `json:"dx,omitempty"`
+	DY        float64  `json:"dy,omitempty"`
+	Delta     int      `json:"delta,omitempty"`
+	Button    string   `json:"button,omitempty"`
 }
 
 type wsMessage struct {
@@ -194,12 +429,54 @@ func New(opts Options) (*App, error) {
 				return true
 			},
 		},
-		activeConnCount: map[string]int{},
+		activeConnCount:        map[string]int{},
+		renderingVolume:        50,
+		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
+		done:                   make(chan struct{}),
+		dlnaStatus:             "未启动",
+		mdnsDevices:            map[string]DiscoveryDevice{},
+		mdnsStatus:             "未启动",
 	}
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
+	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.startDLNAResponder()
+	app.startMDNSResponder()
 	return app, nil
+}
+
+func (a *App) Close() {
+	a.closeOnce.Do(func() {
+		close(a.done)
+
+		a.dlnaMu.Lock()
+		dlnaConn := a.dlnaConn
+		dlnaGroup := a.dlnaGroup
+		a.dlnaConn = nil
+		a.dlnaGroup = nil
+		if dlnaConn != nil {
+			a.dlnaStatus = "DLNA / DIAL SSDP 已停止"
+		}
+		a.dlnaMu.Unlock()
+		if dlnaConn != nil {
+			if dlnaGroup != nil {
+				a.sendSSDPByebye(dlnaConn, dlnaGroup)
+			}
+			_ = dlnaConn.Close()
+		}
+
+		a.mdnsMu.Lock()
+		mdnsConn := a.mdnsConn
+		a.mdnsConn = nil
+		if a.mdnsStatus == "Bonjour 已启动" {
+			a.mdnsStatus = "Bonjour 已停止"
+		}
+		a.mdnsMu.Unlock()
+		if mdnsConn != nil {
+			a.sendMDNSGoodbye(mdnsConn)
+			_ = mdnsConn.Close()
+		}
+	})
 }
 
 func (a *App) Routes() http.Handler {
@@ -209,19 +486,76 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/pair/refresh", a.handleRefreshPairCode)
 	mux.HandleFunc("/api/pair/qr.png", a.handleQRCode)
 	mux.HandleFunc("/api/security/trusted-lan", a.handleTrustedLAN)
+	mux.HandleFunc("/api/control/takeover/request", a.handleTakeoverRequest)
+	mux.HandleFunc("/api/control/takeover/respond", a.handleTakeoverRespond)
+	mux.HandleFunc("/api/discovery", a.handleDiscovery)
+	mux.HandleFunc("/api/devices/rename", a.handlePairedDeviceRename)
+	mux.HandleFunc("/api/devices/delete", a.handlePairedDeviceDelete)
+	mux.HandleFunc("/api/launchers", a.handleLaunchers)
+	mux.HandleFunc("/api/launchers/delete", a.handleLauncherDelete)
+	mux.HandleFunc("/api/launchers/reorder", a.handleLauncherReorder)
+	mux.HandleFunc("/api/macros", a.handleMacros)
+	mux.HandleFunc("/api/macros/delete", a.handleMacroDelete)
+	mux.HandleFunc("/api/wake/targets", a.handleWakeTargets)
+	mux.HandleFunc("/api/wake/targets/delete", a.handleWakeTargetDelete)
+	mux.HandleFunc("/api/wake/send", a.handleWakeSend)
+	mux.HandleFunc("/api/files", a.handleFiles)
+	mux.HandleFunc("/api/files/batch", a.handleFilesBatch)
+	mux.HandleFunc("/api/files/rename", a.handleFileRename)
+	mux.HandleFunc("/api/files/delete", a.handleFileDelete)
+	mux.HandleFunc("/api/files/delete-batch", a.handleFileDeleteBatch)
+	mux.HandleFunc("/api/files/move-batch", a.handleFileMoveBatch)
+	mux.HandleFunc("/api/files/clear", a.handleFileClear)
+	mux.HandleFunc("/api/files/download", a.handleFileDownload)
+	mux.HandleFunc("/api/files/download-batch", a.handleFileDownloadBatch)
+	mux.HandleFunc("/api/files/media", a.handleFileMedia)
+	mux.HandleFunc("/api/preview", a.handlePreview)
+	mux.HandleFunc("/api/displays/probe", a.handleDisplayProbe)
+	mux.HandleFunc("/api/displays/alias", a.handleDisplayAlias)
+	mux.HandleFunc("/api/events", a.handleEvents)
+	mux.HandleFunc("/api/logs", a.handleLogs)
+	mux.HandleFunc("/api/diagnostics", a.handleDiagnostics)
+	mux.HandleFunc("/api/config/backup", a.handleConfigBackup)
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/action", a.handleAction)
 	mux.HandleFunc("/api/cast/status", a.handleCastStatus)
+	mux.HandleFunc("/api/cast/probe", a.handleCastProbe)
 	mux.HandleFunc("/api/cast/start", a.handleCastStart)
+	mux.HandleFunc("/api/cast/queue", a.handleCastQueue)
+	mux.HandleFunc("/api/cast/queue/remove", a.handleCastQueueRemove)
+	mux.HandleFunc("/api/cast/queue/play", a.handleCastQueuePlay)
+	mux.HandleFunc("/api/cast/queue/next", a.handleCastQueueNext)
+	mux.HandleFunc("/api/cast/queue/reorder", a.handleCastQueueReorder)
+	mux.HandleFunc("/api/cast/queue/display", a.handleCastQueueDisplay)
+	mux.HandleFunc("/api/cast/queue/clear", a.handleCastQueueClear)
+	mux.HandleFunc("/api/cast/history/remove", a.handleCastHistoryRemove)
+	mux.HandleFunc("/api/cast/history/clear", a.handleCastHistoryClear)
+	mux.HandleFunc("/api/cast/history/display", a.handleCastHistoryDisplay)
+	mux.HandleFunc("/api/cast/favorites/save", a.handleCastFavoriteSave)
+	mux.HandleFunc("/api/cast/favorites/display", a.handleCastFavoriteDisplay)
+	mux.HandleFunc("/api/cast/favorites/remove", a.handleCastFavoriteRemove)
+	mux.HandleFunc("/api/cast/favorites/clear", a.handleCastFavoriteClear)
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
+	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
+	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
+	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
 	mux.HandleFunc("/api/cast/stop", a.handleCastStop)
 	mux.HandleFunc("/dlna/description.xml", a.handleDLNADescription)
 	mux.HandleFunc("/dlna/avtransport.xml", a.handleDLNAAVTransportSCPD)
 	mux.HandleFunc("/dlna/renderingcontrol.xml", a.handleDLNARenderingControlSCPD)
+	mux.HandleFunc("/dlna/connectionmanager.xml", a.handleDLNAConnectionManagerSCPD)
 	mux.HandleFunc("/dlna/control/avtransport", a.handleDLNAAVTransportControl)
 	mux.HandleFunc("/dlna/control/renderingcontrol", a.handleDLNARenderingControl)
+	mux.HandleFunc("/dlna/control/connectionmanager", a.handleDLNAConnectionManager)
+	mux.HandleFunc("/dlna/event/avtransport", a.handleDLNAEvent("AVTransport"))
+	mux.HandleFunc("/dlna/event/renderingcontrol", a.handleDLNAEvent("RenderingControl"))
+	mux.HandleFunc("/dlna/event/connectionmanager", a.handleDLNAEvent("ConnectionManager"))
+	mux.HandleFunc("/dial/description.xml", a.handleDIALDescription)
+	mux.HandleFunc("/dial/apps", a.handleDIALApps)
+	mux.HandleFunc("/dial/apps/", a.handleDIALApp)
 	mux.HandleFunc("/ws", a.handleWS)
+	mux.HandleFunc("/remote", a.handleRemotePage)
 	mux.HandleFunc("/cast", a.handleCastPage)
 	mux.HandleFunc("/desktop", a.handleDesktopPage)
 	mux.HandleFunc("/host", a.handleHostPage)
@@ -265,11 +599,106 @@ func (a *App) recoverHTTP(next http.Handler) http.Handler {
 }
 
 func (a *App) handleRemotePage(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	if r.URL.Path != "/" && r.URL.Path != "/remote" {
 		http.NotFound(w, r)
 		return
 	}
+	if r.Method == http.MethodPost {
+		a.handleRemoteShareTarget(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	a.serveStatic(w, "index.html", "text/html; charset=utf-8")
+}
+
+func (a *App) handleRemoteShareTarget(w http.ResponseWriter, r *http.Request) {
+	device, paired, pairError := a.shareTargetDevice(r)
+	if paired {
+		files, err := a.saveSharedFiles(w, r, device.Label)
+		if err == nil {
+			if device.Token != "" {
+				_ = a.store.TouchDevice(device.Token)
+			}
+			ids := make([]string, 0, len(files))
+			castable := false
+			for _, file := range files {
+				ids = append(ids, file.ID)
+				if file.Castable {
+					castable = true
+				}
+			}
+			a.logEvent("分享文件已上传：%d 个（%s）", len(files), device.Label)
+			params := url.Values{}
+			params.Set("panel", "files")
+			params.Set("group", "all")
+			params.Set("sharedFile", files[0].ID)
+			params.Set("sharedFiles", strings.Join(ids, ","))
+			if castable {
+				params.Set("castSharedFile", "1")
+			}
+			http.Redirect(w, r, "/remote?"+params.Encode(), http.StatusSeeOther)
+			return
+		}
+		if !strings.Contains(err.Error(), "请选择要上传的文件") {
+			a.redirectRemoteShareError(w, r, err.Error())
+			return
+		}
+	} else if r.ContentLength > 1<<20 {
+		a.redirectRemoteShareError(w, r, pairError)
+		return
+	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		_ = r.ParseMultipartForm(1 << 20)
+	}
+
+	sharedURL := firstNonEmpty(
+		strings.TrimSpace(r.FormValue("url")),
+		firstURLInText(r.FormValue("text")),
+		firstURLInText(r.FormValue("share")),
+		firstURLInText(r.FormValue("body")),
+	)
+	if sharedURL == "" {
+		a.redirectRemoteShareError(w, r, firstNonEmpty(pairError, "分享内容里没有可投屏链接或文件"))
+		return
+	}
+
+	params := url.Values{}
+	params.Set("panel", "cast")
+	params.Set("group", "start")
+	params.Set("url", sharedURL)
+	if title := strings.TrimSpace(firstNonEmpty(r.FormValue("title"), r.FormValue("name"))); title != "" {
+		params.Set("title", trimRunes(title, 80))
+	}
+	http.Redirect(w, r, "/remote?"+params.Encode(), http.StatusSeeOther)
+}
+
+func (a *App) shareTargetDevice(r *http.Request) (store.PairedDevice, bool, string) {
+	if isHostLocalRequest(r) {
+		return store.PairedDevice{Label: "Host Console"}, true, ""
+	}
+	token := tokenFromRequest(r)
+	if token == "" {
+		return store.PairedDevice{}, false, "请先打开 CAATV 完成配对"
+	}
+	device, ok := a.store.ValidateToken(token)
+	if !ok {
+		return store.PairedDevice{}, false, "设备令牌无效，请重新配对"
+	}
+	if ok, controllerLabel := a.canControl(device.Token); !ok {
+		return store.PairedDevice{}, false, "当前已被 " + firstNonEmpty(controllerLabel, "其他设备") + " 控制"
+	}
+	return device, true, ""
+}
+
+func (a *App) redirectRemoteShareError(w http.ResponseWriter, r *http.Request, message string) {
+	params := url.Values{}
+	params.Set("panel", "files")
+	params.Set("group", "all")
+	params.Set("shareError", firstNonEmpty(message, "分享失败"))
+	http.Redirect(w, r, "/remote?"+params.Encode(), http.StatusSeeOther)
 }
 
 func (a *App) handleHostPage(w http.ResponseWriter, r *http.Request) {
@@ -305,11 +734,26 @@ func (a *App) serveStatic(w http.ResponseWriter, name, contentType string) {
 
 func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	device, paired := a.currentDevice(r)
+	if paired {
+		setAuthCookie(w, device.Token)
+	}
 	canControl, controllerLabel := a.canControl(tokenFromRequest(r))
 	trustedLAN := a.store.TrustedLANEnabled()
 	requiresPairCode := !a.trustedLANPairAllowed(r)
+	displays, displayError := a.displaySnapshot(r.Context())
+	foreground, sceneSuggestion, foregroundError := control.ForegroundWindowInfo{}, (*SceneSuggestion)(nil), ""
+	wakeTargets := []store.WakeTarget{}
+	wakeAdapters := []WakeAdapter{}
+	files := []SharedFile{}
+	if paired || isHostLocalRequest(r) {
+		wakeTargets = a.store.WakeTargets()
+		wakeAdapters = listWakeAdapters()
+		files = a.listSharedFiles()
+		foreground, sceneSuggestion, foregroundError = a.foregroundSnapshot(r.Context())
+	}
 
 	resp := bootstrapResponse{
+		HostID:            a.mdnsID,
 		DeviceName:        a.deviceName,
 		Executor:          a.executor.Name(),
 		Platform:          runtime.GOOS,
@@ -320,15 +764,31 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Paired:            paired,
 		CanControl:        canControl,
 		ControllerLabel:   controllerLabel,
+		ControlTakeover:   a.currentTakeoverInfo(),
 		TrustedLAN:        trustedLAN,
 		RequiresPairCode:  requiresPairCode,
 		Launchers:         a.store.Launchers(),
 		TVProfiles:        a.store.TVProfiles(),
+		Macros:            a.macrosSnapshot(),
+		WakeTargets:       wakeTargets,
+		WakeAdapters:      wakeAdapters,
+		Files:             files,
+		Displays:          displays,
+		DisplayError:      displayError,
+		ForegroundWindow:  foreground,
+		SceneSuggestion:   sceneSuggestion,
+		ForegroundError:   foregroundError,
 		HostConsoleURL:    a.primaryURL + "/host",
 		SupportsHaptics:   true,
 		DefaultTouchMode:  "button",
 		ScheduledShutdown: a.currentScheduledShutdown(),
 		Cast:              a.currentCastStatus(),
+		CastQueue:         a.currentCastQueue(),
+		CastHistory:       a.store.CastHistory(),
+		CastFavorites:     a.store.CastFavorites(),
+		BrowserSource:     a.currentBrowserSource(),
+		CastCompatibility: a.currentCastCompatibility(),
+		Discovery:         a.currentDiscovery(),
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -343,7 +803,10 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	_, controllerLabel := a.activeController()
 	trustedLAN := a.store.TrustedLANEnabled()
+	displays, displayError := a.displaySnapshot(r.Context())
+	foreground, sceneSuggestion, foregroundError := a.foregroundSnapshot(r.Context())
 	resp := hostResponse{
+		HostID:            a.mdnsID,
 		DeviceName:        a.deviceName,
 		Executor:          a.executor.Name(),
 		Platform:          runtime.GOOS,
@@ -353,16 +816,184 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		PrimaryURL:        a.primaryURL,
 		URLs:              a.ListenURLs(),
 		ActiveController:  controllerLabel,
+		ControlTakeover:   a.currentTakeoverInfo(),
 		TrustedLAN:        trustedLAN,
 		RequiresPairCode:  !trustedLAN,
-		PairedDevices:     a.store.ListPairedDevices(),
+		PairedDevices:     a.pairedDevicesSnapshot(),
 		Launchers:         a.store.Launchers(),
 		TVProfiles:        a.store.TVProfiles(),
+		Macros:            a.macrosSnapshot(),
+		WakeTargets:       a.store.WakeTargets(),
+		WakeAdapters:      listWakeAdapters(),
+		Files:             a.listSharedFiles(),
+		Displays:          displays,
+		DisplayError:      displayError,
+		ForegroundWindow:  foreground,
+		SceneSuggestion:   sceneSuggestion,
+		ForegroundError:   foregroundError,
 		Events:            a.listEvents(),
 		ScheduledShutdown: a.currentScheduledShutdown(),
 		Cast:              a.currentCastStatus(),
+		CastQueue:         a.currentCastQueue(),
+		CastHistory:       a.store.CastHistory(),
+		CastFavorites:     a.store.CastFavorites(),
+		BrowserSource:     a.currentBrowserSource(),
+		CastCompatibility: a.currentCastCompatibility(),
+		Discovery:         a.currentDiscovery(),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": a.listEvents()})
+}
+
+func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	limit := boundedInt(r.URL.Query().Get("limit"), 120, 1, 300)
+	snapshot, err := a.logSnapshot(limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (a *App) displaySnapshot(parent context.Context) ([]control.DisplayInfo, string) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	displays, err := a.executor.Displays(ctx)
+	if err != nil {
+		a.logger.Printf("display snapshot unavailable: %v", err)
+		return nil, err.Error()
+	}
+	applyDisplayAliases(displays, a.store.DisplayAliases())
+	return displays, ""
+}
+
+func (a *App) foregroundSnapshot(parent context.Context) (control.ForegroundWindowInfo, *SceneSuggestion, string) {
+	ctx, cancel := context.WithTimeout(parent, 700*time.Millisecond)
+	defer cancel()
+	window, err := a.executor.ForegroundWindow(ctx)
+	if err != nil {
+		a.logger.Printf("foreground snapshot unavailable: %v", err)
+		return control.ForegroundWindowInfo{}, nil, err.Error()
+	}
+	applyForegroundDisplayAlias(&window, a.store.DisplayAliases())
+	return window, inferSceneSuggestion(window), ""
+}
+
+func applyDisplayAliases(displays []control.DisplayInfo, aliases map[string]string) {
+	if len(displays) == 0 {
+		return
+	}
+	for idx := range displays {
+		displays[idx].Alias = ""
+		displays[idx].Alias = displayAliasFor(displays[idx], aliases)
+	}
+}
+
+func applyForegroundDisplayAlias(window *control.ForegroundWindowInfo, aliases map[string]string) {
+	if window == nil || len(aliases) == 0 {
+		return
+	}
+	for _, candidate := range foregroundDisplayAliasTargets(*window) {
+		if alias := strings.TrimSpace(aliases[strings.TrimSpace(candidate)]); alias != "" {
+			window.DisplayName = alias
+			return
+		}
+	}
+}
+
+func displayAliasFor(display control.DisplayInfo, aliases map[string]string) string {
+	if len(aliases) == 0 {
+		return ""
+	}
+	for _, candidate := range displayAliasTargets(display) {
+		if alias := strings.TrimSpace(aliases[strings.TrimSpace(candidate)]); alias != "" {
+			return alias
+		}
+	}
+	return ""
+}
+
+func displayAliasTargets(display control.DisplayInfo) []string {
+	targets := []string{
+		display.ID,
+		display.DeviceName,
+		display.MonitorID,
+	}
+	if display.Index > 0 {
+		index := strconv.Itoa(display.Index)
+		targets = append(targets, "display-"+index, "e"+index, index)
+	}
+	return compactUniqueStrings(targets)
+}
+
+func foregroundDisplayAliasTargets(window control.ForegroundWindowInfo) []string {
+	targets := []string{window.DisplayID}
+	if window.DisplayIndex > 0 {
+		index := strconv.Itoa(window.DisplayIndex)
+		targets = append(targets, "display-"+index, "e"+index, index)
+	}
+	return compactUniqueStrings(targets)
+}
+
+func compactUniqueStrings(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		out = append(out, value)
+		seen[value] = true
+	}
+	return out
+}
+
+func inferSceneSuggestion(window control.ForegroundWindowInfo) *SceneSuggestion {
+	haystack := strings.ToLower(strings.Join([]string{window.Title, window.Process, window.ClassName}, " "))
+	if strings.TrimSpace(haystack) == "" {
+		return nil
+	}
+
+	switch {
+	case containsAny(haystack, "chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi", "browser"):
+		if containsAny(haystack, "bilibili", "youtube", "netflix", "iqiyi", "youku", "tencent video", "腾讯视频", "爱奇艺", "优酷", "哔哩哔哩", "b 站") {
+			return &SceneSuggestion{ID: "video_web", Label: "视频网页", Hint: "切到视频面板", Tab: "media", Group: "playback", Confidence: "high"}
+		}
+		return &SceneSuggestion{ID: "browser", Label: "浏览器", Hint: "切到浏览器控制", Tab: "browser", Group: "navigation", Confidence: "high"}
+	case containsAny(haystack, "potplayer", "vlc", "mpv", "player", "media player", "movies", "film", "video"):
+		return &SceneSuggestion{ID: "player", Label: "播放器", Hint: "切到视频面板", Tab: "media", Group: "playback", Confidence: "high"}
+	case containsAny(haystack, "explorer.exe", "cabinetwclass", "progman", "workerw", "shell_traywnd"):
+		return &SceneSuggestion{ID: "desktop", Label: "桌面 / 文件", Hint: "切到键盘与快捷键", Tab: "keyboard", Group: "shortcuts", Confidence: "medium"}
+	case containsAny(haystack, "code.exe", "notepad", "word", "excel", "powerpnt", "wps", "winword", "textinput", "edit"):
+		return &SceneSuggestion{ID: "typing", Label: "输入窗口", Hint: "切到键盘输入", Tab: "keyboard", Group: "all", Confidence: "medium"}
+	default:
+		return &SceneSuggestion{ID: "general", Label: "当前窗口", Hint: "使用遥控盘或触控板", Tab: "keyboard", Group: "all", Confidence: "low"}
+	}
+}
+
+func containsAny(value string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(value, strings.ToLower(needle)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) handleTrustedLAN(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +1024,714 @@ func (a *App) handleTrustedLAN(w http.ResponseWriter, r *http.Request) {
 		"trustedLAN":       req.Enabled,
 		"requiresPairCode": !req.Enabled,
 	})
+}
+
+func (a *App) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLocalNetworkRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodPost {
+		a.sendMDNSQuery()
+	}
+	writeJSON(w, http.StatusOK, a.currentDiscovery())
+}
+
+func (a *App) handlePairedDeviceRename(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var req pairedDeviceUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	label := sanitizeLabel(req.Label)
+	device, err := a.store.RenamePairedDevice(strings.TrimSpace(req.ID), label)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	a.renameActiveController(device.Token, device.Label)
+	a.logEvent("配对设备已重命名：%s", device.Label)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "device": sanitizePairedDevice(device)})
+}
+
+func (a *App) handlePairedDeviceDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var req pairedDeviceDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	device, err := a.store.RemovePairedDevice(strings.TrimSpace(req.ID))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	a.dropPairedDeviceControl(device.Token)
+	a.logEvent("配对设备已解绑：%s", device.Label)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleMacros(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a.macrosSnapshot())
+	case http.MethodPost:
+		if !a.requireMacroManager(w, r) {
+			return
+		}
+		var req store.Macro
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		macro, err := a.sanitizeMacro(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		saved, err := a.store.UpsertMacro(macro)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存宏命令失败"})
+			return
+		}
+		saved.Confirm = a.macroNeedsConfirm(saved)
+		a.logEvent("宏命令已保存：%s", saved.Name)
+		writeJSON(w, http.StatusCreated, saved)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *App) handleMacroDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireMacroManager(w, r) {
+		return
+	}
+
+	var req macroDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	macro, found := a.store.FindMacro(id)
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "宏命令不存在"})
+		return
+	}
+	if err := a.store.DeleteMacro(id); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	a.logEvent("宏命令已删除：%s", macro.Name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleLaunchers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a.store.Launchers())
+	case http.MethodPost:
+		if !a.requireLauncherManager(w, r) {
+			return
+		}
+		var req store.Launcher
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		launcher, err := sanitizeLauncher(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		saved, err := a.store.UpsertLauncher(launcher)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存启动器失败"})
+			return
+		}
+		a.logEvent("启动器已保存：%s", saved.Name)
+		writeJSON(w, http.StatusCreated, saved)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *App) handleLauncherDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireLauncherManager(w, r) {
+		return
+	}
+	var req launcherDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	launcher, found := a.store.FindLauncher(id)
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "启动器不存在"})
+		return
+	}
+	if err := a.store.DeleteLauncher(id); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	a.logEvent("启动器已删除：%s", launcher.Name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleLauncherReorder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireLauncherManager(w, r) {
+		return
+	}
+	var req launcherReorderRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	launchers, err := a.store.ReorderLaunchers(req.IDs)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	a.logEvent("启动器顺序已更新")
+	writeJSON(w, http.StatusOK, map[string]any{"launchers": launchers})
+}
+
+func (a *App) handleWakeTargets(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if !a.requireWakeManager(w, r) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"targets":  a.store.WakeTargets(),
+			"adapters": listWakeAdapters(),
+		})
+	case http.MethodPost:
+		if !a.requireWakeManager(w, r) {
+			return
+		}
+		var req wakeRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		target, err := sanitizeWakeTarget(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		saved, err := a.store.UpsertWakeTarget(target)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存唤醒目标失败"})
+			return
+		}
+		a.logEvent("Wake-on-LAN 目标已保存：%s", saved.Name)
+		writeJSON(w, http.StatusCreated, saved)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *App) handleWakeTargetDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireWakeManager(w, r) {
+		return
+	}
+
+	var req wakeTargetDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if err := a.store.DeleteWakeTarget(strings.TrimSpace(req.ID)); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	a.logEvent("Wake-on-LAN 目标已删除")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleWakeSend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireWakeManager(w, r) {
+		return
+	}
+
+	var req wakeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+
+	var target store.WakeTarget
+	if strings.TrimSpace(req.TargetID) != "" {
+		found, ok := a.store.FindWakeTarget(strings.TrimSpace(req.TargetID))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "唤醒目标不存在"})
+			return
+		}
+		target = found
+	} else {
+		clean, err := sanitizeWakeTarget(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		target = clean
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := sendWakePacketFunc(ctx, target); err != nil {
+		a.logEvent("Wake-on-LAN 发送失败：%s (%v)", target.Name, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if target.ID != "" {
+		_ = a.store.MarkWakeTargetUsed(target.ID)
+	}
+	a.logEvent("Wake-on-LAN 已发送：%s -> %s:%d", target.Name, target.Broadcast, target.Port)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target})
+}
+
+func (a *App) handleFiles(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if !a.requireFileAccess(w, r) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"files": a.listSharedFiles()})
+	case http.MethodPost:
+		device, ok := a.requireFileManager(w, r)
+		if !ok {
+			return
+		}
+		file, err := a.saveSharedFile(w, r, device.Label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		_ = a.store.TouchDevice(device.Token)
+		a.logEvent("文件已上传：%s（%s）", file.Name, device.Label)
+		writeJSON(w, http.StatusCreated, file)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *App) handleFilesBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	device, ok := a.requireFileManager(w, r)
+	if !ok {
+		return
+	}
+	files, err := a.saveSharedFiles(w, r, device.Label)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = a.store.TouchDevice(device.Token)
+	a.logEvent("文件已批量上传：%d 个（%s）", len(files), device.Label)
+	writeJSON(w, http.StatusCreated, map[string]any{"files": files, "count": len(files)})
+}
+
+func (a *App) handleFileRename(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.requireFileManager(w, r); !ok {
+		return
+	}
+
+	var req fileRenameRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件名不能为空"})
+		return
+	}
+	file, oldName, err := a.renameSharedFile(strings.TrimSpace(req.ID), req.Name)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if err.Error() == "文件不存在" || err.Error() == "文件 ID 无效" {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if summary, err := a.syncSharedFileCastTitles(file); err != nil {
+		a.logger.Printf("sync file cast titles failed: %v", err)
+	} else if summary.Total() > 0 {
+		a.logEvent("本地媒体投屏标题已同步：%s（%d 处）", file.Name, summary.Total())
+	}
+	if oldName == file.Name {
+		a.logEvent("文件名已确认：%s", file.Name)
+	} else {
+		a.logEvent("文件已重命名：%s -> %s", oldName, file.Name)
+	}
+	writeJSON(w, http.StatusOK, file)
+}
+
+func (a *App) handleFileDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.requireFileManager(w, r); !ok {
+		return
+	}
+
+	var req fileDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	file, err := a.deleteSharedFile(strings.TrimSpace(req.ID))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	if summary, err := a.removeSharedFileCastReferences(file.ID); err != nil {
+		a.logger.Printf("remove file cast references failed: %v", err)
+	} else if summary.Total() > 0 {
+		a.logEvent("本地媒体投屏引用已同步移除：%s（%d 处）", file.Name, summary.Total())
+	}
+	a.logEvent("文件已删除：%s", file.Name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handleFileDeleteBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.requireFileManager(w, r); !ok {
+		return
+	}
+
+	var req fileDeleteBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择要删除的文件"})
+		return
+	}
+	files, err := a.deleteSharedFiles(req.IDs)
+	references := 0
+	for _, file := range files {
+		if summary, err := a.removeSharedFileCastReferences(file.ID); err != nil {
+			a.logger.Printf("remove file cast references failed: %v", err)
+		} else {
+			references += summary.Total()
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(files) > 0 {
+		if references > 0 {
+			a.logEvent("文件已批量删除：%d 个，投屏引用 %d 处", len(files), references)
+		} else {
+			a.logEvent("文件已批量删除：%d 个", len(files))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(files), "references": references})
+}
+
+func (a *App) handleFileMoveBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.requireFileManager(w, r); !ok {
+		return
+	}
+
+	var req fileMoveBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择要移动的文件"})
+		return
+	}
+	files, folder, err := a.moveSharedFiles(req.IDs, req.Folder)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(files) > 0 {
+		if folder == "" {
+			a.logEvent("文件已移动到根目录：%d 个", len(files))
+		} else {
+			a.logEvent("文件已移动到目录：%s（%d 个）", folder, len(files))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(files), "folder": folder, "files": files})
+}
+
+func (a *App) handleFileClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.requireFileManager(w, r); !ok {
+		return
+	}
+
+	files, err := a.clearSharedFiles()
+	references := 0
+	for _, file := range files {
+		if summary, err := a.removeSharedFileCastReferences(file.ID); err != nil {
+			a.logger.Printf("remove file cast references failed: %v", err)
+		} else {
+			references += summary.Total()
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(files) > 0 {
+		if references > 0 {
+			a.logEvent("文件已清空：%d 个，投屏引用 %d 处", len(files), references)
+		} else {
+			a.logEvent("文件已清空：%d 个", len(files))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(files), "references": references})
+}
+
+func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireFileAccess(w, r) {
+		return
+	}
+	file, path, err := a.sharedFileByID(strings.TrimSpace(r.URL.Query().Get("id")))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", file.ContentType)
+	w.Header().Set("Content-Disposition", contentDispositionAttachment(file.Name))
+	http.ServeFile(w, r, path)
+}
+
+func (a *App) handleFileDownloadBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireFileAccess(w, r) {
+		return
+	}
+
+	var req fileDownloadBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择要下载的文件"})
+		return
+	}
+	entries, err := a.sharedFileArchiveEntries(req.IDs)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(entries) == 0 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "文件不存在"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", contentDispositionAttachment("caatv-files.zip"))
+	w.Header().Set("Cache-Control", "no-store")
+	archive := zip.NewWriter(w)
+	for _, entry := range entries {
+		header, err := zip.FileInfoHeader(entry.Info)
+		if err != nil {
+			_ = archive.Close()
+			a.logger.Printf("create zip header failed: %v", err)
+			return
+		}
+		header.Name = entry.ArchiveName
+		header.Method = zip.Deflate
+		part, err := archive.CreateHeader(header)
+		if err != nil {
+			_ = archive.Close()
+			a.logger.Printf("create zip entry failed: %v", err)
+			return
+		}
+		input, err := os.Open(entry.Path)
+		if err != nil {
+			_ = archive.Close()
+			a.logger.Printf("open zip source failed: %v", err)
+			return
+		}
+		_, copyErr := io.Copy(part, input)
+		closeErr := input.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = archive.Close()
+			if copyErr != nil {
+				a.logger.Printf("copy zip source failed: %v", copyErr)
+			} else {
+				a.logger.Printf("close zip source failed: %v", closeErr)
+			}
+			return
+		}
+	}
+	if err := archive.Close(); err != nil {
+		a.logger.Printf("close zip archive failed: %v", err)
+		return
+	}
+	a.logEvent("文件已打包下载：%d 个", len(entries))
+}
+
+func (a *App) handleFileMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requireFileMediaAccess(w, r) {
+		return
+	}
+	file, path, err := a.sharedFileByID(strings.TrimSpace(r.URL.Query().Get("id")))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !file.Castable {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件不是可投屏的音视频"})
+		return
+	}
+	w.Header().Set("Content-Type", file.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeFile(w, r, path)
+}
+
+func (a *App) handlePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.requirePreviewAccess(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	preview, err := a.executor.ScreenPreview(ctx, strings.TrimSpace(r.URL.Query().Get("display")))
+	if err != nil {
+		a.logEvent("画面预览失败：%v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	contentType := preview.ContentType
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(preview.Data)
+}
+
+func (a *App) handleTakeoverRequest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	device, ok := a.requirePairedDevice(w, r)
+	if !ok {
+		return
+	}
+	info := a.requestControlTakeover(device.Token, device.Label)
+	_ = a.store.TouchDevice(device.Token)
+	if info.Active {
+		a.logEvent("主控接管请求：%s 请求接管 %s", info.RequesterLabel, info.CurrentController)
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (a *App) handleTakeoverRespond(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var req takeoverRespondRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	info, err := a.respondControlTakeover(req.ID, req.Approve)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Approve {
+		a.logEvent("主控接管已允许：%s", info.RequesterLabel)
+	} else {
+		a.logEvent("主控接管已拒绝：%s", info.RequesterLabel)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "approved": req.Approve})
 }
 
 func (a *App) handleRefreshPairCode(w http.ResponseWriter, r *http.Request) {
@@ -448,6 +1787,7 @@ func (a *App) handlePair(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.logEvent("新设备配对成功：%s", device.Label)
 	}
+	setAuthCookie(w, device.Token)
 	writeJSON(w, http.StatusCreated, pairResponse{
 		Token: device.Token,
 		Label: device.Label,
@@ -531,6 +1871,10 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.runShortcut(ctx, req.Action)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
+	case "cast":
+		return a.performCastAction(ctx, req)
+	case "pointer":
+		return a.performPointerAction(ctx, req)
 	case "system":
 		if isDangerous(req.Action) && !req.Confirm {
 			return errors.New("危险操作需要确认")
@@ -562,9 +1906,404 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 			return err
 		}
 		return a.store.MarkLauncherUsed(launcher.ID)
+	case "macro":
+		macro, found := a.store.FindMacro(req.TargetID)
+		if !found {
+			return errors.New("宏命令不存在")
+		}
+		if err := a.performMacro(ctx, macro, req.Confirm); err != nil {
+			return err
+		}
+		return a.store.MarkMacroUsed(macro.ID)
 	default:
 		return errors.New("未知动作类型")
 	}
+}
+
+func (a *App) performPointerAction(ctx context.Context, req actionRequest) error {
+	switch req.Action {
+	case "move":
+		return a.executor.MovePointer(ctx, req.DX, req.DY)
+	case "scroll":
+		return a.executor.Scroll(ctx, req.Delta)
+	case "click":
+		return a.executor.Click(ctx, req.Button, false)
+	case "double_click":
+		return a.executor.Click(ctx, req.Button, true)
+	case "down":
+		return a.executor.ButtonDown(ctx, req.Button)
+	case "up":
+		return a.executor.ButtonUp(ctx, req.Button)
+	default:
+		return errors.New("未知指针动作")
+	}
+}
+
+func (a *App) performCastAction(ctx context.Context, req actionRequest) error {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		return errors.New("投屏动作不能为空")
+	}
+	if !isMacroCastAction(action) {
+		return errors.New("投屏动作不支持")
+	}
+	switch action {
+	case "queue_next":
+		_, err := a.playQueuedCast(ctx, "", "宏命令")
+		return err
+	case "favorite_start", "favorite_queue":
+		item, found := a.store.FindCastFavorite(req.TargetID)
+		if !found {
+			return errors.New("投屏收藏不存在")
+		}
+		return a.performSavedCastMacroAction(ctx, action, castRequestFromFavorite(item))
+	case "history_start", "history_queue":
+		item, found := a.store.FindCastHistory(req.TargetID)
+		if !found {
+			return errors.New("最近投屏不存在")
+		}
+		return a.performSavedCastMacroAction(ctx, action, castRequestFromHistory(item))
+	default:
+		_, err := a.controlCast(ctx, castControlRequest{
+			Action:   action,
+			Value:    req.Value,
+			TargetID: req.TargetID,
+		})
+		return err
+	}
+}
+
+func (a *App) performSavedCastMacroAction(ctx context.Context, action string, req castStartRequest) error {
+	switch action {
+	case "favorite_queue", "history_queue":
+		_, err := a.queueCast(req, "宏命令")
+		return err
+	default:
+		_, err := a.startCast(ctx, req, "宏命令")
+		return err
+	}
+}
+
+func castRequestFromFavorite(item store.CastFavoriteItem) castStartRequest {
+	return castStartRequest{
+		URL:               item.URL,
+		Title:             item.Title,
+		Source:            firstNonEmpty(item.Source, "投屏收藏"),
+		Mode:              item.Mode,
+		ReceiverDisplayID: item.ReceiverDisplayID,
+	}
+}
+
+func castRequestFromHistory(item store.CastHistoryItem) castStartRequest {
+	return castStartRequest{
+		URL:               item.URL,
+		Title:             item.Title,
+		Source:            firstNonEmpty(item.Source, "最近投屏"),
+		Mode:              item.Mode,
+		ReceiverDisplayID: item.ReceiverDisplayID,
+	}
+}
+
+func (a *App) performMacro(ctx context.Context, macro store.Macro, confirmed bool) error {
+	if a.macroNeedsConfirm(macro) && !confirmed {
+		return errors.New("宏命令包含高风险动作，需要确认")
+	}
+	if len(macro.Steps) == 0 {
+		return errors.New("宏命令没有步骤")
+	}
+	for idx, step := range macro.Steps {
+		if step.DelayMS > 0 {
+			timer := time.NewTimer(time.Duration(step.DelayMS) * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req := actionRequest{
+			Type:      step.Type,
+			Action:    step.Action,
+			Key:       step.Key,
+			Modifiers: step.Modifiers,
+			Text:      step.Text,
+			TargetID:  step.TargetID,
+			Value:     step.Value,
+			Confirm:   confirmed,
+		}
+		if req.Type == "macro" {
+			return fmt.Errorf("宏命令第 %d 步不能嵌套宏命令", idx+1)
+		}
+		if err := a.performAction(ctx, req); err != nil {
+			if step.ContinueOnError {
+				a.logEvent("宏命令第 %d 步失败后继续：%v", idx+1, err)
+				continue
+			}
+			return fmt.Errorf("宏命令第 %d 步失败：%w", idx+1, err)
+		}
+	}
+	return nil
+}
+
+func (a *App) macrosSnapshot() []store.Macro {
+	macros := a.store.Macros()
+	for idx := range macros {
+		macros[idx].Confirm = a.macroNeedsConfirm(macros[idx])
+	}
+	return macros
+}
+
+func (a *App) requireMacroManager(w http.ResponseWriter, r *http.Request) bool {
+	if isHostLocalRequest(r) {
+		return true
+	}
+	device, ok := a.requirePairedDevice(w, r)
+	if !ok {
+		return false
+	}
+	return a.assertControllable(w, device.Token)
+}
+
+func (a *App) requireLauncherManager(w http.ResponseWriter, r *http.Request) bool {
+	if isHostLocalRequest(r) {
+		return true
+	}
+	device, ok := a.requirePairedDevice(w, r)
+	if !ok {
+		return false
+	}
+	return a.assertControllable(w, device.Token)
+}
+
+func (a *App) requireWakeManager(w http.ResponseWriter, r *http.Request) bool {
+	if isHostLocalRequest(r) {
+		return true
+	}
+	device, ok := a.requirePairedDevice(w, r)
+	if !ok {
+		return false
+	}
+	return a.assertControllable(w, device.Token)
+}
+
+func (a *App) requireFileManager(w http.ResponseWriter, r *http.Request) (store.PairedDevice, bool) {
+	if isHostLocalRequest(r) {
+		return store.PairedDevice{Label: "Host Console"}, true
+	}
+	device, ok := a.requirePairedDevice(w, r)
+	if !ok {
+		return store.PairedDevice{}, false
+	}
+	if !a.assertControllable(w, device.Token) {
+		return store.PairedDevice{}, false
+	}
+	return device, true
+}
+
+func (a *App) requireFileAccess(w http.ResponseWriter, r *http.Request) bool {
+	if isHostLocalRequest(r) {
+		return true
+	}
+	_, ok := a.requirePairedDevice(w, r)
+	return ok
+}
+
+func (a *App) requireFileMediaAccess(w http.ResponseWriter, r *http.Request) bool {
+	if isLocalNetworkRequest(r) {
+		return true
+	}
+	_, ok := a.requirePairedDevice(w, r)
+	return ok
+}
+
+func (a *App) requirePreviewAccess(w http.ResponseWriter, r *http.Request) bool {
+	if isHostLocalRequest(r) {
+		return true
+	}
+	_, ok := a.requirePairedDevice(w, r)
+	return ok
+}
+
+func sanitizeLauncher(input store.Launcher) (store.Launcher, error) {
+	launcher := store.Launcher{
+		ID:          sanitizeID(input.ID),
+		Name:        trimRunes(input.Name, 40),
+		Kind:        strings.ToLower(strings.TrimSpace(input.Kind)),
+		Target:      strings.TrimSpace(input.Target),
+		Category:    trimRunes(input.Category, 24),
+		Description: trimRunes(input.Description, 96),
+		Fullscreen:  input.Fullscreen,
+	}
+	if launcher.Name == "" {
+		return store.Launcher{}, errors.New("启动器名称不能为空")
+	}
+	if launcher.Kind == "" {
+		launcher.Kind = "url"
+	}
+	if launcher.Kind != "url" && launcher.Kind != "command" {
+		return store.Launcher{}, errors.New("启动器类型只能是 url 或 command")
+	}
+	if launcher.Target == "" {
+		return store.Launcher{}, errors.New("启动目标不能为空")
+	}
+	if launcher.Kind == "url" {
+		parsed, err := url.ParseRequestURI(launcher.Target)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return store.Launcher{}, errors.New("网页入口必须是完整 http 或 https 地址")
+		}
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return store.Launcher{}, errors.New("网页入口只支持 http 或 https")
+		}
+	}
+	if launcher.Category == "" {
+		if launcher.Kind == "url" {
+			launcher.Category = "video"
+		} else {
+			launcher.Category = "utility"
+		}
+	}
+	return launcher, nil
+}
+
+func (a *App) sanitizeMacro(input store.Macro) (store.Macro, error) {
+	macro := store.Macro{
+		ID:          sanitizeID(input.ID),
+		Name:        trimRunes(input.Name, 36),
+		Description: trimRunes(input.Description, 96),
+		Category:    trimRunes(input.Category, 24),
+		Icon:        trimRunes(input.Icon, 4),
+		Confirm:     input.Confirm,
+	}
+	if macro.Name == "" {
+		return store.Macro{}, errors.New("宏命令名称不能为空")
+	}
+	if macro.Category == "" {
+		macro.Category = "custom"
+	}
+	if macro.Icon == "" {
+		macro.Icon = "◇"
+	}
+	if len(input.Steps) == 0 {
+		return store.Macro{}, errors.New("宏命令至少需要一个步骤")
+	}
+	if len(input.Steps) > 12 {
+		return store.Macro{}, errors.New("宏命令最多 12 个步骤")
+	}
+	for idx, step := range input.Steps {
+		cleanStep, err := a.sanitizeMacroStep(step)
+		if err != nil {
+			return store.Macro{}, fmt.Errorf("第 %d 步：%w", idx+1, err)
+		}
+		macro.Steps = append(macro.Steps, cleanStep)
+	}
+	macro.Confirm = macro.Confirm || a.macroNeedsConfirm(macro)
+	return macro, nil
+}
+
+func (a *App) sanitizeMacroStep(step store.MacroStep) (store.MacroStep, error) {
+	clean := store.MacroStep{
+		Type:            strings.TrimSpace(step.Type),
+		Action:          strings.TrimSpace(step.Action),
+		Key:             strings.TrimSpace(step.Key),
+		Modifiers:       sanitizeModifiers(step.Modifiers),
+		Text:            trimRunes(step.Text, 500),
+		TargetID:        strings.TrimSpace(step.TargetID),
+		Value:           step.Value,
+		DelayMS:         clampInt(step.DelayMS, 0, 3000),
+		ContinueOnError: step.ContinueOnError,
+	}
+	switch clean.Type {
+	case "text":
+		if strings.TrimSpace(clean.Text) == "" {
+			return store.MacroStep{}, errors.New("文本不能为空")
+		}
+	case "key":
+		if clean.Key == "" {
+			return store.MacroStep{}, errors.New("按键不能为空")
+		}
+	case "shortcut":
+		if clean.Action == "" {
+			return store.MacroStep{}, errors.New("快捷键动作不能为空")
+		}
+	case "media":
+		if clean.Action == "" {
+			return store.MacroStep{}, errors.New("媒体动作不能为空")
+		}
+	case "cast":
+		clean.Action = strings.ToLower(clean.Action)
+		if !isMacroCastAction(clean.Action) {
+			return store.MacroStep{}, errors.New("投屏动作不支持")
+		}
+		switch clean.Action {
+		case "handoff_display":
+			clean.TargetID = sanitizeCastTargetID(clean.TargetID)
+			if clean.TargetID == "" {
+				return store.MacroStep{}, errors.New("投屏显示器不能为空")
+			}
+		case "favorite_start", "favorite_queue":
+			item, found := a.store.FindCastFavorite(clean.TargetID)
+			if !found {
+				return store.MacroStep{}, errors.New("投屏收藏不存在")
+			}
+			clean.TargetID = item.ID
+		case "history_start", "history_queue":
+			item, found := a.store.FindCastHistory(clean.TargetID)
+			if !found {
+				return store.MacroStep{}, errors.New("最近投屏不存在")
+			}
+			clean.TargetID = item.ID
+		}
+		if clean.Action == "seek" {
+			clean.Value = clampSeconds(clean.Value)
+		} else {
+			clean.Value = 0
+		}
+	case "system":
+		if clean.Action == "" {
+			return store.MacroStep{}, errors.New("系统动作不能为空")
+		}
+	case "launcher":
+		if _, found := a.store.FindLauncher(clean.TargetID); !found {
+			return store.MacroStep{}, errors.New("启动器不存在")
+		}
+	case "tv":
+		if _, found := a.store.FindTVProfile(clean.TargetID); !found {
+			return store.MacroStep{}, errors.New("TV Mode 不存在")
+		}
+	default:
+		return store.MacroStep{}, errors.New("不支持的步骤类型")
+	}
+	if clean.ContinueOnError && clean.Type == "system" && isDangerous(clean.Action) {
+		return store.MacroStep{}, errors.New("高风险步骤失败后不能继续")
+	}
+	return clean, nil
+}
+
+func isMacroCastAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward",
+		"volume_down", "mute", "volume_up",
+		"prev_episode", "next_episode", "quality_menu",
+		"speed_down", "speed_reset", "speed_up",
+		"previous", "queue_next", "open_external", "fullscreen", "stop", "handoff_display",
+		"favorite_start", "favorite_queue", "history_start", "history_queue":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) macroNeedsConfirm(macro store.Macro) bool {
+	if macro.Confirm {
+		return true
+	}
+	for _, step := range macro.Steps {
+		if step.Type == "system" && isDangerous(step.Action) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -644,6 +2383,23 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if _, stillPaired := a.store.ValidateToken(device.Token); !stillPaired {
+			_ = writeWSJSON(map[string]string{"type": "device_removed"})
+			disconnectReason = "配对设备已解绑"
+			break
+		}
+		if ok, controllerLabel := a.canControl(device.Token); !ok {
+			_ = writeWSJSON(map[string]string{"type": "control_lost", "controller": controllerLabel})
+			disconnectReason = "主控已切换给其他设备"
+			break
+		}
+		if response, ok := wsHeartbeatResponse(msg); ok {
+			if err := writeWSJSON(response); err != nil {
+				disconnectReason = "写入心跳响应失败：" + err.Error()
+				break
+			}
+			continue
+		}
 		if err := a.handleWSMessage(r.Context(), msg); err != nil {
 			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": err.Error()}); writeErr != nil {
 				disconnectReason = "写入错误消息失败：" + writeErr.Error()
@@ -651,6 +2407,13 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func wsHeartbeatResponse(msg wsMessage) (map[string]string, bool) {
+	if msg.Type != "ping" {
+		return nil, false
+	}
+	return map[string]string{"type": "pong"}, true
 }
 
 func (a *App) handleWSMessage(ctx context.Context, msg wsMessage) error {
@@ -740,6 +2503,16 @@ func (a *App) runShortcut(ctx context.Context, action string) error {
 		return a.executor.KeyTap(ctx, "left", nil)
 	case "video_seek_forward":
 		return a.executor.KeyTap(ctx, "right", nil)
+	case "video_danmaku_toggle":
+		return a.executor.KeyTap(ctx, "d", nil)
+	case "video_web_fullscreen":
+		return a.executor.KeyTap(ctx, "w", nil)
+	case "video_player_fullscreen":
+		return a.executor.KeyTap(ctx, "f", nil)
+	case "video_prev_episode":
+		return a.executor.KeyTap(ctx, "bracketleft", nil)
+	case "video_next_episode":
+		return a.executor.KeyTap(ctx, "bracketright", nil)
 	case "space":
 		return a.executor.KeyTap(ctx, "space", nil)
 	default:
@@ -784,6 +2557,7 @@ func (a *App) assertControllable(w http.ResponseWriter, token string) bool {
 func (a *App) acquireControl(token, label string) bool {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
+	a.pruneTakeoverLocked(time.Now())
 
 	if a.activeToken != "" && a.activeToken != token {
 		return false
@@ -819,10 +2593,123 @@ func (a *App) canControl(token string) (bool, string) {
 	return false, a.activeLabel
 }
 
+func (a *App) renameActiveController(token, label string) {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	oldActiveLabel := a.activeLabel
+	if a.activeToken == token {
+		a.activeLabel = label
+	}
+	if a.takeoverRequest != nil {
+		if a.takeoverRequest.Token == token {
+			a.takeoverRequest.Label = label
+		}
+		if a.activeToken == token && (a.takeoverRequest.CurrentLabel == "" || a.takeoverRequest.CurrentLabel == oldActiveLabel) {
+			a.takeoverRequest.CurrentLabel = a.activeLabel
+		}
+	}
+}
+
+func (a *App) dropPairedDeviceControl(token string) {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	delete(a.activeConnCount, token)
+	if a.activeToken == token {
+		a.activeToken = ""
+		a.activeLabel = ""
+	}
+	if a.takeoverRequest != nil && a.takeoverRequest.Token == token {
+		a.takeoverRequest = nil
+	}
+}
+
 func (a *App) activeController() (string, string) {
 	a.controlMu.RLock()
 	defer a.controlMu.RUnlock()
 	return a.activeToken, a.activeLabel
+}
+
+func (a *App) requestControlTakeover(token, label string) ControlTakeoverInfo {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	now := time.Now()
+	a.pruneTakeoverLocked(now)
+	if a.activeToken == "" || a.activeToken == token {
+		return ControlTakeoverInfo{Active: false}
+	}
+	if a.takeoverRequest != nil && a.takeoverRequest.Token == token {
+		return takeoverInfoFromRequest(*a.takeoverRequest)
+	}
+	a.takeoverRequest = &controlTakeoverRequest{
+		ID:           fmt.Sprintf("%d", now.UnixNano()),
+		Token:        token,
+		Label:        label,
+		CurrentLabel: a.activeLabel,
+		RequestedAt:  now,
+		ExpiresAt:    now.Add(90 * time.Second),
+	}
+	return takeoverInfoFromRequest(*a.takeoverRequest)
+}
+
+func (a *App) respondControlTakeover(id string, approve bool) (ControlTakeoverInfo, error) {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	a.pruneTakeoverLocked(time.Now())
+	if a.takeoverRequest == nil || a.takeoverRequest.ID != strings.TrimSpace(id) {
+		return ControlTakeoverInfo{}, errors.New("接管请求不存在或已过期")
+	}
+	request := *a.takeoverRequest
+	a.takeoverRequest = nil
+	if approve {
+		a.activeToken = request.Token
+		a.activeLabel = request.Label
+		a.activeConnCount = map[string]int{}
+	}
+	return takeoverInfoFromRequest(request), nil
+}
+
+func (a *App) currentTakeoverInfo() *ControlTakeoverInfo {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	a.pruneTakeoverLocked(time.Now())
+	if a.takeoverRequest == nil {
+		return nil
+	}
+	info := takeoverInfoFromRequest(*a.takeoverRequest)
+	return &info
+}
+
+func (a *App) pruneTakeoverLocked(now time.Time) {
+	if a.takeoverRequest != nil && now.After(a.takeoverRequest.ExpiresAt) {
+		a.takeoverRequest = nil
+	}
+}
+
+func takeoverInfoFromRequest(request controlTakeoverRequest) ControlTakeoverInfo {
+	return ControlTakeoverInfo{
+		Active:            true,
+		ID:                request.ID,
+		RequesterLabel:    request.Label,
+		CurrentController: request.CurrentLabel,
+		RequestedAt:       request.RequestedAt,
+		ExpiresAt:         request.ExpiresAt,
+	}
+}
+
+func (a *App) pairedDevicesSnapshot() []store.PairedDevice {
+	devices := a.store.ListPairedDevices()
+	activeToken, _ := a.activeController()
+	activeID := store.DeviceID(activeToken)
+	for idx := range devices {
+		devices[idx].Active = devices[idx].ID != "" && devices[idx].ID == activeID
+	}
+	return devices
+}
+
+func sanitizePairedDevice(device store.PairedDevice) store.PairedDevice {
+	device.ID = store.DeviceID(device.Token)
+	device.Token = ""
+	return device
 }
 
 func (a *App) pairCodeValue() string {
@@ -838,7 +2725,7 @@ func (a *App) setPairCode(code string) {
 }
 
 func (a *App) pairURL() string {
-	return a.primaryURL + "/?pairCode=" + url.QueryEscape(a.pairCodeValue())
+	return a.primaryURL + "/remote?pairCode=" + url.QueryEscape(a.pairCodeValue())
 }
 
 func (a *App) logEvent(format string, args ...any) {
@@ -864,6 +2751,75 @@ func (a *App) listEvents() []Event {
 	out := make([]Event, len(a.events))
 	copy(out, a.events)
 	return out
+}
+
+func (a *App) logSnapshot(limit int) (LogSnapshot, error) {
+	logPath := filepath.Join(a.store.DataDir(), "logs", "caatv.log")
+	lines, err := readRecentLines(logPath, limit, 256*1024)
+	if err != nil {
+		return LogSnapshot{}, err
+	}
+	return LogSnapshot{Path: logPath, Lines: lines}, nil
+}
+
+func readRecentLines(path string, limit int, maxBytes int64) ([]string, error) {
+	if limit <= 0 {
+		limit = 120
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("读取日志失败: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("读取日志状态失败: %w", err)
+	}
+	start := int64(0)
+	if stat.Size() > maxBytes {
+		start = stat.Size() - maxBytes
+	}
+	if _, err := file.Seek(start, 0); err != nil {
+		return nil, fmt.Errorf("定位日志失败: %w", err)
+	}
+	buffer, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fmt.Errorf("读取日志失败: %w", err)
+	}
+
+	content := strings.ReplaceAll(string(buffer), "\r\n", "\n")
+	lines := strings.Split(content, "\n")
+	if start > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > limit {
+		lines = lines[len(lines)-limit:]
+	}
+	if lines == nil {
+		return []string{}, nil
+	}
+	return lines, nil
+}
+
+func boundedInt(raw string, fallback, minValue, maxValue int) int {
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		value = fallback
+	}
+	if value < minValue {
+		return minValue
+	}
+	if value > maxValue {
+		return maxValue
+	}
+	return value
 }
 
 func discoverURLs(addr string) []string {
@@ -1049,6 +3005,70 @@ func sanitizeLabel(label string) string {
 	return label
 }
 
+func sanitizeID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	var builder strings.Builder
+	for _, char := range value {
+		switch {
+		case char >= 'a' && char <= 'z':
+			builder.WriteRune(char)
+		case char >= 'A' && char <= 'Z':
+			builder.WriteRune(char)
+		case char >= '0' && char <= '9':
+			builder.WriteRune(char)
+		case char == '-' || char == '_':
+			builder.WriteRune(char)
+		}
+	}
+	out := builder.String()
+	if len(out) > 48 {
+		return out[:48]
+	}
+	return out
+}
+
+func trimRunes(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if limit <= 0 {
+		return value
+	}
+	runes := []rune(value)
+	if len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return value
+}
+
+func sanitizeModifiers(modifiers []string) []string {
+	allowed := map[string]bool{
+		"alt": true, "ctrl": true, "shift": true, "win": true,
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, modifier := range modifiers {
+		modifier = strings.ToLower(strings.TrimSpace(modifier))
+		if !allowed[modifier] || seen[modifier] {
+			continue
+		}
+		seen[modifier] = true
+		out = append(out, modifier)
+	}
+	return out
+}
+
+func clampInt(value, minValue, maxValue int) int {
+	if value < minValue {
+		return minValue
+	}
+	if value > maxValue {
+		return maxValue
+	}
+	return value
+}
+
 func tokenFromRequest(r *http.Request) string {
 	if token := strings.TrimSpace(r.Header.Get("X-CAATV-Token")); token != "" {
 		return token
@@ -1057,7 +3077,33 @@ func tokenFromRequest(r *http.Request) string {
 	if strings.HasPrefix(auth, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 	}
-	return strings.TrimSpace(r.URL.Query().Get("token"))
+	if token := strings.TrimSpace(r.URL.Query().Get("token")); token != "" {
+		return token
+	}
+	if cookie, err := r.Cookie(authCookieName); err == nil {
+		return strings.TrimSpace(cookie.Value)
+	}
+	return ""
+}
+
+func setAuthCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   60 * 60 * 24 * 365,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func firstURLInText(value string) string {
+	for _, field := range strings.Fields(value) {
+		candidate := strings.Trim(field, " \t\r\n\"'<>[](){}，。；、.,;!?:")
+		if strings.HasPrefix(strings.ToLower(candidate), "http://") || strings.HasPrefix(strings.ToLower(candidate), "https://") {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func mustSub(root fs.FS, dir string) fs.FS {
@@ -1085,11 +3131,13 @@ func (a *App) currentScheduledShutdown() ScheduledShutdownInfo {
 }
 
 func (a *App) recordSystemAction(action string) {
-	if seconds, ok := shutdownScheduleSeconds(action); ok {
+	if seconds, powerAction, ok := powerScheduleSeconds(action); ok {
 		now := time.Now()
 		a.shutdownMu.Lock()
 		a.scheduledShutdown = ScheduledShutdownInfo{
 			Active:      true,
+			Action:      powerAction,
+			Label:       scheduledPowerLabel(powerAction),
 			Seconds:     seconds,
 			ScheduledAt: now,
 			ShutdownAt:  now.Add(time.Duration(seconds) * time.Second),
@@ -1106,15 +3154,33 @@ func (a *App) recordSystemAction(action string) {
 	}
 }
 
-func shutdownScheduleSeconds(action string) (int, bool) {
-	if !strings.HasPrefix(action, "shutdown_schedule_") {
-		return 0, false
+func powerScheduleSeconds(action string) (int, string, bool) {
+	powerAction := ""
+	rawSeconds := ""
+	switch {
+	case strings.HasPrefix(action, "shutdown_schedule_"):
+		powerAction = "shutdown"
+		rawSeconds = strings.TrimPrefix(action, "shutdown_schedule_")
+	case strings.HasPrefix(action, "restart_schedule_"):
+		powerAction = "restart"
+		rawSeconds = strings.TrimPrefix(action, "restart_schedule_")
+	default:
+		return 0, "", false
 	}
-	seconds, err := strconv.Atoi(strings.TrimPrefix(action, "shutdown_schedule_"))
+	seconds, err := strconv.Atoi(rawSeconds)
 	if err != nil || seconds <= 0 {
-		return 0, false
+		return 0, "", false
 	}
-	return seconds, true
+	return seconds, powerAction, true
+}
+
+func scheduledPowerLabel(action string) string {
+	switch action {
+	case "restart":
+		return "重启"
+	default:
+		return "关机"
+	}
 }
 
 func isDangerous(action string) bool {
@@ -1122,7 +3188,9 @@ func isDangerous(action string) bool {
 	case "sleep", "restart", "shutdown":
 		return true
 	default:
-		return strings.HasPrefix(action, "shutdown_schedule_")
+		return strings.HasPrefix(action, "shutdown_schedule_") ||
+			strings.HasPrefix(action, "restart_schedule_") ||
+			strings.HasPrefix(action, "display_power_off_")
 	}
 }
 
@@ -1136,12 +3204,18 @@ func actionSummary(req actionRequest) string {
 		return req.Action
 	case "media":
 		return "媒体控制 " + req.Action
+	case "cast":
+		return "投屏控制 " + req.Action
+	case "pointer":
+		return "指针 " + req.Action
 	case "system":
 		return "系统控制 " + req.Action
 	case "launcher":
 		return "启动器 " + req.TargetID
 	case "tv":
 		return "TV Mode " + req.TargetID
+	case "macro":
+		return "宏命令 " + req.TargetID
 	default:
 		return req.Type
 	}

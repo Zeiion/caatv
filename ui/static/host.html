@@ -19,6 +19,12 @@
         <p class="subline">把这个页面放在大屏上，手机扫码后进入遥控页。</p>
       </div>
       <div class="topbar-side">
+        <nav class="route-nav" aria-label="Web 端路由">
+          <a href="/remote">遥控</a>
+          <a href="/host" aria-current="page">Host</a>
+          <a href="/desktop">桌面</a>
+          <a href="/cast">投屏</a>
+        </nav>
         <button id="refreshPairCodeButton" class="primary-button" type="button">刷新配对码</button>
       </div>
     </header>
@@ -46,11 +52,52 @@
           </span>
           <input id="trustedLanToggle" type="checkbox">
         </label>
+        <section id="takeoverRequestCard" class="takeover-request hidden">
+          <div>
+            <strong id="takeoverRequester">接管请求</strong>
+            <span id="takeoverMeta" class="inline-note"></span>
+          </div>
+          <div class="takeover-actions">
+            <button id="approveTakeoverButton" class="primary-button" type="button">允许接管</button>
+            <button id="rejectTakeoverButton" class="action-button" type="button">拒绝</button>
+          </div>
+        </section>
         <div id="urlList" class="link-list"></div>
       </div>
     </section>
 
     <section class="host-grid">
+      <section class="host-panel host-diagnostics-panel">
+        <div class="panel-header">
+          <div>
+            <h3>真机自检</h3>
+            <p id="hostDiagnosticsStatus" class="subline">就绪</p>
+          </div>
+          <button id="hostDiagnosticsRunButton" class="action-button" type="button">运行自检</button>
+        </div>
+        <div class="cast-helper-actions">
+          <button id="hostDiagnosticsCopyReportButton" class="action-button" type="button">复制报告</button>
+          <button id="hostDiagnosticsCopyCompatibilityButton" class="action-button" type="button">复制兼容</button>
+          <button id="hostConfigCopyBackupButton" class="action-button" type="button">复制配置</button>
+          <button id="hostDiagnosticsCopyValidationButton" class="action-button" type="button">验收</button>
+          <button id="hostDiagnosticsAnnounceButton" class="action-button" type="button">重发发现</button>
+          <a class="action-button cast-helper-bookmarklet" href="/cast">打开投屏页</a>
+        </div>
+        <details class="host-config-transfer">
+          <summary>导入配置</summary>
+          <label class="field host-config-import-field">
+            <span>Host 配置 JSON</span>
+            <textarea id="hostConfigImportInput" rows="5" placeholder="粘贴 Host 配置备份"></textarea>
+          </label>
+          <div class="host-config-import-actions">
+            <button id="hostConfigImportPasteButton" class="action-button" type="button">粘贴</button>
+            <button id="hostConfigImportButton" class="primary-button" type="button">导入</button>
+          </div>
+          <div id="hostConfigImportPreview" class="host-config-import-preview hidden" aria-live="polite"></div>
+        </details>
+        <div id="hostDiagnosticsList" class="diagnostics-list"></div>
+      </section>
+
       <section class="host-panel">
         <div class="panel-header">
           <h3>已配对设备</h3>
@@ -77,10 +124,159 @@
 
       <section class="host-panel">
         <div class="panel-header">
+          <h3>自定义宏</h3>
+          <p class="subline">手机端保存的组合按钮会同步到这里。</p>
+        </div>
+        <div id="macroList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <div>
+            <h3>文件传输</h3>
+            <p class="subline">查看手机上传到电脑的文件，可重命名、下载或删除。</p>
+          </div>
+          <div class="display-head-actions">
+            <button id="hostFileSelectVisibleButton" class="action-button" type="button" disabled>全选当前</button>
+            <button id="hostFileClearSelectionButton" class="action-button" type="button" disabled>取消选择</button>
+            <button id="hostFileCastSelectedButton" class="action-button action-strong" type="button" disabled>投屏选中</button>
+            <button id="hostFileQueueSelectedButton" class="action-button action-strong" type="button" disabled>待播选中</button>
+            <button id="hostFileFavoriteSelectedButton" class="action-button" type="button" disabled>收藏选中</button>
+            <button id="hostFileCopySelectedLinksButton" class="action-button" type="button" disabled>复制选中链接</button>
+            <button id="hostFileMoveSelectedButton" class="action-button" type="button" disabled>移动选中</button>
+            <button id="hostFileDownloadSelectedButton" class="action-button" type="button" disabled>下载选中</button>
+            <button id="hostFileDeleteSelectedButton" class="action-button action-danger" type="button" disabled>删除选中</button>
+            <button id="hostFileClearButton" class="action-button action-danger" type="button" disabled>清空</button>
+          </div>
+        </div>
+        <div class="file-filter-row">
+          <label class="field file-filter-search">
+            <span>查找</span>
+            <input id="hostFileSearchInput" type="search" autocomplete="off" placeholder="文件名 / 上传人 / 路径">
+          </label>
+          <label class="field file-filter-type">
+            <span>类型</span>
+            <select id="hostFileTypeFilter">
+              <option value="all">全部</option>
+              <option value="video">视频</option>
+              <option value="audio">音频</option>
+              <option value="other">其它</option>
+            </select>
+          </label>
+          <label class="field file-filter-folder">
+            <span>目录</span>
+            <select id="hostFileFolderFilter">
+              <option value="all">全部目录</option>
+            </select>
+          </label>
+          <label class="field file-filter-sort">
+            <span>排序</span>
+            <select id="hostFileSortSelect">
+              <option value="newest">最新</option>
+              <option value="oldest">最旧</option>
+              <option value="name">名称</option>
+              <option value="size">大小</option>
+            </select>
+          </label>
+        </div>
+        <div id="hostFileFolderTrail" class="file-folder-trail" aria-label="当前目录"></div>
+        <div id="hostFileFolderBrowser" class="file-folder-browser" aria-label="目录浏览"></div>
+        <div id="hostFileList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>投屏助手</h3>
+          <p id="hostCastHelperStatus" class="subline">浏览器来源未上报</p>
+        </div>
+        <div class="cast-helper-actions">
+          <a id="hostCastBookmarkletLink" class="primary-button cast-helper-bookmarklet" href="#">CAATV 投屏</a>
+          <button id="hostCastCopyBookmarkletButton" class="action-button" type="button">复制按钮</button>
+          <button id="hostCastCopySnippetButton" class="action-button" type="button">复制脚本</button>
+        </div>
+        <div id="hostCastSourceList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <div>
+            <h3>显示器</h3>
+            <p class="subline">展示系统识别到的 E 编号、分辨率、坐标和主屏状态，可直接预览、识别、移应用或检测 DDC/CI 控制。</p>
+          </div>
+          <div class="display-head-actions">
+            <button id="hostDisplayCopyMapButton" class="action-button" type="button">复制映射</button>
+            <button id="hostDisplayIdentifyAllButton" class="action-button" type="button">识别全部</button>
+          </div>
+        </div>
+        <div id="hostDisplayList" class="stack-list"></div>
+        <div class="preview-panel">
+          <div class="setting-head">
+            <div>
+              <p class="section-label">Preview</p>
+              <h3>画面预览</h3>
+            </div>
+            <span id="hostPreviewStatus" class="inline-note">手动刷新</span>
+          </div>
+          <div class="preview-frame">
+            <img id="hostPreviewImage" alt="Host 画面预览">
+          </div>
+          <button id="hostPreviewRefreshButton" class="action-button action-wide" type="button">刷新当前屏</button>
+        </div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>局域网唤醒</h3>
+          <p class="subline">保存 MAC 地址并发送 Wake-on-LAN Magic Packet。</p>
+        </div>
+        <div id="hostWakeTargetList" class="stack-list"></div>
+        <div class="wake-form-grid">
+          <label class="field">
+            <span>名称</span>
+            <input id="hostWakeNameInput" type="text" maxlength="36" placeholder="例如：客厅电视 PC">
+          </label>
+          <label class="field">
+            <span>MAC</span>
+            <input id="hostWakeMacInput" type="text" placeholder="AA:BB:CC:DD:EE:FF">
+          </label>
+          <label class="field">
+            <span>广播地址</span>
+            <input id="hostWakeBroadcastInput" type="text" value="255.255.255.255">
+          </label>
+          <label class="field">
+            <span>端口</span>
+            <input id="hostWakePortInput" type="number" min="1" max="65535" step="1" value="9">
+          </label>
+          <button id="hostWakeSaveButton" class="primary-button" type="button">保存目标</button>
+        </div>
+        <div id="hostWakeAdapterList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>局域网发现</h3>
+          <p class="subline">Bonjour 广播与已发现的 CAATV 主机。</p>
+        </div>
+        <div id="hostDiscoveryList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
           <h3>最近事件</h3>
           <p class="subline">便于确认配对、连接和动作是否送达。</p>
         </div>
         <div id="eventList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel host-log-panel">
+        <div class="panel-header">
+          <div>
+            <h3>运行日志</h3>
+            <p id="hostLogStatus" class="subline">仅本机可查看最近日志。</p>
+          </div>
+          <button id="hostLogRefreshButton" class="action-button" type="button">刷新</button>
+        </div>
+        <div id="hostLogList" class="host-log-list"></div>
       </section>
     </section>
   </main>

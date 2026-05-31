@@ -16,6 +16,7 @@ execFileSync("go", ["build", "-o", output, "./cmd/caatv-server"], {
   env: {
     ...process.env,
     CGO_ENABLED: "0",
+    GOCACHE: process.env.GOCACHE || path.join(process.env.TMPDIR || "/tmp", "caatv-go-cache"),
     GOOS: target.goos,
     GOARCH: target.goarch,
   },

@@ -1,0 +1,2031 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"caatv/internal/control"
+	"caatv/internal/store"
+	"caatv/ui"
+)
+
+func TestCastReceiverProgressAndDLNAPosition(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/video.mp4",
+		"title": "Example Video",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	if !status.Active || status.Mode != "media" || status.ID == "" {
+		t.Fatalf("unexpected start status: %+v", status)
+	}
+
+	update := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"status":          "playing",
+		"positionSeconds": 42,
+		"durationSeconds": 120,
+		"playbackRate":    1.5,
+	})
+	if update.Code != http.StatusOK {
+		t.Fatalf("receiver update status=%d body=%s", update.Code, update.Body.String())
+	}
+
+	seek := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "seek",
+		"value":  75,
+	})
+	if seek.Code != http.StatusOK {
+		t.Fatalf("seek status=%d body=%s", seek.Code, seek.Body.String())
+	}
+	decodeCastTestJSON(t, seek.Body, &status)
+	if status.Command != "seek" || status.PositionSeconds != 75 || status.DurationSeconds != 120 || status.PlaybackRate != 1.5 {
+		t.Fatalf("unexpected seek status: %+v", status)
+	}
+
+	position := doDLNATestRequest(t, handler, "GetPositionInfo", `<u:GetPositionInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetPositionInfo>`)
+	if position.Code != http.StatusOK {
+		t.Fatalf("position status=%d body=%s", position.Code, position.Body.String())
+	}
+	body := position.Body.String()
+	if !strings.Contains(body, "<TrackDuration>00:02:00</TrackDuration>") || !strings.Contains(body, "<RelTime>00:01:15</RelTime>") {
+		t.Fatalf("position response missing real timing: %s", body)
+	}
+
+	dlnaSeek := doDLNATestRequest(t, handler, "Seek", `<u:Seek xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>00:00:12</Target></u:Seek>`)
+	if dlnaSeek.Code != http.StatusOK {
+		t.Fatalf("dlna seek status=%d body=%s", dlnaSeek.Code, dlnaSeek.Body.String())
+	}
+	current := application.currentCastStatus()
+	if current.Command != "seek" || current.PositionSeconds != 12 {
+		t.Fatalf("DLNA seek did not update cast status: %+v", current)
+	}
+
+	nptSeek := doDLNATestRequest(t, handler, "Seek", `<u:Seek xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Unit>X_DLNA_SeekTime</Unit><Target>npt=00:00:18.500-</Target></u:Seek>`)
+	if nptSeek.Code != http.StatusOK {
+		t.Fatalf("dlna npt seek status=%d body=%s", nptSeek.Code, nptSeek.Body.String())
+	}
+	current = application.currentCastStatus()
+	if current.Command != "seek" || current.PositionSeconds != 18.5 {
+		t.Fatalf("DLNA npt seek did not update cast status: %+v", current)
+	}
+}
+
+func TestCastReceiverHeartbeatAndStaleStatus(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/movie.mp4",
+		"title": "Heartbeat Movie",
+		"mode":  "media",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	heartbeat := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":     status.ID,
+		"status": "paused",
+	})
+	if heartbeat.Code != http.StatusOK {
+		t.Fatalf("heartbeat status=%d body=%s", heartbeat.Code, heartbeat.Body.String())
+	}
+	current := application.currentCastStatus()
+	if current.ReceiverUpdatedAt.IsZero() || current.Status != "paused" || current.Error != "" {
+		t.Fatalf("receiver heartbeat not reflected: %+v", current)
+	}
+
+	application.castMu.Lock()
+	application.castSession.ReceiverUpdatedAt = time.Now().Add(-castReceiverStaleAfter - time.Second)
+	application.castMu.Unlock()
+	stale := application.currentCastStatus()
+	if stale.Status != "error" || !strings.Contains(stale.Error, "心跳超时") {
+		t.Fatalf("stale receiver not reported: %+v", stale)
+	}
+
+	closing := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":     status.ID,
+		"status": "stopped",
+		"error":  "投屏接收页已关闭",
+	})
+	if closing.Code != http.StatusOK {
+		t.Fatalf("closing status=%d body=%s", closing.Code, closing.Body.String())
+	}
+	closed := application.currentCastStatus()
+	if closed.Active || closed.Status != "stopped" {
+		t.Fatalf("receiver closing should stop media cast: %+v", closed)
+	}
+}
+
+func TestDLNACommonQueryActions(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/common.mp4",
+		"title": "Common Video",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	update := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"status":          "playing",
+		"positionSeconds": 9,
+		"durationSeconds": 65,
+	})
+	if update.Code != http.StatusOK {
+		t.Fatalf("receiver update status=%d body=%s", update.Code, update.Body.String())
+	}
+
+	media := doDLNATestRequest(t, handler, "GetMediaInfo", `<u:GetMediaInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetMediaInfo>`)
+	if media.Code != http.StatusOK {
+		t.Fatalf("media info status=%d body=%s", media.Code, media.Body.String())
+	}
+	mediaBody := media.Body.String()
+	if !strings.Contains(mediaBody, "<MediaDuration>00:01:05</MediaDuration>") || !strings.Contains(mediaBody, "<CurrentURI>https://example.com/common.mp4</CurrentURI>") {
+		t.Fatalf("media info missing current media: %s", mediaBody)
+	}
+	if !strings.Contains(mediaBody, "DIDL-Lite") || !strings.Contains(mediaBody, "Common Video") {
+		t.Fatalf("media info missing DIDL metadata: %s", mediaBody)
+	}
+	if !strings.Contains(mediaBody, "http-get:*:video/mp4:*") {
+		t.Fatalf("media info missing concrete protocolInfo: %s", mediaBody)
+	}
+
+	position := doDLNATestRequest(t, handler, "GetPositionInfo", `<u:GetPositionInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetPositionInfo>`)
+	if position.Code != http.StatusOK || !strings.Contains(position.Body.String(), "<TrackMetaData>") || !strings.Contains(position.Body.String(), "Common Video") {
+		t.Fatalf("position info missing metadata status=%d body=%s", position.Code, position.Body.String())
+	}
+
+	settings := doDLNATestRequest(t, handler, "GetTransportSettings", `<u:GetTransportSettings xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetTransportSettings>`)
+	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), "<PlayMode>NORMAL</PlayMode>") {
+		t.Fatalf("transport settings status=%d body=%s", settings.Code, settings.Body.String())
+	}
+
+	capabilities := doDLNATestRequest(t, handler, "GetDeviceCapabilities", `<u:GetDeviceCapabilities xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetDeviceCapabilities>`)
+	if capabilities.Code != http.StatusOK || !strings.Contains(capabilities.Body.String(), "<PlayMedia>NETWORK</PlayMedia>") {
+		t.Fatalf("device capabilities status=%d body=%s", capabilities.Code, capabilities.Body.String())
+	}
+	playMode := doDLNATestRequest(t, handler, "SetPlayMode", `<u:SetPlayMode xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><NewPlayMode>NORMAL</NewPlayMode></u:SetPlayMode>`)
+	if playMode.Code != http.StatusOK {
+		t.Fatalf("set play mode status=%d body=%s", playMode.Code, playMode.Body.String())
+	}
+
+	actions := doDLNATestRequest(t, handler, "GetCurrentTransportActions", `<u:GetCurrentTransportActions xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetCurrentTransportActions>`)
+	if actions.Code != http.StatusOK || !strings.Contains(actions.Body.String(), "<Actions>Stop,Pause,Play,Previous,Seek</Actions>") {
+		t.Fatalf("transport actions status=%d body=%s", actions.Code, actions.Body.String())
+	}
+
+	presets := doDLNARenderingTestRequest(t, handler, "ListPresets", `<u:ListPresets xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID></u:ListPresets>`)
+	if presets.Code != http.StatusOK || !strings.Contains(presets.Body.String(), "<CurrentPresetNameList>FactoryDefaults</CurrentPresetNameList>") {
+		t.Fatalf("rendering presets status=%d body=%s", presets.Code, presets.Body.String())
+	}
+	selectPreset := doDLNARenderingTestRequest(t, handler, "SelectPreset", `<u:SelectPreset xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><PresetName>FactoryDefaults</PresetName></u:SelectPreset>`)
+	if selectPreset.Code != http.StatusOK {
+		t.Fatalf("select preset status=%d body=%s", selectPreset.Code, selectPreset.Body.String())
+	}
+}
+
+func TestDLNAMediaMetadataProtocolInfoByMediaType(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		title     string
+		url       string
+		wantInfo  string
+		wantClass string
+	}{
+		{
+			name:      "mp4 URL",
+			title:     "Movie",
+			url:       "https://example.com/movie.mp4",
+			wantInfo:  `protocolInfo="http-get:*:video/mp4:*"`,
+			wantClass: "object.item.videoItem",
+		},
+		{
+			name:      "HLS URL",
+			title:     "Live",
+			url:       "https://example.com/master.m3u8",
+			wantInfo:  `protocolInfo="http-get:*:application/vnd.apple.mpegurl:*"`,
+			wantClass: "object.item.videoItem",
+		},
+		{
+			name:      "DASH URL",
+			title:     "Dash",
+			url:       "https://example.com/manifest.mpd",
+			wantInfo:  `protocolInfo="http-get:*:application/dash+xml:*"`,
+			wantClass: "object.item.videoItem",
+		},
+		{
+			name:      "audio title fallback",
+			title:     "upload.m4a",
+			url:       "http://127.0.0.1:4545/api/files/media?id=file-1",
+			wantInfo:  `protocolInfo="http-get:*:audio/mp4:*"`,
+			wantClass: "object.item.audioItem.musicTrack",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			metadata := dlnaMediaMetadata(tc.title, tc.url)
+			if !strings.Contains(metadata, tc.wantInfo) || !strings.Contains(metadata, tc.wantClass) {
+				t.Fatalf("metadata missing protocol info or class:\n%s", metadata)
+			}
+		})
+	}
+}
+
+func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	description := doCastTestRequest(t, handler, http.MethodGet, "/dlna/description.xml", nil)
+	if description.Code != http.StatusOK || !strings.Contains(description.Body.String(), "ConnectionManager") || !strings.Contains(description.Body.String(), "/dlna/control/connectionmanager") {
+		t.Fatalf("description missing connection manager status=%d body=%s", description.Code, description.Body.String())
+	}
+	scpd := doCastTestRequest(t, handler, http.MethodGet, "/dlna/connectionmanager.xml", nil)
+	if scpd.Code != http.StatusOK || !strings.Contains(scpd.Body.String(), "GetProtocolInfo") {
+		t.Fatalf("connection manager scpd status=%d body=%s", scpd.Code, scpd.Body.String())
+	}
+	if !supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:1") {
+		t.Fatalf("SSDP should support ConnectionManager search target")
+	}
+
+	protocol := doDLNAConnectionTestRequest(t, handler, "GetProtocolInfo", `<u:GetProtocolInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"></u:GetProtocolInfo>`)
+	if protocol.Code != http.StatusOK || !strings.Contains(protocol.Body.String(), "video/mp4") || !strings.Contains(protocol.Body.String(), "application/vnd.apple.mpegurl") {
+		t.Fatalf("protocol info status=%d body=%s", protocol.Code, protocol.Body.String())
+	}
+	ids := doDLNAConnectionTestRequest(t, handler, "GetCurrentConnectionIDs", `<u:GetCurrentConnectionIDs xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"></u:GetCurrentConnectionIDs>`)
+	if ids.Code != http.StatusOK || !strings.Contains(ids.Body.String(), "<ConnectionIDs>0</ConnectionIDs>") {
+		t.Fatalf("connection ids status=%d body=%s", ids.Code, ids.Body.String())
+	}
+	info := doDLNAConnectionTestRequest(t, handler, "GetCurrentConnectionInfo", `<u:GetCurrentConnectionInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><ConnectionID>0</ConnectionID></u:GetCurrentConnectionInfo>`)
+	if info.Code != http.StatusOK || !strings.Contains(info.Body.String(), "<Direction>Input</Direction>") || !strings.Contains(info.Body.String(), "<Status>OK</Status>") {
+		t.Fatalf("connection info status=%d body=%s", info.Code, info.Body.String())
+	}
+	prepare := doDLNAConnectionTestRequest(t, handler, "PrepareForConnection", `<u:PrepareForConnection xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><RemoteProtocolInfo>http-get:*:video/mp4:*</RemoteProtocolInfo><PeerConnectionManager></PeerConnectionManager><PeerConnectionID>-1</PeerConnectionID><Direction>Input</Direction></u:PrepareForConnection>`)
+	if prepare.Code != http.StatusOK || !strings.Contains(prepare.Body.String(), "<ConnectionID>0</ConnectionID>") {
+		t.Fatalf("prepare connection status=%d body=%s", prepare.Code, prepare.Body.String())
+	}
+}
+
+func TestDLNASCPDActionArgumentLists(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	av := doCastTestRequest(t, handler, http.MethodGet, "/dlna/avtransport.xml", nil)
+	if av.Code != http.StatusOK {
+		t.Fatalf("avtransport scpd status=%d body=%s", av.Code, av.Body.String())
+	}
+	avBody := av.Body.String()
+	for _, required := range []string{
+		"<name>SetAVTransportURI</name><argumentList>",
+		"<name>CurrentURI</name><direction>in</direction><relatedStateVariable>CurrentURI</relatedStateVariable>",
+		"<name>CurrentURIMetaData</name><direction>in</direction><relatedStateVariable>CurrentURIMetaData</relatedStateVariable>",
+		"<name>RelTime</name><direction>out</direction><relatedStateVariable>RelativeTimePosition</relatedStateVariable>",
+		"<name>Actions</name><direction>out</direction><relatedStateVariable>CurrentTransportActions</relatedStateVariable>",
+		"<name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType>",
+	} {
+		if !strings.Contains(avBody, required) {
+			t.Fatalf("AVTransport SCPD missing %q in %s", required, avBody)
+		}
+	}
+
+	rc := doCastTestRequest(t, handler, http.MethodGet, "/dlna/renderingcontrol.xml", nil)
+	if rc.Code != http.StatusOK {
+		t.Fatalf("renderingcontrol scpd status=%d body=%s", rc.Code, rc.Body.String())
+	}
+	rcBody := rc.Body.String()
+	for _, required := range []string{
+		"<name>SetVolume</name><argumentList>",
+		"<name>DesiredVolume</name><direction>in</direction><relatedStateVariable>Volume</relatedStateVariable>",
+		"<name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable>",
+		"<name>PresetName</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_PresetName</relatedStateVariable>",
+	} {
+		if !strings.Contains(rcBody, required) {
+			t.Fatalf("RenderingControl SCPD missing %q in %s", required, rcBody)
+		}
+	}
+
+	cm := doCastTestRequest(t, handler, http.MethodGet, "/dlna/connectionmanager.xml", nil)
+	if cm.Code != http.StatusOK {
+		t.Fatalf("connectionmanager scpd status=%d body=%s", cm.Code, cm.Body.String())
+	}
+	cmBody := cm.Body.String()
+	for _, required := range []string{
+		"<name>GetProtocolInfo</name><argumentList>",
+		"<name>Sink</name><direction>out</direction><relatedStateVariable>SinkProtocolInfo</relatedStateVariable>",
+		"<name>RemoteProtocolInfo</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable>",
+		"<name>ConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable>",
+		"<name>Status</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionStatus</relatedStateVariable>",
+	} {
+		if !strings.Contains(cmBody, required) {
+			t.Fatalf("ConnectionManager SCPD missing %q in %s", required, cmBody)
+		}
+	}
+}
+
+func TestSSDPAliveMessagesAdvertiseRendererServices(t *testing.T) {
+	t.Parallel()
+
+	messages := ssdpAliveMessages("test-uuid", "http://127.0.0.1:4545")
+	joined := strings.Join(messages, "\n")
+	for _, target := range []string{
+		"upnp:rootdevice",
+		"uuid:test-uuid",
+		"urn:schemas-upnp-org:device:MediaRenderer:1",
+		"urn:schemas-upnp-org:service:AVTransport:1",
+		"urn:schemas-upnp-org:service:RenderingControl:1",
+		"urn:schemas-upnp-org:service:ConnectionManager:1",
+		dialServiceType,
+	} {
+		if !strings.Contains(joined, "NT: "+target) {
+			t.Fatalf("missing SSDP alive target %q in %s", target, joined)
+		}
+	}
+	if !strings.Contains(joined, "NTS: ssdp:alive") || !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dlna/description.xml") {
+		t.Fatalf("alive messages missing required headers: %s", joined)
+	}
+	if !strings.Contains(joined, "Application-URL: http://127.0.0.1:4545/dial/apps/") {
+		t.Fatalf("DIAL alive message missing Application-URL: %s", joined)
+	}
+
+	response := ssdpSearchResponse("test-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:service:ConnectionManager:1")
+	if !strings.Contains(response, "ST: urn:schemas-upnp-org:service:ConnectionManager:1") || !strings.Contains(response, "USN: uuid:test-uuid::urn:schemas-upnp-org:service:ConnectionManager:1") {
+		t.Fatalf("connection manager search response missing target headers: %s", response)
+	}
+}
+
+func TestSSDPSearchAllReturnsSpecificTargets(t *testing.T) {
+	t.Parallel()
+
+	responses := ssdpSearchResponses("test-uuid", "http://127.0.0.1:4545", "ssdp:all")
+	if len(responses) != len(ssdpAdvertiseTargets("test-uuid")) {
+		t.Fatalf("expected one response per advertised target, got %d responses: %v", len(responses), responses)
+	}
+	joined := strings.Join(responses, "\n")
+	if strings.Contains(joined, "ST: ssdp:all") {
+		t.Fatalf("ssdp:all should expand to concrete search target responses: %s", joined)
+	}
+	for _, target := range ssdpAdvertiseTargets("test-uuid") {
+		if !strings.Contains(joined, "ST: "+target) || !strings.Contains(joined, "USN: "+ssdpUSN("test-uuid", target)) {
+			t.Fatalf("missing concrete SSDP search response for %q in %s", target, joined)
+		}
+	}
+	if !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dlna/description.xml") {
+		t.Fatalf("DLNA search responses missing description location: %s", joined)
+	}
+	if !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dial/description.xml") || !strings.Contains(joined, "Application-URL: http://127.0.0.1:4545/dial/apps/") {
+		t.Fatalf("DIAL search response missing location or Application-URL: %s", joined)
+	}
+}
+
+func TestSSDPByebyeMessagesAdvertiseRendererServices(t *testing.T) {
+	t.Parallel()
+
+	messages := ssdpByebyeMessages("test-uuid")
+	if len(messages) != len(ssdpAdvertiseTargets("test-uuid")) {
+		t.Fatalf("expected one byebye per advertised target, got %d messages: %v", len(messages), messages)
+	}
+	joined := strings.Join(messages, "\n")
+	for _, target := range ssdpAdvertiseTargets("test-uuid") {
+		if !strings.Contains(joined, "NT: "+target) || !strings.Contains(joined, "USN: "+ssdpUSN("test-uuid", target)) {
+			t.Fatalf("missing SSDP byebye target %q in %s", target, joined)
+		}
+	}
+	if !strings.Contains(joined, "NTS: ssdp:byebye") {
+		t.Fatalf("byebye messages missing NTS header: %s", joined)
+	}
+	if strings.Contains(joined, "LOCATION:") || strings.Contains(joined, "CACHE-CONTROL:") {
+		t.Fatalf("byebye messages should not advertise live cache or location headers: %s", joined)
+	}
+}
+
+func TestSSDPSearchIgnoresDifferentUUID(t *testing.T) {
+	t.Parallel()
+
+	responses := ssdpSearchResponses("test-uuid", "http://127.0.0.1:4545", "uuid:other-device")
+	if len(responses) != 0 {
+		t.Fatalf("expected no response for a different UUID search target, got %v", responses)
+	}
+}
+
+func TestDLNAQueueNextAndPreviousActions(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/current.mp4",
+		"title": "Current Video",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	update := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"status":          "playing",
+		"positionSeconds": 40,
+		"durationSeconds": 120,
+	})
+	if update.Code != http.StatusOK {
+		t.Fatalf("receiver update status=%d body=%s", update.Code, update.Body.String())
+	}
+
+	next := doDLNATestRequest(t, handler, "SetNextAVTransportURI", `<u:SetNextAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><NextURI>https://example.com/next.mp4</NextURI><NextURIMetaData><DIDL-Lite><item><title>Next Video</title></item></DIDL-Lite></NextURIMetaData></u:SetNextAVTransportURI>`)
+	if next.Code != http.StatusOK {
+		t.Fatalf("set next status=%d body=%s", next.Code, next.Body.String())
+	}
+
+	media := doDLNATestRequest(t, handler, "GetMediaInfo", `<u:GetMediaInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetMediaInfo>`)
+	if media.Code != http.StatusOK || !strings.Contains(media.Body.String(), "<NextURI>https://example.com/next.mp4</NextURI>") || !strings.Contains(media.Body.String(), "Next Video") {
+		t.Fatalf("media info missing next uri status=%d body=%s", media.Code, media.Body.String())
+	}
+	actions := doDLNATestRequest(t, handler, "GetCurrentTransportActions", `<u:GetCurrentTransportActions xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetCurrentTransportActions>`)
+	if actions.Code != http.StatusOK || !strings.Contains(actions.Body.String(), "Next") || !strings.Contains(actions.Body.String(), "Previous") {
+		t.Fatalf("transport actions missing queue controls status=%d body=%s", actions.Code, actions.Body.String())
+	}
+
+	playNext := doDLNATestRequest(t, handler, "Next", `<u:Next xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Next>`)
+	if playNext.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", playNext.Code, playNext.Body.String())
+	}
+	current := application.currentCastStatus()
+	if current.URL != "https://example.com/next.mp4" || current.Source != "DLNA" {
+		t.Fatalf("next did not start queued cast: %+v", current)
+	}
+	if !current.CanPrevious {
+		t.Fatalf("next should expose previous history: %+v", current)
+	}
+	if len(application.currentCastQueue().Items) != 0 {
+		t.Fatalf("queue should be empty after next: %+v", application.currentCastQueue())
+	}
+	previous := doDLNATestRequest(t, handler, "Previous", `<u:Previous xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Previous>`)
+	if previous.Code != http.StatusOK {
+		t.Fatalf("previous status=%d body=%s", previous.Code, previous.Body.String())
+	}
+	current = application.currentCastStatus()
+	if current.URL != "https://example.com/current.mp4" || current.Title != "Current Video" || current.CanPrevious {
+		t.Fatalf("previous should return to prior cast and consume history: %+v", current)
+	}
+}
+
+func TestDLNARenderingControlVolumeAndMuteState(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	initialVolume := doDLNARenderingTestRequest(t, handler, "GetVolume", `<u:GetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetVolume>`)
+	if initialVolume.Code != http.StatusOK || !strings.Contains(initialVolume.Body.String(), "<CurrentVolume>50</CurrentVolume>") {
+		t.Fatalf("initial volume status=%d body=%s", initialVolume.Code, initialVolume.Body.String())
+	}
+
+	setVolume := doDLNARenderingTestRequest(t, handler, "SetVolume", `<u:SetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>65</DesiredVolume></u:SetVolume>`)
+	if setVolume.Code != http.StatusOK {
+		t.Fatalf("set volume status=%d body=%s", setVolume.Code, setVolume.Body.String())
+	}
+	updatedVolume := doDLNARenderingTestRequest(t, handler, "GetVolume", `<u:GetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetVolume>`)
+	if updatedVolume.Code != http.StatusOK || !strings.Contains(updatedVolume.Body.String(), "<CurrentVolume>65</CurrentVolume>") {
+		t.Fatalf("updated volume status=%d body=%s", updatedVolume.Code, updatedVolume.Body.String())
+	}
+
+	setMute := doDLNARenderingTestRequest(t, handler, "SetMute", `<u:SetMute xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>1</DesiredMute></u:SetMute>`)
+	if setMute.Code != http.StatusOK {
+		t.Fatalf("set mute status=%d body=%s", setMute.Code, setMute.Body.String())
+	}
+	muteState := doDLNARenderingTestRequest(t, handler, "GetMute", `<u:GetMute xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetMute>`)
+	if muteState.Code != http.StatusOK || !strings.Contains(muteState.Body.String(), "<CurrentMute>1</CurrentMute>") {
+		t.Fatalf("mute state status=%d body=%s", muteState.Code, muteState.Body.String())
+	}
+	clearMute := doDLNARenderingTestRequest(t, handler, "SetMute", `<u:SetMute xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>0</DesiredMute></u:SetMute>`)
+	if clearMute.Code != http.StatusOK {
+		t.Fatalf("clear mute status=%d body=%s", clearMute.Code, clearMute.Body.String())
+	}
+	executor.assertCalls(t, []string{
+		"media:volume_up",
+		"media:volume_up",
+		"media:volume_up",
+		"media:mute",
+		"media:mute",
+	})
+}
+
+func TestDIALAppLaunchStartsCast(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	if !supportsSSDPType(dialServiceType) {
+		t.Fatal("DIAL SSDP service type should be discoverable")
+	}
+
+	description := doCastTestRequest(t, handler, http.MethodGet, "/dial/description.xml", nil)
+	if description.Code != http.StatusOK {
+		t.Fatalf("description status=%d body=%s", description.Code, description.Body.String())
+	}
+	if !strings.Contains(description.Body.String(), "urn:dial-multiscreen-org:device:dial:1") {
+		t.Fatalf("description missing DIAL device type: %s", description.Body.String())
+	}
+
+	apps := doCastTestRequest(t, handler, http.MethodGet, "/dial/apps", nil)
+	if apps.Code != http.StatusOK {
+		t.Fatalf("apps status=%d body=%s", apps.Code, apps.Body.String())
+	}
+	if !strings.Contains(apps.Body.String(), "<name>CAATV</name>") || !strings.Contains(apps.Body.String(), "<state>stopped</state>") {
+		t.Fatalf("apps response missing stopped CAATV app: %s", apps.Body.String())
+	}
+
+	launch := doCastTestRequest(t, handler, http.MethodPost, "/dial/apps/CAATV?url=https%3A%2F%2Fexample.com%2Fdial.mp4&title=DIAL%20Video", nil)
+	if launch.Code != http.StatusCreated {
+		t.Fatalf("launch status=%d body=%s", launch.Code, launch.Body.String())
+	}
+	if location := launch.Header().Get("Location"); location != "/dial/apps/CAATV/run" {
+		t.Fatalf("unexpected DIAL run location: %s", location)
+	}
+	status := application.currentCastStatus()
+	if !status.Active || status.Source != "DIAL" || status.URL != "https://example.com/dial.mp4" || status.Title != "DIAL Video" {
+		t.Fatalf("DIAL launch did not start cast: %+v", status)
+	}
+
+	app := doCastTestRequest(t, handler, http.MethodGet, "/dial/apps/CAATV", nil)
+	if app.Code != http.StatusOK || !strings.Contains(app.Body.String(), "<state>running</state>") || !strings.Contains(app.Body.String(), "https://example.com/dial.mp4") {
+		t.Fatalf("app status missing running cast: status=%d body=%s", app.Code, app.Body.String())
+	}
+
+	stop := doCastTestRequest(t, handler, http.MethodDelete, "/dial/apps/CAATV", nil)
+	if stop.Code != http.StatusOK {
+		t.Fatalf("stop status=%d body=%s", stop.Code, stop.Body.String())
+	}
+	if current := application.currentCastStatus(); current.Active {
+		t.Fatalf("DIAL delete should stop cast: %+v", current)
+	}
+}
+
+func TestCastProbeExtractsPageMediaMetadata(t *testing.T) {
+	mediaPath := "/media/master.m3u8"
+	withCastProbeClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Request:    r,
+		}
+		switch r.URL.Path {
+		case "/watch/123":
+			response.Header.Set("Content-Type", "text/html; charset=utf-8")
+			response.Body = io.NopCloser(strings.NewReader(`<!doctype html><html><head>
+				<title>Fallback Title</title>
+				<meta property="og:title" content="Probe Video">
+				<meta property="og:video:secure_url" content="` + mediaPath + `">
+				<link rel="preload" as="video" href="/media/backup.mp4" type="video/mp4">
+				<script type="application/ld+json">{"@type":"VideoObject","name":"JSON Video","contentUrl":"/media/json.webm"}</script>
+				<script>window.__playinfo__={"url":"https:\/\/cdn.probe.test\/inline\/episode.m3u8\u003Ftoken\u003Dabc\u0026quality=1080"}</script>
+			</head><body><video src="/media/player.mp4"></video></body></html>`))
+		case mediaPath:
+			response.Header.Set("Content-Type", "application/vnd.apple.mpegurl")
+			response.Body = io.NopCloser(strings.NewReader("#EXTM3U\n"))
+		default:
+			response.StatusCode = http.StatusNotFound
+			response.Body = io.NopCloser(strings.NewReader("not found"))
+		}
+		return response, nil
+	}))
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	probe := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/probe", map[string]any{
+		"url": "https://probe.test/watch/123",
+	})
+	if probe.Code != http.StatusOK {
+		t.Fatalf("probe status=%d body=%s", probe.Code, probe.Body.String())
+	}
+	var result CastProbeResponse
+	decodeCastTestJSON(t, probe.Body, &result)
+	if result.URL != "https://probe.test"+mediaPath || result.SourceURL != "https://probe.test/watch/123" {
+		t.Fatalf("probe did not resolve media url: %+v", result)
+	}
+	if result.Title != "Probe Video" || result.Mode != "media" || !result.Castable {
+		t.Fatalf("unexpected probe metadata: %+v", result)
+	}
+	if len(result.Candidates) < 4 {
+		t.Fatalf("expected multiple media candidates, got %+v", result.Candidates)
+	}
+	if result.Candidates[0].URL != "https://probe.test"+mediaPath || result.Candidates[0].Mode != "media" {
+		t.Fatalf("unexpected first candidate: %+v", result.Candidates[0])
+	}
+	foundScriptCandidate := false
+	for _, candidate := range result.Candidates {
+		if candidate.URL == "https://cdn.probe.test/inline/episode.m3u8?token=abc&quality=1080" && candidate.Type == "script" {
+			foundScriptCandidate = true
+			break
+		}
+	}
+	if !foundScriptCandidate {
+		t.Fatalf("script media candidate missing: %+v", result.Candidates)
+	}
+}
+
+func TestCastProbeExtractsBilibiliPageCandidates(t *testing.T) {
+	withCastProbeClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Request:    r,
+			Body: io.NopCloser(strings.NewReader(`<!doctype html><html><head>
+				<title>Bilibili Test</title>
+				<meta property="og:title" content="Bilibili Test Video">
+				<script>window.__INITIAL_STATE__={"videoData":{"title":"Bilibili Test Video","pages":[{"cid":1,"page":1,"part":"开场"},{"cid":2,"page":2,"part":"正片"},{"cid":3,"page":3,"part":"花絮"}]}}</script>
+			</head><body></body></html>`)),
+		}
+		response.Header.Set("Content-Type", "text/html; charset=utf-8")
+		return response, nil
+	}))
+
+	result, err := probeCastURL(context.Background(), "https://www.bilibili.com/video/BV1xx411c7mD?p=1&vd_source=tracking")
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if result.Mode != "page" || result.Reason != "从页面发现网页候选" {
+		t.Fatalf("unexpected bilibili probe status: %+v", result)
+	}
+	if result.Title != "Bilibili Test Video" || len(result.Candidates) != 3 {
+		t.Fatalf("unexpected bilibili candidates: %+v", result)
+	}
+	if result.Candidates[1].URL != "https://www.bilibili.com/video/BV1xx411c7mD?p=2" || result.Candidates[1].Mode != "page" || result.Candidates[1].Type != "Bilibili 分 P" {
+		t.Fatalf("unexpected second bilibili candidate: %+v", result.Candidates[1])
+	}
+	if !strings.Contains(result.Candidates[1].Title, "P2 正片") {
+		t.Fatalf("unexpected bilibili candidate title: %s", result.Candidates[1].Title)
+	}
+}
+
+func TestCastProbeExtractsYouTubePlaylistCandidates(t *testing.T) {
+	withCastProbeClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Request:    r,
+			Body: io.NopCloser(strings.NewReader(`<!doctype html><html><head>
+				<title>YouTube Playlist</title>
+				<meta property="og:title" content="YouTube Playlist">
+				<script>var ytInitialData={"contents":{"playlistPanelVideoRenderer":{"videoId":"abc123_DEF-0","title":{"simpleText":"Opening"},"index":{"simpleText":"1"}}},"next":{"playlistPanelVideoRenderer":{"videoId":"def456_GHI-1","title":{"runs":[{"text":"Main "},{"text":"Episode"}]},"navigationEndpoint":{"watchEndpoint":{"videoId":"def456_GHI-1","index":2}}}}};</script>
+			</head><body></body></html>`)),
+		}
+		response.Header.Set("Content-Type", "text/html; charset=utf-8")
+		return response, nil
+	}))
+
+	result, err := probeCastURL(context.Background(), "https://www.youtube.com/watch?v=abc123_DEF-0&list=PLdemo&si=tracking")
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if result.Mode != "page" || result.Reason != "从页面发现网页候选" {
+		t.Fatalf("unexpected youtube probe status: %+v", result)
+	}
+	if result.Title != "YouTube Playlist" || len(result.Candidates) != 2 {
+		t.Fatalf("unexpected youtube candidates: %+v", result)
+	}
+	second := result.Candidates[1]
+	if second.Mode != "page" || second.Type != "YouTube 播放列表" || !strings.Contains(second.URL, "v=def456_GHI-1") || !strings.Contains(second.URL, "list=PLdemo") || !strings.Contains(second.URL, "index=2") {
+		t.Fatalf("unexpected second youtube candidate: %+v", second)
+	}
+	if second.Title != "2. Main Episode" {
+		t.Fatalf("unexpected youtube candidate title: %s", second.Title)
+	}
+}
+
+func TestCastProbeExtractsGenericEpisodeLinks(t *testing.T) {
+	withCastProbeClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Request:    r,
+			Body: io.NopCloser(strings.NewReader(`<!doctype html><html><head>
+				<title>Generic Episodes</title>
+				<meta property="og:title" content="Generic Drama">
+			</head><body>
+				<a href="/v_abc.html" title="第 1 集 开场">第一集</a>
+				<a href="/v_def.html" aria-label="第 2 集 正片">第二集</a>
+				<a href="/home">首页</a>
+				<a href="https://other.example.com/v_out.html" title="第 3 集 外站">外站</a>
+			</body></html>`)),
+		}
+		response.Header.Set("Content-Type", "text/html; charset=utf-8")
+		return response, nil
+	}))
+
+	result, err := probeCastURL(context.Background(), "https://www.iqiyi.com/a_demo.html")
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if result.Mode != "page" || result.Reason != "从页面发现网页候选" {
+		t.Fatalf("unexpected generic episode probe status: %+v", result)
+	}
+	if len(result.Candidates) != 2 {
+		t.Fatalf("unexpected generic episode candidates: %+v", result.Candidates)
+	}
+	if result.Candidates[1].URL != "https://www.iqiyi.com/v_def.html" || result.Candidates[1].Type != "剧集链接" || result.Candidates[1].Mode != "page" {
+		t.Fatalf("unexpected second generic candidate: %+v", result.Candidates[1])
+	}
+}
+
+func TestCastProbeDetectsDirectMedia(t *testing.T) {
+	withCastProbeClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		header := http.Header{}
+		header.Set("Content-Type", "video/mp4")
+		header.Set("Content-Disposition", `inline; filename="movie.mp4"`)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     header,
+			Body:       io.NopCloser(strings.NewReader("video")),
+			Request:    r,
+		}, nil
+	}))
+
+	result, err := probeCastURL(context.Background(), "https://probe.test/movie")
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if result.Mode != "media" || result.ContentType != "video/mp4" || result.Title != "movie.mp4" {
+		t.Fatalf("unexpected media probe: %+v", result)
+	}
+	if len(result.Candidates) != 1 || result.Candidates[0].URL != "https://probe.test/movie" {
+		t.Fatalf("direct media candidate missing: %+v", result.Candidates)
+	}
+}
+
+func TestCastHandoffDisplayUpdatesReceiverDisplay(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/watch",
+		"title": "Example Page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+
+	handoff := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action":   "handoff_display",
+		"targetId": "display-2",
+	})
+	if handoff.Code != http.StatusOK {
+		t.Fatalf("handoff status=%d body=%s", handoff.Code, handoff.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, handoff.Body, &status)
+	if status.Command != "handoff_display" || status.ReceiverDisplayID != "display-2" {
+		t.Fatalf("unexpected handoff status: %+v", status)
+	}
+	if !strings.Contains(status.ReceiverDisplayName, "E2") {
+		t.Fatalf("receiver display name should include E2: %+v", status)
+	}
+}
+
+func TestCastStartWithReceiverDisplayMovesReceiver(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":               "https://example.com/movie.mp4",
+		"title":             "Targeted Movie",
+		"receiverDisplayId": "display-1",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	if status.Command != "handoff_display" || status.ReceiverDisplayID != "display-1" || !strings.Contains(status.ReceiverDisplayName, "E1") {
+		t.Fatalf("expected start to move receiver to E1: %+v", status)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver", "system:window_move_display_display-1"})
+}
+
+func TestCastQueuePlayWithReceiverDisplayMovesReceiver(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":               "https://example.com/queued.mp4",
+		"title":             "Queued Target",
+		"receiverDisplayId": "display-1",
+	})
+	if queue.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
+	}
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	if next.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", next.Code, next.Body.String())
+	}
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, next.Body, &played)
+	if played.Cast.ReceiverDisplayID != "display-1" || !strings.Contains(played.Cast.ReceiverDisplayName, "E1") {
+		t.Fatalf("expected queued cast to move receiver to E1: %+v", played.Cast)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver", "system:window_move_display_display-1"})
+}
+
+func TestCastControlPreviousReturnsToPriorCast(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	first := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status=%d body=%s", first.Code, first.Body.String())
+	}
+	second := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/second.mp4",
+		"title": "Second",
+	})
+	if second.Code != http.StatusOK {
+		t.Fatalf("second status=%d body=%s", second.Code, second.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, second.Body, &status)
+	if !status.CanPrevious {
+		t.Fatalf("second cast should expose previous history: %+v", status)
+	}
+
+	previous := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "previous",
+	})
+	if previous.Code != http.StatusOK {
+		t.Fatalf("previous status=%d body=%s", previous.Code, previous.Body.String())
+	}
+	var previousStatus CastStatus
+	decodeCastTestJSON(t, previous.Body, &previousStatus)
+	if previousStatus.URL != "https://example.com/first.mp4" || previousStatus.Title != "First" || previousStatus.CanPrevious {
+		t.Fatalf("previous should return to first cast and consume history: %+v", previousStatus)
+	}
+}
+
+func TestCastQueueClearEmptiesHostQueue(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	for _, item := range []struct {
+		url   string
+		title string
+	}{
+		{url: "https://example.com/first.mp4", title: "First"},
+		{url: "https://example.com/second.mp4", title: "Second"},
+	} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url":   item.url,
+			"title": item.title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", item.title, response.Code, response.Body.String())
+		}
+	}
+
+	clear := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/clear", nil)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear status=%d body=%s", clear.Code, clear.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, clear.Body, &queue)
+	if len(queue.Items) != 0 {
+		t.Fatalf("queue should be empty after clear: %+v", queue)
+	}
+	if current := application.currentCastQueue(); len(current.Items) != 0 {
+		t.Fatalf("current queue should be empty after clear: %+v", current)
+	}
+
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	if next.Code != http.StatusBadRequest {
+		t.Fatalf("next after clear status=%d body=%s", next.Code, next.Body.String())
+	}
+}
+
+func TestCastQueueReorderMovesItems(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	var queue CastQueueResponse
+	for _, item := range []struct {
+		url   string
+		title string
+	}{
+		{url: "https://example.com/first.mp4", title: "First"},
+		{url: "https://example.com/second.mp4", title: "Second"},
+		{url: "https://example.com/third.mp4", title: "Third"},
+	} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url":   item.url,
+			"title": item.title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", item.title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	if len(queue.Items) != 3 {
+		t.Fatalf("unexpected initial queue: %+v", queue)
+	}
+
+	reorder := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/reorder", map[string]any{
+		"ids": []string{queue.Items[2].ID, queue.Items[0].ID, queue.Items[1].ID},
+	})
+	if reorder.Code != http.StatusOK {
+		t.Fatalf("reorder status=%d body=%s", reorder.Code, reorder.Body.String())
+	}
+	decodeCastTestJSON(t, reorder.Body, &queue)
+	if len(queue.Items) != 3 || queue.Items[0].Title != "Third" || queue.Items[1].Title != "First" || queue.Items[2].Title != "Second" {
+		t.Fatalf("unexpected reordered queue: %+v", queue)
+	}
+
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	if next.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", next.Code, next.Body.String())
+	}
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, next.Body, &played)
+	if played.Cast.Title != "Third" {
+		t.Fatalf("reordered first item should play next: %+v", played)
+	}
+}
+
+func TestCastQueueReorderRejectsInvalidIDs(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", response.Code, response.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, response.Body, &queue)
+	if len(queue.Items) != 1 {
+		t.Fatalf("unexpected queue: %+v", queue)
+	}
+
+	for name, ids := range map[string][]string{
+		"missing":    {"missing-item"},
+		"incomplete": {},
+		"duplicate":  {queue.Items[0].ID, queue.Items[0].ID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reorder := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/reorder", map[string]any{"ids": ids})
+			if reorder.Code != http.StatusBadRequest {
+				t.Fatalf("reorder status=%d body=%s", reorder.Code, reorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestCastQueueDisplayCanRetargetQueuedItem(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", response.Code, response.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, response.Body, &queue)
+	if len(queue.Items) != 1 || queue.Items[0].ReceiverDisplayID != "" {
+		t.Fatalf("unexpected queue: %+v", queue)
+	}
+
+	retarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/display", map[string]any{
+		"id":                queue.Items[0].ID,
+		"receiverDisplayId": "display-1",
+	})
+	if retarget.Code != http.StatusOK {
+		t.Fatalf("retarget status=%d body=%s", retarget.Code, retarget.Body.String())
+	}
+	decodeCastTestJSON(t, retarget.Body, &queue)
+	if len(queue.Items) != 1 || queue.Items[0].ReceiverDisplayID != "display-1" {
+		t.Fatalf("queued item display target not updated: %+v", queue)
+	}
+
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	if next.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", next.Code, next.Body.String())
+	}
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, next.Body, &played)
+	if played.Cast.ReceiverDisplayID != "display-1" || !strings.Contains(played.Cast.ReceiverDisplayName, "E1") {
+		t.Fatalf("retargeted queue item did not move receiver to E1: %+v", played.Cast)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver", "system:window_move_display_display-1"})
+}
+
+func TestCastQueueDisplayRejectsInvalidTarget(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", response.Code, response.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, response.Body, &queue)
+
+	retarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/display", map[string]any{
+		"id":                queue.Items[0].ID,
+		"receiverDisplayId": "display 2",
+	})
+	if retarget.Code != http.StatusBadRequest {
+		t.Fatalf("retarget invalid target status=%d body=%s", retarget.Code, retarget.Body.String())
+	}
+}
+
+func TestCastHistoryRecordsRecentItemsAndBootstrap(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	first := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":    "https://example.com/first.mp4",
+		"title":  "First",
+		"source": "Phone",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("start first status=%d body=%s", first.Code, first.Body.String())
+	}
+	second := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":    "https://example.com/second.mp4",
+		"title":  "Second",
+		"source": "Phone",
+	})
+	if second.Code != http.StatusOK {
+		t.Fatalf("queue second status=%d body=%s", second.Code, second.Body.String())
+	}
+	repeat := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":    "https://example.com/first.mp4",
+		"title":  "First Again",
+		"source": "Phone",
+	})
+	if repeat.Code != http.StatusOK {
+		t.Fatalf("repeat first status=%d body=%s", repeat.Code, repeat.Body.String())
+	}
+
+	history := application.store.CastHistory()
+	if len(history) != 2 {
+		t.Fatalf("unexpected history length: %+v", history)
+	}
+	if history[0].URL != "https://example.com/first.mp4" || history[0].Title != "First Again" || history[0].Count != 2 {
+		t.Fatalf("first URL should be deduplicated and moved to top: %+v", history)
+	}
+	if history[1].URL != "https://example.com/second.mp4" || history[1].Count != 1 {
+		t.Fatalf("second URL should remain in history: %+v", history)
+	}
+
+	bootstrap := doCastTestRequest(t, handler, http.MethodGet, "/api/bootstrap", nil)
+	if bootstrap.Code != http.StatusOK {
+		t.Fatalf("bootstrap status=%d body=%s", bootstrap.Code, bootstrap.Body.String())
+	}
+	var payload bootstrapResponse
+	decodeCastTestJSON(t, bootstrap.Body, &payload)
+	if len(payload.CastHistory) != 2 || payload.CastHistory[0].URL != "https://example.com/first.mp4" {
+		t.Fatalf("bootstrap missing cast history: %+v", payload.CastHistory)
+	}
+
+	retarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/history/display", map[string]any{
+		"id":                history[0].ID,
+		"receiverDisplayId": "display-2",
+	})
+	if retarget.Code != http.StatusOK {
+		t.Fatalf("retarget history status=%d body=%s", retarget.Code, retarget.Body.String())
+	}
+	history = nil
+	decodeCastTestJSON(t, retarget.Body, &history)
+	if len(history) != 2 || history[0].ReceiverDisplayID != "display-2" {
+		t.Fatalf("history display target not updated: %+v", history)
+	}
+
+	clearTarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/history/display", map[string]any{
+		"id":                history[0].ID,
+		"receiverDisplayId": "",
+	})
+	if clearTarget.Code != http.StatusOK {
+		t.Fatalf("clear history target status=%d body=%s", clearTarget.Code, clearTarget.Body.String())
+	}
+	history = nil
+	decodeCastTestJSON(t, clearTarget.Body, &history)
+	if len(history) != 2 || history[0].ReceiverDisplayID != "" {
+		t.Fatalf("history display target not cleared: %+v", history)
+	}
+}
+
+func TestCastHistoryRemoveAndClear(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	for _, item := range []struct {
+		url   string
+		title string
+	}{
+		{url: "https://example.com/first.mp4", title: "First"},
+		{url: "https://example.com/second.mp4", title: "Second"},
+	} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+			"url":   item.url,
+			"title": item.title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("start %s status=%d body=%s", item.title, response.Code, response.Body.String())
+		}
+	}
+	history := application.store.CastHistory()
+	if len(history) != 2 {
+		t.Fatalf("unexpected history before remove: %+v", history)
+	}
+
+	remove := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/history/remove", map[string]any{
+		"url": "https://example.com/first.mp4",
+	})
+	if remove.Code != http.StatusOK {
+		t.Fatalf("remove status=%d body=%s", remove.Code, remove.Body.String())
+	}
+	decodeCastTestJSON(t, remove.Body, &history)
+	if len(history) != 1 || history[0].URL != "https://example.com/second.mp4" {
+		t.Fatalf("unexpected history after remove: %+v", history)
+	}
+
+	clear := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/history/clear", nil)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear status=%d body=%s", clear.Code, clear.Body.String())
+	}
+	decodeCastTestJSON(t, clear.Body, &history)
+	if len(history) != 0 {
+		t.Fatalf("history should be empty after clear: %+v", history)
+	}
+	if current := application.store.CastHistory(); len(current) != 0 {
+		t.Fatalf("stored history should be empty after clear: %+v", current)
+	}
+}
+
+func TestCastFavoritesSaveRemoveClearAndBootstrap(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	save := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/save", map[string]any{
+		"url":               "https://example.com/favorite.mp4",
+		"title":             "Favorite",
+		"source":            "Phone",
+		"receiverDisplayId": "display-1",
+	})
+	if save.Code != http.StatusOK {
+		t.Fatalf("save favorite status=%d body=%s", save.Code, save.Body.String())
+	}
+	var favorites []store.CastFavoriteItem
+	decodeCastTestJSON(t, save.Body, &favorites)
+	if len(favorites) != 1 || favorites[0].URL != "https://example.com/favorite.mp4" || favorites[0].ReceiverDisplayID != "display-1" {
+		t.Fatalf("unexpected favorites after save: %+v", favorites)
+	}
+
+	bootstrap := doCastTestRequest(t, handler, http.MethodGet, "/api/bootstrap", nil)
+	if bootstrap.Code != http.StatusOK {
+		t.Fatalf("bootstrap status=%d body=%s", bootstrap.Code, bootstrap.Body.String())
+	}
+	var payload bootstrapResponse
+	decodeCastTestJSON(t, bootstrap.Body, &payload)
+	if len(payload.CastFavorites) != 1 || payload.CastFavorites[0].URL != "https://example.com/favorite.mp4" {
+		t.Fatalf("bootstrap missing cast favorites: %+v", payload.CastFavorites)
+	}
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/favorite.mp4",
+		"title": "Favorite",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start favorite status=%d body=%s", start.Code, start.Body.String())
+	}
+	favorites = application.store.CastFavorites()
+	if len(favorites) != 1 || favorites[0].LastUsedAt.IsZero() {
+		t.Fatalf("favorite should record last used time after cast start: %+v", favorites)
+	}
+
+	retarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/display", map[string]any{
+		"id":                favorites[0].ID,
+		"receiverDisplayId": "display-2",
+	})
+	if retarget.Code != http.StatusOK {
+		t.Fatalf("retarget favorite status=%d body=%s", retarget.Code, retarget.Body.String())
+	}
+	decodeCastTestJSON(t, retarget.Body, &favorites)
+	if len(favorites) != 1 || favorites[0].ReceiverDisplayID != "display-2" {
+		t.Fatalf("favorite display target not updated: %+v", favorites)
+	}
+
+	clearTarget := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/display", map[string]any{
+		"id":                favorites[0].ID,
+		"receiverDisplayId": "",
+	})
+	if clearTarget.Code != http.StatusOK {
+		t.Fatalf("clear favorite target status=%d body=%s", clearTarget.Code, clearTarget.Body.String())
+	}
+	favorites = nil
+	decodeCastTestJSON(t, clearTarget.Body, &favorites)
+	if len(favorites) != 1 || favorites[0].ReceiverDisplayID != "" {
+		t.Fatalf("favorite display target not cleared: %+v", favorites)
+	}
+
+	remove := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/remove", map[string]any{
+		"url": "https://example.com/favorite.mp4",
+	})
+	if remove.Code != http.StatusOK {
+		t.Fatalf("remove favorite status=%d body=%s", remove.Code, remove.Body.String())
+	}
+	decodeCastTestJSON(t, remove.Body, &favorites)
+	if len(favorites) != 0 {
+		t.Fatalf("favorite should be removed: %+v", favorites)
+	}
+
+	for _, item := range []struct {
+		url   string
+		title string
+	}{
+		{url: "https://example.com/a.mp4", title: "A"},
+		{url: "https://example.com/b.mp4", title: "B"},
+	} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/save", map[string]any{
+			"url":   item.url,
+			"title": item.title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("save %s favorite status=%d body=%s", item.title, response.Code, response.Body.String())
+		}
+	}
+	clear := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/favorites/clear", nil)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear favorite status=%d body=%s", clear.Code, clear.Body.String())
+	}
+	decodeCastTestJSON(t, clear.Body, &favorites)
+	if len(favorites) != 0 {
+		t.Fatalf("favorites should be empty after clear: %+v", favorites)
+	}
+}
+
+func TestCastOpenExternalLaunchesCurrentURL(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://video.example.com/watch/abc",
+		"title": "External Page",
+		"mode":  "page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	open := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "open_external",
+	})
+	if open.Code != http.StatusOK {
+		t.Fatalf("open external status=%d body=%s", open.Code, open.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, open.Body, &status)
+	if status.Command != "open_external" || status.URL != "https://video.example.com/watch/abc" {
+		t.Fatalf("unexpected open external status: %+v", status)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver", "launch:cast-external"})
+}
+
+func TestCastStartLaunchesReceiverWhenNoReceiverPresent(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://video.example.com/movie.mp4",
+		"title": "Receiver Movie",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver"})
+}
+
+func TestCastStartDoesNotRelaunchFreshIdleReceiver(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	idle := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"status": "idle",
+	})
+	if idle.Code != http.StatusOK {
+		t.Fatalf("idle receiver status=%d body=%s", idle.Code, idle.Body.String())
+	}
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://video.example.com/movie.mp4",
+		"title": "Receiver Movie",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	executor.assertCalls(t, nil)
+}
+
+func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url":    "https://www.bilibili.com/video/BV1xx411c7mD",
+		"title":  "Bilibili Video",
+		"source": "CAATV Bookmarklet",
+		"player": map[string]any{
+			"present":         true,
+			"status":          "playing",
+			"positionSeconds": 95.5,
+			"durationSeconds": 3600,
+			"muted":           true,
+			"volume":          2,
+			"playbackRate":    1.25,
+			"poster":          "/poster.jpg",
+			"element":         "video",
+		},
+		"candidates": []map[string]any{
+			{"url": "/video.mp4", "title": "Relative Media", "type": "video", "contentType": "video/mp4"},
+			{"url": "blob:https://www.bilibili.com/opaque", "title": "Blob"},
+			{"url": "https://cdn.example.com/master.m3u8", "title": "HLS"},
+		},
+	})
+	if report.Code != http.StatusOK {
+		t.Fatalf("report status=%d body=%s", report.Code, report.Body.String())
+	}
+	if origin := report.Header().Get("Access-Control-Allow-Origin"); origin != "*" {
+		t.Fatalf("expected CORS header, got %q", origin)
+	}
+
+	bootstrap := doCastTestRequest(t, handler, http.MethodGet, "/api/bootstrap", nil)
+	if bootstrap.Code != http.StatusOK {
+		t.Fatalf("bootstrap status=%d body=%s", bootstrap.Code, bootstrap.Body.String())
+	}
+	var info bootstrapResponse
+	decodeCastTestJSON(t, bootstrap.Body, &info)
+	if info.BrowserSource == nil || info.BrowserSource.Title != "Bilibili Video" || info.BrowserSource.Source != "CAATV Bookmarklet" {
+		t.Fatalf("missing browser source in bootstrap: %+v", info.BrowserSource)
+	}
+	if info.BrowserSource.Player == nil || info.BrowserSource.Player.Status != "playing" || info.BrowserSource.Player.PositionSeconds != 95.5 {
+		t.Fatalf("missing browser player state: %+v", info.BrowserSource.Player)
+	}
+	if info.BrowserSource.Player.Poster != "https://www.bilibili.com/poster.jpg" || info.BrowserSource.Player.Volume != 1 || info.BrowserSource.Player.PlaybackRate != 1.25 || !info.BrowserSource.Player.Muted {
+		t.Fatalf("browser player state not sanitized: %+v", info.BrowserSource.Player)
+	}
+	if len(info.BrowserSource.Candidates) != 2 {
+		t.Fatalf("unexpected browser source candidates: %+v", info.BrowserSource.Candidates)
+	}
+	if info.BrowserSource.Candidates[0].URL != "https://www.bilibili.com/video.mp4" || info.BrowserSource.Candidates[0].Mode != "media" {
+		t.Fatalf("relative media candidate not normalized: %+v", info.BrowserSource.Candidates[0])
+	}
+}
+
+func TestCastBrowserSourceCommandBridge(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+	pageURL := "https://www.bilibili.com/video/BV1xx411c7mD"
+
+	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url":   pageURL,
+		"title": "Bilibili Video",
+		"player": map[string]any{
+			"present":         true,
+			"status":          "playing",
+			"positionSeconds": 30,
+			"durationSeconds": 300,
+			"element":         "video",
+		},
+	})
+	if report.Code != http.StatusOK {
+		t.Fatalf("report status=%d body=%s", report.Code, report.Body.String())
+	}
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   pageURL,
+		"title": "Bilibili Video",
+		"mode":  "page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	control := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "seek",
+		"value":  88,
+	})
+	if control.Code != http.StatusOK {
+		t.Fatalf("control status=%d body=%s", control.Code, control.Body.String())
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver"})
+
+	poll := doCastTestRequest(t, handler, http.MethodGet, "/api/cast/browser-source?since=0", nil)
+	if poll.Code != http.StatusOK {
+		t.Fatalf("poll status=%d body=%s", poll.Code, poll.Body.String())
+	}
+	var payload struct {
+		BrowserCommand *BrowserCommand `json:"browserCommand"`
+	}
+	decodeCastTestJSON(t, poll.Body, &payload)
+	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "seek" || payload.BrowserCommand.Value != 88 {
+		t.Fatalf("missing browser command: %+v", payload.BrowserCommand)
+	}
+	seekSeq := payload.BrowserCommand.Seq
+
+	seen := doCastTestRequest(t, handler, http.MethodGet, fmt.Sprintf("/api/cast/browser-source?since=%d", seekSeq), nil)
+	if seen.Code != http.StatusOK {
+		t.Fatalf("seen status=%d body=%s", seen.Code, seen.Body.String())
+	}
+	payload.BrowserCommand = nil
+	decodeCastTestJSON(t, seen.Body, &payload)
+	if payload.BrowserCommand != nil {
+		t.Fatalf("command should not repeat after seq acknowledgement: %+v", payload.BrowserCommand)
+	}
+
+	episode := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "next_episode",
+	})
+	if episode.Code != http.StatusOK {
+		t.Fatalf("episode control status=%d body=%s", episode.Code, episode.Body.String())
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver"})
+
+	episodePoll := doCastTestRequest(t, handler, http.MethodGet, fmt.Sprintf("/api/cast/browser-source?since=%d", seekSeq), nil)
+	if episodePoll.Code != http.StatusOK {
+		t.Fatalf("episode poll status=%d body=%s", episodePoll.Code, episodePoll.Body.String())
+	}
+	payload.BrowserCommand = nil
+	decodeCastTestJSON(t, episodePoll.Body, &payload)
+	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "next_episode" {
+		t.Fatalf("missing episode browser command: %+v", payload.BrowserCommand)
+	}
+	episodeSeq := payload.BrowserCommand.Seq
+
+	speed := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "speed_up",
+	})
+	if speed.Code != http.StatusOK {
+		t.Fatalf("speed control status=%d body=%s", speed.Code, speed.Body.String())
+	}
+	speedPoll := doCastTestRequest(t, handler, http.MethodGet, fmt.Sprintf("/api/cast/browser-source?since=%d", episodeSeq), nil)
+	if speedPoll.Code != http.StatusOK {
+		t.Fatalf("speed poll status=%d body=%s", speedPoll.Code, speedPoll.Body.String())
+	}
+	payload.BrowserCommand = nil
+	decodeCastTestJSON(t, speedPoll.Body, &payload)
+	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "speed_up" {
+		t.Fatalf("missing speed browser command: %+v", payload.BrowserCommand)
+	}
+	speedSeq := payload.BrowserCommand.Seq
+
+	quality := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "quality_menu",
+	})
+	if quality.Code != http.StatusOK {
+		t.Fatalf("quality control status=%d body=%s", quality.Code, quality.Body.String())
+	}
+	qualityPoll := doCastTestRequest(t, handler, http.MethodGet, fmt.Sprintf("/api/cast/browser-source?since=%d", speedSeq), nil)
+	if qualityPoll.Code != http.StatusOK {
+		t.Fatalf("quality poll status=%d body=%s", qualityPoll.Code, qualityPoll.Body.String())
+	}
+	payload.BrowserCommand = nil
+	decodeCastTestJSON(t, qualityPoll.Body, &payload)
+	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "quality_menu" {
+		t.Fatalf("missing quality browser command: %+v", payload.BrowserCommand)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver"})
+}
+
+func TestCastQueuePlayNextAndAutoAdvance(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	first := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("queue first status=%d body=%s", first.Code, first.Body.String())
+	}
+	second := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/second.mp4",
+		"title": "Second",
+	})
+	if second.Code != http.StatusOK {
+		t.Fatalf("queue second status=%d body=%s", second.Code, second.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, second.Body, &queue)
+	if len(queue.Items) != 2 || queue.Items[0].Title != "First" || queue.Items[1].Title != "Second" {
+		t.Fatalf("unexpected queue: %+v", queue)
+	}
+
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	if next.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", next.Code, next.Body.String())
+	}
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, next.Body, &played)
+	if !played.Cast.Active || played.Cast.Title != "First" || len(played.Queue.Items) != 1 {
+		t.Fatalf("unexpected next response: %+v", played)
+	}
+
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":     played.Cast.ID,
+		"status": "ended",
+	})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("ended status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	var advanced CastStatus
+	decodeCastTestJSON(t, ended.Body, &advanced)
+	if !advanced.Active || advanced.Title != "Second" || advanced.ID == played.Cast.ID {
+		t.Fatalf("unexpected auto-advanced status: %+v", advanced)
+	}
+	if remaining := application.currentCastQueue(); len(remaining.Items) != 0 {
+		t.Fatalf("queue should be empty after auto advance: %+v", remaining)
+	}
+}
+
+func TestCastReceiverEndedWithoutQueueStopsDLNAPlayback(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/finale.mp4",
+		"title": "Finale",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":     status.ID,
+		"status": "ended",
+	})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("ended status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	var stopped CastStatus
+	decodeCastTestJSON(t, ended.Body, &stopped)
+	if stopped.Active || stopped.Status != "ended" {
+		t.Fatalf("ended receiver update should stop active playback without queue: %+v", stopped)
+	}
+
+	transport := doDLNATestRequest(t, handler, "GetTransportInfo", `<u:GetTransportInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetTransportInfo>`)
+	if transport.Code != http.StatusOK || !strings.Contains(transport.Body.String(), "<CurrentTransportState>STOPPED</CurrentTransportState>") {
+		t.Fatalf("transport should be stopped status=%d body=%s", transport.Code, transport.Body.String())
+	}
+	actions := doDLNATestRequest(t, handler, "GetCurrentTransportActions", `<u:GetCurrentTransportActions xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetCurrentTransportActions>`)
+	if actions.Code != http.StatusOK || !strings.Contains(actions.Body.String(), "<Actions>Play</Actions>") {
+		t.Fatalf("ended playback should only expose Play action status=%d body=%s", actions.Code, actions.Body.String())
+	}
+}
+
+func TestCastReceiverStateChangesNotifyDLNAEventSubscribers(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/event-state.mp4",
+		"title": "Event State",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+
+	subscribe := httptest.NewRequest("SUBSCRIBE", "/dlna/event/avtransport", nil)
+	subscribe.RemoteAddr = "127.0.0.1:12345"
+	subscribe.Header.Set("CALLBACK", "<http://127.0.0.1:1/dlna-events>")
+	subscribe.Header.Set("NT", "upnp:event")
+	subscribe.Header.Set("TIMEOUT", "Second-120")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, subscribe)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subscribe status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	sid := rec.Header().Get("SID")
+
+	playing := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"status":          "playing",
+		"positionSeconds": 3,
+		"durationSeconds": 90,
+	})
+	if playing.Code != http.StatusOK {
+		t.Fatalf("playing status=%d body=%s", playing.Code, playing.Body.String())
+	}
+	application.dlnaEventMu.Lock()
+	sub := application.dlnaEventSubscriptions[sid]
+	application.dlnaEventMu.Unlock()
+	if sub.Seq != 1 {
+		t.Fatalf("receiver state change should notify AVTransport subscribers, seq=%d", sub.Seq)
+	}
+	body := dlnaEventPropertySet("AVTransport", application.currentCastStatus(), 50, false)
+	if !strings.Contains(body, "PLAYING") || !strings.Contains(body, "https://example.com/event-state.mp4") {
+		t.Fatalf("event body missing receiver playback state: %s", body)
+	}
+
+	progressOnly := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"positionSeconds": 8,
+	})
+	if progressOnly.Code != http.StatusOK {
+		t.Fatalf("progress status=%d body=%s", progressOnly.Code, progressOnly.Body.String())
+	}
+	application.dlnaEventMu.Lock()
+	sub = application.dlnaEventSubscriptions[sid]
+	application.dlnaEventMu.Unlock()
+	if sub.Seq != 1 {
+		t.Fatalf("position-only heartbeats should not spam AVTransport events, seq=%d", sub.Seq)
+	}
+}
+
+func TestDLNAEventSubscribeLifecycleAndPayload(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/event.mp4",
+		"title": "Event Video",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+
+	subscribe := httptest.NewRequest("SUBSCRIBE", "/dlna/event/avtransport", nil)
+	subscribe.RemoteAddr = "127.0.0.1:12345"
+	subscribe.Header.Set("CALLBACK", "<http://127.0.0.1:1/dlna-events>")
+	subscribe.Header.Set("NT", "upnp:event")
+	subscribe.Header.Set("TIMEOUT", "Second-120")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, subscribe)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subscribe status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	sid := rec.Header().Get("SID")
+	if sid == "" || rec.Header().Get("TIMEOUT") != "Second-120" {
+		t.Fatalf("missing subscription headers: SID=%q TIMEOUT=%q", sid, rec.Header().Get("TIMEOUT"))
+	}
+	application.dlnaEventMu.Lock()
+	sub, ok := application.dlnaEventSubscriptions[sid]
+	application.dlnaEventMu.Unlock()
+	if !ok || sub.Service != "AVTransport" || len(sub.Callbacks) != 1 {
+		t.Fatalf("subscription not stored correctly: ok=%v sub=%+v", ok, sub)
+	}
+	body := dlnaEventPropertySet("AVTransport", application.currentCastStatus(), 50, false)
+	if !strings.Contains(body, "LastChange") || !strings.Contains(body, "TRANSITIONING") || !strings.Contains(body, "https://example.com/event.mp4") {
+		t.Fatalf("initial event body missing cast state: %s", body)
+	}
+
+	renew := httptest.NewRequest("SUBSCRIBE", "/dlna/event/avtransport", nil)
+	renew.RemoteAddr = "127.0.0.1:12345"
+	renew.Header.Set("SID", sid)
+	renew.Header.Set("TIMEOUT", "Second-240")
+	renewRec := httptest.NewRecorder()
+	handler.ServeHTTP(renewRec, renew)
+	if renewRec.Code != http.StatusOK || renewRec.Header().Get("TIMEOUT") != "Second-240" {
+		t.Fatalf("renew status=%d timeout=%q body=%s", renewRec.Code, renewRec.Header().Get("TIMEOUT"), renewRec.Body.String())
+	}
+
+	unsubscribe := httptest.NewRequest("UNSUBSCRIBE", "/dlna/event/avtransport", nil)
+	unsubscribe.RemoteAddr = "127.0.0.1:12345"
+	unsubscribe.Header.Set("SID", sid)
+	unsubscribeRec := httptest.NewRecorder()
+	handler.ServeHTTP(unsubscribeRec, unsubscribe)
+	if unsubscribeRec.Code != http.StatusOK {
+		t.Fatalf("unsubscribe status=%d body=%s", unsubscribeRec.Code, unsubscribeRec.Body.String())
+	}
+}
+
+func TestHostAndBootstrapIncludeCastCompatibilityInfo(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	application.handleSSDPMessage(nil, &net.UDPAddr{IP: net.ParseIP("192.0.2.20"), Port: 1900}, strings.Join([]string{
+		"M-SEARCH * HTTP/1.1",
+		"HOST: 239.255.255.250:1900",
+		`MAN: "ssdp:discover"`,
+		"ST: ssdp:all",
+		"",
+		"",
+	}, "\r\n"))
+
+	hostRec := doCastTestRequest(t, handler, http.MethodGet, "/api/host", nil)
+	if hostRec.Code != http.StatusOK {
+		t.Fatalf("host status=%d body=%s", hostRec.Code, hostRec.Body.String())
+	}
+	var host hostResponse
+	decodeCastTestJSON(t, hostRec.Body, &host)
+	assertCastCompatibilityInfo(t, application, host.CastCompatibility)
+
+	bootstrapRec := doCastTestRequest(t, handler, http.MethodGet, "/api/bootstrap", nil)
+	if bootstrapRec.Code != http.StatusOK {
+		t.Fatalf("bootstrap status=%d body=%s", bootstrapRec.Code, bootstrapRec.Body.String())
+	}
+	var bootstrap bootstrapResponse
+	decodeCastTestJSON(t, bootstrapRec.Body, &bootstrap)
+	assertCastCompatibilityInfo(t, application, bootstrap.CastCompatibility)
+}
+
+func TestCastCompatibilityAnnounceSendsAlive(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	sender := &fakeSSDPConn{}
+
+	application.dlnaMu.Lock()
+	oldConn := application.dlnaConn
+	application.dlnaConn = sender
+	application.dlnaGroup = &net.UDPAddr{IP: net.ParseIP("239.255.255.250"), Port: 1900}
+	application.dlnaStatus = "DLNA / DIAL SSDP 已启动"
+	application.dlnaMu.Unlock()
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
+
+	rec := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/compatibility/announce", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("announce status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var info CastCompatibilityInfo
+	decodeCastTestJSON(t, rec.Body, &info)
+	if info.LastSSDPAnnounce == nil || info.LastSSDPAnnounce.Actor != "桌面端" || info.LastSSDPAnnounce.Targets != len(ssdpAdvertiseTargets(application.dlnaUUID)) {
+		t.Fatalf("unexpected announce info: %+v", info.LastSSDPAnnounce)
+	}
+	if sender.writes != len(ssdpAdvertiseTargets(application.dlnaUUID)) {
+		t.Fatalf("expected %d alive writes, got %d", len(ssdpAdvertiseTargets(application.dlnaUUID)), sender.writes)
+	}
+	if !info.SSDPAvailable {
+		t.Fatalf("SSDP should remain available after announce: %+v", info)
+	}
+}
+
+func TestCastCompatibilityAnnounceUnavailable(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	application.dlnaMu.Lock()
+	oldConn := application.dlnaConn
+	application.dlnaConn = nil
+	application.dlnaGroup = nil
+	application.dlnaStatus = "DLNA / DIAL SSDP 不可用：test"
+	application.dlnaMu.Unlock()
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
+
+	rec := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/compatibility/announce", nil)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "SSDP 不可用") {
+		t.Fatalf("announce unavailable status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakeSSDPConn struct {
+	writes int
+}
+
+func (f *fakeSSDPConn) WriteToUDP(packet []byte, _ *net.UDPAddr) (int, error) {
+	f.writes++
+	return len(packet), nil
+}
+
+func (f *fakeSSDPConn) Close() error {
+	return nil
+}
+
+func assertCastCompatibilityInfo(t *testing.T, application *App, info CastCompatibilityInfo) {
+	t.Helper()
+	if !info.DIALAvailable || info.UUID != application.dlnaUUID || info.Status == "" {
+		t.Fatalf("unexpected cast compatibility info: %+v", info)
+	}
+	if info.DLNADescriptionURL != application.primaryURL+"/dlna/description.xml" {
+		t.Fatalf("unexpected DLNA description URL: %+v", info)
+	}
+	if info.DIALDescriptionURL != application.primaryURL+"/dial/description.xml" || info.DIALAppURL != application.primaryURL+"/dial/apps/CAATV" {
+		t.Fatalf("unexpected DIAL URLs: %+v", info)
+	}
+	if !stringSliceContains(info.Services, "MediaRenderer") || !stringSliceContains(info.Services, "DIAL") {
+		t.Fatalf("missing advertised services: %+v", info.Services)
+	}
+	if !castRouteExists(info.Routes, "caatv-cast") || !castRouteExists(info.Routes, "browser-helper") || !castRouteExists(info.Routes, "dlna") || !castRouteExists(info.Routes, "dial") {
+		t.Fatalf("missing cast compatibility routes: %+v", info.Routes)
+	}
+	if info.LastSSDPSearch == nil || info.LastSSDPSearch.ST != "ssdp:all" || !info.LastSSDPSearch.Matched || info.LastSSDPSearch.Responses == 0 || info.LastSSDPSearch.RemoteAddr == "" {
+		t.Fatalf("missing last SSDP search info: %+v", info.LastSSDPSearch)
+	}
+}
+
+func castRouteExists(routes []CastRouteInfo, id string) bool {
+	for _, route := range routes {
+		if route.ID == id && route.Label != "" && route.UseCase != "" && route.Boundary != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func stringSliceContains(items []string, needle string) bool {
+	for _, item := range items {
+		if item == needle {
+			return true
+		}
+	}
+	return false
+}
+
+func newCastTestApp(t *testing.T) *App {
+	t.Helper()
+	stateStore, err := store.New(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	application, err := New(Options{
+		Addr:       "127.0.0.1:4545",
+		DeviceName: "CAATV Test",
+		Store:      stateStore,
+		Executor:   control.NewNoopExecutor(log.New(io.Discard, "", 0)),
+		Logger:     log.New(io.Discard, "", 0),
+		Assets:     ui.Files,
+	})
+	if err != nil {
+		t.Fatalf("app: %v", err)
+	}
+	t.Cleanup(application.Close)
+	return application
+}
+
+func doCastTestRequest(t *testing.T, handler http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		reader = bytes.NewReader(payload)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	req.RemoteAddr = "127.0.0.1:12345"
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func doDLNATestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/avtransport", strings.NewReader(envelope))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:AVTransport:1#`+action+`"`)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func doDLNARenderingTestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/renderingcontrol", strings.NewReader(envelope))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:RenderingControl:1#`+action+`"`)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func doDLNAConnectionTestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/connectionmanager", strings.NewReader(envelope))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:ConnectionManager:1#`+action+`"`)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func withCastProbeClient(t *testing.T, transport http.RoundTripper) {
+	t.Helper()
+	previous := newCastProbeHTTPClient
+	newCastProbeHTTPClient = func() *http.Client {
+		return &http.Client{Transport: transport}
+	}
+	t.Cleanup(func() {
+		newCastProbeHTTPClient = previous
+	})
+}
+
+func decodeCastTestJSON(t *testing.T, reader io.Reader, target any) {
+	t.Helper()
+	if err := json.NewDecoder(reader).Decode(target); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+}

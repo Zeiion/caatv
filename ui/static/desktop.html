@@ -11,6 +11,16 @@
 <body class="host-body">
   <div class="ambient ambient-a"></div>
   <div class="ambient ambient-b"></div>
+  <aside id="desktopOsd" class="osd-toast hidden" aria-live="polite">
+    <span class="osd-dot" aria-hidden="true"></span>
+    <div>
+      <strong id="desktopOsdTitle">状态更新</strong>
+      <span id="desktopOsdMeta">刚刚</span>
+    </div>
+    <div id="desktopOsdMeter" class="osd-meter hidden" aria-hidden="true">
+      <span id="desktopOsdMeterFill"></span>
+    </div>
+  </aside>
   <main class="app-shell host-shell">
     <header class="shell-topbar">
       <div>
@@ -19,6 +29,12 @@
         <p class="subline">这个页面适合直接挂在电视或显示器上，手机负责遥控，桌面页负责配对、启动和 TV Mode。</p>
       </div>
       <div class="topbar-side">
+        <nav class="route-nav" aria-label="Web 端路由">
+          <a href="/remote">遥控</a>
+          <a href="/host">Host</a>
+          <a href="/desktop" aria-current="page">桌面</a>
+          <a href="/cast">投屏</a>
+        </nav>
         <button id="desktopRefreshButton" class="primary-button" type="button">刷新状态</button>
       </div>
     </header>
@@ -39,11 +55,52 @@
         <p class="section-label">主控状态</p>
         <div id="desktopControllerValue" class="status-title">空闲</div>
         <p id="desktopMetaValue" class="subline"></p>
+        <section id="desktopTakeoverRequestCard" class="takeover-request hidden">
+          <div>
+            <strong id="desktopTakeoverRequester">接管请求</strong>
+            <span id="desktopTakeoverMeta" class="inline-note"></span>
+          </div>
+          <div class="takeover-actions">
+            <button id="desktopApproveTakeoverButton" class="primary-button" type="button">允许接管</button>
+            <button id="desktopRejectTakeoverButton" class="action-button" type="button">拒绝</button>
+          </div>
+        </section>
         <div id="desktopUrlList" class="link-list"></div>
       </div>
     </section>
 
     <section class="host-grid">
+      <section class="host-panel host-diagnostics-panel">
+        <div class="panel-header">
+          <div>
+            <h3>真机自检</h3>
+            <p id="desktopDiagnosticsStatus" class="subline">就绪</p>
+          </div>
+          <button id="desktopDiagnosticsRunButton" class="action-button" type="button">运行自检</button>
+        </div>
+        <div class="cast-helper-actions">
+          <button id="desktopDiagnosticsCopyReportButton" class="action-button" type="button">复制报告</button>
+          <button id="desktopDiagnosticsCopyCompatibilityButton" class="action-button" type="button">复制兼容</button>
+          <button id="desktopConfigCopyBackupButton" class="action-button" type="button">复制配置</button>
+          <button id="desktopDiagnosticsCopyValidationButton" class="action-button" type="button">验收</button>
+          <button id="desktopDiagnosticsAnnounceButton" class="action-button" type="button">重发发现</button>
+          <a class="action-button cast-helper-bookmarklet" href="/cast">打开投屏页</a>
+        </div>
+        <details class="host-config-transfer">
+          <summary>导入配置</summary>
+          <label class="field host-config-import-field">
+            <span>Host 配置 JSON</span>
+            <textarea id="desktopConfigImportInput" rows="5" placeholder="粘贴 Host 配置备份"></textarea>
+          </label>
+          <div class="host-config-import-actions">
+            <button id="desktopConfigImportPasteButton" class="action-button" type="button">粘贴</button>
+            <button id="desktopConfigImportButton" class="primary-button" type="button">导入</button>
+          </div>
+          <div id="desktopConfigImportPreview" class="host-config-import-preview hidden" aria-live="polite"></div>
+        </details>
+        <div id="desktopDiagnosticsList" class="diagnostics-list"></div>
+      </section>
+
       <section class="host-panel">
         <div class="panel-header">
           <h3>TV Mode</h3>
@@ -62,16 +119,86 @@
 
       <section class="host-panel">
         <div class="panel-header">
+          <h3>自定义宏</h3>
+          <p class="subline">运行手机端保存的组合按钮。</p>
+        </div>
+        <div id="desktopMacroGrid" class="macro-grid"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <div>
+            <h3>文件传输</h3>
+            <p class="subline">手机上传到电脑的临时文件。</p>
+          </div>
+          <div class="display-head-actions">
+            <button id="desktopFileSelectVisibleButton" class="action-button" type="button" disabled>全选当前</button>
+            <button id="desktopFileClearSelectionButton" class="action-button" type="button" disabled>取消选择</button>
+            <button id="desktopFileCastSelectedButton" class="action-button action-strong" type="button" disabled>投屏选中</button>
+            <button id="desktopFileQueueSelectedButton" class="action-button action-strong" type="button" disabled>待播选中</button>
+            <button id="desktopFileFavoriteSelectedButton" class="action-button" type="button" disabled>收藏选中</button>
+            <button id="desktopFileCopySelectedLinksButton" class="action-button" type="button" disabled>复制选中链接</button>
+            <button id="desktopFileMoveSelectedButton" class="action-button" type="button" disabled>移动选中</button>
+            <button id="desktopFileDownloadSelectedButton" class="action-button" type="button" disabled>下载选中</button>
+            <button id="desktopFileDeleteSelectedButton" class="action-button action-danger" type="button" disabled>删除选中</button>
+            <button id="desktopFileClearButton" class="action-button action-danger" type="button" disabled>清空</button>
+          </div>
+        </div>
+        <div class="file-filter-row">
+          <label class="field file-filter-search">
+            <span>查找</span>
+            <input id="desktopFileSearchInput" type="search" autocomplete="off" placeholder="文件名 / 上传人 / 路径">
+          </label>
+          <label class="field file-filter-type">
+            <span>类型</span>
+            <select id="desktopFileTypeFilter">
+              <option value="all">全部</option>
+              <option value="video">视频</option>
+              <option value="audio">音频</option>
+              <option value="other">其它</option>
+            </select>
+          </label>
+          <label class="field file-filter-folder">
+            <span>目录</span>
+            <select id="desktopFileFolderFilter">
+              <option value="all">全部目录</option>
+            </select>
+          </label>
+          <label class="field file-filter-sort">
+            <span>排序</span>
+            <select id="desktopFileSortSelect">
+              <option value="newest">最新</option>
+              <option value="oldest">最旧</option>
+              <option value="name">名称</option>
+              <option value="size">大小</option>
+            </select>
+          </label>
+        </div>
+        <div id="desktopFileFolderTrail" class="file-folder-trail" aria-label="当前目录"></div>
+        <div id="desktopFileFolderBrowser" class="file-folder-browser" aria-label="目录浏览"></div>
+        <div id="desktopFileList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>已配对设备</h3>
+          <p class="subline">查看当前主控和最近活跃的手机。</p>
+        </div>
+        <div id="desktopDeviceList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
           <h3>系统快控</h3>
           <p class="subline">这里是桌面侧的本机动作，不走手机配对令牌。</p>
         </div>
         <section class="scheduler-card">
           <div class="setting-head">
             <div>
-              <p class="section-label">定时关机</p>
+              <p class="section-label">定时电源</p>
               <h3>本机自定义</h3>
             </div>
-            <span id="desktopShutdownStatus" class="inline-note">未设置定时关机</span>
+            <span id="desktopShutdownStatus" class="inline-note">未设置定时任务</span>
           </div>
           <div class="scheduler-row">
             <label class="field scheduler-field">
@@ -79,10 +206,75 @@
               <input id="desktopShutdownMinutesInput" type="number" min="1" max="720" step="1" value="30">
             </label>
             <button id="desktopScheduleShutdownButton" class="primary-button" type="button">定时关机</button>
+            <button id="desktopScheduleRestartButton" class="action-button" type="button">定时重启</button>
             <button id="desktopCancelShutdownButton" class="action-button" type="button">取消定时</button>
           </div>
         </section>
         <div id="desktopSystemGrid" class="action-grid"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <div>
+            <h3>显示器与预览</h3>
+            <p class="subline">核对 E 屏归属，识别屏幕或把当前应用切到指定显示器。</p>
+          </div>
+          <div class="display-head-actions">
+            <span id="desktopDisplayStatus" class="inline-note">读取中</span>
+            <button id="desktopDisplayCopyMapButton" class="action-button" type="button">复制映射</button>
+            <button id="desktopDisplayIdentifyAllButton" class="action-button" type="button">识别全部</button>
+          </div>
+        </div>
+        <div id="desktopDisplayList" class="display-list desktop-display-list"></div>
+        <div class="preview-panel">
+          <div class="setting-head">
+            <div>
+              <p class="section-label">Preview</p>
+              <h3 id="desktopPreviewTitle">主屏快照</h3>
+            </div>
+            <span id="desktopPreviewStatus" class="inline-note">手动刷新</span>
+          </div>
+          <div class="preview-frame">
+            <img id="desktopPreviewImage" alt="Desktop 画面预览">
+          </div>
+          <button id="desktopPreviewRefreshButton" class="action-button action-wide" type="button">刷新预览</button>
+        </div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>局域网唤醒</h3>
+          <p class="subline">桌面端直接发送 Wake-on-LAN Magic Packet。</p>
+        </div>
+        <div id="desktopWakeTargetList" class="stack-list"></div>
+        <div class="wake-form-grid">
+          <label class="field">
+            <span>名称</span>
+            <input id="desktopWakeNameInput" type="text" maxlength="36" placeholder="例如：客厅电视 PC">
+          </label>
+          <label class="field">
+            <span>MAC</span>
+            <input id="desktopWakeMacInput" type="text" placeholder="AA:BB:CC:DD:EE:FF">
+          </label>
+          <label class="field">
+            <span>广播地址</span>
+            <input id="desktopWakeBroadcastInput" type="text" value="255.255.255.255">
+          </label>
+          <label class="field">
+            <span>端口</span>
+            <input id="desktopWakePortInput" type="number" min="1" max="65535" step="1" value="9">
+          </label>
+          <button id="desktopWakeSaveButton" class="primary-button" type="button">保存目标</button>
+        </div>
+        <div id="desktopWakeAdapterList" class="stack-list"></div>
+      </section>
+
+      <section class="host-panel">
+        <div class="panel-header">
+          <h3>局域网发现</h3>
+          <p class="subline">附近 CAATV 主机与 Bonjour 状态。</p>
+        </div>
+        <div id="desktopDiscoveryList" class="stack-list"></div>
       </section>
 
       <section class="host-panel">

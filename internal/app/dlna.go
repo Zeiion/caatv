@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/xml"
@@ -9,12 +11,34 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"path"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const ssdpAddress = "239.255.255.250:1900"
+const (
+	ssdpAddress                    = "239.255.255.250:1900"
+	ssdpAliveInterval              = 60 * time.Second
+	ssdpMaxAgeSeconds              = 180
+	defaultDLNAEventTimeoutSeconds = 1800
+)
+
+type dlnaEventSubscription struct {
+	SID            string
+	Service        string
+	Callbacks      []string
+	TimeoutSeconds int
+	ExpiresAt      time.Time
+	Seq            uint32
+}
+
+type ssdpPacketConn interface {
+	WriteToUDP([]byte, *net.UDPAddr) (int, error)
+	Close() error
+}
 
 func stableDLNAUUID(deviceName, primaryURL string) string {
 	sum := sha1.Sum([]byte("caatv-dlna|" + deviceName + "|" + primaryURL))
@@ -25,29 +49,201 @@ func stableDLNAUUID(deviceName, primaryURL string) string {
 func (a *App) startDLNAResponder() {
 	group, err := net.ResolveUDPAddr("udp4", ssdpAddress)
 	if err != nil {
+		a.setDLNAStatus("DLNA / DIAL SSDP 不可用：" + err.Error())
 		a.logger.Printf("dlna ssdp unavailable: %v", err)
 		return
 	}
 	conn, err := net.ListenMulticastUDP("udp4", nil, group)
 	if err != nil {
+		a.setDLNAStatus("DLNA / DIAL SSDP 不可用：" + err.Error())
 		a.logger.Printf("dlna ssdp unavailable: %v", err)
 		return
 	}
 	_ = conn.SetReadBuffer(8192)
+	a.dlnaMu.Lock()
+	a.dlnaConn = conn
+	a.dlnaGroup = group
+	a.dlnaStatus = "DLNA / DIAL SSDP 已启动"
+	a.dlnaMu.Unlock()
 	a.logEvent("DLNA MediaRenderer 发现服务已启动")
 
+	a.sendSSDPAlive(conn, group)
 	go func() {
-		defer conn.Close()
+		ticker := time.NewTicker(ssdpAliveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.done:
+				return
+			case <-ticker.C:
+				a.sendSSDPAlive(conn, group)
+			}
+		}
+	}()
+
+	go func() {
+		defer func() {
+			_ = conn.Close()
+			a.dlnaMu.Lock()
+			if a.dlnaConn == conn {
+				a.dlnaConn = nil
+				a.dlnaGroup = nil
+			}
+			a.dlnaMu.Unlock()
+		}()
 		buf := make([]byte, 8192)
 		for {
 			n, remoteAddr, err := conn.ReadFromUDP(buf)
 			if err != nil {
+				select {
+				case <-a.done:
+					return
+				default:
+				}
+				a.setDLNAStatus("DLNA / DIAL SSDP 读取失败：" + err.Error())
 				a.logger.Printf("dlna ssdp read failed: %v", err)
 				return
 			}
 			a.handleSSDPMessage(conn, remoteAddr, string(buf[:n]))
 		}
 	}()
+}
+
+func (a *App) setDLNAStatus(status string) {
+	a.dlnaMu.Lock()
+	a.dlnaStatus = status
+	a.dlnaMu.Unlock()
+}
+
+func (a *App) currentCastCompatibility() CastCompatibilityInfo {
+	a.dlnaMu.Lock()
+	status := a.dlnaStatus
+	ssdpAvailable := a.dlnaConn != nil
+	uuid := a.dlnaUUID
+	var lastSearch *SSDPSearchInfo
+	if a.dlnaLastSearch != nil {
+		search := *a.dlnaLastSearch
+		lastSearch = &search
+	}
+	var lastAnnounce *SSDPAnnounceInfo
+	if a.dlnaLastAnnounce != nil {
+		announce := *a.dlnaLastAnnounce
+		lastAnnounce = &announce
+	}
+	a.dlnaMu.Unlock()
+	if status == "" {
+		status = "未启动"
+	}
+
+	a.dlnaEventMu.Lock()
+	subscribers := len(a.dlnaEventSubscriptions)
+	a.dlnaEventMu.Unlock()
+
+	return CastCompatibilityInfo{
+		SSDPAvailable:      ssdpAvailable,
+		DIALAvailable:      true,
+		Status:             status,
+		UUID:               uuid,
+		DLNADescriptionURL: a.primaryURL + "/dlna/description.xml",
+		DIALDescriptionURL: a.primaryURL + "/dial/description.xml",
+		DIALApplicationURL: a.primaryURL + "/dial/apps/",
+		DIALAppURL:         a.primaryURL + "/dial/apps/CAATV",
+		Services: []string{
+			"MediaRenderer",
+			"AVTransport",
+			"RenderingControl",
+			"ConnectionManager",
+			"DIAL",
+		},
+		Routes: []CastRouteInfo{
+			{
+				ID:       "caatv-cast",
+				Label:    "CAATV Cast 自有内容投屏",
+				Status:   "primary",
+				UseCase:  "手机提交链接、分享文件或选择收藏，电脑端自主拉取并播放内容。",
+				Boundary: "不镜像手机屏幕；登录态、DRM、App 私有播放地址不承诺稳定。",
+			},
+			{
+				ID:       "browser-helper",
+				Label:    "桌面浏览器投屏助手",
+				Status:   "enhanced",
+				UseCase:  "公开视频站网页、B 站分 P / 剧集、页面内 video/audio 候选和播放器状态上报。",
+				Boundary: "需要在桌面浏览器注入助手脚本或扩展；HTTPS 页面可能限制局域网 HTTP 上报。",
+			},
+			{
+				ID:       "dlna",
+				Label:    "DLNA / UPnP MediaRenderer",
+				Status:   boolCastRouteStatus(ssdpAvailable, "compatible", "unavailable"),
+				UseCase:  "兼容电视、盒子或第三方控制端的发现、设定媒体、播控、进度和队列基础动作。",
+				Boundary: "走局域网 SSDP 组播和 HTTP 接口；控制端预检、网络组播和防火墙会影响发现。",
+			},
+			{
+				ID:       "dial",
+				Label:    "DIAL CAATV App",
+				Status:   "compatible",
+				UseCase:  "支持 DIAL 控制端通过 CAATV app 入口用 URL 启动或停止投屏。",
+				Boundary: "不是 YouTube / Netflix 等第三方专有 App 的完整协议兼容。",
+			},
+		},
+		EventSubscribers: subscribers,
+		LastSSDPSearch:   lastSearch,
+		LastSSDPAnnounce: lastAnnounce,
+	}
+}
+
+func boolCastRouteStatus(ok bool, yes, no string) string {
+	if ok {
+		return yes
+	}
+	return no
+}
+
+func (a *App) announceSSDPAlive(actor string) error {
+	a.dlnaMu.Lock()
+	conn := a.dlnaConn
+	group := a.dlnaGroup
+	status := a.dlnaStatus
+	a.dlnaMu.Unlock()
+	if conn == nil || group == nil {
+		if strings.TrimSpace(status) == "" {
+			status = "DLNA / DIAL SSDP 未启动"
+		}
+		if !strings.Contains(status, "SSDP 不可用") {
+			status = "DLNA / DIAL SSDP 不可用：" + status
+		}
+		return fmt.Errorf("%s", status)
+	}
+	count, err := a.sendSSDPAlive(conn, group)
+	if err != nil {
+		return err
+	}
+	a.rememberSSDPAnnounce(actor, count)
+	if actor == "" {
+		actor = "系统"
+	}
+	a.logEvent("DLNA / DIAL 发现公告已重发：%s", actor)
+	return nil
+}
+
+func (a *App) sendSSDPAlive(conn ssdpPacketConn, group *net.UDPAddr) (int, error) {
+	sent := 0
+	for _, message := range ssdpAliveMessages(a.dlnaUUID, a.primaryURL) {
+		if _, err := conn.WriteToUDP([]byte(message), group); err != nil {
+			a.logger.Printf("dlna ssdp alive failed: %v", err)
+			return sent, err
+		}
+		sent++
+	}
+	return sent, nil
+}
+
+func (a *App) sendSSDPByebye(conn ssdpPacketConn, group *net.UDPAddr) {
+	for _, message := range ssdpByebyeMessages(a.dlnaUUID) {
+		if _, err := conn.WriteToUDP([]byte(message), group); err != nil {
+			a.logger.Printf("dlna ssdp byebye failed: %v", err)
+			return
+		}
+	}
 }
 
 func (a *App) handleSSDPMessage(conn *net.UDPConn, remoteAddr *net.UDPAddr, message string) {
@@ -57,24 +253,156 @@ func (a *App) handleSSDPMessage(conn *net.UDPConn, remoteAddr *net.UDPAddr, mess
 	}
 	st := ssdpHeader(message, "ST")
 	if !supportsSSDPType(st) {
+		a.rememberSSDPSearch(remoteAddr, st, false, 0)
 		return
 	}
 	if st == "" {
 		st = "ssdp:all"
 	}
 
-	response := strings.Join([]string{
+	responses := ssdpSearchResponses(a.dlnaUUID, a.primaryURL, st)
+	a.rememberSSDPSearch(remoteAddr, st, len(responses) > 0, len(responses))
+	if conn == nil || remoteAddr == nil {
+		return
+	}
+	for _, response := range responses {
+		_, _ = conn.WriteToUDP([]byte(response), remoteAddr)
+	}
+}
+
+func (a *App) rememberSSDPSearch(remoteAddr *net.UDPAddr, st string, matched bool, responses int) {
+	addr := ""
+	if remoteAddr != nil {
+		addr = remoteAddr.String()
+	}
+	target := strings.TrimSpace(st)
+	if target == "" {
+		target = "ssdp:all"
+	}
+	a.dlnaMu.Lock()
+	a.dlnaLastSearch = &SSDPSearchInfo{
+		At:         time.Now(),
+		RemoteAddr: addr,
+		ST:         target,
+		Matched:    matched,
+		Responses:  responses,
+	}
+	a.dlnaMu.Unlock()
+}
+
+func (a *App) rememberSSDPAnnounce(actor string, targets int) {
+	a.dlnaMu.Lock()
+	a.dlnaLastAnnounce = &SSDPAnnounceInfo{
+		At:      time.Now(),
+		Actor:   strings.TrimSpace(actor),
+		Targets: targets,
+	}
+	a.dlnaMu.Unlock()
+}
+
+func ssdpSearchResponses(uuid, primaryURL, st string) []string {
+	target := strings.TrimSpace(st)
+	if target == "" || strings.EqualFold(target, "ssdp:all") {
+		targets := ssdpAdvertiseTargets(uuid)
+		responses := make([]string, 0, len(targets))
+		for _, item := range targets {
+			responses = append(responses, ssdpSearchResponse(uuid, primaryURL, item))
+		}
+		return responses
+	}
+	if strings.HasPrefix(strings.ToLower(target), "uuid:") && !strings.EqualFold(target, "uuid:"+uuid) {
+		return nil
+	}
+	if !supportsSSDPType(target) {
+		return nil
+	}
+	return []string{ssdpSearchResponse(uuid, primaryURL, target)}
+}
+
+func ssdpSearchResponse(uuid, primaryURL, st string) string {
+	location, extraHeaders := ssdpLocationAndExtraHeaders(primaryURL, st)
+	lines := []string{
 		"HTTP/1.1 200 OK",
 		"CACHE-CONTROL: max-age=120",
 		"EXT:",
-		"LOCATION: " + a.primaryURL + "/dlna/description.xml",
-		"SERVER: " + runtime.GOOS + "/1.0 UPnP/1.1 CAATV/0.1",
+		"LOCATION: " + location,
+		"SERVER: " + ssdpServerHeader(),
 		"ST: " + st,
-		"USN: uuid:" + a.dlnaUUID + "::" + st,
-		"",
-		"",
-	}, "\r\n")
-	_, _ = conn.WriteToUDP([]byte(response), remoteAddr)
+		"USN: " + ssdpUSN(uuid, st),
+	}
+	lines = append(lines, extraHeaders...)
+	lines = append(lines, "", "")
+	return strings.Join(lines, "\r\n")
+}
+
+func ssdpAdvertiseTargets(uuid string) []string {
+	return []string{
+		"upnp:rootdevice",
+		"uuid:" + uuid,
+		"urn:schemas-upnp-org:device:MediaRenderer:1",
+		"urn:schemas-upnp-org:service:AVTransport:1",
+		"urn:schemas-upnp-org:service:RenderingControl:1",
+		"urn:schemas-upnp-org:service:ConnectionManager:1",
+		dialServiceType,
+	}
+}
+
+func ssdpAliveMessages(uuid, primaryURL string) []string {
+	targets := ssdpAdvertiseTargets(uuid)
+	messages := make([]string, 0, len(targets))
+	for _, nt := range targets {
+		location, extraHeaders := ssdpLocationAndExtraHeaders(primaryURL, nt)
+		lines := []string{
+			"NOTIFY * HTTP/1.1",
+			"HOST: " + ssdpAddress,
+			"CACHE-CONTROL: max-age=" + strconv.Itoa(ssdpMaxAgeSeconds),
+			"LOCATION: " + location,
+			"NT: " + nt,
+			"NTS: ssdp:alive",
+			"SERVER: " + ssdpServerHeader(),
+			"USN: " + ssdpUSN(uuid, nt),
+		}
+		lines = append(lines, extraHeaders...)
+		lines = append(lines, "", "")
+		messages = append(messages, strings.Join(lines, "\r\n"))
+	}
+	return messages
+}
+
+func ssdpByebyeMessages(uuid string) []string {
+	targets := ssdpAdvertiseTargets(uuid)
+	messages := make([]string, 0, len(targets))
+	for _, nt := range targets {
+		lines := []string{
+			"NOTIFY * HTTP/1.1",
+			"HOST: " + ssdpAddress,
+			"NT: " + nt,
+			"NTS: ssdp:byebye",
+			"USN: " + ssdpUSN(uuid, nt),
+			"",
+			"",
+		}
+		messages = append(messages, strings.Join(lines, "\r\n"))
+	}
+	return messages
+}
+
+func ssdpLocationAndExtraHeaders(primaryURL, st string) (string, []string) {
+	if isDIALSSDPType(st) {
+		return primaryURL + "/dial/description.xml", []string{"Application-URL: " + primaryURL + "/dial/apps/"}
+	}
+	return primaryURL + "/dlna/description.xml", nil
+}
+
+func ssdpUSN(uuid, target string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(target)), "uuid:") {
+		return "uuid:" + uuid
+	}
+	return "uuid:" + uuid + "::" + target
+}
+
+func ssdpServerHeader() string {
+	return runtime.GOOS + "/1.0 UPnP/1.1 CAATV/0.1"
 }
 
 func ssdpHeader(message, name string) string {
@@ -97,7 +425,13 @@ func supportsSSDPType(st string) bool {
 		value == "urn:schemas-upnp-org:device:mediarenderer:1" ||
 		value == "urn:schemas-upnp-org:service:avtransport:1" ||
 		value == "urn:schemas-upnp-org:service:renderingcontrol:1" ||
+		value == "urn:schemas-upnp-org:service:connectionmanager:1" ||
+		isDIALSSDPType(value) ||
 		strings.HasPrefix(value, "uuid:")
+}
+
+func isDIALSSDPType(st string) bool {
+	return strings.EqualFold(strings.TrimSpace(st), dialServiceType)
 }
 
 func (a *App) handleDLNADescription(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +462,13 @@ func (a *App) handleDLNADescription(w http.ResponseWriter, r *http.Request) {
         <controlURL>/dlna/control/renderingcontrol</controlURL>
         <eventSubURL>/dlna/event/renderingcontrol</eventSubURL>
       </service>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+        <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
+        <SCPDURL>/dlna/connectionmanager.xml</SCPDURL>
+        <controlURL>/dlna/control/connectionmanager</controlURL>
+        <eventSubURL>/dlna/event/connectionmanager</eventSubURL>
+      </service>
     </serviceList>
   </device>
 </root>`, xmlText(a.primaryURL), xmlText(a.deviceName+" Cast"), xmlText(a.dlnaUUID))
@@ -142,6 +483,11 @@ func (a *App) handleDLNAAVTransportSCPD(w http.ResponseWriter, r *http.Request) 
 func (a *App) handleDLNARenderingControlSCPD(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(renderingControlSCPD))
+}
+
+func (a *App) handleDLNAConnectionManagerSCPD(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	_, _ = w.Write([]byte(connectionManagerSCPD))
 }
 
 func (a *App) handleDLNAAVTransportControl(w http.ResponseWriter, r *http.Request) {
@@ -162,12 +508,24 @@ func (a *App) handleDLNAAVTransportControl(w http.ResponseWriter, r *http.Reques
 	switch action {
 	case "SetAVTransportURI":
 		currentURI := xmlLocalValue(body, "CurrentURI")
-		title := dlnaTitleFromMetadata(xmlLocalValue(body, "CurrentURIMetaData"))
+		title := dlnaTitleFromSOAPMetadata(body, "CurrentURIMetaData")
 		if currentURI == "" {
 			writeSOAPFault(w, "CurrentURI 不能为空")
 			return
 		}
-		if _, err := a.startCast(castStartRequest{URL: currentURI, Title: title, Source: "DLNA"}, "DLNA"); err != nil {
+		if _, err := a.startCast(r.Context(), castStartRequest{URL: currentURI, Title: title, Source: "DLNA"}, "DLNA"); err != nil {
+			writeSOAPFault(w, err.Error())
+			return
+		}
+		writeSOAPResponse(w, "AVTransport", action, "")
+	case "SetNextAVTransportURI":
+		nextURI := xmlLocalValue(body, "NextURI")
+		title := dlnaTitleFromSOAPMetadata(body, "NextURIMetaData")
+		if nextURI == "" {
+			writeSOAPFault(w, "NextURI 不能为空")
+			return
+		}
+		if _, err := a.queueCast(castStartRequest{URL: nextURI, Title: title, Source: "DLNA"}, "DLNA"); err != nil {
 			writeSOAPFault(w, err.Error())
 			return
 		}
@@ -181,30 +539,57 @@ func (a *App) handleDLNAAVTransportControl(w http.ResponseWriter, r *http.Reques
 	case "Stop":
 		a.stopCast("DLNA")
 		writeSOAPResponse(w, "AVTransport", action, "")
+	case "Next":
+		if _, err := a.playQueuedCast(r.Context(), "", "DLNA"); err != nil {
+			writeSOAPFault(w, err.Error())
+			return
+		}
+		a.notifyDLNAEventSubscribers("AVTransport")
+		writeSOAPResponse(w, "AVTransport", action, "")
+	case "Previous":
+		if _, err := a.previousCast(r.Context(), "DLNA"); err != nil {
+			writeSOAPFault(w, err.Error())
+			return
+		}
+		writeSOAPResponse(w, "AVTransport", action, "")
 	case "Seek":
+		unit := xmlLocalValue(body, "Unit")
 		target := xmlLocalValue(body, "Target")
 		if target != "" {
-			a.castMu.Lock()
-			if a.castSession.Active {
-				a.castSession.CommandSeq++
-				a.castSession.Command = "seek"
-				a.castSession.Status = "playing"
-				a.castSession.UpdatedAt = time.Now()
+			seconds, err := parseDLNASeekTarget(unit, target)
+			if err != nil {
+				writeSOAPFault(w, err.Error())
+				return
 			}
-			a.castMu.Unlock()
+			_, _ = a.controlCast(r.Context(), castControlRequest{Action: "seek", Value: seconds})
 			a.logEvent("DLNA 进度跳转请求：%s", target)
 		}
 		writeSOAPResponse(w, "AVTransport", action, "")
 	case "GetTransportInfo":
-		status := "STOPPED"
-		if a.currentCastStatus().Active {
-			status = "PLAYING"
-		}
+		status := dlnaTransportState(a.currentCastStatus())
 		writeSOAPResponse(w, "AVTransport", action, "<CurrentTransportState>"+status+"</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>")
 	case "GetPositionInfo":
 		status := a.currentCastStatus()
-		payload := "<Track>1</Track><TrackDuration>00:00:00</TrackDuration><TrackMetaData></TrackMetaData><TrackURI>" + xmlText(status.URL) + "</TrackURI><RelTime>00:00:00</RelTime><AbsTime>00:00:00</AbsTime><RelCount>0</RelCount><AbsCount>0</AbsCount>"
+		duration := formatDLNATime(status.DurationSeconds)
+		position := formatDLNATime(status.PositionSeconds)
+		metadata := dlnaMediaMetadata(status.Title, status.URL)
+		payload := "<Track>1</Track><TrackDuration>" + duration + "</TrackDuration><TrackMetaData>" + xmlText(metadata) + "</TrackMetaData><TrackURI>" + xmlText(status.URL) + "</TrackURI><RelTime>" + position + "</RelTime><AbsTime>" + position + "</AbsTime><RelCount>0</RelCount><AbsCount>0</AbsCount>"
 		writeSOAPResponse(w, "AVTransport", action, payload)
+	case "GetMediaInfo":
+		writeSOAPResponse(w, "AVTransport", action, a.dlnaMediaInfoPayload(a.currentCastStatus()))
+	case "GetTransportSettings":
+		writeSOAPResponse(w, "AVTransport", action, "<PlayMode>NORMAL</PlayMode><RecQualityMode>NOT_IMPLEMENTED</RecQualityMode>")
+	case "GetDeviceCapabilities":
+		writeSOAPResponse(w, "AVTransport", action, "<PlayMedia>NETWORK</PlayMedia><RecMedia>NOT_IMPLEMENTED</RecMedia><RecQualityModes>NOT_IMPLEMENTED</RecQualityModes>")
+	case "SetPlayMode":
+		mode := strings.ToUpper(strings.TrimSpace(xmlLocalValue(body, "NewPlayMode")))
+		if mode != "" && mode != "NORMAL" {
+			writeSOAPFault(w, "仅支持 NORMAL 播放模式")
+			return
+		}
+		writeSOAPResponse(w, "AVTransport", action, "")
+	case "GetCurrentTransportActions":
+		writeSOAPResponse(w, "AVTransport", action, "<Actions>"+xmlText(a.dlnaCurrentTransportActions(a.currentCastStatus()))+"</Actions>")
 	default:
 		writeSOAPResponse(w, "AVTransport", action, "")
 	}
@@ -225,19 +610,410 @@ func (a *App) handleDLNARenderingControl(w http.ResponseWriter, r *http.Request)
 		action = detectSOAPAction(body)
 	}
 	switch action {
+	case "ListPresets":
+		writeSOAPResponse(w, "RenderingControl", action, "<CurrentPresetNameList>FactoryDefaults</CurrentPresetNameList>")
+	case "SelectPreset":
+		writeSOAPResponse(w, "RenderingControl", action, "")
 	case "GetVolume":
-		writeSOAPResponse(w, "RenderingControl", action, "<CurrentVolume>50</CurrentVolume>")
+		volume, _ := a.currentRenderingControlState()
+		writeSOAPResponse(w, "RenderingControl", action, "<CurrentVolume>"+strconv.Itoa(volume)+"</CurrentVolume>")
 	case "SetVolume":
-		a.logEvent("DLNA 音量设置请求：%s", xmlLocalValue(body, "DesiredVolume"))
+		desired, err := parseDLNAVolume(xmlLocalValue(body, "DesiredVolume"))
+		if err != nil {
+			writeSOAPFault(w, err.Error())
+			return
+		}
+		a.applyDLNAVolume(r.Context(), desired)
+		a.logEvent("DLNA 音量设置请求：%d", desired)
+		a.notifyDLNAEventSubscribers("RenderingControl")
 		writeSOAPResponse(w, "RenderingControl", action, "")
 	case "GetMute":
-		writeSOAPResponse(w, "RenderingControl", action, "<CurrentMute>0</CurrentMute>")
+		_, muted := a.currentRenderingControlState()
+		writeSOAPResponse(w, "RenderingControl", action, "<CurrentMute>"+boolDLNAInt(muted)+"</CurrentMute>")
 	case "SetMute":
-		_, _ = a.controlCast(r.Context(), castControlRequest{Action: "mute"})
+		desired, err := parseDLNAMute(xmlLocalValue(body, "DesiredMute"))
+		if err != nil {
+			writeSOAPFault(w, err.Error())
+			return
+		}
+		a.applyDLNAMute(r.Context(), desired)
+		a.notifyDLNAEventSubscribers("RenderingControl")
 		writeSOAPResponse(w, "RenderingControl", action, "")
 	default:
 		writeSOAPResponse(w, "RenderingControl", action, "")
 	}
+}
+
+func (a *App) handleDLNAConnectionManager(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLocalNetworkRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	body, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	action := soapActionName(r.Header.Get("SOAPAction"))
+	if action == "" {
+		action = detectSOAPAction(body)
+	}
+	switch action {
+	case "GetProtocolInfo":
+		writeSOAPResponse(w, "ConnectionManager", action, "<Source></Source><Sink>"+xmlText(dlnaSinkProtocolInfo())+"</Sink>")
+	case "GetCurrentConnectionIDs":
+		writeSOAPResponse(w, "ConnectionManager", action, "<ConnectionIDs>0</ConnectionIDs>")
+	case "GetCurrentConnectionInfo":
+		payload := "<RcsID>0</RcsID><AVTransportID>0</AVTransportID><ProtocolInfo>" + xmlText(dlnaDefaultProtocolInfo()) + "</ProtocolInfo><PeerConnectionManager></PeerConnectionManager><PeerConnectionID>-1</PeerConnectionID><Direction>Input</Direction><Status>OK</Status>"
+		writeSOAPResponse(w, "ConnectionManager", action, payload)
+	case "PrepareForConnection":
+		payload := "<ConnectionID>0</ConnectionID><AVTransportID>0</AVTransportID><RcsID>0</RcsID>"
+		writeSOAPResponse(w, "ConnectionManager", action, payload)
+	case "ConnectionComplete":
+		writeSOAPResponse(w, "ConnectionManager", action, "")
+	default:
+		writeSOAPResponse(w, "ConnectionManager", action, "")
+	}
+}
+
+func (a *App) currentRenderingControlState() (int, bool) {
+	a.renderingMu.Lock()
+	defer a.renderingMu.Unlock()
+	volume := clampDLNAVolume(a.renderingVolume)
+	if volume != a.renderingVolume {
+		a.renderingVolume = volume
+	}
+	return volume, a.renderingMuted
+}
+
+func (a *App) applyDLNAVolume(ctx context.Context, desired int) {
+	desired = clampDLNAVolume(desired)
+	a.renderingMu.Lock()
+	current := clampDLNAVolume(a.renderingVolume)
+	a.renderingVolume = desired
+	wasMuted := a.renderingMuted
+	if desired > 0 {
+		a.renderingMuted = false
+	}
+	a.renderingMu.Unlock()
+
+	if wasMuted && desired > 0 {
+		_ = a.executor.MediaCommand(ctx, "mute")
+	}
+	action := "volume_up"
+	delta := desired - current
+	if delta < 0 {
+		action = "volume_down"
+		delta = -delta
+	}
+	steps := (delta + 4) / 5
+	for i := 0; i < steps; i++ {
+		_ = a.executor.MediaCommand(ctx, action)
+	}
+}
+
+func (a *App) applyDLNAMute(ctx context.Context, desired bool) {
+	a.renderingMu.Lock()
+	changed := a.renderingMuted != desired
+	a.renderingMuted = desired
+	a.renderingMu.Unlock()
+	if changed {
+		_ = a.executor.MediaCommand(ctx, "mute")
+	}
+}
+
+func parseDLNAVolume(value string) (int, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, fmt.Errorf("DesiredVolume 不能为空")
+	}
+	volume, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("DesiredVolume 无效：%s", value)
+	}
+	return clampDLNAVolume(volume), nil
+}
+
+func parseDLNAMute(value string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes":
+		return true, nil
+	case "0", "false", "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("DesiredMute 无效：%s", value)
+	}
+}
+
+func clampDLNAVolume(value int) int {
+	if value < 0 {
+		return 0
+	}
+	if value > 100 {
+		return 100
+	}
+	return value
+}
+
+func boolDLNAInt(value bool) string {
+	if value {
+		return "1"
+	}
+	return "0"
+}
+
+func (a *App) handleDLNAEvent(service string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLocalNetworkRequest(r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		switch r.Method {
+		case "SUBSCRIBE":
+			a.handleDLNAEventSubscribe(w, r, service)
+		case "UNSUBSCRIBE":
+			a.handleDLNAEventUnsubscribe(w, r, service)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}
+}
+
+func (a *App) handleDLNAEventSubscribe(w http.ResponseWriter, r *http.Request, service string) {
+	now := time.Now()
+	timeout := parseDLNAEventTimeout(r.Header.Get("TIMEOUT"))
+	sid := strings.TrimSpace(r.Header.Get("SID"))
+	a.pruneDLNAEventSubscriptions(now)
+
+	if sid != "" {
+		a.dlnaEventMu.Lock()
+		sub, ok := a.dlnaEventSubscriptions[sid]
+		if ok && sub.Service == service {
+			sub.TimeoutSeconds = timeout
+			sub.ExpiresAt = now.Add(time.Duration(timeout) * time.Second)
+			a.dlnaEventSubscriptions[sid] = sub
+		}
+		a.dlnaEventMu.Unlock()
+		if !ok || sub.Service != service {
+			http.Error(w, "subscription not found", http.StatusPreconditionFailed)
+			return
+		}
+		writeDLNAEventSubscribeHeaders(w, sid, timeout)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	if strings.ToLower(strings.TrimSpace(r.Header.Get("NT"))) != "upnp:event" {
+		http.Error(w, "missing NT header", http.StatusPreconditionFailed)
+		return
+	}
+	callbacks := parseDLNACallbackURLs(r.Header.Get("CALLBACK"))
+	if len(callbacks) == 0 {
+		http.Error(w, "missing CALLBACK header", http.StatusPreconditionFailed)
+		return
+	}
+	subscription := dlnaEventSubscription{
+		SID:            newDLNAEventSID(),
+		Service:        service,
+		Callbacks:      callbacks,
+		TimeoutSeconds: timeout,
+		ExpiresAt:      now.Add(time.Duration(timeout) * time.Second),
+		Seq:            0,
+	}
+	a.dlnaEventMu.Lock()
+	if a.dlnaEventSubscriptions == nil {
+		a.dlnaEventSubscriptions = map[string]dlnaEventSubscription{}
+	}
+	a.dlnaEventSubscriptions[subscription.SID] = subscription
+	a.dlnaEventMu.Unlock()
+
+	writeDLNAEventSubscribeHeaders(w, subscription.SID, timeout)
+	w.WriteHeader(http.StatusOK)
+	a.logEvent("DLNA 事件订阅：%s", service)
+	go a.notifyDLNAEventSubscription(subscription)
+}
+
+func (a *App) handleDLNAEventUnsubscribe(w http.ResponseWriter, r *http.Request, service string) {
+	sid := strings.TrimSpace(r.Header.Get("SID"))
+	if sid == "" {
+		http.Error(w, "missing SID header", http.StatusPreconditionFailed)
+		return
+	}
+	a.pruneDLNAEventSubscriptions(time.Now())
+	a.dlnaEventMu.Lock()
+	sub, ok := a.dlnaEventSubscriptions[sid]
+	if ok && sub.Service == service {
+		delete(a.dlnaEventSubscriptions, sid)
+	}
+	a.dlnaEventMu.Unlock()
+	if !ok || sub.Service != service {
+		http.Error(w, "subscription not found", http.StatusPreconditionFailed)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	a.logEvent("DLNA 事件取消订阅：%s", service)
+}
+
+func (a *App) pruneDLNAEventSubscriptions(now time.Time) {
+	a.dlnaEventMu.Lock()
+	defer a.dlnaEventMu.Unlock()
+	for sid, sub := range a.dlnaEventSubscriptions {
+		if !sub.ExpiresAt.IsZero() && now.After(sub.ExpiresAt) {
+			delete(a.dlnaEventSubscriptions, sid)
+		}
+	}
+}
+
+func (a *App) notifyDLNAEventSubscribers(service string) {
+	subscribers := a.dlnaEventSubscribers(service, time.Now())
+	for _, sub := range subscribers {
+		go a.notifyDLNAEventSubscription(sub)
+	}
+}
+
+func (a *App) dlnaEventSubscribers(service string, now time.Time) []dlnaEventSubscription {
+	a.dlnaEventMu.Lock()
+	defer a.dlnaEventMu.Unlock()
+	subscribers := []dlnaEventSubscription{}
+	for sid, sub := range a.dlnaEventSubscriptions {
+		if !sub.ExpiresAt.IsZero() && now.After(sub.ExpiresAt) {
+			delete(a.dlnaEventSubscriptions, sid)
+			continue
+		}
+		if sub.Service != service {
+			continue
+		}
+		sub.Seq++
+		a.dlnaEventSubscriptions[sid] = sub
+		subscribers = append(subscribers, sub)
+	}
+	return subscribers
+}
+
+func (a *App) notifyDLNAEventSubscription(sub dlnaEventSubscription) {
+	volume, muted := a.currentRenderingControlState()
+	body := dlnaEventPropertySet(sub.Service, a.currentCastStatus(), volume, muted)
+	client := http.Client{Timeout: 2 * time.Second}
+	for _, callback := range sub.Callbacks {
+		req, err := http.NewRequest("NOTIFY", callback, strings.NewReader(body))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+		req.Header.Set("NT", "upnp:event")
+		req.Header.Set("NTS", "upnp:propchange")
+		req.Header.Set("SID", sub.SID)
+		req.Header.Set("SEQ", strconv.FormatUint(uint64(sub.Seq), 10))
+		resp, err := client.Do(req)
+		if err != nil {
+			a.logger.Printf("dlna event notify failed: %s: %v", callback, err)
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func writeDLNAEventSubscribeHeaders(w http.ResponseWriter, sid string, timeout int) {
+	w.Header().Set("SID", sid)
+	w.Header().Set("TIMEOUT", fmt.Sprintf("Second-%d", timeout))
+	w.Header().Set("Content-Length", "0")
+}
+
+func parseDLNAEventTimeout(value string) int {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" || normalized == "infinite" {
+		return defaultDLNAEventTimeoutSeconds
+	}
+	normalized = strings.TrimPrefix(normalized, "second-")
+	seconds, err := strconv.Atoi(normalized)
+	if err != nil {
+		return defaultDLNAEventTimeoutSeconds
+	}
+	if seconds < 60 {
+		return 60
+	}
+	if seconds > 7200 {
+		return 7200
+	}
+	return seconds
+}
+
+func parseDLNACallbackURLs(value string) []string {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return nil
+	}
+	urls := []string{}
+	for {
+		start := strings.Index(raw, "<")
+		end := strings.Index(raw, ">")
+		if start < 0 || end <= start {
+			break
+		}
+		if callback := normalizeDLNACallbackURL(raw[start+1 : end]); callback != "" {
+			urls = append(urls, callback)
+		}
+		raw = raw[end+1:]
+	}
+	if len(urls) > 0 {
+		return urls
+	}
+	for _, field := range strings.Fields(raw) {
+		if callback := normalizeDLNACallbackURL(strings.Trim(field, "<>")); callback != "" {
+			urls = append(urls, callback)
+		}
+	}
+	return urls
+}
+
+func normalizeDLNACallbackURL(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	return parsed.String()
+}
+
+func newDLNAEventSID() string {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		sum := sha1.Sum([]byte(fmt.Sprintf("dlna-event|%d", time.Now().UnixNano())))
+		buffer = sum[:16]
+	}
+	return fmt.Sprintf("uuid:%s-%s-%s-%s-%s",
+		hex.EncodeToString(buffer[0:4]),
+		hex.EncodeToString(buffer[4:6]),
+		hex.EncodeToString(buffer[6:8]),
+		hex.EncodeToString(buffer[8:10]),
+		hex.EncodeToString(buffer[10:16]),
+	)
+}
+
+func dlnaEventPropertySet(service string, status CastStatus, volume int, muted bool) string {
+	var namespace string
+	var inner string
+	switch service {
+	case "RenderingControl":
+		namespace = "urn:schemas-upnp-org:metadata-1-0/RCS/"
+		inner = `<Event xmlns="` + namespace + `"><InstanceID val="0"><Volume channel="Master" val="` + strconv.Itoa(clampDLNAVolume(volume)) + `"/><Mute channel="Master" val="` + boolDLNAInt(muted) + `"/></InstanceID></Event>`
+	case "ConnectionManager":
+		return `<?xml version="1.0" encoding="utf-8"?>` +
+			`<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">` +
+			`<e:property><SinkProtocolInfo>` + xmlText(dlnaSinkProtocolInfo()) + `</SinkProtocolInfo></e:property>` +
+			`<e:property><SourceProtocolInfo></SourceProtocolInfo></e:property>` +
+			`<e:property><CurrentConnectionIDs>0</CurrentConnectionIDs></e:property>` +
+			`</e:propertyset>`
+	default:
+		namespace = "urn:schemas-upnp-org:metadata-1-0/AVT/"
+		inner = `<Event xmlns="` + namespace + `"><InstanceID val="0"><TransportState val="` + xmlText(dlnaTransportState(status)) + `"/><CurrentTrackURI val="` + xmlText(status.URL) + `"/></InstanceID></Event>`
+	}
+	return `<?xml version="1.0" encoding="utf-8"?>` +
+		`<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">` +
+		`<e:property><LastChange>` + xmlText(inner) + `</LastChange></e:property>` +
+		`</e:propertyset>`
 }
 
 func soapActionName(header string) string {
@@ -282,6 +1058,7 @@ func xmlLocalValue(body []byte, local string) string {
 }
 
 func dlnaTitleFromMetadata(metadata string) string {
+	metadata = strings.TrimSpace(metadata)
 	if metadata == "" {
 		return ""
 	}
@@ -289,7 +1066,268 @@ func dlnaTitleFromMetadata(metadata string) string {
 	if title != "" {
 		return title
 	}
+	if !strings.Contains(metadata, "<") && len([]rune(metadata)) <= 160 {
+		return metadata
+	}
 	return ""
+}
+
+func dlnaTitleFromSOAPMetadata(body []byte, metadataLocal string) string {
+	if title := dlnaTitleFromMetadata(xmlLocalValue(body, metadataLocal)); title != "" {
+		return title
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	inMetadata := false
+	depth := 0
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		switch typed := token.(type) {
+		case xml.StartElement:
+			if !inMetadata && typed.Name.Local == metadataLocal {
+				inMetadata = true
+				depth = 1
+				continue
+			}
+			if !inMetadata {
+				continue
+			}
+			depth++
+			if strings.EqualFold(typed.Name.Local, "title") {
+				var value string
+				if err := decoder.DecodeElement(&value, &typed); err == nil {
+					return strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
+				}
+				return ""
+			}
+		case xml.EndElement:
+			if inMetadata {
+				depth--
+				if depth <= 0 {
+					return ""
+				}
+			}
+		}
+	}
+}
+
+func dlnaTransportState(status CastStatus) string {
+	if !status.Active {
+		return "STOPPED"
+	}
+	switch strings.ToLower(status.Status) {
+	case "paused":
+		return "PAUSED_PLAYBACK"
+	case "loading":
+		return "TRANSITIONING"
+	case "stopped", "ended":
+		return "STOPPED"
+	default:
+		return "PLAYING"
+	}
+}
+
+func (a *App) dlnaMediaInfoPayload(status CastStatus) string {
+	duration := formatDLNATime(status.DurationSeconds)
+	if !status.Active {
+		duration = "00:00:00"
+	}
+	nextURI, nextMeta := a.dlnaNextMediaInfo()
+	metadata := dlnaMediaMetadata(status.Title, status.URL)
+	return "<NrTracks>1</NrTracks>" +
+		"<MediaDuration>" + duration + "</MediaDuration>" +
+		"<CurrentURI>" + xmlText(status.URL) + "</CurrentURI>" +
+		"<CurrentURIMetaData>" + xmlText(metadata) + "</CurrentURIMetaData>" +
+		"<NextURI>" + xmlText(nextURI) + "</NextURI>" +
+		"<NextURIMetaData>" + xmlText(nextMeta) + "</NextURIMetaData>" +
+		"<PlayMedium>NETWORK</PlayMedium>" +
+		"<RecordMedium>NOT_IMPLEMENTED</RecordMedium>" +
+		"<WriteStatus>NOT_IMPLEMENTED</WriteStatus>"
+}
+
+func (a *App) dlnaNextMediaInfo() (string, string) {
+	a.castMu.RLock()
+	defer a.castMu.RUnlock()
+	if len(a.castQueue) == 0 {
+		return "", ""
+	}
+	next := a.castQueue[0]
+	return next.URL, dlnaMediaMetadata(next.Title, next.URL)
+}
+
+func dlnaMediaMetadata(title string, mediaURL string) string {
+	mediaURL = strings.TrimSpace(mediaURL)
+	if mediaURL == "" {
+		return ""
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		if _, parsed, err := normalizeCastURL(mediaURL); err == nil {
+			title = castTitleFromURL(parsed)
+		}
+	}
+	if title == "" {
+		title = "CAATV Cast"
+	}
+	className := "object.item.videoItem"
+	contentType := dlnaMediaContentType(title, mediaURL)
+	if strings.HasPrefix(contentType, "audio/") {
+		className = "object.item.audioItem.musicTrack"
+	}
+	return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">` +
+		`<item id="0" parentID="0" restricted="1">` +
+		`<dc:title>` + xmlText(title) + `</dc:title>` +
+		`<upnp:class>` + className + `</upnp:class>` +
+		`<res protocolInfo="` + xmlText(dlnaProtocolInfo(contentType)) + `">` + xmlText(mediaURL) + `</res>` +
+		`</item></DIDL-Lite>`
+}
+
+func dlnaMediaContentType(title string, mediaURL string) string {
+	for _, candidate := range []string{mediaURL, title} {
+		if candidate == "" {
+			continue
+		}
+		if contentType := dlnaContentTypeByExtension(candidate); contentType != "" {
+			return contentType
+		}
+	}
+	return "*"
+}
+
+func dlnaContentTypeByExtension(value string) string {
+	if _, parsed, err := normalizeCastURL(value); err == nil {
+		value = parsed.Path
+	}
+	ext := strings.ToLower(path.Ext(value))
+	switch ext {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".ogv", ".ogg":
+		return "video/ogg"
+	case ".mov":
+		return "video/quicktime"
+	case ".m3u8":
+		return "application/vnd.apple.mpegurl"
+	case ".mpd":
+		return "application/dash+xml"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".aac":
+		return "audio/aac"
+	case ".wav":
+		return "audio/wav"
+	case ".flac":
+		return "audio/flac"
+	default:
+		if contentType := mediaContentTypeByExtension(value); contentType != "" {
+			return contentType
+		}
+		return ""
+	}
+}
+
+func dlnaProtocolInfo(contentType string) string {
+	contentType = strings.TrimSpace(contentType)
+	if contentType == "" {
+		contentType = "*"
+	}
+	return "http-get:*:" + contentType + ":*"
+}
+
+func (a *App) dlnaCurrentTransportActions(status CastStatus) string {
+	if !status.Active {
+		return "Play"
+	}
+	actions := []string{"Stop", "Pause", "Play", "Previous"}
+	if status.DurationSeconds > 0 {
+		actions = append(actions, "Seek")
+	}
+	a.castMu.RLock()
+	hasNext := len(a.castQueue) > 0
+	a.castMu.RUnlock()
+	if hasNext {
+		actions = append(actions, "Next")
+	}
+	return strings.Join(actions, ",")
+}
+
+func dlnaSinkProtocolInfo() string {
+	return strings.Join([]string{
+		"http-get:*:video/mp4:*",
+		"http-get:*:video/webm:*",
+		"http-get:*:video/ogg:*",
+		"http-get:*:video/quicktime:*",
+		"http-get:*:audio/mpeg:*",
+		"http-get:*:audio/mp4:*",
+		"http-get:*:audio/aac:*",
+		"http-get:*:audio/wav:*",
+		"http-get:*:audio/flac:*",
+		"http-get:*:application/vnd.apple.mpegurl:*",
+		"http-get:*:application/x-mpegurl:*",
+		"http-get:*:application/dash+xml:*",
+	}, ",")
+}
+
+func dlnaDefaultProtocolInfo() string {
+	return "http-get:*:*:*"
+}
+
+func parseDLNATimeTarget(target string) (float64, error) {
+	value := strings.TrimSpace(target)
+	if value == "" {
+		return 0, fmt.Errorf("Seek Target 不能为空")
+	}
+	value = strings.TrimSpace(strings.TrimPrefix(value, "npt="))
+	value = strings.TrimSpace(strings.TrimPrefix(value, "NPT="))
+	if before, _, ok := strings.Cut(value, "-"); ok {
+		value = strings.TrimSpace(before)
+	}
+	value = strings.TrimSuffix(value, "s")
+	value = strings.TrimSuffix(value, "S")
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil {
+		return clampSeconds(seconds), nil
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return 0, fmt.Errorf("不支持的 Seek Target: %s", target)
+	}
+	hours, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, fmt.Errorf("不支持的 Seek Target: %s", target)
+	}
+	minutes, err := strconv.Atoi(parts[1])
+	if err != nil || minutes < 0 || minutes > 59 {
+		return 0, fmt.Errorf("不支持的 Seek Target: %s", target)
+	}
+	seconds, err := strconv.ParseFloat(parts[2], 64)
+	if err != nil || seconds < 0 || seconds >= 60 {
+		return 0, fmt.Errorf("不支持的 Seek Target: %s", target)
+	}
+	return clampSeconds(float64(hours*3600+minutes*60) + seconds), nil
+}
+
+func parseDLNASeekTarget(unit, target string) (float64, error) {
+	normalizedUnit := strings.ToUpper(strings.TrimSpace(unit))
+	switch normalizedUnit {
+	case "", "REL_TIME", "ABS_TIME", "X_DLNA_SEEKTIME", "X_DLNA_SEEK_TIME", "NPT":
+		return parseDLNATimeTarget(target)
+	default:
+		return 0, fmt.Errorf("不支持的 Seek Unit: %s", unit)
+	}
+}
+
+func formatDLNATime(seconds float64) string {
+	total := int(clampSeconds(seconds) + 0.5)
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	secs := total % 60
+	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, secs)
 }
 
 func writeSOAPResponse(w http.ResponseWriter, service, action, payload string) {
@@ -323,36 +1361,275 @@ func xmlText(value string) string {
 	return b.String()
 }
 
-const avTransportSCPD = `<?xml version="1.0" encoding="utf-8"?>
+type scpdArgument struct {
+	Name                 string
+	Direction            string
+	RelatedStateVariable string
+}
+
+func scpdArg(name, direction, relatedStateVariable string) scpdArgument {
+	return scpdArgument{Name: name, Direction: direction, RelatedStateVariable: relatedStateVariable}
+}
+
+func scpdArgumentList(args ...scpdArgument) string {
+	var builder strings.Builder
+	builder.WriteString("<argumentList>")
+	for _, arg := range args {
+		builder.WriteString("<argument><name>")
+		builder.WriteString(arg.Name)
+		builder.WriteString("</name><direction>")
+		builder.WriteString(arg.Direction)
+		builder.WriteString("</direction><relatedStateVariable>")
+		builder.WriteString(arg.RelatedStateVariable)
+		builder.WriteString("</relatedStateVariable></argument>")
+	}
+	builder.WriteString("</argumentList>")
+	return builder.String()
+}
+
+func addSCPDArguments(base string, actionArguments map[string]string) string {
+	out := base
+	for action, arguments := range actionArguments {
+		needle := "<action><name>" + action + "</name></action>"
+		replacement := "<action><name>" + action + "</name>" + arguments + "</action>"
+		out = strings.ReplaceAll(out, needle, replacement)
+	}
+	return out
+}
+
+var avTransportSCPD = addSCPDArguments(avTransportSCPDBase, map[string]string{
+	"SetAVTransportURI": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("CurrentURI", "in", "CurrentURI"),
+		scpdArg("CurrentURIMetaData", "in", "CurrentURIMetaData"),
+	),
+	"SetNextAVTransportURI": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("NextURI", "in", "NextURI"),
+		scpdArg("NextURIMetaData", "in", "NextURIMetaData"),
+	),
+	"Play": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Speed", "in", "TransportPlaySpeed"),
+	),
+	"Pause":    scpdArgumentList(scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID")),
+	"Stop":     scpdArgumentList(scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID")),
+	"Next":     scpdArgumentList(scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID")),
+	"Previous": scpdArgumentList(scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID")),
+	"Seek": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Unit", "in", "A_ARG_TYPE_SeekMode"),
+		scpdArg("Target", "in", "A_ARG_TYPE_SeekTarget"),
+	),
+	"GetTransportInfo": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("CurrentTransportState", "out", "TransportState"),
+		scpdArg("CurrentTransportStatus", "out", "TransportStatus"),
+		scpdArg("CurrentSpeed", "out", "TransportPlaySpeed"),
+	),
+	"GetPositionInfo": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Track", "out", "A_ARG_TYPE_Uint32"),
+		scpdArg("TrackDuration", "out", "CurrentTrackDuration"),
+		scpdArg("TrackMetaData", "out", "CurrentTrackMetaData"),
+		scpdArg("TrackURI", "out", "CurrentTrackURI"),
+		scpdArg("RelTime", "out", "RelativeTimePosition"),
+		scpdArg("AbsTime", "out", "AbsoluteTimePosition"),
+		scpdArg("RelCount", "out", "RelativeCounterPosition"),
+		scpdArg("AbsCount", "out", "AbsoluteCounterPosition"),
+	),
+	"GetMediaInfo": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("NrTracks", "out", "NumberOfTracks"),
+		scpdArg("MediaDuration", "out", "CurrentMediaDuration"),
+		scpdArg("CurrentURI", "out", "CurrentURI"),
+		scpdArg("CurrentURIMetaData", "out", "CurrentURIMetaData"),
+		scpdArg("NextURI", "out", "NextURI"),
+		scpdArg("NextURIMetaData", "out", "NextURIMetaData"),
+		scpdArg("PlayMedium", "out", "PlaybackStorageMedium"),
+		scpdArg("RecordMedium", "out", "RecordStorageMedium"),
+		scpdArg("WriteStatus", "out", "RecordMediumWriteStatus"),
+	),
+	"GetTransportSettings": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("PlayMode", "out", "CurrentPlayMode"),
+		scpdArg("RecQualityMode", "out", "CurrentRecordQualityMode"),
+	),
+	"GetDeviceCapabilities": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("PlayMedia", "out", "PossiblePlaybackStorageMedia"),
+		scpdArg("RecMedia", "out", "PossibleRecordStorageMedia"),
+		scpdArg("RecQualityModes", "out", "PossibleRecordQualityModes"),
+	),
+	"SetPlayMode": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("NewPlayMode", "in", "CurrentPlayMode"),
+	),
+	"GetCurrentTransportActions": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Actions", "out", "CurrentTransportActions"),
+	),
+})
+
+var renderingControlSCPD = addSCPDArguments(renderingControlSCPDBase, map[string]string{
+	"ListPresets": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("CurrentPresetNameList", "out", "PresetNameList"),
+	),
+	"SelectPreset": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("PresetName", "in", "A_ARG_TYPE_PresetName"),
+	),
+	"GetVolume": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Channel", "in", "A_ARG_TYPE_Channel"),
+		scpdArg("CurrentVolume", "out", "Volume"),
+	),
+	"SetVolume": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Channel", "in", "A_ARG_TYPE_Channel"),
+		scpdArg("DesiredVolume", "in", "Volume"),
+	),
+	"GetMute": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Channel", "in", "A_ARG_TYPE_Channel"),
+		scpdArg("CurrentMute", "out", "Mute"),
+	),
+	"SetMute": scpdArgumentList(
+		scpdArg("InstanceID", "in", "A_ARG_TYPE_InstanceID"),
+		scpdArg("Channel", "in", "A_ARG_TYPE_Channel"),
+		scpdArg("DesiredMute", "in", "Mute"),
+	),
+})
+
+var connectionManagerSCPD = addSCPDArguments(connectionManagerSCPDBase, map[string]string{
+	"GetProtocolInfo": scpdArgumentList(
+		scpdArg("Source", "out", "SourceProtocolInfo"),
+		scpdArg("Sink", "out", "SinkProtocolInfo"),
+	),
+	"GetCurrentConnectionIDs": scpdArgumentList(
+		scpdArg("ConnectionIDs", "out", "CurrentConnectionIDs"),
+	),
+	"GetCurrentConnectionInfo": scpdArgumentList(
+		scpdArg("ConnectionID", "in", "A_ARG_TYPE_ConnectionID"),
+		scpdArg("RcsID", "out", "A_ARG_TYPE_RcsID"),
+		scpdArg("AVTransportID", "out", "A_ARG_TYPE_AVTransportID"),
+		scpdArg("ProtocolInfo", "out", "A_ARG_TYPE_ProtocolInfo"),
+		scpdArg("PeerConnectionManager", "out", "A_ARG_TYPE_ConnectionManager"),
+		scpdArg("PeerConnectionID", "out", "A_ARG_TYPE_ConnectionID"),
+		scpdArg("Direction", "out", "A_ARG_TYPE_Direction"),
+		scpdArg("Status", "out", "A_ARG_TYPE_ConnectionStatus"),
+	),
+	"PrepareForConnection": scpdArgumentList(
+		scpdArg("RemoteProtocolInfo", "in", "A_ARG_TYPE_ProtocolInfo"),
+		scpdArg("PeerConnectionManager", "in", "A_ARG_TYPE_ConnectionManager"),
+		scpdArg("PeerConnectionID", "in", "A_ARG_TYPE_ConnectionID"),
+		scpdArg("Direction", "in", "A_ARG_TYPE_Direction"),
+		scpdArg("ConnectionID", "out", "A_ARG_TYPE_ConnectionID"),
+		scpdArg("AVTransportID", "out", "A_ARG_TYPE_AVTransportID"),
+		scpdArg("RcsID", "out", "A_ARG_TYPE_RcsID"),
+	),
+	"ConnectionComplete": scpdArgumentList(
+		scpdArg("ConnectionID", "in", "A_ARG_TYPE_ConnectionID"),
+	),
+})
+
+const avTransportSCPDBase = `<?xml version="1.0" encoding="utf-8"?>
 <scpd xmlns="urn:schemas-upnp-org:service-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
   <actionList>
     <action><name>SetAVTransportURI</name></action>
+    <action><name>SetNextAVTransportURI</name></action>
     <action><name>Play</name></action>
     <action><name>Pause</name></action>
-    <action><name>Stop</name></action>
-    <action><name>Seek</name></action>
-    <action><name>GetTransportInfo</name></action>
-    <action><name>GetPositionInfo</name></action>
-  </actionList>
-  <serviceStateTable>
-    <stateVariable sendEvents="no"><name>TransportState</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>TransportStatus</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>CurrentURI</name><dataType>string</dataType></stateVariable>
-  </serviceStateTable>
+	    <action><name>Stop</name></action>
+	    <action><name>Next</name></action>
+	    <action><name>Previous</name></action>
+	    <action><name>Seek</name></action>
+	    <action><name>GetTransportInfo</name></action>
+	    <action><name>GetPositionInfo</name></action>
+	    <action><name>GetMediaInfo</name></action>
+	    <action><name>GetTransportSettings</name></action>
+	    <action><name>GetDeviceCapabilities</name></action>
+	    <action><name>SetPlayMode</name></action>
+	    <action><name>GetCurrentTransportActions</name></action>
+	  </actionList>
+	  <serviceStateTable>
+	    <stateVariable sendEvents="yes"><name>LastChange</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>TransportState</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>TransportStatus</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentURI</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>NextURI</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentURIMetaData</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>NextURIMetaData</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentTrackURI</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentTrackDuration</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentTrackMetaData</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentMediaDuration</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentPlayMode</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>TransportPlaySpeed</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>NumberOfTracks</name><dataType>ui4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>PlaybackStorageMedium</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>RecordStorageMedium</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>RecordMediumWriteStatus</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>PossiblePlaybackStorageMedia</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>PossibleRecordStorageMedia</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>PossibleRecordQualityModes</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentRecordQualityMode</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>CurrentTransportActions</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>RelativeTimePosition</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>AbsoluteTimePosition</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>RelativeCounterPosition</name><dataType>i4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>AbsoluteCounterPosition</name><dataType>i4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Uint32</name><dataType>ui4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekMode</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekTarget</name><dataType>string</dataType></stateVariable>
+	  </serviceStateTable>
+	</scpd>`
+
+const renderingControlSCPDBase = `<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+	  <specVersion><major>1</major><minor>0</minor></specVersion>
+	  <actionList>
+	    <action><name>ListPresets</name></action>
+	    <action><name>SelectPreset</name></action>
+	    <action><name>GetVolume</name></action>
+	    <action><name>SetVolume</name></action>
+	    <action><name>GetMute</name></action>
+    <action><name>SetMute</name></action>
+	  </actionList>
+	  <serviceStateTable>
+	    <stateVariable sendEvents="yes"><name>LastChange</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>Volume</name><dataType>ui2</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>Mute</name><dataType>boolean</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Channel</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>A_ARG_TYPE_PresetName</name><dataType>string</dataType></stateVariable>
+	    <stateVariable sendEvents="no"><name>PresetNameList</name><dataType>string</dataType></stateVariable>
+	  </serviceStateTable>
 </scpd>`
 
-const renderingControlSCPD = `<?xml version="1.0" encoding="utf-8"?>
+const connectionManagerSCPDBase = `<?xml version="1.0" encoding="utf-8"?>
 <scpd xmlns="urn:schemas-upnp-org:service-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
   <actionList>
-    <action><name>GetVolume</name></action>
-    <action><name>SetVolume</name></action>
-    <action><name>GetMute</name></action>
-    <action><name>SetMute</name></action>
+    <action><name>GetProtocolInfo</name></action>
+    <action><name>GetCurrentConnectionIDs</name></action>
+    <action><name>GetCurrentConnectionInfo</name></action>
+    <action><name>PrepareForConnection</name></action>
+    <action><name>ConnectionComplete</name></action>
   </actionList>
   <serviceStateTable>
-    <stateVariable sendEvents="no"><name>Volume</name><dataType>ui2</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>Mute</name><dataType>boolean</dataType></stateVariable>
+    <stateVariable sendEvents="yes"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="yes"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="yes"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionStatus</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionManager</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Direction</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ProtocolInfo</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
   </serviceStateTable>
 </scpd>`

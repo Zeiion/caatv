@@ -2,7 +2,10 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
+	"time"
 
 	"caatv/internal/store"
 )
@@ -39,6 +42,75 @@ func (n *NoopExecutor) Displays(context.Context) ([]DisplayInfo, error) {
 			Width:      3840,
 			Height:     2160,
 		},
+	}, nil
+}
+
+func (n *NoopExecutor) DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error) {
+	displays, _ := n.Displays(ctx)
+	display := displays[0]
+	for _, candidate := range displays {
+		index := fmt.Sprintf("e%d", candidate.Index)
+		if strings.EqualFold(target, candidate.ID) || strings.EqualFold(target, index) || strings.EqualFold(target, fmt.Sprintf("display-%d", candidate.Index)) {
+			display = candidate
+			break
+		}
+	}
+	return DisplayCapabilities{
+		TargetID:         display.ID,
+		DisplayIndex:     display.Index,
+		DisplayName:      display.Name,
+		PhysicalMonitors: 1,
+		Supported:        true,
+		Brightness: DisplayFeatureProbe{
+			Supported: true,
+			Current:   50,
+			Maximum:   100,
+		},
+		Power: DisplayFeatureProbe{
+			Supported: true,
+			Current:   1,
+			Maximum:   5,
+		},
+		Message: "noop demo",
+	}, nil
+}
+
+func (n *NoopExecutor) ScreenPreview(ctx context.Context, displayID string) (ScreenPreview, error) {
+	displays, _ := n.Displays(ctx)
+	display := displays[0]
+	for _, candidate := range displays {
+		index := fmt.Sprintf("e%d", candidate.Index)
+		if strings.EqualFold(displayID, candidate.ID) || strings.EqualFold(displayID, index) {
+			display = candidate
+			break
+		}
+	}
+	width := display.Width
+	if width <= 0 {
+		width = 1280
+	}
+	height := display.Height
+	if height <= 0 {
+		height = 720
+	}
+	svg := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d"><rect width="100%%" height="100%%" fill="#10161c"/><rect x="32" y="32" width="%d" height="%d" rx="18" fill="#18212b" stroke="#79e5c6" stroke-opacity=".45" stroke-width="3"/><text x="64" y="120" fill="#e9f3f2" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="700">E%d %s</text><text x="64" y="190" fill="#aebbc0" font-family="Segoe UI, Arial, sans-serif" font-size="30">%dx%d · %s</text><text x="64" y="%d" fill="#79e5c6" font-family="Segoe UI, Arial, sans-serif" font-size="26">CAATV preview demo · %s</text></svg>`,
+		width, height, width, height, maxNoopInt(width-64, 240), maxNoopInt(height-64, 180), display.Index, escapeNoopXML(display.Name), width, height, escapeNoopXML(display.DeviceName), maxNoopInt(height-72, 220), time.Now().Format("15:04:05"))
+	return ScreenPreview{ContentType: "image/svg+xml; charset=utf-8", Data: []byte(svg)}, nil
+}
+
+func (n *NoopExecutor) ForegroundWindow(context.Context) (ForegroundWindowInfo, error) {
+	return ForegroundWindowInfo{
+		Title:        "Bilibili - Google Chrome",
+		Process:      "chrome.exe",
+		ClassName:    "Chrome_WidgetWin_1",
+		PID:          1001,
+		X:            160,
+		Y:            96,
+		Width:        1280,
+		Height:       720,
+		DisplayID:    "display-1",
+		DisplayIndex: 1,
+		DisplayName:  "演示显示器 1",
 	}, nil
 }
 
@@ -95,4 +167,16 @@ func (n *NoopExecutor) Launch(_ context.Context, launcher store.Launcher) error 
 func (n *NoopExecutor) StartTVMode(ctx context.Context, launcher store.Launcher, fullscreenKey string) error {
 	n.logger.Printf("noop: tv mode id=%s key=%s", launcher.ID, fullscreenKey)
 	return n.Launch(ctx, launcher)
+}
+
+func escapeNoopXML(value string) string {
+	replacer := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+	return replacer.Replace(value)
+}
+
+func maxNoopInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

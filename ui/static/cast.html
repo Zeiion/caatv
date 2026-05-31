@@ -9,18 +9,39 @@
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body class="cast-body">
+  <aside id="castOsd" class="osd-toast hidden" aria-live="polite">
+    <span class="osd-dot" aria-hidden="true"></span>
+    <div>
+      <strong id="castOsdTitle">状态更新</strong>
+      <span id="castOsdMeta">刚刚</span>
+    </div>
+    <div id="castOsdMeter" class="osd-meter hidden" aria-hidden="true">
+      <span id="castOsdMeterFill"></span>
+    </div>
+  </aside>
   <main class="cast-shell">
     <section id="castIdle" class="cast-standby">
       <p class="eyebrow">CAATV Cast</p>
       <h1>等待手机投屏</h1>
       <p id="castIdleHint" class="subline">在手机遥控器打开“投屏”，粘贴视频或网页链接后，这里会自动进入播放。</p>
-      <a class="ghost-link" href="/desktop">返回桌面主页</a>
+      <nav class="route-nav cast-route-nav" aria-label="Web 端路由">
+        <a href="/remote">遥控</a>
+        <a href="/host">Host</a>
+        <a href="/desktop">桌面</a>
+        <a href="/cast" aria-current="page">投屏</a>
+      </nav>
     </section>
 
     <section id="castStage" class="cast-stage hidden">
       <div class="cast-player-frame">
         <video id="castVideo" class="cast-video hidden" controls playsinline autoplay></video>
         <iframe id="castFrame" class="cast-frame hidden" title="CAATV Cast content" allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
+        <div id="castExternalPanel" class="cast-external-panel hidden">
+          <p class="section-label">网页投屏</p>
+          <h2>已交给桌面浏览器</h2>
+          <p id="castExternalHint" class="subline compact">手机端播控会继续发送媒体键和浏览器快捷键。</p>
+          <button id="castExternalOpenButton" class="primary-button" type="button">重新打开网页</button>
+        </div>
       </div>
 
       <aside class="cast-overlay">
@@ -34,7 +55,10 @@
           <button id="castFullscreenButton" class="action-button" type="button">全屏</button>
           <button id="castStopButton" class="action-button action-danger" type="button">停止</button>
         </div>
-        <a id="castOpenLink" class="ghost-link" href="#" target="_blank" rel="noreferrer">浏览器打开</a>
+        <div class="cast-link-row">
+          <a id="castOpenLink" class="ghost-link" href="#" target="_blank" rel="noreferrer">浏览器打开</a>
+          <a class="ghost-link" href="/desktop">桌面主页</a>
+        </div>
       </aside>
     </section>
   </main>

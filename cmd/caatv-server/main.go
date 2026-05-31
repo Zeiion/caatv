@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -45,7 +46,7 @@ func main() {
 
 	stateStore, err := store.New(filepath.Join(*dataDir, "state.json"))
 	if err != nil {
-		logger.Fatalf("init store: %v", err)
+		fatalf(logger, "init store: %v", err)
 	}
 
 	var assets fs.FS = ui.Files
@@ -63,8 +64,9 @@ func main() {
 		Assets:     assets,
 	})
 	if err != nil {
-		logger.Fatalf("init app: %v", err)
+		fatalf(logger, "init app: %v", err)
 	}
+	defer application.Close()
 
 	server := &http.Server{
 		Addr:         *addr,
@@ -82,16 +84,22 @@ func main() {
 	logger.Printf("remote=%s", application.PrimaryRemoteURL())
 	logger.Printf("host-console=%s/host", application.PrimaryRemoteURL())
 
+	serveErr := make(chan error, 1)
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Fatalf("listen: %v", err)
+			serveErr <- err
 		}
 	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	<-ctx.Done()
+	select {
+	case err := <-serveErr:
+		application.Close()
+		fatalf(logger, "listen: %v", err)
+	case <-ctx.Done():
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), *shutdown)
 	defer cancel()
@@ -100,8 +108,15 @@ func main() {
 	}
 }
 
+func fatalf(logger *log.Logger, format string, args ...any) {
+	message := fmt.Sprintf(format, args...)
+	logger.Print(message)
+	_, _ = fmt.Fprintf(os.Stderr, "[caatv] %s\n", message)
+	os.Exit(1)
+}
+
 func newLogger(dataDir string) (*log.Logger, func()) {
-	writers := []io.Writer{os.Stdout}
+	writers := []io.Writer{}
 	cleanup := func() {}
 	logPath := filepath.Join(dataDir, "logs", "caatv.log")
 	var logFileErr error
@@ -120,6 +135,7 @@ func newLogger(dataDir string) (*log.Logger, func()) {
 		}
 	}
 
+	writers = append(writers, newNonBlockingWriter(os.Stdout, 256))
 	logger := log.New(io.MultiWriter(writers...), "[caatv] ", log.LstdFlags|log.Lmsgprefix)
 	if logFileErr != nil {
 		logger.Printf("log-file unavailable: %v", logFileErr)
@@ -127,6 +143,35 @@ func newLogger(dataDir string) (*log.Logger, func()) {
 		logger.Printf("log-file=%s", logPath)
 	}
 	return logger, cleanup
+}
+
+type nonBlockingWriter struct {
+	target io.Writer
+	ch     chan []byte
+}
+
+func newNonBlockingWriter(target io.Writer, capacity int) io.Writer {
+	writer := &nonBlockingWriter{
+		target: target,
+		ch:     make(chan []byte, capacity),
+	}
+	go writer.run()
+	return writer
+}
+
+func (w *nonBlockingWriter) Write(p []byte) (int, error) {
+	line := append([]byte(nil), p...)
+	select {
+	case w.ch <- line:
+	default:
+	}
+	return len(p), nil
+}
+
+func (w *nonBlockingWriter) run() {
+	for line := range w.ch {
+		_, _ = w.target.Write(line)
+	}
 }
 
 func logUnhandledPanic(logger *log.Logger) {

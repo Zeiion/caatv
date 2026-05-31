@@ -1,12 +1,45 @@
 {
   "name": "CAATV Remote",
   "short_name": "CAATV",
-  "start_url": "/",
+  "start_url": "/remote",
   "display": "standalone",
   "orientation": "landscape",
   "background_color": "#0a1018",
   "theme_color": "#111723",
   "description": "Landscape-first remote and desktop shell for Computer as a TV.",
+  "share_target": {
+    "action": "/remote",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "file",
+          "accept": [
+            "video/*",
+            "audio/*"
+          ]
+        }
+      ]
+    }
+  },
+  "shortcuts": [
+    {
+      "name": "投屏链接",
+      "short_name": "投屏",
+      "url": "/remote?panel=cast&group=start",
+      "description": "打开 CAATV 投屏入口"
+    },
+    {
+      "name": "遥控器",
+      "short_name": "遥控",
+      "url": "/remote",
+      "description": "打开 CAATV 遥控器"
+    }
+  ],
   "icons": [
     {
       "src": "/assets/icon.svg",

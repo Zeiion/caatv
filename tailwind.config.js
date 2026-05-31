@@ -9,22 +9,22 @@ module.exports = {
     extend: {
       colors: {
         caa: {
-          bg: "#070b0f",
+          bg: "oklch(14.5% 0.018 235 / <alpha-value>)",
           surface: "rgba(18,24,31,0.82)",
           strong: "rgba(20,27,35,0.96)",
           line: "rgba(223,233,240,0.10)",
           lineStrong: "rgba(223,233,240,0.18)",
-          text: "#f3f7f6",
-          muted: "#94a3ad",
-          accent: "#f6a144",
-          cool: "#31d7c6",
-          danger: "#ff6f61",
-          ok: "#8df0bd",
+          text: "oklch(96% 0.009 190 / <alpha-value>)",
+          muted: "oklch(72% 0.026 230 / <alpha-value>)",
+          accent: "oklch(75% 0.15 62 / <alpha-value>)",
+          cool: "oklch(77% 0.13 185 / <alpha-value>)",
+          danger: "oklch(68% 0.18 32 / <alpha-value>)",
+          ok: "oklch(82% 0.13 152 / <alpha-value>)",
         },
       },
       fontFamily: {
-        body: ["IBM Plex Sans", "Avenir Next", "Segoe UI Variable", "sans-serif"],
-        display: ["Space Grotesk", "Avenir Next", "Segoe UI Variable", "sans-serif"],
+        body: ["-apple-system", "BlinkMacSystemFont", "Segoe UI Variable", "Segoe UI", "system-ui", "sans-serif"],
+        display: ["-apple-system", "BlinkMacSystemFont", "Segoe UI Variable", "Segoe UI", "system-ui", "sans-serif"],
       },
       boxShadow: {
         panel: "0 22px 70px rgba(0,0,0,0.38)",

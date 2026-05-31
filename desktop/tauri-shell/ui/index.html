@@ -16,9 +16,43 @@
       </div>
       <div class="shell-actions">
         <button id="reloadButton" type="button">重载</button>
+        <button id="trayButton" type="button">托盘</button>
         <button id="fullscreenButton" type="button">全屏</button>
       </div>
     </header>
+
+    <section class="shell-toolbar" aria-label="桌面壳设置">
+      <div>
+        <strong>常驻模式</strong>
+        <span id="autostartState">读取开机自启状态…</span>
+      </div>
+      <button id="autostartButton" type="button">开机自启</button>
+    </section>
+
+    <section class="service-panel" aria-label="本地服务状态">
+      <div class="service-head">
+        <div>
+          <strong>本地服务</strong>
+          <span id="sidecarSummary">等待启动</span>
+        </div>
+        <button id="sidecarRestartButton" type="button">重启服务</button>
+      </div>
+      <div class="service-grid">
+        <div>
+          <span>状态</span>
+          <strong id="sidecarState">启动中</strong>
+        </div>
+        <div>
+          <span>PID</span>
+          <strong id="sidecarPid">-</strong>
+        </div>
+        <div>
+          <span>重启</span>
+          <strong id="sidecarRestartCount">0</strong>
+        </div>
+      </div>
+      <pre id="sidecarLog" class="service-log">暂无日志</pre>
+    </section>
 
     <section class="shell-stage">
       <div id="loadingCard" class="loading-card">

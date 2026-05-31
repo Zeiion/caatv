@@ -4,10 +4,13 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,11 +36,28 @@ var (
 	procMouseEvent          = user32.NewProc("mouse_event")
 	procSendMessage         = user32.NewProc("SendMessageW")
 	procKeybdEvent          = user32.NewProc("keybd_event")
+	procGetWindowTextLength = user32.NewProc("GetWindowTextLengthW")
+	procGetWindowText       = user32.NewProc("GetWindowTextW")
+	procGetClassName        = user32.NewProc("GetClassNameW")
+	procGetWindowThreadPID  = user32.NewProc("GetWindowThreadProcessId")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
 	procEnumDisplayDevices  = user32.NewProc("EnumDisplayDevicesW")
 	procEnumDisplaySettings = user32.NewProc("EnumDisplaySettingsW")
+	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procMoveWindow          = user32.NewProc("MoveWindow")
 	procShowWindow          = user32.NewProc("ShowWindow")
+	dxva2                   = syscall.NewLazyDLL("dxva2.dll")
+	procPhysicalCount       = dxva2.NewProc("GetNumberOfPhysicalMonitorsFromHMONITOR")
+	procPhysicalMonitors    = dxva2.NewProc("GetPhysicalMonitorsFromHMONITOR")
+	procDestroyMonitors     = dxva2.NewProc("DestroyPhysicalMonitors")
+	procSetVCPFeature       = dxva2.NewProc("SetVCPFeature")
+	procGetVCPFeature       = dxva2.NewProc("GetVCPFeatureAndVCPFeatureReply")
+	kernel32                = syscall.NewLazyDLL("kernel32.dll")
+	procOpenProcess         = kernel32.NewProc("OpenProcess")
+	procCloseHandle         = kernel32.NewProc("CloseHandle")
+	procQueryFullProcess    = kernel32.NewProc("QueryFullProcessImageNameW")
 	errUnsupported          = fmt.Errorf("unsupported key")
 )
 
@@ -60,6 +80,13 @@ const (
 
 	showWindowRestore  = 9
 	showWindowMaximize = 3
+
+	processQueryLimitedInformation = 0x1000
+
+	vcpCodeBrightness = 0x10
+	vcpCodePowerMode  = 0xD6
+	vcpPowerOn        = 0x01
+	vcpPowerOff       = 0x04
 )
 
 type displayDevice struct {
@@ -102,6 +129,26 @@ type devMode struct {
 	Reserved2          uint32
 	PanningWidth       uint32
 	PanningHeight      uint32
+}
+
+type monitorRect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
+type monitorInfoEx struct {
+	CbSize  uint32
+	Monitor monitorRect
+	Work    monitorRect
+	Flags   uint32
+	Device  [32]uint16
+}
+
+type physicalMonitor struct {
+	Handle      uintptr
+	Description [128]uint16
 }
 
 func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
@@ -182,6 +229,69 @@ func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
 		return nil, fmt.Errorf("no active display found")
 	}
 	return displays, nil
+}
+
+func (w *WindowsExecutor) ScreenPreview(ctx context.Context, displayID string) (ScreenPreview, error) {
+	display, err := w.displayForPreview(ctx, displayID)
+	if err != nil {
+		return ScreenPreview{}, err
+	}
+	width := maxInt(display.Width, 640)
+	height := maxInt(display.Height, 360)
+	tmp, err := os.CreateTemp("", "caatv-preview-*.jpg")
+	if err != nil {
+		return ScreenPreview{}, fmt.Errorf("create preview file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpPath)
+
+	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $bounds = New-Object Drawing.Rectangle(%d, %d, %d, %d); $bmp = New-Object Drawing.Bitmap($bounds.Width, $bounds.Height); $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size); $bmp.Save('%s', [Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`,
+		display.X, display.Y, width, height, escapePowerShellSingle(tmpPath))
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return ScreenPreview{}, fmt.Errorf("capture preview: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	bytes, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return ScreenPreview{}, fmt.Errorf("read preview: %w", err)
+	}
+	if len(bytes) == 0 {
+		return ScreenPreview{}, fmt.Errorf("preview image is empty")
+	}
+	return ScreenPreview{ContentType: "image/jpeg", Data: bytes}, nil
+}
+
+func (w *WindowsExecutor) ForegroundWindow(ctx context.Context) (ForegroundWindowInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return ForegroundWindowInfo{}, err
+	}
+	hwnd, _, callErr := procGetForegroundWindow.Call()
+	if hwnd == 0 {
+		return ForegroundWindowInfo{}, fmt.Errorf("get foreground window: %w", callErr)
+	}
+
+	info := ForegroundWindowInfo{
+		Title:     windowTitle(hwnd),
+		ClassName: windowClassName(hwnd),
+	}
+
+	var pid uint32
+	procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	info.PID = pid
+	info.Process = processName(pid)
+	if rect, err := windowRect(hwnd); err == nil {
+		info.X = int(rect.Left)
+		info.Y = int(rect.Top)
+		info.Width = maxInt(0, int(rect.Right-rect.Left))
+		info.Height = maxInt(0, int(rect.Bottom-rect.Top))
+		if display, ok := w.displayContainingRect(ctx, rect); ok {
+			info.DisplayID = display.ID
+			info.DisplayIndex = display.Index
+			info.DisplayName = display.Name
+		}
+	}
+	return info, nil
 }
 
 func (w *WindowsExecutor) MovePointer(_ context.Context, dx, dy float64) error {
@@ -309,15 +419,21 @@ func (w *WindowsExecutor) MediaCommand(ctx context.Context, action string) error
 }
 
 func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) error {
-	if strings.HasPrefix(action, "shutdown_schedule_") {
-		seconds, err := strconv.Atoi(strings.TrimPrefix(action, "shutdown_schedule_"))
+	if strings.HasPrefix(action, "shutdown_schedule_") || strings.HasPrefix(action, "restart_schedule_") {
+		prefix := "shutdown_schedule_"
+		mode := "/s"
+		if strings.HasPrefix(action, "restart_schedule_") {
+			prefix = "restart_schedule_"
+			mode = "/r"
+		}
+		seconds, err := strconv.Atoi(strings.TrimPrefix(action, prefix))
 		if err != nil || seconds <= 0 {
-			return fmt.Errorf("invalid shutdown schedule: %s", action)
+			return fmt.Errorf("invalid power schedule: %s", action)
 		}
 		_ = exec.CommandContext(ctx, "shutdown.exe", "/a").Run()
-		cmd := exec.CommandContext(ctx, "shutdown.exe", "/s", "/t", strconv.Itoa(seconds))
+		cmd := exec.CommandContext(ctx, "shutdown.exe", mode, "/t", strconv.Itoa(seconds))
 		if output, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("schedule shutdown: %w (%s)", err, strings.TrimSpace(string(output)))
+			return fmt.Errorf("schedule power action: %w (%s)", err, strings.TrimSpace(string(output)))
 		}
 		return nil
 	}
@@ -329,12 +445,28 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		}
 		return w.setBrightness(ctx, level)
 	}
+	if strings.HasPrefix(action, "display_brightness_") {
+		level, target, ok := parseDisplayBrightnessAction(strings.TrimPrefix(action, "display_brightness_"))
+		if !ok {
+			return fmt.Errorf("invalid display brightness action: %s", action)
+		}
+		return w.setDisplayDDCBrightness(ctx, target, level)
+	}
 
+	if action == "display_identify_all" {
+		return w.identifyAllDisplays(ctx)
+	}
 	if strings.HasPrefix(action, "display_identify_") {
 		return w.identifyDisplay(ctx, strings.TrimPrefix(action, "display_identify_"))
 	}
 	if strings.HasPrefix(action, "window_move_display_") {
 		return w.moveForegroundWindowToDisplay(ctx, strings.TrimPrefix(action, "window_move_display_"))
+	}
+	if strings.HasPrefix(action, "display_power_off_") {
+		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_off_"), vcpPowerOff)
+	}
+	if strings.HasPrefix(action, "display_power_on_") {
+		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_on_"), vcpPowerOn)
 	}
 
 	var cmd *exec.Cmd
@@ -460,17 +592,229 @@ func (w *WindowsExecutor) setDisplayPower(power int32) error {
 	return nil
 }
 
+func (w *WindowsExecutor) setDisplayDDCPower(ctx context.Context, target string, power uint32) error {
+	return w.setDisplayVCPFeature(ctx, target, vcpCodePowerMode, power, "power")
+}
+
+func (w *WindowsExecutor) setDisplayDDCBrightness(ctx context.Context, target string, level int) error {
+	if level < 0 {
+		level = 0
+	}
+	if level > 100 {
+		level = 100
+	}
+	return w.setDisplayVCPFeature(ctx, target, vcpCodeBrightness, uint32(level), "brightness")
+}
+
+func (w *WindowsExecutor) DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error) {
+	if err := ctx.Err(); err != nil {
+		return DisplayCapabilities{}, err
+	}
+	display, err := w.displayByID(ctx, target)
+	if err != nil {
+		return DisplayCapabilities{}, err
+	}
+	hmonitor, err := w.monitorHandleForDisplay(display)
+	if err != nil {
+		return DisplayCapabilities{}, err
+	}
+
+	var count uint32
+	result, _, callErr := procPhysicalCount.Call(hmonitor, uintptr(unsafe.Pointer(&count)))
+	if result == 0 {
+		return DisplayCapabilities{}, fmt.Errorf("DDC/CI monitor count unavailable for E%d: %w", display.Index, callErr)
+	}
+	if count == 0 {
+		return DisplayCapabilities{}, fmt.Errorf("DDC/CI physical monitor not found for E%d", display.Index)
+	}
+
+	monitors := make([]physicalMonitor, count)
+	result, _, callErr = procPhysicalMonitors.Call(
+		hmonitor,
+		uintptr(count),
+		uintptr(unsafe.Pointer(&monitors[0])),
+	)
+	if result == 0 {
+		return DisplayCapabilities{}, fmt.Errorf("DDC/CI physical monitor unavailable for E%d: %w", display.Index, callErr)
+	}
+	defer procDestroyMonitors.Call(uintptr(count), uintptr(unsafe.Pointer(&monitors[0])))
+
+	brightness := probeDisplayVCPFeature(monitors, vcpCodeBrightness, "brightness")
+	power := probeDisplayVCPFeature(monitors, vcpCodePowerMode, "power")
+	supported := brightness.Supported || power.Supported
+	message := ""
+	if !supported {
+		message = brightness.Message
+		if message == "" {
+			message = power.Message
+		}
+		if message == "" {
+			message = "DDC/CI not supported"
+		}
+	}
+	return DisplayCapabilities{
+		TargetID:         display.ID,
+		DisplayIndex:     display.Index,
+		DisplayName:      display.Name,
+		PhysicalMonitors: int(count),
+		Supported:        supported,
+		Brightness:       brightness,
+		Power:            power,
+		Message:          message,
+	}, nil
+}
+
+func probeDisplayVCPFeature(monitors []physicalMonitor, code uint32, label string) DisplayFeatureProbe {
+	var firstErr error
+	for _, monitor := range monitors {
+		var valueType uint32
+		var current uint32
+		var maximum uint32
+		result, _, callErr := procGetVCPFeature.Call(
+			monitor.Handle,
+			uintptr(code),
+			uintptr(unsafe.Pointer(&valueType)),
+			uintptr(unsafe.Pointer(&current)),
+			uintptr(unsafe.Pointer(&maximum)),
+		)
+		if result != 0 {
+			return DisplayFeatureProbe{
+				Supported: true,
+				Current:   current,
+				Maximum:   maximum,
+			}
+		}
+		if firstErr == nil {
+			description := utf16String(monitor.Description[:])
+			if description == "" {
+				description = label
+			}
+			firstErr = fmt.Errorf("DDC/CI %s query failed for %s: %w", label, description, callErr)
+		}
+	}
+	message := fmt.Sprintf("DDC/CI %s query failed", label)
+	if firstErr != nil {
+		message = firstErr.Error()
+	}
+	return DisplayFeatureProbe{Message: message}
+}
+
+func (w *WindowsExecutor) setDisplayVCPFeature(ctx context.Context, target string, code uint32, value uint32, label string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	display, err := w.displayByID(ctx, target)
+	if err != nil {
+		return err
+	}
+	hmonitor, err := w.monitorHandleForDisplay(display)
+	if err != nil {
+		return err
+	}
+
+	var count uint32
+	result, _, callErr := procPhysicalCount.Call(hmonitor, uintptr(unsafe.Pointer(&count)))
+	if result == 0 {
+		return fmt.Errorf("DDC/CI %s monitor count unavailable for E%d: %w", label, display.Index, callErr)
+	}
+	if count == 0 {
+		return fmt.Errorf("DDC/CI %s physical monitor not found for E%d", label, display.Index)
+	}
+
+	monitors := make([]physicalMonitor, count)
+	result, _, callErr = procPhysicalMonitors.Call(
+		hmonitor,
+		uintptr(count),
+		uintptr(unsafe.Pointer(&monitors[0])),
+	)
+	if result == 0 {
+		return fmt.Errorf("DDC/CI %s physical monitor unavailable for E%d: %w", label, display.Index, callErr)
+	}
+	defer procDestroyMonitors.Call(uintptr(count), uintptr(unsafe.Pointer(&monitors[0])))
+
+	success := 0
+	var firstErr error
+	for _, monitor := range monitors {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		result, _, callErr = procSetVCPFeature.Call(
+			monitor.Handle,
+			uintptr(code),
+			uintptr(value),
+		)
+		if result != 0 {
+			success++
+			continue
+		}
+		if firstErr == nil {
+			description := utf16String(monitor.Description[:])
+			if description == "" {
+				description = fmt.Sprintf("E%d", display.Index)
+			}
+			firstErr = fmt.Errorf("DDC/CI %s command failed for %s: %w", label, description, callErr)
+		}
+	}
+	if success == 0 {
+		if firstErr != nil {
+			return firstErr
+		}
+		return fmt.Errorf("DDC/CI %s command failed for E%d", label, display.Index)
+	}
+	return nil
+}
+
+func parseDisplayBrightnessAction(value string) (int, string, bool) {
+	levelText, target, ok := strings.Cut(value, "_")
+	if !ok || target == "" {
+		return 0, "", false
+	}
+	level, err := strconv.Atoi(levelText)
+	if err != nil {
+		return 0, "", false
+	}
+	return level, target, true
+}
+
 func (w *WindowsExecutor) identifyDisplay(ctx context.Context, target string) error {
 	display, err := w.displayByID(ctx, target)
 	if err != nil {
 		return err
 	}
-	label := fmt.Sprintf("E%d", display.Index)
-	if display.Name != "" {
-		label = fmt.Sprintf("%s  %s", label, escapePowerShellSingle(display.Name))
+	return w.identifyDisplays(ctx, []DisplayInfo{display})
+}
+
+func (w *WindowsExecutor) identifyAllDisplays(ctx context.Context) error {
+	displays, err := w.Displays(ctx)
+	if err != nil {
+		return err
 	}
-	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.TopMost = $true; $f.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $f.Bounds = New-Object Drawing.Rectangle(%d, %d, %d, %d); $label = New-Object Windows.Forms.Label; $label.Dock = 'Fill'; $label.TextAlign = 'MiddleCenter'; $label.ForeColor = [Drawing.Color]::White; $label.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $label.Font = New-Object Drawing.Font('Segoe UI', 64, [Drawing.FontStyle]::Bold); $label.Text = '%s'; $f.Controls.Add($label); $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1800; $timer.Add_Tick({ $timer.Stop(); $f.Close() }); $timer.Start(); [Windows.Forms.Application]::Run($f)`,
-		display.X, display.Y, maxInt(display.Width, 640), maxInt(display.Height, 360), label)
+	if len(displays) == 0 {
+		return errors.New("no display found")
+	}
+	return w.identifyDisplays(ctx, displays)
+}
+
+func (w *WindowsExecutor) identifyDisplays(ctx context.Context, displays []DisplayInfo) error {
+	var builder strings.Builder
+	builder.WriteString("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $forms = @();")
+	for _, display := range displays {
+		label := fmt.Sprintf("E%d", display.Index)
+		if display.Name != "" {
+			label = fmt.Sprintf("%s  %s", label, display.Name)
+		}
+		fmt.Fprintf(
+			&builder,
+			`$f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.TopMost = $true; $f.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $f.Opacity = 0.92; $f.Bounds = New-Object Drawing.Rectangle(%d, %d, %d, %d); $label = New-Object Windows.Forms.Label; $label.Dock = 'Fill'; $label.TextAlign = 'MiddleCenter'; $label.ForeColor = [Drawing.Color]::White; $label.BackColor = [Drawing.Color]::FromArgb(16, 22, 28); $label.Font = New-Object Drawing.Font('Segoe UI', 64, [Drawing.FontStyle]::Bold); $label.Text = '%s'; $f.Controls.Add($label); $forms += $f; $f.Show();`,
+			display.X,
+			display.Y,
+			maxInt(display.Width, 640),
+			maxInt(display.Height, 360),
+			escapePowerShellSingle(label),
+		)
+	}
+	builder.WriteString(`$timer = New-Object Windows.Forms.Timer; $timer.Interval = 2200; $timer.Add_Tick({ $timer.Stop(); foreach ($f in $forms) { $f.Close() }; [Windows.Forms.Application]::ExitThread() }); $timer.Start(); [Windows.Forms.Application]::Run();`)
+	script := builder.String()
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("identify display: %w (%s)", err, strings.TrimSpace(string(output)))
@@ -531,6 +875,129 @@ func (w *WindowsExecutor) displayByID(ctx context.Context, target string) (Displ
 	return DisplayInfo{}, fmt.Errorf("display not found: %s", target)
 }
 
+func (w *WindowsExecutor) displayContainingRect(ctx context.Context, rect monitorRect) (DisplayInfo, bool) {
+	displays, err := w.Displays(ctx)
+	if err != nil {
+		return DisplayInfo{}, false
+	}
+	centerX := int(rect.Left + (rect.Right-rect.Left)/2)
+	centerY := int(rect.Top + (rect.Bottom-rect.Top)/2)
+	for _, display := range displays {
+		if pointInsideDisplay(centerX, centerY, display) {
+			return display, true
+		}
+	}
+	bestArea := 0
+	var best DisplayInfo
+	for _, display := range displays {
+		area := rectDisplayIntersectionArea(rect, display)
+		if area > bestArea {
+			bestArea = area
+			best = display
+		}
+	}
+	if bestArea > 0 {
+		return best, true
+	}
+	for _, display := range displays {
+		if display.Primary {
+			return display, true
+		}
+	}
+	if len(displays) > 0 {
+		return displays[0], true
+	}
+	return DisplayInfo{}, false
+}
+
+func pointInsideDisplay(x, y int, display DisplayInfo) bool {
+	return x >= display.X &&
+		y >= display.Y &&
+		x < display.X+display.Width &&
+		y < display.Y+display.Height
+}
+
+func rectDisplayIntersectionArea(rect monitorRect, display DisplayInfo) int {
+	left := maxInt(int(rect.Left), display.X)
+	top := maxInt(int(rect.Top), display.Y)
+	right := minInt(int(rect.Right), display.X+display.Width)
+	bottom := minInt(int(rect.Bottom), display.Y+display.Height)
+	if right <= left || bottom <= top {
+		return 0
+	}
+	return (right - left) * (bottom - top)
+}
+
+func (w *WindowsExecutor) monitorHandleForDisplay(display DisplayInfo) (uintptr, error) {
+	search := monitorSearch{display: display}
+	callback := syscall.NewCallback(func(hmonitor, hdcMonitor, rectPtr, data uintptr) uintptr {
+		item := (*monitorSearch)(unsafe.Pointer(data))
+		var info monitorInfoEx
+		info.CbSize = uint32(unsafe.Sizeof(info))
+		result, _, _ := procGetMonitorInfo.Call(hmonitor, uintptr(unsafe.Pointer(&info)))
+		if result == 0 {
+			return 1
+		}
+		deviceName := utf16String(info.Device[:])
+		if monitorMatchesDisplay(item.display, deviceName, info.Monitor) {
+			item.handle = hmonitor
+			return 0
+		}
+		return 1
+	})
+	result, _, callErr := procEnumDisplayMonitors.Call(
+		0,
+		0,
+		callback,
+		uintptr(unsafe.Pointer(&search)),
+	)
+	if search.handle != 0 {
+		return search.handle, nil
+	}
+	if result == 0 {
+		return 0, fmt.Errorf("enum display monitors: %w", callErr)
+	}
+	return 0, fmt.Errorf("monitor handle not found for E%d", display.Index)
+}
+
+type monitorSearch struct {
+	display DisplayInfo
+	handle  uintptr
+}
+
+func monitorMatchesDisplay(display DisplayInfo, deviceName string, rect monitorRect) bool {
+	if deviceName != "" && strings.EqualFold(deviceName, display.DeviceName) {
+		return true
+	}
+	if display.Width <= 0 || display.Height <= 0 {
+		return false
+	}
+	return int(rect.Left) == display.X &&
+		int(rect.Top) == display.Y &&
+		int(rect.Right-rect.Left) == display.Width &&
+		int(rect.Bottom-rect.Top) == display.Height
+}
+
+func (w *WindowsExecutor) displayForPreview(ctx context.Context, target string) (DisplayInfo, error) {
+	target = strings.TrimSpace(target)
+	displays, err := w.Displays(ctx)
+	if err != nil {
+		return DisplayInfo{}, err
+	}
+	if target != "" {
+		return w.displayByID(ctx, target)
+	}
+	if len(displays) == 0 {
+		return DisplayInfo{}, fmt.Errorf("display not found")
+	}
+	for _, display := range displays {
+		if display.Primary {
+			return display, nil
+		}
+	}
+	return displays[0], nil
+}
+
 func (w *WindowsExecutor) wakeDisplay() error {
 	if err := w.setDisplayPower(-1); err != nil {
 		return err
@@ -553,6 +1020,47 @@ func utf16String(values []uint16) string {
 	return syscall.UTF16ToString(values)
 }
 
+func windowTitle(hwnd uintptr) string {
+	length, _, _ := procGetWindowTextLength.Call(hwnd)
+	if length == 0 {
+		return ""
+	}
+	buffer := make([]uint16, int(length)+1)
+	result, _, _ := procGetWindowText.Call(hwnd, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
+	if result == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buffer[:result])
+}
+
+func windowClassName(hwnd uintptr) string {
+	buffer := make([]uint16, 256)
+	result, _, _ := procGetClassName.Call(hwnd, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
+	if result == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buffer[:result])
+}
+
+func processName(pid uint32) string {
+	if pid == 0 {
+		return ""
+	}
+	handle, _, _ := procOpenProcess.Call(uintptr(processQueryLimitedInformation), 0, uintptr(pid))
+	if handle == 0 {
+		return ""
+	}
+	defer procCloseHandle.Call(handle)
+
+	buffer := make([]uint16, 32768)
+	size := uint32(len(buffer))
+	result, _, _ := procQueryFullProcess.Call(handle, 0, uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
+	if result == 0 || size == 0 {
+		return ""
+	}
+	return filepath.Base(syscall.UTF16ToString(buffer[:size]))
+}
+
 func escapePowerShellSingle(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
@@ -562,6 +1070,22 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func windowRect(hwnd uintptr) (monitorRect, error) {
+	var rect monitorRect
+	result, _, err := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+	if result == 0 {
+		return monitorRect{}, fmt.Errorf("get window rect: %w", err)
+	}
+	return rect, nil
 }
 
 func currentPointer() (point, error) {
@@ -615,6 +1139,10 @@ func keyCode(key string) (byte, error) {
 		return 0xBB, nil
 	case "minus":
 		return 0xBD, nil
+	case "bracketleft", "leftbracket", "[":
+		return 0xDB, nil
+	case "bracketright", "rightbracket", "]":
+		return 0xDD, nil
 	}
 
 	if len(key) == 1 {

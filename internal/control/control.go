@@ -9,6 +9,7 @@ import (
 type DisplayInfo struct {
 	ID         string `json:"id"`
 	Index      int    `json:"index"`
+	Alias      string `json:"alias,omitempty"`
 	DeviceName string `json:"deviceName"`
 	Name       string `json:"name"`
 	Adapter    string `json:"adapter,omitempty"`
@@ -20,9 +21,52 @@ type DisplayInfo struct {
 	Height     int    `json:"height"`
 }
 
+type DisplayFeatureProbe struct {
+	Supported bool   `json:"supported"`
+	Current   uint32 `json:"current,omitempty"`
+	Maximum   uint32 `json:"maximum,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
+type DisplayCapabilities struct {
+	TargetID         string              `json:"targetId"`
+	DisplayIndex     int                 `json:"displayIndex,omitempty"`
+	DisplayName      string              `json:"displayName,omitempty"`
+	PhysicalMonitors int                 `json:"physicalMonitors,omitempty"`
+	Supported        bool                `json:"supported"`
+	Brightness       DisplayFeatureProbe `json:"brightness"`
+	Power            DisplayFeatureProbe `json:"power"`
+	Message          string              `json:"message,omitempty"`
+}
+
+type ScreenPreview struct {
+	ContentType string
+	Data        []byte
+}
+
+type DisplayCapabilityProbe interface {
+	DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error)
+}
+
+type ForegroundWindowInfo struct {
+	Title        string `json:"title"`
+	Process      string `json:"process,omitempty"`
+	ClassName    string `json:"className,omitempty"`
+	PID          uint32 `json:"pid,omitempty"`
+	X            int    `json:"x,omitempty"`
+	Y            int    `json:"y,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	DisplayID    string `json:"displayId,omitempty"`
+	DisplayIndex int    `json:"displayIndex,omitempty"`
+	DisplayName  string `json:"displayName,omitempty"`
+}
+
 type Executor interface {
 	Name() string
 	Displays(ctx context.Context) ([]DisplayInfo, error)
+	ScreenPreview(ctx context.Context, displayID string) (ScreenPreview, error)
+	ForegroundWindow(ctx context.Context) (ForegroundWindowInfo, error)
 	MovePointer(ctx context.Context, dx, dy float64) error
 	Click(ctx context.Context, button string, double bool) error
 	ButtonDown(ctx context.Context, button string) error

@@ -1,11 +1,16 @@
-const CACHE_NAME = "caatv-shell-v3";
+const CACHE_NAME = "caatv-shell-v13";
 const STATIC_ASSETS = [
   "/",
+  "/remote",
   "/host",
+  "/desktop",
+  "/cast",
   "/manifest.webmanifest",
   "/assets/app.css",
   "/assets/app.js",
   "/assets/host.js",
+  "/assets/desktop.js",
+  "/assets/cast.js",
   "/assets/icon.svg"
 ];
 
@@ -38,6 +43,13 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.pathname.startsWith("/api/") || url.pathname === "/ws") {
+    return;
+  }
+
+  if (event.request.mode === "navigate" && ["/", "/remote"].includes(url.pathname) && url.search) {
+    event.respondWith(
+      caches.match(url.pathname).then((cached) => cached || fetch(url.pathname))
+    );
     return;
   }
 
