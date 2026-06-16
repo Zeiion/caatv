@@ -1,13 +1,13 @@
 @echo off
-REM CAATV 一键打包并启动（双击运行）。
-REM 智能跳过未变更的打包，然后启动发布版 exe。
-REM 传参示例： caatv-pack-run.bat -Force / -NoOpen
+REM CAATV one-click package + launch (double-click to run).
+REM Skips the build when the source fingerprint is unchanged, then starts the exe.
+REM Examples: caatv-pack-run.bat -Force / caatv-pack-run.bat -NoOpen
 setlocal
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\caatv-pack-run.ps1" %*
 set EXITCODE=%ERRORLEVEL%
 if not "%EXITCODE%"=="0" (
   echo.
-  echo [caatv] 运行失败，退出码 %EXITCODE%
+  echo [caatv] failed with exit code %EXITCODE%
   pause
 )
 endlocal & exit /b %EXITCODE%

@@ -1,15 +1,23 @@
-# CAATV 一键打包并启动（Windows）
+# CAATV one-click package + launch (Windows).
 #
-# 流程：
-#   1. 计算当前源码指纹（Go 源码 + UI 资源 + 构建配置的 SHA256）。
-#   2. 与上次打包记录的指纹比较；若一致且 exe 已存在，则跳过打包。
-#   3. 指纹变化（或带 -Force / exe 缺失）时调用 caatv.ps1 build 重新打包，并写入新指纹。
-#   4. 通过 caatv.ps1 package-start 启动发布版 exe（默认自动打开控制台页面）。
+# Flow:
+#   1. Compute a fingerprint (SHA256) of the build inputs: Go sources, the
+#      embedded UI assets, and the build config files.
+#   2. Compare it with the fingerprint recorded by the previous package run;
+#      if it matches and the exe already exists, skip the build.
+#   3. When the fingerprint changed (or -Force / the exe is missing), invoke
+#      caatv.ps1 build to repackage, then record the new fingerprint.
+#   4. Launch the release exe via caatv.ps1 package-start (opens the console
+#      page by default).
 #
-# 用法：
-#   .\scripts\caatv-pack-run.ps1            # 智能打包并启动
-#   .\scripts\caatv-pack-run.ps1 -Force     # 忽略指纹，强制重新打包
-#   .\scripts\caatv-pack-run.ps1 -NoOpen    # 不自动打开浏览器
+# This file is intentionally ASCII-only: Windows PowerShell 5.1 reads .ps1 files
+# in the system ANSI codepage unless they carry a BOM, so non-ASCII text breaks
+# parsing on non-UTF-8 locales. Keep it ASCII.
+#
+# Usage:
+#   .\scripts\caatv-pack-run.ps1            # smart package + launch
+#   .\scripts\caatv-pack-run.ps1 -Force     # ignore fingerprint, always rebuild
+#   .\scripts\caatv-pack-run.ps1 -NoOpen    # do not open the browser
 #   .\scripts\caatv-pack-run.ps1 -Foreground
 
 [CmdletBinding()]
@@ -29,10 +37,10 @@ $RepoRoot = Split-Path -Parent $ScriptDir
 $Caatv = Join-Path $ScriptDir "caatv.ps1"
 
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "go.mod"))) {
-  throw "未找到 go.mod，请在 CAATV 源码仓库中运行该脚本"
+  throw "go.mod not found; run this script from the CAATV source repository"
 }
 if (-not (Test-Path -LiteralPath $Caatv)) {
-  throw "未找到 caatv.ps1：$Caatv"
+  throw "caatv.ps1 not found: $Caatv"
 }
 
 function Write-Step {
@@ -50,7 +58,8 @@ function Resolve-ReleaseDir {
   return (Join-Path $RepoRoot "dist\caatv-windows-amd64")
 }
 
-# 收集影响构建产物的源码文件：Go 源码（排除测试）、嵌入的 UI 资源、构建配置。
+# Collect the files that affect the build output: Go sources (excluding tests),
+# the embedded UI assets, and the build config files.
 function Get-SourceFiles {
   param([string]$Root)
   $files = New-Object System.Collections.Generic.List[string]
@@ -74,7 +83,7 @@ function Get-SourceFiles {
   return $files
 }
 
-# 把所有源码文件的内容与相对路径汇总成一个稳定的 SHA256 指纹。
+# Fold every source file's path + content into one stable SHA256 fingerprint.
 function Get-SourceHash {
   param([string]$Root)
   $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -98,7 +107,7 @@ $ReleaseDir = Resolve-ReleaseDir
 $ExePath = Join-Path $ReleaseDir "caatv.exe"
 $HashPath = Join-Path $ReleaseDir ".source-hash"
 
-Write-Step "计算源码指纹…"
+Write-Step "Computing source fingerprint..."
 $currentHash = Get-SourceHash -Root $RepoRoot
 $storedHash = ""
 if (Test-Path -LiteralPath $HashPath) {
@@ -107,31 +116,32 @@ if (Test-Path -LiteralPath $HashPath) {
 $exeExists = Test-Path -LiteralPath $ExePath
 
 if (-not $Force -and $exeExists -and $storedHash -eq $currentHash) {
-  Write-Step "源码未变更（hash $($currentHash.Substring(0, 12))…），跳过打包"
+  Write-Step "Source unchanged (hash $($currentHash.Substring(0, 12))...), skipping build"
 } else {
   if ($Force) {
-    Write-Step "已指定 -Force，强制重新打包…"
+    Write-Step "-Force specified, rebuilding..."
   } elseif (-not $exeExists) {
-    Write-Step "未找到发布版 exe，开始打包…"
+    Write-Step "Release exe missing, building..."
   } else {
-    Write-Step "源码已变更，开始打包…"
+    Write-Step "Source changed, building..."
   }
 
   $buildArgs = @("build")
   if ($DistDir) { $buildArgs += @("-DistDir", $DistDir) }
   & $Caatv @buildArgs
   if ($LASTEXITCODE -ne 0) {
-    throw "打包失败（caatv.ps1 build 退出码 $LASTEXITCODE）"
+    throw "package failed (caatv.ps1 build exit code $LASTEXITCODE)"
   }
-  # Build-Release 会重建发布目录，因此指纹必须在打包之后写入。
+  # Build-Release recreates the release directory, so record the fingerprint
+  # only after the build completes.
   if (-not (Test-Path -LiteralPath $ReleaseDir)) {
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
   }
   Set-Content -LiteralPath $HashPath -Value $currentHash -NoNewline
-  Write-Step "打包完成，已记录指纹"
+  Write-Step "Package complete, fingerprint recorded"
 }
 
-Write-Step "启动 CAATV…"
+Write-Step "Launching CAATV..."
 $startArgs = @("package-start")
 if (-not $NoOpen) { $startArgs += "-Open" }
 if ($Foreground) { $startArgs += "-Foreground" }
