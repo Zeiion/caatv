@@ -45,8 +45,10 @@ if (-not (Test-Path -LiteralPath $Caatv)) {
 
 function Write-Step {
   param([string]$Message)
-  Write-Host "[caatv] $Message"
+  Write-Host "[caatv] $Message" -ForegroundColor Cyan
 }
+
+$TotalWatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Resolve-ReleaseDir {
   if ($DistDir) {
@@ -126,22 +128,26 @@ if (-not $Force -and $exeExists -and $storedHash -eq $currentHash) {
     Write-Step "Source changed, building..."
   }
 
+  Write-Step "Packaging now. The first build also compiles dependencies and"
+  Write-Step "may take 1-3 minutes; live 'go build -v' output appears below."
+  $buildWatch = [System.Diagnostics.Stopwatch]::StartNew()
   $buildArgs = @("build")
   if ($DistDir) { $buildArgs += @("-DistDir", $DistDir) }
   & $Caatv @buildArgs
   if ($LASTEXITCODE -ne 0) {
     throw "package failed (caatv.ps1 build exit code $LASTEXITCODE)"
   }
+  $buildWatch.Stop()
   # Build-Release recreates the release directory, so record the fingerprint
   # only after the build completes.
   if (-not (Test-Path -LiteralPath $ReleaseDir)) {
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
   }
   Set-Content -LiteralPath $HashPath -Value $currentHash -NoNewline
-  Write-Step "Package complete, fingerprint recorded"
+  Write-Step ("Package complete in {0:n1}s, fingerprint recorded" -f $buildWatch.Elapsed.TotalSeconds)
 }
 
-Write-Step "Launching CAATV..."
+Write-Step ("Launching CAATV... (elapsed {0:n1}s)" -f $TotalWatch.Elapsed.TotalSeconds)
 $startArgs = @("package-start")
 if (-not $NoOpen) { $startArgs += "-Open" }
 if ($Foreground) { $startArgs += "-Foreground" }

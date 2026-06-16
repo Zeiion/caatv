@@ -386,8 +386,13 @@ function Build-Release {
     $env:CGO_ENABLED = "0"
     Push-Location $RepoRoot
     try {
-      & go build -trimpath "-ldflags=-s -w" -o $ExePath .\cmd\caatv-server
+      Write-CaatvLog "compiling server (go build -v; the first run also compiles dependencies)"
+      $BuildWatch = [System.Diagnostics.Stopwatch]::StartNew()
+      # -v streams each package as it compiles so the build never looks frozen.
+      & go build -v -trimpath "-ldflags=-s -w" -o $ExePath .\cmd\caatv-server
       if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+      $BuildWatch.Stop()
+      Write-CaatvLog ("server compiled in {0:n1}s" -f $BuildWatch.Elapsed.TotalSeconds)
     } finally {
       Pop-Location
     }
