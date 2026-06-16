@@ -115,6 +115,29 @@ func main() {
 	}
 }
 
+// watchParentProcess shuts the server down when the launcher that started it
+// (passed via --parent-pid) goes away, so a sidecar/server never outlives its
+// owner. It polls liveness and cancels the run context once the parent is gone.
+func watchParentProcess(ctx context.Context, pid int, logger *log.Logger, onExit context.CancelFunc) {
+	if pid <= 0 {
+		return
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !parentProcessAlive(pid) {
+				logger.Printf("parent process %d exited; shutting down", pid)
+				onExit()
+				return
+			}
+		}
+	}
+}
+
 func fatalf(logger *log.Logger, format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	logger.Print(message)

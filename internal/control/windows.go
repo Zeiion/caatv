@@ -567,6 +567,17 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 	var cmd *exec.Cmd
 	switch launcher.Kind {
 	case "url":
+		// The cast receiver must auto-play with sound. Regular browsers block
+		// autoplay-with-audio without a user gesture, so prefer a Chromium
+		// browser launched with the autoplay policy disabled in a clean app
+		// window. Fall back to the default browser when none is available.
+		if launcher.ID == "cast-receiver" {
+			if receiver := chromiumCastReceiverCommand(ctx, launcher.Target); receiver != nil {
+				if err := receiver.Start(); err == nil {
+					return nil
+				}
+			}
+		}
 		cmd = exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
 	case "command":
 		cmd = exec.CommandContext(ctx, launcher.Target)
@@ -577,6 +588,50 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 		return fmt.Errorf("launch %s: %w", launcher.Name, err)
 	}
 	return nil
+}
+
+// chromiumCastReceiverCommand builds a command that opens the cast receiver in a
+// dedicated Chromium app window with autoplay unlocked. A separate user-data-dir
+// guarantees a fresh process so the --autoplay-policy flag actually takes effect
+// even when the user already has the browser open. Returns nil when no supported
+// Chromium browser is installed so the caller can fall back to the default one.
+func chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
+	browser := findChromiumBrowser()
+	if browser == "" {
+		return nil
+	}
+	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
+	return exec.CommandContext(ctx, browser,
+		"--app="+target,
+		"--autoplay-policy=no-user-gesture-required",
+		"--user-data-dir="+profileDir,
+		"--no-first-run",
+		"--no-default-browser-check",
+	)
+}
+
+func findChromiumBrowser() string {
+	roots := make([]string, 0, 3)
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+		if dir := os.Getenv(env); dir != "" {
+			roots = append(roots, dir)
+		}
+	}
+	candidates := []string{
+		`Google\Chrome\Application\chrome.exe`,
+		`Microsoft\Edge\Application\msedge.exe`,
+		`BraveSoftware\Brave-Browser\Application\brave.exe`,
+		`Chromium\Application\chrome.exe`,
+	}
+	for _, suffix := range candidates {
+		for _, root := range roots {
+			path := filepath.Join(root, suffix)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				return path
+			}
+		}
+	}
+	return ""
 }
 
 func (w *WindowsExecutor) StartTVMode(ctx context.Context, launcher store.Launcher, fullscreenKey string) error {

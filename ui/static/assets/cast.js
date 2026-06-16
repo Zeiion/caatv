@@ -12,7 +12,12 @@ let castOsdVolume = 50;
 let castOsdMuted = false;
 let castFrameFallbackTimer = 0;
 let castFrameLoadedForID = "";
+let castMediaRetry = 0;
+let castMediaRetryTimer = 0;
+let castResumeTarget = 0;
+let castGateActive = false;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
+const CAST_MEDIA_MAX_RETRY = 3;
 
 document.addEventListener("DOMContentLoaded", () => {
   castUI.osd = document.getElementById("castOsd");
@@ -32,11 +37,17 @@ document.addEventListener("DOMContentLoaded", () => {
   castUI.playButton = document.getElementById("castPlayButton");
   castUI.fullscreenButton = document.getElementById("castFullscreenButton");
   castUI.stopButton = document.getElementById("castStopButton");
+  castUI.gate = document.getElementById("castGate");
+  castUI.gateButton = document.getElementById("castGateButton");
+  castUI.gateIcon = document.getElementById("castGateIcon");
+  castUI.gateLabel = document.getElementById("castGateLabel");
+  castUI.gateHint = document.getElementById("castGateHint");
 
   castUI.playButton.addEventListener("click", () => sendCastControl("play_pause"));
   castUI.fullscreenButton.addEventListener("click", () => sendCastControl("fullscreen"));
   castUI.stopButton.addEventListener("click", stopCast);
   castUI.externalOpenButton?.addEventListener("click", () => sendCastControl("open_external"));
+  bindCastGate();
   bindReceiverStateEvents();
   reportReceiverPresence();
   refreshCastStatus();
@@ -50,7 +61,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function bindReceiverStateEvents() {
   const video = castUI.video;
-  video.addEventListener("loadedmetadata", () => reportReceiverState("loaded", true));
+  video.addEventListener("loadedmetadata", () => {
+    applyCastResume();
+    reportReceiverState("loaded", true);
+  });
   video.addEventListener("durationchange", () => reportReceiverState("loaded", true));
   video.addEventListener("canplay", () => reportReceiverState(video.paused ? "loaded" : "playing", true));
   video.addEventListener("play", () => reportReceiverState("playing", true));
@@ -59,10 +73,7 @@ function bindReceiverStateEvents() {
   video.addEventListener("waiting", () => reportReceiverState("loading", true));
   video.addEventListener("timeupdate", () => reportReceiverState(video.paused ? "paused" : "playing"));
   video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
-  video.addEventListener("error", () => {
-    const code = video.error?.code ? `媒体错误 ${video.error.code}` : "媒体加载失败";
-    reportReceiverState("error", true, code);
-  });
+  video.addEventListener("error", handleCastMediaError);
   castUI.frame.addEventListener("load", () => {
     castFrameLoadedForID = castStatus?.id || "";
     clearCastFrameFallback();
@@ -246,6 +257,10 @@ function renderCastStatus(status) {
     castLastReportAt = 0;
     castExternalOpenedForID = "";
     castUI.externalPanel?.classList.add("hidden");
+    window.clearTimeout(castMediaRetryTimer);
+    castMediaRetry = 0;
+    castResumeTarget = 0;
+    hideCastGate();
     return;
   }
 
@@ -275,6 +290,14 @@ function loadCastTarget(status) {
 
   if (isMedia) {
     castUI.frame.removeAttribute("src");
+    window.clearTimeout(castMediaRetryTimer);
+    castMediaRetry = 0;
+    // Resume where the session left off (e.g. after a receiver relaunch/crash);
+    // a brand-new cast reports position 0 so it simply starts from the top.
+    castResumeTarget = Number(status.positionSeconds) || 0;
+    // Try sound-on for every new media so the computer auto-plays with audio
+    // whenever the browser allows it (e.g. launched with the autoplay flag).
+    castUI.video.muted = false;
     castUI.video.src = status.url;
     syncCastVideoVolumeState(castUI.video);
     reportReceiverState("loading", true);
@@ -283,6 +306,7 @@ function loadCastTarget(status) {
     castUI.video.pause();
     castUI.video.removeAttribute("src");
     castFrameLoadedForID = "";
+    hideCastGate();
     castUI.frame.src = status.url;
     reportReceiverState("loading", true);
     scheduleCastFrameFallback(status);
@@ -318,17 +342,41 @@ function clearCastFrameFallback() {
   castFrameFallbackTimer = 0;
 }
 
+// playCastVideo guarantees the receiver actually starts playing: it first tries
+// to play with sound, and if the browser's autoplay policy blocks that it falls
+// back to muted playback (always permitted) while surfacing a one-tap gate to
+// restore sound. This is what makes "电脑自动播放" reliable across browsers even
+// when the receiver was not launched with the autoplay flag.
 function playCastVideo() {
-  const promise = castUI.video.play();
+  const video = castUI.video;
+  const promise = video.play();
   if (!promise?.catch) {
+    hideCastGate();
     return;
   }
   promise
-    .then(() => reportReceiverState("playing", true))
-    .catch((error) => {
-      const message = castAutoplayErrorMessage(error);
-      reportReceiverState("paused", true, message);
-      showCastOsd("接收页等待播放", message);
+    .then(() => {
+      hideCastGate();
+      reportReceiverState("playing", true);
+    })
+    .catch(() => {
+      video.muted = true;
+      syncCastVideoVolumeState(video);
+      const muted = video.play();
+      if (!muted?.catch) {
+        showCastGate("unmute");
+        return;
+      }
+      muted
+        .then(() => {
+          showCastGate("unmute");
+          reportReceiverState("playing", true);
+        })
+        .catch((error) => {
+          showCastGate("play");
+          const message = castAutoplayErrorMessage(error);
+          reportReceiverState("paused", true, message);
+        });
     });
 }
 
@@ -337,6 +385,113 @@ function castAutoplayErrorMessage(error) {
     return "浏览器阻止自动播放，请在接收页点击播放或允许自动播放";
   }
   return error?.message || "媒体自动播放失败";
+}
+
+function bindCastGate() {
+  castUI.gateButton?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    resumeCastSound();
+  });
+  // Any real user gesture on the receiver page satisfies the autoplay policy, so
+  // a tap/click/keypress anywhere restores sound while the gate is showing.
+  ["pointerdown", "keydown"].forEach((type) => {
+    document.addEventListener(type, () => {
+      if (castGateActive) {
+        resumeCastSound();
+      }
+    });
+  });
+}
+
+function resumeCastSound() {
+  const video = castUI.video;
+  if (!video) {
+    return;
+  }
+  video.muted = false;
+  syncCastVideoVolumeState(video);
+  video.play().then(() => {
+    hideCastGate();
+    reportReceiverState(video.paused ? "paused" : "playing", true);
+  }).catch(() => {
+    video.muted = true;
+    syncCastVideoVolumeState(video);
+    video.play().catch(() => {});
+  });
+}
+
+function showCastGate(mode) {
+  castGateActive = true;
+  if (!castUI.gate) {
+    return;
+  }
+  const unmute = mode === "unmute";
+  if (castUI.gateIcon) {
+    castUI.gateIcon.textContent = unmute ? "🔊" : "▶";
+  }
+  if (castUI.gateLabel) {
+    castUI.gateLabel.textContent = unmute ? "点击恢复声音" : "点击开始播放";
+  }
+  if (castUI.gateHint) {
+    castUI.gateHint.textContent = unmute
+      ? "已自动静音播放，点按任意位置即可恢复声音。"
+      : "浏览器拦截了自动播放，点按任意位置开始播放。";
+  }
+  castUI.gate.classList.toggle("is-unmute", unmute);
+  castUI.gate.classList.toggle("is-play", !unmute);
+  castUI.gate.classList.remove("hidden");
+}
+
+function hideCastGate() {
+  castGateActive = false;
+  castUI.gate?.classList.add("hidden");
+}
+
+function applyCastResume() {
+  const video = castUI.video;
+  const target = castResumeTarget;
+  castResumeTarget = 0;
+  if (!video || !(target > 1)) {
+    return;
+  }
+  const duration = Number(video.duration);
+  if (Number.isFinite(duration) && duration > 0 && target >= duration - 1) {
+    return;
+  }
+  try {
+    video.currentTime = target;
+  } catch {
+    // currentTime is not settable yet; the next load attempt will retry.
+  }
+}
+
+// handleCastMediaError keeps a flaky source alive by retrying the load a few
+// times with backoff (resuming the last position) before giving up, instead of
+// dead-ending the cast on the first transient CDN/network error.
+function handleCastMediaError() {
+  const video = castUI.video;
+  if (!castStatus?.active || castStatus.mode !== "media") {
+    return;
+  }
+  if (castMediaRetry >= CAST_MEDIA_MAX_RETRY) {
+    const code = video.error?.code ? `媒体错误 ${video.error.code}` : "媒体加载失败";
+    reportReceiverState("error", true, code);
+    return;
+  }
+  castMediaRetry += 1;
+  const delay = Math.min(8000, 1000 * 2 ** (castMediaRetry - 1));
+  reportReceiverState("loading", true);
+  showCastOsd("接收页重连中", `第 ${castMediaRetry} 次重试媒体`);
+  window.clearTimeout(castMediaRetryTimer);
+  castMediaRetryTimer = window.setTimeout(() => {
+    if (!castStatus?.active || castStatus.mode !== "media" || !castStatus.url) {
+      return;
+    }
+    castResumeTarget = Number(castStatus.positionSeconds) || castResumeTarget;
+    video.src = castStatus.url;
+    video.load?.();
+    playCastVideo();
+  }, delay);
 }
 
 function applyCastCommand(status) {

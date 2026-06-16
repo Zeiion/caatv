@@ -236,6 +236,7 @@ const state = {
   castQueue: readStoredCastQueue(),
   castQueueMax: MAX_CAST_QUEUE,
   pendingSharedFiles: null,
+  pendingSharedCast: null,
   commandSearchQuery: "",
   commandSearchResults: [],
   hostDiscoveryRefreshing: false,
@@ -749,8 +750,11 @@ function applyRouteFromURL() {
     localStorage.setItem(STORAGE_KEYS.activeSubcategories, JSON.stringify(state.activeSubcategories));
     ui.castUrlInput.value = sharedCast.url;
     ui.castTitleInput.value = sharedCast.title;
+    // Queue the shared link so it auto-casts once the device is paired and in
+    // control. Until then the input stays pre-filled as a manual fallback.
+    state.pendingSharedCast = { url: sharedCast.url, title: sharedCast.title };
     removeSharedCastParams(url);
-    showToast("已填入分享链接");
+    showToast("已填入分享链接，正在自动投屏…");
   }
 
   const sharedFile = String(url.searchParams.get("sharedFile") || "").trim();
@@ -6198,6 +6202,7 @@ function renderBootstrap(data) {
   renderWakeManager();
   renderSharedFiles();
   void consumePendingSharedFile();
+  void consumePendingSharedCast(data);
   renderRemoteCast(state.cast);
   renderCastCompatibility();
   renderScheduledShutdown(data.scheduledShutdown);
@@ -12005,6 +12010,27 @@ function sharedFileFolderPath(file) {
     return "";
   }
   return normalized.slice(0, index);
+}
+
+async function consumePendingSharedCast(data) {
+  const pending = state.pendingSharedCast;
+  if (!pending?.url) {
+    return;
+  }
+  // Only auto-cast once the device is paired and actually allowed to control the
+  // host; otherwise leave it pre-filled so the user can start it after pairing.
+  if (!data?.paired || !data?.canControl) {
+    return;
+  }
+  state.pendingSharedCast = null;
+  await startCastPayload({
+    id: newLocalID("cast"),
+    url: pending.url,
+    title: pending.title || "",
+    source: "手机分享",
+    mode: "",
+    addedAt: new Date().toISOString(),
+  }, { toastMessage: "已自动投屏分享链接", clearInputs: true });
 }
 
 async function consumePendingSharedFile() {

@@ -2595,6 +2595,26 @@
     @apply mt-2 min-w-[180px];
   }
 
+  .cast-gate {
+    @apply pointer-events-none absolute inset-0 z-20 grid place-content-center justify-items-center gap-3 px-6 text-center transition-opacity duration-200;
+  }
+
+  .cast-gate.is-play {
+    @apply bg-black/50 backdrop-blur-sm;
+  }
+
+  .cast-gate.is-unmute {
+    @apply content-end pb-[8vh];
+  }
+
+  .cast-gate-button {
+    @apply pointer-events-auto min-w-[200px];
+  }
+
+  .cast-gate .subline {
+    @apply pointer-events-none max-w-[420px];
+  }
+
   .cast-overlay {
     @apply pointer-events-auto absolute left-5 top-5 grid max-w-[520px] gap-4 rounded-lg border border-caa-line bg-[rgba(7,11,15,0.78)] p-4 backdrop-blur-xl;
   }

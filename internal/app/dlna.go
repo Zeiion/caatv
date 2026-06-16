@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/ipv4"
 )
 
 const (
@@ -245,6 +247,29 @@ func configureSSDPConn(conn *net.UDPConn, iface *net.Interface) error {
 		return fmt.Errorf("nil SSDP socket")
 	}
 	return setSSDPMulticastOptions(conn, iface, ssdpMulticastTTL)
+}
+
+// setSSDPMulticastOptions pins outbound SSDP multicast to a known TTL and, when
+// known, a specific interface so announcements leave the right NIC on a
+// multi-homed host. Loopback is enabled so several CAATV roles on one machine
+// still discover each other. x/net/ipv4 handles the per-OS socket details.
+func setSSDPMulticastOptions(conn *net.UDPConn, iface *net.Interface, ttl int) error {
+	if conn == nil {
+		return fmt.Errorf("nil SSDP socket")
+	}
+	packet := ipv4.NewPacketConn(conn)
+	if ttl > 0 {
+		if err := packet.SetMulticastTTL(ttl); err != nil {
+			return fmt.Errorf("set multicast ttl: %w", err)
+		}
+	}
+	_ = packet.SetMulticastLoopback(true)
+	if iface != nil {
+		if err := packet.SetMulticastInterface(iface); err != nil {
+			return fmt.Errorf("set multicast interface %s: %w", iface.Name, err)
+		}
+	}
+	return nil
 }
 
 func ssdpMulticastInterfaces() []net.Interface {

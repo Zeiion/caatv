@@ -2380,6 +2380,54 @@ func stringSliceContains(items []string, needle string) bool {
 	return false
 }
 
+func TestCastReceiverWatchdogRecoversDeadReceiver(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/movie.mp4",
+		"title": "Watchdog Movie",
+		"mode":  "media",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+
+	heartbeat := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":              status.ID,
+		"status":          "playing",
+		"positionSeconds": 30,
+		"durationSeconds": 120,
+	})
+	if heartbeat.Code != http.StatusOK {
+		t.Fatalf("heartbeat status=%d body=%s", heartbeat.Code, heartbeat.Body.String())
+	}
+
+	now := time.Now()
+	if application.recoverCastReceiverIfNeeded(context.Background(), now) {
+		t.Fatal("watchdog should not recover a receiver that is still reporting heartbeats")
+	}
+
+	application.castMu.Lock()
+	application.castSession.ReceiverUpdatedAt = now.Add(-castReceiverRecoverAfter - time.Second)
+	application.castMu.Unlock()
+
+	if !application.recoverCastReceiverIfNeeded(context.Background(), now) {
+		t.Fatal("watchdog should relaunch a receiver that went silent")
+	}
+	if application.recoverCastReceiverIfNeeded(context.Background(), now) {
+		t.Fatal("watchdog should respect the relaunch cooldown")
+	}
+
+	// Initial launch on cast start, plus exactly one watchdog recovery launch.
+	executor.assertCalls(t, []string{"launch:cast-receiver", "launch:cast-receiver"})
+}
+
 func newCastTestApp(t *testing.T) *App {
 	t.Helper()
 	stateStore, err := store.New(filepath.Join(t.TempDir(), "state.json"))

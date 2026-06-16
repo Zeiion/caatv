@@ -69,11 +69,12 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castMu         sync.RWMutex
-	castSession    CastStatus
-	castQueue      []CastQueueItem
-	castBackStack  []CastQueueItem
-	browserMu      sync.RWMutex
+	castMu                 sync.RWMutex
+	castSession            CastStatus
+	castQueue              []CastQueueItem
+	castBackStack          []CastQueueItem
+	castReceiverRelaunchAt time.Time
+	browserMu              sync.RWMutex
 	browserSource  BrowserSource
 	browserCommand BrowserCommand
 	dlnaUUID       string
@@ -467,6 +468,7 @@ func New(opts Options) (*App, error) {
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.startDLNAResponder()
 	app.startMDNSResponder()
+	app.startCastReceiverWatchdog()
 	return app, nil
 }
 

@@ -46,6 +46,13 @@ const (
 	castReceiverStaleAfter  = 12 * time.Second
 	castReceiverStartGrace  = 18 * time.Second
 	castReceiverLostMessage = "投屏接收页心跳超时"
+
+	// Receiver auto-recovery watchdog: how often it checks, how long a once-live
+	// receiver may go silent before it is presumed dead, and the minimum gap
+	// between relaunch attempts so a slow-to-start browser is not double-opened.
+	castReceiverWatchInterval   = 5 * time.Second
+	castReceiverRecoverAfter    = 20 * time.Second
+	castReceiverRecoverCooldown = 30 * time.Second
 )
 
 type CastQueueItem struct {
@@ -942,6 +949,65 @@ func shouldLaunchCastReceiver(before CastStatus, now time.Time) bool {
 		return true
 	}
 	return now.Sub(before.ReceiverUpdatedAt) > castReceiverStaleAfter
+}
+
+// startCastReceiverWatchdog runs a background loop that relaunches the cast
+// receiver when an active media cast stops sending heartbeats (e.g. the receiver
+// window or browser crashed). Combined with the receiver's resume-on-load this
+// makes playback recover on its own without the user re-casting.
+func (a *App) startCastReceiverWatchdog() {
+	go func() {
+		ticker := time.NewTicker(castReceiverWatchInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.done:
+				return
+			case <-ticker.C:
+				a.recoverCastReceiverIfNeeded(context.Background(), time.Now())
+			}
+		}
+	}()
+}
+
+func (a *App) recoverCastReceiverIfNeeded(ctx context.Context, now time.Time) bool {
+	a.castMu.Lock()
+	status, ok := a.castReceiverRecoveryTargetLocked(now)
+	if ok {
+		a.castReceiverRelaunchAt = now
+	}
+	a.castMu.Unlock()
+	if !ok {
+		return false
+	}
+	if err := a.openCastReceiver(ctx, status); err != nil {
+		a.logger.Printf("cast receiver auto-recover failed: %v", err)
+		return false
+	}
+	a.logEvent("投屏接收页掉线，已自动重新拉起：%s", status.Title)
+	return true
+}
+
+// castReceiverRecoveryTargetLocked decides whether the live media cast needs its
+// receiver relaunched. It only acts on a receiver that was alive (heartbeat seen)
+// and then went silent past the recovery threshold, with a cooldown between
+// attempts. Casts that never reported a heartbeat are left to the start-grace
+// error path so a slow first launch is not duplicated. Caller holds castMu.
+func (a *App) castReceiverRecoveryTargetLocked(now time.Time) (CastStatus, bool) {
+	session := a.castSession
+	if !session.Active || !strings.EqualFold(session.Mode, "media") {
+		return CastStatus{}, false
+	}
+	if strings.EqualFold(session.Status, "ended") || strings.EqualFold(session.Status, "stopped") {
+		return CastStatus{}, false
+	}
+	if session.ReceiverUpdatedAt.IsZero() || now.Sub(session.ReceiverUpdatedAt) <= castReceiverRecoverAfter {
+		return CastStatus{}, false
+	}
+	if !a.castReceiverRelaunchAt.IsZero() && now.Sub(a.castReceiverRelaunchAt) < castReceiverRecoverCooldown {
+		return CastStatus{}, false
+	}
+	return a.castStatusResponseLocked(), true
 }
 
 func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
