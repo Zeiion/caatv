@@ -83,10 +83,13 @@ const (
 
 	processQueryLimitedInformation = 0x1000
 
-	vcpCodeBrightness = 0x10
-	vcpCodePowerMode  = 0xD6
-	vcpPowerOn        = 0x01
-	vcpPowerOff       = 0x04
+	vcpCodeBrightness  = 0x10
+	vcpCodeContrast    = 0x12
+	vcpCodeInputSource = 0x60
+	vcpCodeVolume      = 0x62
+	vcpCodePowerMode   = 0xD6
+	vcpPowerOn         = 0x01
+	vcpPowerOff        = 0x04
 )
 
 type displayDevice struct {
@@ -446,11 +449,39 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		return w.setBrightness(ctx, level)
 	}
 	if strings.HasPrefix(action, "display_brightness_") {
-		level, target, ok := parseDisplayBrightnessAction(strings.TrimPrefix(action, "display_brightness_"))
+		level, target, ok := parseDisplayLevelAction(strings.TrimPrefix(action, "display_brightness_"))
 		if !ok {
 			return fmt.Errorf("invalid display brightness action: %s", action)
 		}
 		return w.setDisplayDDCBrightness(ctx, target, level)
+	}
+	if strings.HasPrefix(action, "display_contrast_") {
+		level, target, ok := parseDisplayLevelAction(strings.TrimPrefix(action, "display_contrast_"))
+		if !ok {
+			return fmt.Errorf("invalid display contrast action: %s", action)
+		}
+		return w.setDisplayDDCContrast(ctx, target, level)
+	}
+	if strings.HasPrefix(action, "display_volume_") {
+		level, target, ok := parseDisplayLevelAction(strings.TrimPrefix(action, "display_volume_"))
+		if !ok {
+			return fmt.Errorf("invalid display volume action: %s", action)
+		}
+		return w.setDisplayDDCVolume(ctx, target, level)
+	}
+	if strings.HasPrefix(action, "display_input_") {
+		source, target, ok := parseDisplayInputAction(strings.TrimPrefix(action, "display_input_"))
+		if !ok {
+			return fmt.Errorf("invalid display input action: %s", action)
+		}
+		return w.setDisplayDDCInput(ctx, target, source)
+	}
+	if strings.HasPrefix(action, "display_vcp_") {
+		code, value, target, ok := parseDisplayVCPAction(strings.TrimPrefix(action, "display_vcp_"))
+		if !ok {
+			return fmt.Errorf("invalid display VCP action: %s", action)
+		}
+		return w.setDisplayDDCVCP(ctx, target, code, value)
 	}
 
 	if action == "display_identify_all" {
@@ -467,6 +498,12 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 	}
 	if strings.HasPrefix(action, "display_power_on_") {
 		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_on_"), vcpPowerOn)
+	}
+	if strings.HasPrefix(action, "display_sleep_") {
+		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_sleep_"), vcpPowerOff)
+	}
+	if strings.HasPrefix(action, "display_wake_") {
+		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_wake_"), vcpPowerOn)
 	}
 
 	var cmd *exec.Cmd
@@ -597,13 +634,37 @@ func (w *WindowsExecutor) setDisplayDDCPower(ctx context.Context, target string,
 }
 
 func (w *WindowsExecutor) setDisplayDDCBrightness(ctx context.Context, target string, level int) error {
+	return w.setDisplayVCPFeature(ctx, target, vcpCodeBrightness, clampPercent(level), "brightness")
+}
+
+func (w *WindowsExecutor) setDisplayDDCContrast(ctx context.Context, target string, level int) error {
+	return w.setDisplayVCPFeature(ctx, target, vcpCodeContrast, clampPercent(level), "contrast")
+}
+
+func (w *WindowsExecutor) setDisplayDDCVolume(ctx context.Context, target string, level int) error {
+	return w.setDisplayVCPFeature(ctx, target, vcpCodeVolume, clampPercent(level), "volume")
+}
+
+func (w *WindowsExecutor) setDisplayDDCInput(ctx context.Context, target string, source string) error {
+	value, ok := displayInputSourceValue(source)
+	if !ok {
+		return fmt.Errorf("unsupported display input source: %s", source)
+	}
+	return w.setDisplayVCPFeature(ctx, target, vcpCodeInputSource, value, "input")
+}
+
+func (w *WindowsExecutor) setDisplayDDCVCP(ctx context.Context, target string, code uint32, value uint32) error {
+	return w.setDisplayVCPFeature(ctx, target, code, value, fmt.Sprintf("VCP 0x%02X", code))
+}
+
+func clampPercent(level int) uint32 {
 	if level < 0 {
-		level = 0
+		return 0
 	}
 	if level > 100 {
-		level = 100
+		return 100
 	}
-	return w.setDisplayVCPFeature(ctx, target, vcpCodeBrightness, uint32(level), "brightness")
+	return uint32(level)
 }
 
 func (w *WindowsExecutor) DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error) {
@@ -622,10 +683,10 @@ func (w *WindowsExecutor) DisplayCapabilities(ctx context.Context, target string
 	var count uint32
 	result, _, callErr := procPhysicalCount.Call(hmonitor, uintptr(unsafe.Pointer(&count)))
 	if result == 0 {
-		return DisplayCapabilities{}, fmt.Errorf("DDC/CI monitor count unavailable for E%d: %w", display.Index, callErr)
+		return unsupportedDisplayCapabilities(display, displayDDCFailureMessage(display, "hardware", callErr)), nil
 	}
 	if count == 0 {
-		return DisplayCapabilities{}, fmt.Errorf("DDC/CI physical monitor not found for E%d", display.Index)
+		return unsupportedDisplayCapabilities(display, displayDDCFailureMessage(display, "hardware", nil)), nil
 	}
 
 	monitors := make([]physicalMonitor, count)
@@ -635,16 +696,28 @@ func (w *WindowsExecutor) DisplayCapabilities(ctx context.Context, target string
 		uintptr(unsafe.Pointer(&monitors[0])),
 	)
 	if result == 0 {
-		return DisplayCapabilities{}, fmt.Errorf("DDC/CI physical monitor unavailable for E%d: %w", display.Index, callErr)
+		return unsupportedDisplayCapabilities(display, displayDDCFailureMessage(display, "hardware", callErr)), nil
 	}
 	defer procDestroyMonitors.Call(uintptr(count), uintptr(unsafe.Pointer(&monitors[0])))
 
-	brightness := probeDisplayVCPFeature(monitors, vcpCodeBrightness, "brightness")
-	power := probeDisplayVCPFeature(monitors, vcpCodePowerMode, "power")
-	supported := brightness.Supported || power.Supported
+	brightness := probeDisplayVCPFeature(display, monitors, vcpCodeBrightness, "brightness")
+	contrast := probeDisplayVCPFeature(display, monitors, vcpCodeContrast, "contrast")
+	inputSource := probeDisplayVCPFeature(display, monitors, vcpCodeInputSource, "input")
+	volume := probeDisplayVCPFeature(display, monitors, vcpCodeVolume, "volume")
+	power := probeDisplayVCPFeature(display, monitors, vcpCodePowerMode, "power")
+	supported := brightness.Supported || contrast.Supported || inputSource.Supported || volume.Supported || power.Supported
 	message := ""
 	if !supported {
 		message = brightness.Message
+		if message == "" {
+			message = contrast.Message
+		}
+		if message == "" {
+			message = inputSource.Message
+		}
+		if message == "" {
+			message = volume.Message
+		}
 		if message == "" {
 			message = power.Message
 		}
@@ -659,13 +732,31 @@ func (w *WindowsExecutor) DisplayCapabilities(ctx context.Context, target string
 		PhysicalMonitors: int(count),
 		Supported:        supported,
 		Brightness:       brightness,
+		Contrast:         contrast,
+		InputSource:      inputSource,
+		Volume:           volume,
 		Power:            power,
 		Message:          message,
 	}, nil
 }
 
-func probeDisplayVCPFeature(monitors []physicalMonitor, code uint32, label string) DisplayFeatureProbe {
-	var firstErr error
+func unsupportedDisplayCapabilities(display DisplayInfo, message string) DisplayCapabilities {
+	return DisplayCapabilities{
+		TargetID:     display.ID,
+		DisplayIndex: display.Index,
+		DisplayName:  display.Name,
+		Supported:    false,
+		Message:      message,
+		Brightness:   DisplayFeatureProbe{Message: message},
+		Contrast:     DisplayFeatureProbe{Message: message},
+		InputSource:  DisplayFeatureProbe{Message: message},
+		Volume:       DisplayFeatureProbe{Message: message},
+		Power:        DisplayFeatureProbe{Message: message},
+	}
+}
+
+func probeDisplayVCPFeature(display DisplayInfo, monitors []physicalMonitor, code uint32, label string) DisplayFeatureProbe {
+	firstMessage := ""
 	for _, monitor := range monitors {
 		var valueType uint32
 		var current uint32
@@ -684,17 +775,17 @@ func probeDisplayVCPFeature(monitors []physicalMonitor, code uint32, label strin
 				Maximum:   maximum,
 			}
 		}
-		if firstErr == nil {
+		if firstMessage == "" {
 			description := utf16String(monitor.Description[:])
-			if description == "" {
-				description = label
+			firstMessage = displayDDCFailureMessage(display, label, callErr)
+			if description != "" && !displayDDCAccessDenied(callErr) {
+				firstMessage = fmt.Sprintf("%s（%s）", firstMessage, description)
 			}
-			firstErr = fmt.Errorf("DDC/CI %s query failed for %s: %w", label, description, callErr)
 		}
 	}
-	message := fmt.Sprintf("DDC/CI %s query failed", label)
-	if firstErr != nil {
-		message = firstErr.Error()
+	message := firstMessage
+	if message == "" {
+		message = displayDDCFailureMessage(display, label, nil)
 	}
 	return DisplayFeatureProbe{Message: message}
 }
@@ -715,10 +806,10 @@ func (w *WindowsExecutor) setDisplayVCPFeature(ctx context.Context, target strin
 	var count uint32
 	result, _, callErr := procPhysicalCount.Call(hmonitor, uintptr(unsafe.Pointer(&count)))
 	if result == 0 {
-		return fmt.Errorf("DDC/CI %s monitor count unavailable for E%d: %w", label, display.Index, callErr)
+		return errors.New(displayDDCFailureMessage(display, label, callErr))
 	}
 	if count == 0 {
-		return fmt.Errorf("DDC/CI %s physical monitor not found for E%d", label, display.Index)
+		return errors.New(displayDDCFailureMessage(display, label, nil))
 	}
 
 	monitors := make([]physicalMonitor, count)
@@ -728,7 +819,7 @@ func (w *WindowsExecutor) setDisplayVCPFeature(ctx context.Context, target strin
 		uintptr(unsafe.Pointer(&monitors[0])),
 	)
 	if result == 0 {
-		return fmt.Errorf("DDC/CI %s physical monitor unavailable for E%d: %w", label, display.Index, callErr)
+		return errors.New(displayDDCFailureMessage(display, label, callErr))
 	}
 	defer procDestroyMonitors.Call(uintptr(count), uintptr(unsafe.Pointer(&monitors[0])))
 
@@ -748,11 +839,7 @@ func (w *WindowsExecutor) setDisplayVCPFeature(ctx context.Context, target strin
 			continue
 		}
 		if firstErr == nil {
-			description := utf16String(monitor.Description[:])
-			if description == "" {
-				description = fmt.Sprintf("E%d", display.Index)
-			}
-			firstErr = fmt.Errorf("DDC/CI %s command failed for %s: %w", label, description, callErr)
+			firstErr = errors.New(displayDDCFailureMessage(display, label, callErr))
 		}
 	}
 	if success == 0 {
@@ -764,7 +851,66 @@ func (w *WindowsExecutor) setDisplayVCPFeature(ctx context.Context, target strin
 	return nil
 }
 
-func parseDisplayBrightnessAction(value string) (int, string, bool) {
+func displayDDCFailureMessage(display DisplayInfo, label string, err error) string {
+	feature := displayDDCFeatureLabel(label)
+	displayLabel := "显示器"
+	if display.Index > 0 {
+		displayLabel = fmt.Sprintf("E%d", display.Index)
+	}
+	if display.Alias != "" {
+		displayLabel = fmt.Sprintf("%s %s", displayLabel, display.Alias)
+	}
+	prefix := fmt.Sprintf("%s DDC/CI %s不可用", displayLabel, feature)
+	if displayDDCAccessDenied(err) {
+		return prefix + "：Windows 返回访问被拒绝，通常表示该显示器、电视或转接链路未开放 DDC/CI，不是手机权限问题"
+	}
+	if errno, ok := displayDDCErrno(err); ok && errno == 0 {
+		return prefix + "：显示器或转接链路未返回该能力"
+	}
+	if err != nil {
+		return fmt.Sprintf("%s：%v", prefix, err)
+	}
+	return prefix + "：未发现可用的物理显示器控制通道"
+}
+
+func displayDDCFeatureLabel(label string) string {
+	normalized := strings.TrimSpace(label)
+	switch strings.ToLower(normalized) {
+	case "brightness":
+		return "亮度"
+	case "contrast":
+		return "对比度"
+	case "input", "inputsource", "input_source":
+		return "输入源"
+	case "volume":
+		return "音量"
+	case "power":
+		return "电源"
+	default:
+		if strings.HasPrefix(strings.ToLower(normalized), "vcp") {
+			return normalized
+		}
+		return "硬件控制"
+	}
+}
+
+func displayDDCAccessDenied(err error) bool {
+	errno, ok := displayDDCErrno(err)
+	return ok && errno == syscall.ERROR_ACCESS_DENIED
+}
+
+func displayDDCErrno(err error) (syscall.Errno, bool) {
+	if err == nil {
+		return 0, false
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno, true
+	}
+	return 0, false
+}
+
+func parseDisplayLevelAction(value string) (int, string, bool) {
 	levelText, target, ok := strings.Cut(value, "_")
 	if !ok || target == "" {
 		return 0, "", false
@@ -774,6 +920,86 @@ func parseDisplayBrightnessAction(value string) (int, string, bool) {
 		return 0, "", false
 	}
 	return level, target, true
+}
+
+func parseDisplayInputAction(value string) (string, string, bool) {
+	source, target, ok := strings.Cut(value, "_")
+	if !ok || strings.TrimSpace(source) == "" || strings.TrimSpace(target) == "" {
+		return "", "", false
+	}
+	return source, target, true
+}
+
+func parseDisplayVCPAction(value string) (uint32, uint32, string, bool) {
+	codeText, rest, ok := strings.Cut(value, "_")
+	if !ok {
+		return 0, 0, "", false
+	}
+	valueText, target, ok := strings.Cut(rest, "_")
+	if !ok || strings.TrimSpace(target) == "" {
+		return 0, 0, "", false
+	}
+	code, err := parseVCPNumber(codeText)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	featureValue, err := parseVCPNumber(valueText)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	return code, featureValue, target, true
+}
+
+func parseVCPNumber(value string) (uint32, error) {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return 0, fmt.Errorf("empty VCP number")
+	}
+	base := 10
+	digits := text
+	if strings.HasPrefix(strings.ToLower(digits), "0x") {
+		base = 16
+		digits = digits[2:]
+	} else if strings.ContainsAny(strings.ToLower(digits), "abcdef") {
+		base = 16
+	}
+	parsed, err := strconv.ParseUint(digits, base, 32)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(parsed), nil
+}
+
+func displayInputSourceValue(source string) (uint32, bool) {
+	if value, err := parseVCPNumber(source); err == nil {
+		return value, true
+	}
+	key := normalizeDisplayInputSource(source)
+	values := map[string]uint32{
+		"vga":          0x01,
+		"vga1":         0x01,
+		"dvi":          0x03,
+		"dvi1":         0x03,
+		"dvi2":         0x04,
+		"displayport":  0x0F,
+		"displayport1": 0x0F,
+		"dp":           0x0F,
+		"dp1":          0x0F,
+		"displayport2": 0x10,
+		"dp2":          0x10,
+		"hdmi":         0x11,
+		"hdmi1":        0x11,
+		"hdmi2":        0x12,
+		"usbc":         0x1B,
+		"typec":        0x1B,
+	}
+	value, ok := values[key]
+	return value, ok
+}
+
+func normalizeDisplayInputSource(source string) string {
+	replacer := strings.NewReplacer(" ", "", "-", "", "_", "", "/", "")
+	return strings.ToLower(replacer.Replace(strings.TrimSpace(source)))
 }
 
 func (w *WindowsExecutor) identifyDisplay(ctx context.Context, target string) error {

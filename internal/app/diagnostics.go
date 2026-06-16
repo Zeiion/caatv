@@ -441,6 +441,7 @@ func formatDiagnosticsReport(resp DiagnosticsResponse) string {
 	writeReportLine(&builder, "- Queue: %d item(s)", len(resp.CastQueue.Items))
 	writeReportLine(&builder, "- Receiver Display: %s", blankDash(resp.Cast.ReceiverDisplayName))
 	writeReportLine(&builder, "- Compatibility: %s", castCompatibilityDiagnosticDetail(resp.CastCompatibility))
+	writeReportLine(&builder, "- DLNA HTTP: %s", dlnaHTTPRequestValidationSummary(resp.CastCompatibility.LastDLNAHTTPRequest))
 	writeReportLine(&builder, "- Routes:")
 	for _, line := range castCompatibilityRouteReportLines(resp.CastCompatibility.Routes) {
 		writeReportLine(&builder, "  - %s", line)
@@ -532,7 +533,7 @@ func formatValidationChecklist(resp DiagnosticsResponse) string {
 			writeReportLine(&builder, "  - [ ] 预览刷新显示该屏画面，E 编号和备注无串屏")
 			writeReportLine(&builder, "  - [ ] 当前应用可移动到此屏，手机端前台窗口 E 屏立即同步")
 			writeReportLine(&builder, "  - [ ] DDC/CI：%s", displayValidationProbeSummary(probe, ok))
-			writeReportLine(&builder, "  - [ ] 若 DDC/CI 支持，亮度 25 / 50 / 75 / 100 和开 / 关屏按预期工作；不支持时按钮保持禁用或有明确提示")
+			writeReportLine(&builder, "  - [ ] 若 DDC/CI 支持，亮度、输入源、对比度、音量和开 / 休眠 / 关屏按预期工作；不支持时按钮保持禁用或有明确提示")
 		}
 	}
 	writeReportLine(&builder, "")
@@ -544,7 +545,9 @@ func formatValidationChecklist(resp DiagnosticsResponse) string {
 	writeReportLine(&builder, "")
 	writeReportLine(&builder, "3. DLNA / DIAL / 电视发现")
 	writeReportLine(&builder, "- [ ] 电视或投屏 App 能发现 CAATV：%s", blankDash(resp.CastCompatibility.Status))
+	writeReportLine(&builder, "- [ ] 外部 DLNA / DIAL 证据分流：%s", castCompatibilityDiagnosticDetail(resp.CastCompatibility))
 	writeReportLine(&builder, "- [ ] SSDP 搜索记录正常：%s", ssdpSearchValidationSummary(resp.CastCompatibility.LastSSDPSearch))
+	writeReportLine(&builder, "- [ ] DLNA 描述 / SCPD 拉取记录正常：%s", dlnaHTTPRequestValidationSummary(resp.CastCompatibility.LastDLNAHTTPRequest))
 	writeReportLine(&builder, "- [ ] DIAL 入口可访问：%s", blankDash(firstNonEmpty(resp.CastCompatibility.DIALAppURL, resp.CastCompatibility.DIALApplicationURL, resp.CastCompatibility.DIALDescriptionURL)))
 	for _, line := range castCompatibilityRouteValidationLines(resp.CastCompatibility.Routes) {
 		writeReportLine(&builder, "- [ ] %s", line)
@@ -577,6 +580,9 @@ func displayValidationProbeSummary(probe DisplayProbeDiagnostic, ok bool) string
 	parts := []string{
 		boolCN(capability.Supported, "支持", "未确认"),
 		displayFeatureValidationValue("亮度", capability.Brightness),
+		displayFeatureValidationValue("输入源", capability.InputSource),
+		displayFeatureValidationValue("对比度", capability.Contrast),
+		displayFeatureValidationValue("音量", capability.Volume),
 		displayFeatureValidationValue("电源", capability.Power),
 	}
 	if capability.PhysicalMonitors > 0 {
@@ -609,7 +615,63 @@ func ssdpSearchValidationSummary(info *SSDPSearchInfo) string {
 	if info == nil {
 		return "暂无搜索，现场打开电视投屏搜索后再刷新"
 	}
-	return fmt.Sprintf("已有搜索，%s，匹配=%s，响应=%d", info.At.Format(time.RFC3339), boolCN(info.Matched, "是", "否"), info.Responses)
+	source := boolCN(info.Local, "本机诊断", "外部设备")
+	requestMeta := ssdpSearchRequestMetadata(info)
+	if requestMeta == "" {
+		requestMeta = "-"
+	}
+	return fmt.Sprintf("已有搜索，%s，来源=%s，匹配=%s，响应=%d，写出错误=%d，请求=%s，LOCATION=%s", info.At.Format(time.RFC3339), source, boolCN(info.Matched, "是", "否"), info.Responses, info.ResponseErrors, requestMeta, ssdpSearchLocationSummary(info))
+}
+
+func ssdpSearchRequestMetadata(info *SSDPSearchInfo) string {
+	if info == nil {
+		return ""
+	}
+	parts := make([]string, 0, 4)
+	if strings.TrimSpace(info.ST) != "" {
+		parts = append(parts, "ST="+strings.TrimSpace(info.ST))
+	}
+	if strings.TrimSpace(info.UserAgent) != "" {
+		parts = append(parts, info.UserAgent)
+	}
+	if strings.TrimSpace(info.MX) != "" {
+		parts = append(parts, "MX="+strings.TrimSpace(info.MX))
+	}
+	if strings.TrimSpace(info.MAN) != "" {
+		parts = append(parts, "MAN="+strings.TrimSpace(info.MAN))
+	}
+	return strings.Join(parts, "，")
+}
+
+func ssdpSearchLocationSummary(info *SSDPSearchInfo) string {
+	if info == nil {
+		return "-"
+	}
+	locations := make([]string, 0, len(info.ResponseLocations)+1)
+	seen := map[string]bool{}
+	for _, location := range info.ResponseLocations {
+		location = strings.TrimSpace(location)
+		if location == "" || seen[location] {
+			continue
+		}
+		seen[location] = true
+		locations = append(locations, location)
+	}
+	if location := strings.TrimSpace(info.LocationURL); location != "" && !seen[location] {
+		locations = append([]string{location}, locations...)
+	}
+	if len(locations) == 0 {
+		return "-"
+	}
+	return strings.Join(locations, "，")
+}
+
+func dlnaHTTPRequestValidationSummary(info *DLNAHTTPRequestInfo) string {
+	if info == nil {
+		return "暂无 HTTP 拉取，若已有 SSDP 搜索但这里为空，优先排查 SSDP 响应是否到达电视 / 控制端"
+	}
+	source := boolCN(info.Local, "本机诊断", "外部设备")
+	return fmt.Sprintf("已有 HTTP 请求，%s，%s %s，动作=%s，来源=%s（%s）", info.At.Format(time.RFC3339), blankDash(info.Method), blankDash(info.Path), blankDash(info.Action), source, blankDash(info.RemoteAddr))
 }
 
 func wakeAdapterValidationSummary(adapters []WakeAdapter) string {
@@ -706,10 +768,13 @@ func displayProbeReportLine(probe DisplayProbeDiagnostic) string {
 	}
 	capability := probe.Capabilities
 	return fmt.Sprintf(
-		"%s: supported=%t brightness=%s power=%s physical=%d message=%s",
+		"%s: supported=%t brightness=%s input=%s contrast=%s volume=%s power=%s physical=%d message=%s",
 		displayCodeAndName(probe.Display),
 		capability.Supported,
 		displayFeatureReport(capability.Brightness),
+		displayFeatureReport(capability.InputSource),
+		displayFeatureReport(capability.Contrast),
+		displayFeatureReport(capability.Volume),
 		displayFeatureReport(capability.Power),
 		capability.PhysicalMonitors,
 		blankDash(capability.Message),
@@ -803,7 +868,46 @@ func castSessionDiagnosticStatus(cast CastStatus) string {
 func castCompatibilityDiagnosticDetail(info CastCompatibilityInfo) string {
 	dial := boolCN(info.DIALAvailable, "DIAL 可用", "DIAL 不可用")
 	ssdp := boolCN(info.SSDPAvailable, "SSDP 可用", "SSDP 不可用")
-	return fmt.Sprintf("%s，%s，路线 %d 条，订阅 %d，%s", ssdp, dial, len(info.Routes), info.EventSubscribers, blankDash(info.DIALAppURL))
+	counts := castCompatibilityTrafficCounts(info)
+	return fmt.Sprintf("%s，%s，DLNA 定向/ssdp:all/HTTP 外部 %d/%d/%d，DIAL 搜索/HTTP 外部 %d/%d，其他 SSDP 外部 %d，总搜索 %d，总 HTTP %d，路线 %d 条，订阅 %d，%s", ssdp, dial, counts.ExternalDLNASearches, counts.ExternalAllSSDPSearches, counts.ExternalDLNAHTTP, counts.ExternalDIALSearches, counts.ExternalDIALHTTP, counts.ExternalOtherSSDPSearches, len(info.RecentSSDPSearches), len(info.RecentDLNAHTTPRequests), len(info.Routes), info.EventSubscribers, blankDash(info.DIALAppURL))
+}
+
+type castCompatibilityTrafficCount struct {
+	ExternalDLNASearches      int
+	ExternalAllSSDPSearches   int
+	ExternalDIALSearches      int
+	ExternalOtherSSDPSearches int
+	ExternalDLNAHTTP          int
+	ExternalDIALHTTP          int
+}
+
+func castCompatibilityTrafficCounts(info CastCompatibilityInfo) castCompatibilityTrafficCount {
+	var counts castCompatibilityTrafficCount
+	for _, search := range info.RecentSSDPSearches {
+		if search.Local {
+			continue
+		}
+		if isDIALSSDPType(search.ST) {
+			counts.ExternalDIALSearches++
+		} else if strings.EqualFold(strings.TrimSpace(search.ST), "ssdp:all") && search.Matched {
+			counts.ExternalAllSSDPSearches++
+		} else if search.Matched {
+			counts.ExternalDLNASearches++
+		} else {
+			counts.ExternalOtherSSDPSearches++
+		}
+	}
+	for _, request := range info.RecentDLNAHTTPRequests {
+		if request.Local {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(request.Path)), "/dial/") {
+			counts.ExternalDIALHTTP++
+		} else {
+			counts.ExternalDLNAHTTP++
+		}
+	}
+	return counts
 }
 
 func castCompatibilityRouteReportLines(routes []CastRouteInfo) []string {

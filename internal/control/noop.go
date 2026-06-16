@@ -66,6 +66,21 @@ func (n *NoopExecutor) DisplayCapabilities(ctx context.Context, target string) (
 			Current:   50,
 			Maximum:   100,
 		},
+		Contrast: DisplayFeatureProbe{
+			Supported: true,
+			Current:   70,
+			Maximum:   100,
+		},
+		InputSource: DisplayFeatureProbe{
+			Supported: true,
+			Current:   0x11,
+			Maximum:   0,
+		},
+		Volume: DisplayFeatureProbe{
+			Supported: true,
+			Current:   20,
+			Maximum:   100,
+		},
 		Power: DisplayFeatureProbe{
 			Supported: true,
 			Current:   1,

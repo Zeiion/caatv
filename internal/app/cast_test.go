@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -273,6 +274,35 @@ func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
 	if description.Code != http.StatusOK || !strings.Contains(description.Body.String(), "ConnectionManager") || !strings.Contains(description.Body.String(), "/dlna/control/connectionmanager") {
 		t.Fatalf("description missing connection manager status=%d body=%s", description.Code, description.Body.String())
 	}
+	for _, required := range []string{
+		`xmlns:dlna="urn:schemas-dlna-org:device-1-0"`,
+		"<deviceType>urn:schemas-upnp-org:device:MediaRenderer:2</deviceType>",
+		"<modelDescription>CAATV DLNA Digital Media Renderer</modelDescription>",
+		"<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>",
+		"<presentationURL>/cast</presentationURL>",
+		"<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>",
+		"<serviceType>urn:schemas-upnp-org:service:AVTransport:2</serviceType>",
+		"<serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>",
+		"<serviceType>urn:schemas-upnp-org:service:RenderingControl:2</serviceType>",
+		"<serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>",
+		"<serviceType>urn:schemas-upnp-org:service:ConnectionManager:2</serviceType>",
+		"<mimetype>image/png</mimetype>",
+		"<url>/dlna/icon.png</url>",
+		"<width>120</width>",
+		"<url>/dlna/icon-120.png</url>",
+	} {
+		if !strings.Contains(description.Body.String(), required) {
+			t.Fatalf("description missing DLNA metadata %q in %s", required, description.Body.String())
+		}
+	}
+	icon := doCastTestRequest(t, handler, http.MethodGet, "/dlna/icon.png", nil)
+	if icon.Code != http.StatusOK || icon.Header().Get("Content-Type") != "image/png" || icon.Body.Len() == 0 {
+		t.Fatalf("icon status=%d type=%q bytes=%d", icon.Code, icon.Header().Get("Content-Type"), icon.Body.Len())
+	}
+	largeIcon := doCastTestRequest(t, handler, http.MethodGet, "/dlna/icon-120.png", nil)
+	if largeIcon.Code != http.StatusOK || largeIcon.Header().Get("Content-Type") != "image/png" || largeIcon.Body.Len() <= icon.Body.Len() {
+		t.Fatalf("large icon status=%d type=%q bytes=%d small=%d", largeIcon.Code, largeIcon.Header().Get("Content-Type"), largeIcon.Body.Len(), icon.Body.Len())
+	}
 	scpd := doCastTestRequest(t, handler, http.MethodGet, "/dlna/connectionmanager.xml", nil)
 	if scpd.Code != http.StatusOK || !strings.Contains(scpd.Body.String(), "GetProtocolInfo") {
 		t.Fatalf("connection manager scpd status=%d body=%s", scpd.Code, scpd.Body.String())
@@ -280,10 +310,20 @@ func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
 	if !supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:1") {
 		t.Fatalf("SSDP should support ConnectionManager search target")
 	}
+	if !supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:2") || supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:3") {
+		t.Fatalf("SSDP should support ConnectionManager v2 but not overclaim v3")
+	}
+	if !supportsSSDPType(msMediaReceiverRegistrarType) {
+		t.Fatalf("SSDP should support Microsoft MediaReceiverRegistrar search target")
+	}
 
 	protocol := doDLNAConnectionTestRequest(t, handler, "GetProtocolInfo", `<u:GetProtocolInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"></u:GetProtocolInfo>`)
-	if protocol.Code != http.StatusOK || !strings.Contains(protocol.Body.String(), "video/mp4") || !strings.Contains(protocol.Body.String(), "application/vnd.apple.mpegurl") {
+	if protocol.Code != http.StatusOK || !strings.Contains(protocol.Body.String(), "video/mp4") || !strings.Contains(protocol.Body.String(), "application/vnd.apple.mpegurl") || !strings.Contains(protocol.Body.String(), "DLNA.ORG_PN=AVC_MP4_MP_HD_720p_AAC") || !strings.Contains(protocol.Body.String(), "DLNA.ORG_PN=MP3") {
 		t.Fatalf("protocol info status=%d body=%s", protocol.Code, protocol.Body.String())
+	}
+	protocolV2 := doDLNAConnectionTestRequestWithSOAPAction(t, handler, "GetProtocolInfo", "urn:schemas-upnp-org:service:ConnectionManager:2", `<u:GetProtocolInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:2"></u:GetProtocolInfo>`)
+	if protocolV2.Code != http.StatusOK || !strings.Contains(protocolV2.Body.String(), `xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:2"`) || !strings.Contains(protocolV2.Body.String(), "video/mp4") {
+		t.Fatalf("v2 protocol info should preserve requested namespace status=%d body=%s", protocolV2.Code, protocolV2.Body.String())
 	}
 	ids := doDLNAConnectionTestRequest(t, handler, "GetCurrentConnectionIDs", `<u:GetCurrentConnectionIDs xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"></u:GetCurrentConnectionIDs>`)
 	if ids.Code != http.StatusOK || !strings.Contains(ids.Body.String(), "<ConnectionIDs>0</ConnectionIDs>") {
@@ -296,6 +336,61 @@ func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
 	prepare := doDLNAConnectionTestRequest(t, handler, "PrepareForConnection", `<u:PrepareForConnection xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><RemoteProtocolInfo>http-get:*:video/mp4:*</RemoteProtocolInfo><PeerConnectionManager></PeerConnectionManager><PeerConnectionID>-1</PeerConnectionID><Direction>Input</Direction></u:PrepareForConnection>`)
 	if prepare.Code != http.StatusOK || !strings.Contains(prepare.Body.String(), "<ConnectionID>0</ConnectionID>") {
 		t.Fatalf("prepare connection status=%d body=%s", prepare.Code, prepare.Body.String())
+	}
+	registrarSCPD := doCastTestRequest(t, handler, http.MethodGet, "/dlna/x-ms-mediareceiverregistrar.xml", nil)
+	if registrarSCPD.Code != http.StatusOK || !strings.Contains(registrarSCPD.Body.String(), "IsAuthorized") || !strings.Contains(registrarSCPD.Body.String(), "IsValidated") {
+		t.Fatalf("registrar scpd status=%d body=%s", registrarSCPD.Code, registrarSCPD.Body.String())
+	}
+	authorized := doDLNARegistrarTestRequest(t, handler, "IsAuthorized", `<u:IsAuthorized xmlns:u="urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1"><DeviceID>test</DeviceID></u:IsAuthorized>`)
+	if authorized.Code != http.StatusOK || !strings.Contains(authorized.Body.String(), `<u:IsAuthorizedResponse xmlns:u="urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1"><Result>1</Result></u:IsAuthorizedResponse>`) {
+		t.Fatalf("registrar IsAuthorized status=%d body=%s", authorized.Code, authorized.Body.String())
+	}
+	transportV2 := doDLNATestRequestWithSOAPAction(t, handler, "GetTransportInfo", "urn:schemas-upnp-org:service:AVTransport:2", `<u:GetTransportInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:2"><InstanceID>0</InstanceID></u:GetTransportInfo>`)
+	if transportV2.Code != http.StatusOK || !strings.Contains(transportV2.Body.String(), `xmlns:u="urn:schemas-upnp-org:service:AVTransport:2"`) || !strings.Contains(transportV2.Body.String(), "<CurrentTransportStatus>OK</CurrentTransportStatus>") {
+		t.Fatalf("v2 AVTransport response should preserve requested namespace status=%d body=%s", transportV2.Code, transportV2.Body.String())
+	}
+}
+
+func TestDLNADescriptionsUseRequestBaseURL(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	application.primaryURL = "http://192.168.1.3:4545"
+	application.urls = []string{
+		"http://192.168.1.3:4545",
+		"http://100.127.238.59:4545",
+		"http://127.0.0.1:4545",
+	}
+	handler := application.Routes()
+
+	req := httptest.NewRequest(http.MethodGet, "http://100.127.238.59:4545/dlna/description.xml", nil)
+	req.RemoteAddr = "100.67.152.74:12345"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("description status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, required := range []string{
+		"<URLBase>http://100.127.238.59:4545/</URLBase>",
+		"<presentationURL>/cast</presentationURL>",
+		"<SCPDURL>/dlna/connectionmanager.xml</SCPDURL>",
+		"<controlURL>/dlna/control/connectionmanager</controlURL>",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("description missing request base URL %q in %s", required, body)
+		}
+	}
+	if strings.Contains(body, "<URLBase>http://192.168.1.3:4545/</URLBase>") {
+		t.Fatalf("description should not use primary LAN URL for 100.x request: %s", body)
+	}
+
+	dialReq := httptest.NewRequest(http.MethodGet, "http://100.127.238.59:4545/dial/description.xml", nil)
+	dialReq.RemoteAddr = "100.67.152.74:12345"
+	dialRec := httptest.NewRecorder()
+	handler.ServeHTTP(dialRec, dialReq)
+	if dialRec.Code != http.StatusOK || !strings.Contains(dialRec.Body.String(), "<URLBase>http://100.127.238.59:4545/</URLBase>") {
+		t.Fatalf("DIAL description should use request base URL status=%d body=%s", dialRec.Code, dialRec.Body.String())
 	}
 }
 
@@ -360,15 +455,19 @@ func TestDLNASCPDActionArgumentLists(t *testing.T) {
 func TestSSDPAliveMessagesAdvertiseRendererServices(t *testing.T) {
 	t.Parallel()
 
-	messages := ssdpAliveMessages("test-uuid", "http://127.0.0.1:4545")
+	messages := ssdpAliveMessages("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545")
 	joined := strings.Join(messages, "\n")
 	for _, target := range []string{
 		"upnp:rootdevice",
 		"uuid:test-uuid",
 		"urn:schemas-upnp-org:device:MediaRenderer:1",
+		"urn:schemas-upnp-org:device:MediaRenderer:2",
 		"urn:schemas-upnp-org:service:AVTransport:1",
+		"urn:schemas-upnp-org:service:AVTransport:2",
 		"urn:schemas-upnp-org:service:RenderingControl:1",
+		"urn:schemas-upnp-org:service:RenderingControl:2",
 		"urn:schemas-upnp-org:service:ConnectionManager:1",
+		"urn:schemas-upnp-org:service:ConnectionManager:2",
 		dialServiceType,
 	} {
 		if !strings.Contains(joined, "NT: "+target) {
@@ -378,30 +477,187 @@ func TestSSDPAliveMessagesAdvertiseRendererServices(t *testing.T) {
 	if !strings.Contains(joined, "NTS: ssdp:alive") || !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dlna/description.xml") {
 		t.Fatalf("alive messages missing required headers: %s", joined)
 	}
+	if !strings.Contains(joined, "BOOTID.UPNP.ORG: 1") || !strings.Contains(joined, "CONFIGID.UPNP.ORG: 1") {
+		t.Fatalf("alive messages missing UPnP 1.1 compatibility headers: %s", joined)
+	}
 	if !strings.Contains(joined, "Application-URL: http://127.0.0.1:4545/dial/apps/") {
 		t.Fatalf("DIAL alive message missing Application-URL: %s", joined)
+	}
+	if !strings.Contains(joined, "USN: uuid:test-dial-uuid::"+dialServiceType) {
+		t.Fatalf("DIAL alive message should use independent DIAL UUID: %s", joined)
 	}
 
 	response := ssdpSearchResponse("test-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:service:ConnectionManager:1")
 	if !strings.Contains(response, "ST: urn:schemas-upnp-org:service:ConnectionManager:1") || !strings.Contains(response, "USN: uuid:test-uuid::urn:schemas-upnp-org:service:ConnectionManager:1") {
 		t.Fatalf("connection manager search response missing target headers: %s", response)
 	}
+	if !strings.Contains(response, "DATE: ") || !strings.Contains(response, "CACHE-CONTROL: max-age="+strconv.Itoa(ssdpMaxAgeSeconds)) || !strings.Contains(response, "BOOTID.UPNP.ORG: 1") || !strings.Contains(response, "CONFIGID.UPNP.ORG: 1") {
+		t.Fatalf("search response missing standard compatibility headers: %s", response)
+	}
+	if !strings.Contains(response, "SERVER: ") || !strings.Contains(response, "UPnP/1.0") || !strings.Contains(response, "X_DLNADOC: "+dlnaDeviceClass) {
+		t.Fatalf("search response missing DLNA compatibility headers: %s", response)
+	}
+}
+
+func TestStableDiscoveryUUIDsAreRFC4122Version5(t *testing.T) {
+	t.Parallel()
+
+	dlna := stableDLNAUUID("CAATV-DLNA-Sidecar", "http://192.168.1.3:4545")
+	dial := stableDIALUUID("CAATV-DLNA-Sidecar", "http://192.168.1.3:4545")
+	if dlna == dial {
+		t.Fatalf("DLNA and DIAL UUIDs should be distinct: %s", dlna)
+	}
+	if stableDLNAUUID("CAATV-DLNA-Sidecar", "http://192.168.1.3:4545") != dlna {
+		t.Fatalf("DLNA UUID should be stable")
+	}
+	for label, uuid := range map[string]string{
+		"dlna": dlna,
+		"dial": dial,
+	} {
+		parts := strings.Split(uuid, "-")
+		if len(parts) != 5 || len(parts[0]) != 8 || len(parts[1]) != 4 || len(parts[2]) != 4 || len(parts[3]) != 4 || len(parts[4]) != 12 {
+			t.Fatalf("%s UUID has invalid shape: %s", label, uuid)
+		}
+		if parts[2][0] != '5' {
+			t.Fatalf("%s UUID should use RFC4122 version 5 bits: %s", label, uuid)
+		}
+		if !strings.Contains("89ab", strings.ToLower(parts[3][:1])) {
+			t.Fatalf("%s UUID should use RFC4122 variant bits: %s", label, uuid)
+		}
+		if uuid != strings.ToLower(uuid) {
+			t.Fatalf("%s UUID should be lowercase for stable wire output: %s", label, uuid)
+		}
+	}
+}
+
+func TestSSDPMultiConnWritesEverySocket(t *testing.T) {
+	t.Parallel()
+
+	first := &fakeSSDPConn{}
+	second := &fakeSSDPConn{}
+	multi := &ssdpMultiConn{conns: []ssdpPacketConn{first, second}}
+	payload := []byte("NOTIFY * HTTP/1.1\r\n\r\n")
+	n, err := multi.WriteToUDP(payload, &net.UDPAddr{IP: net.ParseIP("239.255.255.250"), Port: 1900})
+	if err != nil {
+		t.Fatalf("multi write failed: %v", err)
+	}
+	if n != len(payload) || first.writes != 1 || second.writes != 1 {
+		t.Fatalf("unexpected multi write result n=%d first=%d second=%d", n, first.writes, second.writes)
+	}
+	if err := multi.Close(); err != nil {
+		t.Fatalf("multi close failed: %v", err)
+	}
+	if first.closed != 1 || second.closed != 1 {
+		t.Fatalf("expected both sockets to close once, first=%d second=%d", first.closed, second.closed)
+	}
+}
+
+func TestSSDPResponseURLMatchesRemoteLAN(t *testing.T) {
+	t.Parallel()
+
+	urls := []string{
+		"http://192.168.1.3:4545",
+		"http://10.7.3.4:4545",
+		"http://100.127.238.59:4545",
+		"http://127.0.0.1:4545",
+	}
+	got := ssdpURLForRemoteAddr(urls[0], urls, &net.UDPAddr{IP: net.ParseIP("10.7.3.20"), Port: 1900})
+	if want := "http://10.7.3.4:4545"; got != want {
+		t.Fatalf("remote 10.x URL=%q, want %q", got, want)
+	}
+	got = ssdpURLForRemoteAddr(urls[0], urls, &net.UDPAddr{IP: net.ParseIP("192.168.1.80"), Port: 1900})
+	if want := "http://192.168.1.3:4545"; got != want {
+		t.Fatalf("remote 192.168 URL=%q, want %q", got, want)
+	}
+	got = ssdpURLForRemoteAddr(urls[0], urls, &net.UDPAddr{IP: net.ParseIP("172.20.4.9"), Port: 1900})
+	if got != urls[0] {
+		t.Fatalf("unmatched remote should fall back to primary URL, got %q", got)
+	}
+	if !sameSSDPLocalNetwork(net.ParseIP("100.127.238.59"), net.ParseIP("100.67.152.74")) {
+		t.Fatalf("100.64/10 fallback should match Tailscale/CGNAT peers")
+	}
+}
+
+func TestSSDPNetworkCIDRMatchHandlesNon24LAN(t *testing.T) {
+	t.Parallel()
+
+	_, network, err := net.ParseCIDR("192.168.0.0/23")
+	if err != nil {
+		t.Fatalf("parse CIDR: %v", err)
+	}
+	if !sameSSDPNetworkByCIDR(net.ParseIP("192.168.1.3"), net.ParseIP("192.168.0.80"), []net.IPNet{*network}) {
+		t.Fatalf("expected /23 network to match 192.168.1.3 and 192.168.0.80")
+	}
+	if sameSSDPLocalNetwork(net.ParseIP("192.168.1.3"), net.ParseIP("192.168.0.80")) {
+		t.Fatalf("heuristic /24 fallback should not claim this cross-/24 pair")
+	}
+}
+
+func TestSSDPSearchPreservesCommonVersionTargets(t *testing.T) {
+	t.Parallel()
+
+	rendererV1 := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:device:MediaRenderer:1")
+	if len(rendererV1) != 1 || !strings.Contains(rendererV1[0], "ST: urn:schemas-upnp-org:device:MediaRenderer:1") || !strings.Contains(rendererV1[0], "USN: uuid:test-uuid::urn:schemas-upnp-org:device:MediaRenderer:1") {
+		t.Fatalf("expected MediaRenderer v1 search to receive matching v1 compatibility response: %v", rendererV1)
+	}
+	renderer := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:device:MediaRenderer:2")
+	if len(renderer) != 1 || !strings.Contains(renderer[0], "ST: urn:schemas-upnp-org:device:MediaRenderer:2") || !strings.Contains(renderer[0], "USN: uuid:test-uuid::urn:schemas-upnp-org:device:MediaRenderer:2") {
+		t.Fatalf("expected MediaRenderer v2 search to receive matching v2 response: %v", renderer)
+	}
+	transport := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:service:AVTransport:2")
+	if len(transport) != 1 || !strings.Contains(transport[0], "ST: urn:schemas-upnp-org:service:AVTransport:2") || !strings.Contains(transport[0], "USN: uuid:test-uuid::urn:schemas-upnp-org:service:AVTransport:2") {
+		t.Fatalf("expected AVTransport v2 search to receive matching v2 response: %v", transport)
+	}
+	transportV3 := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:service:AVTransport:3")
+	if len(transportV3) != 0 {
+		t.Fatalf("renderer should not overclaim unsupported AVTransport v3: %v", transportV3)
+	}
+	registrar := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", msMediaReceiverRegistrarType)
+	if len(registrar) != 1 || !strings.Contains(registrar[0], "ST: "+msMediaReceiverRegistrarType) {
+		t.Fatalf("expected Microsoft registrar search response: %v", registrar)
+	}
+	contentDirectory := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "urn:schemas-upnp-org:service:ContentDirectory:1")
+	if len(contentDirectory) != 0 {
+		t.Fatalf("renderer should not claim ContentDirectory support: %v", contentDirectory)
+	}
+}
+
+func TestSSDPStartedStatusIncludesInterfaces(t *testing.T) {
+	t.Parallel()
+
+	status := ssdpStartedStatus([]string{"WLAN 192.168.1.3", "Ethernet 10.0.0.8"})
+	if !strings.Contains(status, "WLAN 192.168.1.3") || !strings.Contains(status, "Ethernet 10.0.0.8") {
+		t.Fatalf("status should include listener labels: %q", status)
+	}
+}
+
+func TestConfigureSSDPConnAcceptsUDPSocket(t *testing.T) {
+	t.Parallel()
+
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	if err != nil {
+		t.Fatalf("listen UDP: %v", err)
+	}
+	defer conn.Close()
+	if err := configureSSDPConn(conn, nil); err != nil {
+		t.Fatalf("configure fallback SSDP socket: %v", err)
+	}
 }
 
 func TestSSDPSearchAllReturnsSpecificTargets(t *testing.T) {
 	t.Parallel()
 
-	responses := ssdpSearchResponses("test-uuid", "http://127.0.0.1:4545", "ssdp:all")
-	if len(responses) != len(ssdpAdvertiseTargets("test-uuid")) {
+	responses := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "ssdp:all")
+	if len(responses) != len(ssdpAdvertiseTargets("test-uuid", "test-dial-uuid")) {
 		t.Fatalf("expected one response per advertised target, got %d responses: %v", len(responses), responses)
 	}
 	joined := strings.Join(responses, "\n")
 	if strings.Contains(joined, "ST: ssdp:all") {
 		t.Fatalf("ssdp:all should expand to concrete search target responses: %s", joined)
 	}
-	for _, target := range ssdpAdvertiseTargets("test-uuid") {
-		if !strings.Contains(joined, "ST: "+target) || !strings.Contains(joined, "USN: "+ssdpUSN("test-uuid", target)) {
-			t.Fatalf("missing concrete SSDP search response for %q in %s", target, joined)
+	for _, target := range ssdpAdvertiseTargets("test-uuid", "test-dial-uuid") {
+		if !strings.Contains(joined, "ST: "+target.ST) || !strings.Contains(joined, "USN: "+ssdpUSN(target.UUID, target.ST)) {
+			t.Fatalf("missing concrete SSDP search response for %q in %s", target.ST, joined)
 		}
 	}
 	if !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dlna/description.xml") {
@@ -410,23 +666,33 @@ func TestSSDPSearchAllReturnsSpecificTargets(t *testing.T) {
 	if !strings.Contains(joined, "LOCATION: http://127.0.0.1:4545/dial/description.xml") || !strings.Contains(joined, "Application-URL: http://127.0.0.1:4545/dial/apps/") {
 		t.Fatalf("DIAL search response missing location or Application-URL: %s", joined)
 	}
+	if !strings.Contains(joined, "USN: uuid:test-dial-uuid::"+dialServiceType) {
+		t.Fatalf("DIAL search response should use independent DIAL UUID: %s", joined)
+	}
+	dialByUUID := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "uuid:test-dial-uuid")
+	if len(dialByUUID) != 1 || !strings.Contains(dialByUUID[0], "LOCATION: http://127.0.0.1:4545/dial/description.xml") || !strings.Contains(dialByUUID[0], "USN: uuid:test-dial-uuid") {
+		t.Fatalf("DIAL UUID search should return DIAL description response: %v", dialByUUID)
+	}
 }
 
 func TestSSDPByebyeMessagesAdvertiseRendererServices(t *testing.T) {
 	t.Parallel()
 
-	messages := ssdpByebyeMessages("test-uuid")
-	if len(messages) != len(ssdpAdvertiseTargets("test-uuid")) {
+	messages := ssdpByebyeMessages("test-uuid", "test-dial-uuid")
+	if len(messages) != len(ssdpAdvertiseTargets("test-uuid", "test-dial-uuid")) {
 		t.Fatalf("expected one byebye per advertised target, got %d messages: %v", len(messages), messages)
 	}
 	joined := strings.Join(messages, "\n")
-	for _, target := range ssdpAdvertiseTargets("test-uuid") {
-		if !strings.Contains(joined, "NT: "+target) || !strings.Contains(joined, "USN: "+ssdpUSN("test-uuid", target)) {
-			t.Fatalf("missing SSDP byebye target %q in %s", target, joined)
+	for _, target := range ssdpAdvertiseTargets("test-uuid", "test-dial-uuid") {
+		if !strings.Contains(joined, "NT: "+target.ST) || !strings.Contains(joined, "USN: "+ssdpUSN(target.UUID, target.ST)) {
+			t.Fatalf("missing SSDP byebye target %q in %s", target.ST, joined)
 		}
 	}
 	if !strings.Contains(joined, "NTS: ssdp:byebye") {
 		t.Fatalf("byebye messages missing NTS header: %s", joined)
+	}
+	if !strings.Contains(joined, "BOOTID.UPNP.ORG: 1") || !strings.Contains(joined, "CONFIGID.UPNP.ORG: 1") {
+		t.Fatalf("byebye messages missing UPnP 1.1 compatibility headers: %s", joined)
 	}
 	if strings.Contains(joined, "LOCATION:") || strings.Contains(joined, "CACHE-CONTROL:") {
 		t.Fatalf("byebye messages should not advertise live cache or location headers: %s", joined)
@@ -436,7 +702,7 @@ func TestSSDPByebyeMessagesAdvertiseRendererServices(t *testing.T) {
 func TestSSDPSearchIgnoresDifferentUUID(t *testing.T) {
 	t.Parallel()
 
-	responses := ssdpSearchResponses("test-uuid", "http://127.0.0.1:4545", "uuid:other-device")
+	responses := ssdpSearchResponses("test-uuid", "test-dial-uuid", "http://127.0.0.1:4545", "uuid:other-device")
 	if len(responses) != 0 {
 		t.Fatalf("expected no response for a different UUID search target, got %v", responses)
 	}
@@ -562,6 +828,9 @@ func TestDIALAppLaunchStartsCast(t *testing.T) {
 	}
 	if !strings.Contains(description.Body.String(), "urn:dial-multiscreen-org:device:dial:1") {
 		t.Fatalf("description missing DIAL device type: %s", description.Body.String())
+	}
+	if !strings.Contains(description.Body.String(), "<UDN>uuid:"+application.dialUUID+"</UDN>") || strings.Contains(description.Body.String(), "<UDN>uuid:"+application.dlnaUUID+"</UDN>") {
+		t.Fatalf("DIAL description should use independent DIAL UUID: %s", description.Body.String())
 	}
 
 	apps := doCastTestRequest(t, handler, http.MethodGet, "/dial/apps", nil)
@@ -907,6 +1176,107 @@ func TestCastControlPreviousReturnsToPriorCast(t *testing.T) {
 	decodeCastTestJSON(t, previous.Body, &previousStatus)
 	if previousStatus.URL != "https://example.com/first.mp4" || previousStatus.Title != "First" || previousStatus.CanPrevious {
 		t.Fatalf("previous should return to first cast and consume history: %+v", previousStatus)
+	}
+}
+
+func TestCastControlQueueNextPlaysQueuedItem(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/queued.mp4",
+		"title": "Queued",
+	})
+	if queue.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
+	}
+
+	control := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "queue_next",
+	})
+	if control.Code != http.StatusOK {
+		t.Fatalf("queue_next status=%d body=%s", control.Code, control.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, control.Body, &status)
+	if !status.Active || status.URL != "https://example.com/queued.mp4" || status.Title != "Queued" {
+		t.Fatalf("queue_next should play queued item: %+v", status)
+	}
+	if remaining := application.currentCastQueue(); len(remaining.Items) != 0 {
+		t.Fatalf("queue should be empty after queue_next: %+v", remaining)
+	}
+}
+
+func TestCastControlNextEpisodeFallsBackToQueue(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/current.mp4",
+		"title": "Current",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/next.mp4",
+		"title": "Next",
+	})
+	if queue.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
+	}
+
+	control := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "next_episode",
+	})
+	if control.Code != http.StatusOK {
+		t.Fatalf("next_episode status=%d body=%s", control.Code, control.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, control.Body, &status)
+	if !status.Active || status.URL != "https://example.com/next.mp4" || status.Title != "Next" {
+		t.Fatalf("next_episode should play queued item without browser source: %+v", status)
+	}
+	if remaining := application.currentCastQueue(); len(remaining.Items) != 0 {
+		t.Fatalf("queue should be empty after next_episode: %+v", remaining)
+	}
+}
+
+func TestCastControlPrevEpisodeUsesPreviousForMedia(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	first := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/first.mp4",
+		"title": "First",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status=%d body=%s", first.Code, first.Body.String())
+	}
+	second := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   "https://example.com/second.mp4",
+		"title": "Second",
+	})
+	if second.Code != http.StatusOK {
+		t.Fatalf("second status=%d body=%s", second.Code, second.Body.String())
+	}
+
+	previous := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "prev_episode",
+	})
+	if previous.Code != http.StatusOK {
+		t.Fatalf("prev_episode status=%d body=%s", previous.Code, previous.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, previous.Body, &status)
+	if status.URL != "https://example.com/first.mp4" || status.Title != "First" || status.CanPrevious {
+		t.Fatalf("prev_episode should return to previous cast for media: %+v", status)
 	}
 }
 
@@ -1631,6 +2001,54 @@ func TestCastQueuePlayNextAndAutoAdvance(t *testing.T) {
 	}
 }
 
+func TestCastBrowserSourceEndedAutoAdvancesQueue(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	pageURL := "https://www.bilibili.com/video/BV1xx411c7mD"
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":   pageURL,
+		"title": "Page Episode",
+		"mode":  "page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url":   "https://example.com/next.mp4",
+		"title": "Next Episode",
+		"mode":  "media",
+	})
+	if queue.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
+	}
+
+	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url":   pageURL,
+		"title": "Page Episode",
+		"player": map[string]any{
+			"present":         true,
+			"status":          "ended",
+			"positionSeconds": 300,
+			"durationSeconds": 300,
+			"playbackRate":    1,
+			"element":         "video",
+		},
+	})
+	if report.Code != http.StatusOK {
+		t.Fatalf("browser source report status=%d body=%s", report.Code, report.Body.String())
+	}
+	current := application.currentCastStatus()
+	if !current.Active || current.Title != "Next Episode" || current.URL != "https://example.com/next.mp4" || current.Mode != "media" {
+		t.Fatalf("browser source ended should auto advance queue: %+v", current)
+	}
+	if queue := application.currentCastQueue(); len(queue.Items) != 0 {
+		t.Fatalf("queue should be empty after browser source auto advance: %+v", queue)
+	}
+}
+
 func TestCastReceiverEndedWithoutQueueStopsDLNAPlayback(t *testing.T) {
 	t.Parallel()
 
@@ -1799,10 +2217,20 @@ func TestHostAndBootstrapIncludeCastCompatibilityInfo(t *testing.T) {
 		"M-SEARCH * HTTP/1.1",
 		"HOST: 239.255.255.250:1900",
 		`MAN: "ssdp:discover"`,
+		"MX: 2",
 		"ST: ssdp:all",
+		"USER-AGENT: test-control-point/1.0",
 		"",
 		"",
 	}, "\r\n"))
+	descriptionRec := doCastTestRequest(t, handler, http.MethodGet, "/dlna/description.xml", nil)
+	if descriptionRec.Code != http.StatusOK {
+		t.Fatalf("description status=%d body=%s", descriptionRec.Code, descriptionRec.Body.String())
+	}
+	protocolRec := doDLNAConnectionTestRequest(t, handler, "GetProtocolInfo", `<u:GetProtocolInfo xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"></u:GetProtocolInfo>`)
+	if protocolRec.Code != http.StatusOK {
+		t.Fatalf("protocol status=%d body=%s", protocolRec.Code, protocolRec.Body.String())
+	}
 
 	hostRec := doCastTestRequest(t, handler, http.MethodGet, "/api/host", nil)
 	if hostRec.Code != http.StatusOK {
@@ -1819,24 +2247,29 @@ func TestHostAndBootstrapIncludeCastCompatibilityInfo(t *testing.T) {
 	var bootstrap bootstrapResponse
 	decodeCastTestJSON(t, bootstrapRec.Body, &bootstrap)
 	assertCastCompatibilityInfo(t, application, bootstrap.CastCompatibility)
+
+	compatRec := doCastTestRequest(t, handler, http.MethodGet, "/api/cast/compatibility", nil)
+	if compatRec.Code != http.StatusOK {
+		t.Fatalf("compatibility status=%d body=%s", compatRec.Code, compatRec.Body.String())
+	}
+	var compatibility CastCompatibilityInfo
+	decodeCastTestJSON(t, compatRec.Body, &compatibility)
+	assertCastCompatibilityInfo(t, application, compatibility)
 }
 
 func TestCastCompatibilityAnnounceSendsAlive(t *testing.T) {
 	t.Parallel()
 
 	application := newCastTestApp(t)
+	application.Close()
 	handler := application.Routes()
 	sender := &fakeSSDPConn{}
 
 	application.dlnaMu.Lock()
-	oldConn := application.dlnaConn
 	application.dlnaConn = sender
 	application.dlnaGroup = &net.UDPAddr{IP: net.ParseIP("239.255.255.250"), Port: 1900}
 	application.dlnaStatus = "DLNA / DIAL SSDP 已启动"
 	application.dlnaMu.Unlock()
-	if oldConn != nil {
-		_ = oldConn.Close()
-	}
 
 	rec := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/compatibility/announce", nil)
 	if rec.Code != http.StatusOK {
@@ -1844,11 +2277,12 @@ func TestCastCompatibilityAnnounceSendsAlive(t *testing.T) {
 	}
 	var info CastCompatibilityInfo
 	decodeCastTestJSON(t, rec.Body, &info)
-	if info.LastSSDPAnnounce == nil || info.LastSSDPAnnounce.Actor != "桌面端" || info.LastSSDPAnnounce.Targets != len(ssdpAdvertiseTargets(application.dlnaUUID)) {
+	expectedWrites := len(ssdpAdvertiseTargets(application.dlnaUUID, application.dialUUID)) * ssdpAliveBurstCount
+	if info.LastSSDPAnnounce == nil || info.LastSSDPAnnounce.Actor != "桌面端" || info.LastSSDPAnnounce.Targets != expectedWrites {
 		t.Fatalf("unexpected announce info: %+v", info.LastSSDPAnnounce)
 	}
-	if sender.writes != len(ssdpAdvertiseTargets(application.dlnaUUID)) {
-		t.Fatalf("expected %d alive writes, got %d", len(ssdpAdvertiseTargets(application.dlnaUUID)), sender.writes)
+	if sender.writes != expectedWrites {
+		t.Fatalf("expected %d alive writes, got %d", expectedWrites, sender.writes)
 	}
 	if !info.SSDPAvailable {
 		t.Fatalf("SSDP should remain available after announce: %+v", info)
@@ -1859,16 +2293,13 @@ func TestCastCompatibilityAnnounceUnavailable(t *testing.T) {
 	t.Parallel()
 
 	application := newCastTestApp(t)
+	application.Close()
 	handler := application.Routes()
 	application.dlnaMu.Lock()
-	oldConn := application.dlnaConn
 	application.dlnaConn = nil
 	application.dlnaGroup = nil
 	application.dlnaStatus = "DLNA / DIAL SSDP 不可用：test"
 	application.dlnaMu.Unlock()
-	if oldConn != nil {
-		_ = oldConn.Close()
-	}
 
 	rec := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/compatibility/announce", nil)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "SSDP 不可用") {
@@ -1878,6 +2309,7 @@ func TestCastCompatibilityAnnounceUnavailable(t *testing.T) {
 
 type fakeSSDPConn struct {
 	writes int
+	closed int
 }
 
 func (f *fakeSSDPConn) WriteToUDP(packet []byte, _ *net.UDPAddr) (int, error) {
@@ -1886,6 +2318,7 @@ func (f *fakeSSDPConn) WriteToUDP(packet []byte, _ *net.UDPAddr) (int, error) {
 }
 
 func (f *fakeSSDPConn) Close() error {
+	f.closed++
 	return nil
 }
 
@@ -1908,6 +2341,24 @@ func assertCastCompatibilityInfo(t *testing.T, application *App, info CastCompat
 	}
 	if info.LastSSDPSearch == nil || info.LastSSDPSearch.ST != "ssdp:all" || !info.LastSSDPSearch.Matched || info.LastSSDPSearch.Responses == 0 || info.LastSSDPSearch.RemoteAddr == "" {
 		t.Fatalf("missing last SSDP search info: %+v", info.LastSSDPSearch)
+	}
+	if info.LastSSDPSearch.LocationURL != application.primaryURL+"/dlna/description.xml" || info.LastSSDPSearch.ResponseErrors != 0 {
+		t.Fatalf("unexpected SSDP response diagnostics: %+v", info.LastSSDPSearch)
+	}
+	if !stringSliceContains(info.LastSSDPSearch.ResponseLocations, application.primaryURL+"/dlna/description.xml") || !stringSliceContains(info.LastSSDPSearch.ResponseLocations, application.primaryURL+"/dial/description.xml") {
+		t.Fatalf("missing SSDP response locations: %+v", info.LastSSDPSearch)
+	}
+	if info.LastSSDPSearch.MAN != "ssdp:discover" || info.LastSSDPSearch.MX != "2" || info.LastSSDPSearch.UserAgent != "test-control-point/1.0" {
+		t.Fatalf("missing SSDP request metadata: %+v", info.LastSSDPSearch)
+	}
+	if len(info.RecentSSDPSearches) == 0 || info.RecentSSDPSearches[len(info.RecentSSDPSearches)-1].ST != info.LastSSDPSearch.ST {
+		t.Fatalf("missing recent SSDP search history: %+v", info.RecentSSDPSearches)
+	}
+	if info.LastDLNAHTTPRequest == nil || info.LastDLNAHTTPRequest.Path == "" || info.LastDLNAHTTPRequest.Action == "" {
+		t.Fatalf("missing last DLNA HTTP request info: %+v", info.LastDLNAHTTPRequest)
+	}
+	if len(info.RecentDLNAHTTPRequests) == 0 || info.RecentDLNAHTTPRequests[len(info.RecentDLNAHTTPRequests)-1].Path != info.LastDLNAHTTPRequest.Path {
+		t.Fatalf("missing recent DLNA HTTP request history: %+v", info.RecentDLNAHTTPRequests)
 	}
 }
 
@@ -1972,11 +2423,16 @@ func doCastTestRequest(t *testing.T, handler http.Handler, method, path string, 
 
 func doDLNATestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return doDLNATestRequestWithSOAPAction(t, handler, action, "urn:schemas-upnp-org:service:AVTransport:1", body)
+}
+
+func doDLNATestRequestWithSOAPAction(t *testing.T, handler http.Handler, action, serviceType, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
 	req := httptest.NewRequest(http.MethodPost, "/dlna/control/avtransport", strings.NewReader(envelope))
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
-	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:AVTransport:1#`+action+`"`)
+	req.Header.Set("SOAPAction", `"`+serviceType+`#`+action+`"`)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
@@ -1996,11 +2452,28 @@ func doDLNARenderingTestRequest(t *testing.T, handler http.Handler, action, body
 
 func doDLNAConnectionTestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return doDLNAConnectionTestRequestWithSOAPAction(t, handler, action, "urn:schemas-upnp-org:service:ConnectionManager:1", body)
+}
+
+func doDLNAConnectionTestRequestWithSOAPAction(t *testing.T, handler http.Handler, action, serviceType, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
 	req := httptest.NewRequest(http.MethodPost, "/dlna/control/connectionmanager", strings.NewReader(envelope))
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
-	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:ConnectionManager:1#`+action+`"`)
+	req.Header.Set("SOAPAction", `"`+serviceType+`#`+action+`"`)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func doDLNARegistrarTestRequest(t *testing.T, handler http.Handler, action, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	envelope := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` + body + `</s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/x-ms-mediareceiverregistrar", strings.NewReader(envelope))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"`+msMediaReceiverRegistrarType+`#`+action+`"`)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec

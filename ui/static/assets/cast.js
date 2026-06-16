@@ -10,6 +10,8 @@ let castEventsPrimed = false;
 let castOsdTimer = 0;
 let castOsdVolume = 50;
 let castOsdMuted = false;
+let castFrameFallbackTimer = 0;
+let castFrameLoadedForID = "";
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -56,11 +58,17 @@ function bindReceiverStateEvents() {
   video.addEventListener("ended", () => reportReceiverState("ended", true));
   video.addEventListener("waiting", () => reportReceiverState("loading", true));
   video.addEventListener("timeupdate", () => reportReceiverState(video.paused ? "paused" : "playing"));
+  video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
   video.addEventListener("error", () => {
     const code = video.error?.code ? `媒体错误 ${video.error.code}` : "媒体加载失败";
     reportReceiverState("error", true, code);
   });
-  castUI.frame.addEventListener("load", () => reportReceiverState("loaded", true));
+  castUI.frame.addEventListener("load", () => {
+    castFrameLoadedForID = castStatus?.id || "";
+    clearCastFrameFallback();
+    castUI.externalPanel?.classList.add("hidden");
+    reportReceiverState("loaded", true);
+  });
 }
 
 async function refreshCastStatus() {
@@ -139,16 +147,28 @@ function renderCastOsdMeter(descriptor) {
 function castOsdDescriptor(message) {
   const text = String(message || "");
   if (text.includes("媒体控制 volume_up") || text.includes("投屏控制：volume_up")) {
+    const local = castVideoVolumeDescriptor("音量 +");
+    if (local) {
+      return local;
+    }
     castOsdMuted = false;
     castOsdVolume = Math.min(100, castOsdVolume + 8);
     return { title: "音量 +", meta: `${castOsdVolume}%`, percent: castOsdVolume };
   }
   if (text.includes("媒体控制 volume_down") || text.includes("投屏控制：volume_down")) {
+    const local = castVideoVolumeDescriptor("音量 -");
+    if (local) {
+      return local;
+    }
     castOsdMuted = false;
     castOsdVolume = Math.max(0, castOsdVolume - 8);
     return { title: "音量 -", meta: `${castOsdVolume}%`, percent: castOsdVolume };
   }
   if (text.includes("媒体控制 mute") || text.includes("投屏控制：mute")) {
+    const local = castVideoVolumeDescriptor(castUI.video?.muted ? "静音" : "取消静音");
+    if (local) {
+      return local;
+    }
     castOsdMuted = !castOsdMuted;
     return { title: castOsdMuted ? "静音" : "取消静音", meta: castOsdMuted ? "Muted" : `${castOsdVolume}%`, percent: castOsdMuted ? 0 : castOsdVolume, tone: castOsdMuted ? "muted" : "" };
   }
@@ -247,22 +267,25 @@ function renderCastStatus(status) {
 function loadCastTarget(status) {
   castLastURL = status.url;
   castLastMode = status.mode;
+  clearCastFrameFallback();
   const isMedia = status.mode === "media";
   castUI.video.classList.toggle("hidden", !isMedia);
-  castUI.frame.classList.add("hidden");
-  castUI.externalPanel?.classList.toggle("hidden", isMedia);
+  castUI.frame.classList.toggle("hidden", isMedia);
+  castUI.externalPanel?.classList.add("hidden");
 
   if (isMedia) {
     castUI.frame.removeAttribute("src");
     castUI.video.src = status.url;
+    syncCastVideoVolumeState(castUI.video);
     reportReceiverState("loading", true);
-    castUI.video.play().catch(() => {});
+    playCastVideo();
   } else {
     castUI.video.pause();
     castUI.video.removeAttribute("src");
-    castUI.frame.removeAttribute("src");
-    reportReceiverState("loaded", true);
-    maybeOpenExternalCast(status);
+    castFrameLoadedForID = "";
+    castUI.frame.src = status.url;
+    reportReceiverState("loading", true);
+    scheduleCastFrameFallback(status);
   }
 }
 
@@ -276,41 +299,102 @@ function maybeOpenExternalCast(status) {
   }, 120);
 }
 
+function scheduleCastFrameFallback(status) {
+  clearCastFrameFallback();
+  castFrameFallbackTimer = window.setTimeout(() => {
+    if (!castStatus?.active || castStatus.id !== status.id || castFrameLoadedForID === status.id) {
+      return;
+    }
+    castUI.externalPanel?.classList.remove("hidden");
+    maybeOpenExternalCast(status);
+  }, 2500);
+}
+
+function clearCastFrameFallback() {
+  if (!castFrameFallbackTimer) {
+    return;
+  }
+  window.clearTimeout(castFrameFallbackTimer);
+  castFrameFallbackTimer = 0;
+}
+
+function playCastVideo() {
+  const promise = castUI.video.play();
+  if (!promise?.catch) {
+    return;
+  }
+  promise
+    .then(() => reportReceiverState("playing", true))
+    .catch((error) => {
+      const message = castAutoplayErrorMessage(error);
+      reportReceiverState("paused", true, message);
+      showCastOsd("接收页等待播放", message);
+    });
+}
+
+function castAutoplayErrorMessage(error) {
+  if (error?.name === "NotAllowedError") {
+    return "浏览器阻止自动播放，请在接收页点击播放或允许自动播放";
+  }
+  return error?.message || "媒体自动播放失败";
+}
+
 function applyCastCommand(status) {
   const video = castUI.video;
   switch (status.command) {
     case "load":
       if (!video.classList.contains("hidden")) {
-        video.play().catch(() => {});
+        playCastVideo();
       }
       break;
     case "pause":
       video.pause();
       break;
     case "resume":
-      video.play().catch(() => {});
+      playCastVideo();
       break;
     case "play_pause":
       if (video.paused) {
-        video.play().catch(() => {});
+        playCastVideo();
       } else {
         video.pause();
       }
       break;
     case "seek_back":
       video.currentTime = Math.max(0, video.currentTime - 10);
+      reportReceiverState(currentReceiverStatus(), true);
       break;
     case "seek_forward":
       video.currentTime += 10;
+      reportReceiverState(currentReceiverStatus(), true);
       break;
     case "seek": {
       const target = Number(status.commandValue);
       video.currentTime = Number.isFinite(target) ? Math.max(0, target) : 0;
-      reportReceiverState("playing", true);
+      reportReceiverState(currentReceiverStatus(), true);
       break;
     }
+    case "prev_episode":
+      video.currentTime = 0;
+      reportReceiverState(currentReceiverStatus(), true);
+      break;
+    case "next_episode":
+      showCastOsd("投屏控制：next_episode", "等待下一条");
+      break;
+    case "volume_up":
+      setCastVideoVolume(video, 0.08, "音量 +");
+      break;
+    case "volume_down":
+      setCastVideoVolume(video, -0.08, "音量 -");
+      break;
+    case "mute":
+      toggleCastVideoMute(video);
+      break;
     case "fullscreen":
       requestCastFullscreen();
+      break;
+    case "quality_menu":
+      showCastOsd("投屏控制：quality_menu", "当前接收页无清晰度菜单");
       break;
     case "speed_down":
       setCastPlaybackRate(video, video.playbackRate - 0.25);
@@ -324,13 +408,67 @@ function applyCastCommand(status) {
     case "stop":
       renderCastStatus({ active: false });
       break;
+    case "open_external":
+      maybeOpenExternalCast(status);
+      break;
   }
 }
 
 function setCastPlaybackRate(video, rate) {
   const next = Math.max(0.25, Math.min(4, Number(rate) || 1));
   video.playbackRate = next;
-  reportReceiverState("playing", true);
+  reportReceiverState(currentReceiverStatus(), true);
+}
+
+function setCastVideoVolume(video, delta, title) {
+  if (!isLocalCastVideoVisible(video)) {
+    return;
+  }
+  const current = Number.isFinite(video.volume) ? video.volume : 0.5;
+  const next = Math.max(0, Math.min(1, current + delta));
+  video.volume = next;
+  if (next > 0) {
+    video.muted = false;
+  }
+  syncCastVideoVolumeState(video);
+  reportReceiverState(currentReceiverStatus(), true);
+  showCastOsd(`投屏控制：${delta >= 0 ? "volume_up" : "volume_down"}`, "接收页", castVideoVolumeDescriptor(title));
+}
+
+function toggleCastVideoMute(video) {
+  if (!isLocalCastVideoVisible(video)) {
+    return;
+  }
+  video.muted = !video.muted;
+  syncCastVideoVolumeState(video);
+  reportReceiverState(currentReceiverStatus(), true);
+  showCastOsd("投屏控制：mute", "接收页", castVideoVolumeDescriptor(video.muted ? "静音" : "取消静音"));
+}
+
+function syncCastVideoVolumeState(video = castUI.video) {
+  if (!video) {
+    return;
+  }
+  castOsdVolume = Math.max(0, Math.min(100, Math.round((Number.isFinite(video.volume) ? video.volume : 0.5) * 100)));
+  castOsdMuted = Boolean(video.muted);
+}
+
+function castVideoVolumeDescriptor(title) {
+  const video = castUI.video;
+  if (!isLocalCastVideoVisible(video)) {
+    return null;
+  }
+  syncCastVideoVolumeState(video);
+  return {
+    title,
+    meta: castOsdMuted ? "Muted" : `${castOsdVolume}%`,
+    percent: castOsdMuted ? 0 : castOsdVolume,
+    tone: castOsdMuted ? "muted" : "",
+  };
+}
+
+function isLocalCastVideoVisible(video = castUI.video) {
+  return Boolean(video && !video.classList.contains("hidden"));
 }
 
 function reportReceiverState(status, force = false, error = "") {

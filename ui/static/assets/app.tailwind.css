@@ -57,7 +57,8 @@
     @apply hidden;
   }
 
-  body.command-drawer-open {
+  body.command-drawer-open,
+  body.mobile-tab-sheet-open {
     @apply overflow-hidden;
   }
 
@@ -268,6 +269,10 @@
     @apply sticky top-1.5 z-10 grid grid-cols-[minmax(0,1fr)_auto] items-center rounded-lg bg-[#090d12]/95 shadow-none;
   }
 
+  .control-header .status-strip-side {
+    @apply items-center;
+  }
+
   .status-title {
     @apply mt-0.5 text-[1.2rem];
   }
@@ -335,6 +340,96 @@
 
   .quick-command-button span {
     @apply grid h-6 w-6 place-items-center rounded-full bg-caa-cool/15 text-caa-cool;
+  }
+
+  .mobile-entry-panel,
+  .tab-more-button {
+    @apply hidden;
+  }
+
+  .mobile-entry-head {
+    @apply flex items-center justify-between gap-2 px-1;
+  }
+
+  .mobile-entry-head span {
+    @apply text-[0.78rem] font-bold uppercase tracking-normal text-caa-muted;
+  }
+
+  .mobile-entry-grid,
+  .mobile-tab-grid,
+  .mobile-route-grid {
+    @apply grid gap-2;
+  }
+
+  .mobile-entry-button,
+  .mobile-tab-entry,
+  .mobile-route-grid a {
+    @apply min-w-0 rounded-lg border border-caa-line bg-white/[0.04] text-caa-text transition hover:-translate-y-px hover:border-caa-lineStrong;
+  }
+
+  .mobile-entry-button {
+    @apply grid min-h-[58px] grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 gap-y-0.5 px-2.5 py-2 text-left;
+  }
+
+  .mobile-entry-button strong,
+  .mobile-entry-button small,
+  .mobile-tab-entry strong,
+  .mobile-tab-entry small {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
+  }
+
+  .mobile-entry-button strong,
+  .mobile-tab-entry strong {
+    @apply text-[0.86rem];
+  }
+
+  .mobile-entry-button small,
+  .mobile-tab-entry small {
+    @apply text-[0.72rem] text-caa-muted;
+  }
+
+  .mobile-entry-icon {
+    @apply row-span-2 grid h-8 w-8 place-items-center rounded-lg border border-caa-line bg-white/[0.045] text-[0.76rem] font-bold text-caa-cool;
+  }
+
+  .mobile-entry-button.is-active,
+  .mobile-entry-button.action-strong,
+  .mobile-tab-entry.is-active {
+    @apply border-caa-cool/40 bg-caa-cool/10;
+  }
+
+  .mobile-tab-sheet {
+    @apply fixed inset-0 z-40 grid items-end;
+  }
+
+  .mobile-tab-backdrop {
+    @apply absolute inset-0 bg-black/55 backdrop-blur-sm;
+  }
+
+  .mobile-tab-card {
+    @apply relative z-[1] grid w-full gap-3 rounded-t-lg border border-caa-lineStrong bg-[rgba(12,17,24,0.98)] p-3.5 pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-panel;
+    max-height: min(86svh, 620px);
+    overflow: auto;
+  }
+
+  .mobile-tab-card-head {
+    @apply flex items-center justify-between gap-3;
+  }
+
+  .mobile-tab-entry {
+    @apply grid min-h-[56px] grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 p-2.5 text-left;
+  }
+
+  .mobile-tab-entry-body {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .mobile-route-grid {
+    @apply grid-cols-3;
+  }
+
+  .mobile-route-grid a {
+    @apply inline-flex min-h-10 items-center justify-center px-3 text-sm font-bold no-underline;
   }
 
   .primary-command-bar {
@@ -633,6 +728,10 @@
 
   .mini-pill {
     @apply inline-flex min-h-[34px] items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+  }
+
+  #controllerState {
+    @apply max-w-[min(42vw,320px)] justify-center overflow-hidden text-ellipsis whitespace-nowrap leading-none;
   }
 
   .status-pill {
@@ -1427,6 +1526,14 @@
   .stack-item.is-active,
   .device-item.is-active {
     @apply border-caa-cool/35 bg-caa-cool/10;
+  }
+
+  .device-status-pill {
+    @apply inline-flex min-h-7 w-fit items-center justify-center rounded-full border border-caa-lineStrong bg-white/[0.05] px-2.5 text-[0.78rem] font-semibold leading-none text-caa-cool;
+  }
+
+  .device-status-pill.is-active {
+    @apply border-caa-cool/35 bg-caa-cool/15 text-[#c9ffe9];
   }
 
   .device-actions {
@@ -2842,6 +2949,22 @@
       @apply mr-2 h-[34px] w-[34px];
     }
 
+    .mobile-entry-panel {
+      @apply grid gap-2 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.92)] p-2;
+    }
+
+    .mobile-entry-grid {
+      @apply grid-cols-3 gap-1.5;
+    }
+
+    .mobile-entry-button {
+      @apply min-h-[52px] px-2 py-1.5;
+    }
+
+    .mobile-entry-icon {
+      @apply h-7 w-7;
+    }
+
     #controllerState {
       @apply min-h-[34px] px-2.5 text-[0.78rem];
     }
@@ -2884,7 +3007,7 @@
     }
 
     .thumb-flow-panel {
-      @apply order-3 p-2;
+      @apply order-first p-2;
     }
 
     .thumb-flow-panel .mini-panel-head {
@@ -2928,7 +3051,56 @@
     }
 
     body.is-remote-active .tab-bar {
-      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 p-1;
+      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 grid grid-cols-6 gap-1 p-1;
+    }
+
+    .tab-more-button {
+      @apply grid;
+    }
+
+    .tab-button[data-tab="browser"],
+    .tab-button[data-tab="custom"],
+    .tab-button[data-tab="system"],
+    .tab-button[data-tab="settings"] {
+      @apply hidden;
+    }
+
+    .command-drawer {
+      @apply fixed inset-0 z-50 grid items-end p-0;
+    }
+
+    .command-drawer-backdrop {
+      @apply block absolute inset-0 bg-black/55 backdrop-blur-sm;
+    }
+
+    .command-sheet {
+      @apply w-full max-w-none rounded-b-none border-x-0 border-b-0 p-3 pb-[calc(env(safe-area-inset-bottom)+1rem)];
+      max-height: calc(100svh - 18px);
+      overflow: hidden;
+    }
+
+    .command-sheet-head {
+      @apply items-start gap-2;
+    }
+
+    .command-sheet-actions {
+      @apply grid grid-cols-3 gap-1.5;
+    }
+
+    .command-sheet-actions .smart-cycle-button {
+      @apply min-h-9 px-2 text-[0.76rem];
+    }
+
+    .command-stack {
+      @apply min-h-0 overflow-auto pr-1;
+    }
+
+    .command-search-results {
+      @apply max-h-[30svh];
+    }
+
+    body.command-drawer-open .quick-command-button {
+      @apply hidden;
     }
 
     .remote-key-row {
@@ -3163,7 +3335,36 @@
 
     body.is-remote-active .primary-command-bar,
     .primary-command-bar {
-      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 p-1.5;
+      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 grid grid-cols-6 gap-1 p-1.5;
+    }
+
+    .tab-more-button {
+      @apply grid;
+    }
+
+    .tab-button[data-tab="browser"],
+    .tab-button[data-tab="custom"],
+    .tab-button[data-tab="system"],
+    .tab-button[data-tab="settings"] {
+      @apply hidden;
+    }
+
+    .command-drawer {
+      @apply fixed inset-0 z-50 grid items-end p-0;
+    }
+
+    .command-drawer-backdrop {
+      @apply block absolute inset-0 bg-black/55 backdrop-blur-sm;
+    }
+
+    .command-sheet {
+      @apply w-full max-w-none rounded-b-none border-x-0 border-b-0 p-2.5 pb-[calc(env(safe-area-inset-bottom)+0.75rem)];
+      max-height: calc(100svh - 12px);
+      overflow: hidden;
+    }
+
+    .command-stack {
+      @apply min-h-0 overflow-auto pr-1;
     }
 
     .quick-command-button {
@@ -3247,7 +3448,7 @@
     }
 
     .tab-bar {
-      @apply grid grid-cols-9 overflow-visible;
+      @apply grid grid-cols-6 overflow-visible;
     }
 
     .quick-command-button {
@@ -3486,5 +3687,10 @@
     .quick-command-button {
       @apply right-2 bottom-[calc(env(safe-area-inset-bottom)+3.7rem)] min-h-10;
     }
+  }
+
+  .command-drawer.hidden,
+  .mobile-tab-sheet.hidden {
+    display: none;
   }
 }

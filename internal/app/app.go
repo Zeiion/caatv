@@ -77,6 +77,7 @@ type App struct {
 	browserSource  BrowserSource
 	browserCommand BrowserCommand
 	dlnaUUID       string
+	dialUUID       string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -85,14 +86,17 @@ type App struct {
 	dlnaEventMu            sync.Mutex
 	dlnaEventSubscriptions map[string]dlnaEventSubscription
 
-	done             chan struct{}
-	closeOnce        sync.Once
-	dlnaMu           sync.Mutex
-	dlnaStatus       string
-	dlnaLastSearch   *SSDPSearchInfo
-	dlnaLastAnnounce *SSDPAnnounceInfo
-	dlnaConn         ssdpPacketConn
-	dlnaGroup        *net.UDPAddr
+	done                   chan struct{}
+	closeOnce              sync.Once
+	dlnaMu                 sync.Mutex
+	dlnaStatus             string
+	dlnaLastSearch         *SSDPSearchInfo
+	dlnaRecentSearches     []SSDPSearchInfo
+	dlnaLastHTTPRequest    *DLNAHTTPRequestInfo
+	dlnaRecentHTTPRequests []DLNAHTTPRequestInfo
+	dlnaLastAnnounce       *SSDPAnnounceInfo
+	dlnaConn               ssdpPacketConn
+	dlnaGroup              *net.UDPAddr
 
 	mdnsMu      sync.RWMutex
 	mdnsID      string
@@ -217,19 +221,22 @@ type hostResponse struct {
 }
 
 type CastCompatibilityInfo struct {
-	SSDPAvailable      bool              `json:"ssdpAvailable"`
-	DIALAvailable      bool              `json:"dialAvailable"`
-	Status             string            `json:"status"`
-	UUID               string            `json:"uuid"`
-	DLNADescriptionURL string            `json:"dlnaDescriptionURL"`
-	DIALDescriptionURL string            `json:"dialDescriptionURL"`
-	DIALApplicationURL string            `json:"dialApplicationURL"`
-	DIALAppURL         string            `json:"dialAppURL"`
-	Services           []string          `json:"services"`
-	Routes             []CastRouteInfo   `json:"routes"`
-	EventSubscribers   int               `json:"eventSubscribers"`
-	LastSSDPSearch     *SSDPSearchInfo   `json:"lastSSDPSearch,omitempty"`
-	LastSSDPAnnounce   *SSDPAnnounceInfo `json:"lastSSDPAnnounce,omitempty"`
+	SSDPAvailable          bool                  `json:"ssdpAvailable"`
+	DIALAvailable          bool                  `json:"dialAvailable"`
+	Status                 string                `json:"status"`
+	UUID                   string                `json:"uuid"`
+	DLNADescriptionURL     string                `json:"dlnaDescriptionURL"`
+	DIALDescriptionURL     string                `json:"dialDescriptionURL"`
+	DIALApplicationURL     string                `json:"dialApplicationURL"`
+	DIALAppURL             string                `json:"dialAppURL"`
+	Services               []string              `json:"services"`
+	Routes                 []CastRouteInfo       `json:"routes"`
+	EventSubscribers       int                   `json:"eventSubscribers"`
+	LastSSDPSearch         *SSDPSearchInfo       `json:"lastSSDPSearch,omitempty"`
+	RecentSSDPSearches     []SSDPSearchInfo      `json:"recentSSDPSearches,omitempty"`
+	LastDLNAHTTPRequest    *DLNAHTTPRequestInfo  `json:"lastDLNAHTTPRequest,omitempty"`
+	RecentDLNAHTTPRequests []DLNAHTTPRequestInfo `json:"recentDLNAHTTPRequests,omitempty"`
+	LastSSDPAnnounce       *SSDPAnnounceInfo     `json:"lastSSDPAnnounce,omitempty"`
 }
 
 type CastRouteInfo struct {
@@ -241,11 +248,28 @@ type CastRouteInfo struct {
 }
 
 type SSDPSearchInfo struct {
+	At                time.Time `json:"at"`
+	RemoteAddr        string    `json:"remoteAddr,omitempty"`
+	Local             bool      `json:"local,omitempty"`
+	ST                string    `json:"st"`
+	MAN               string    `json:"man,omitempty"`
+	MX                string    `json:"mx,omitempty"`
+	UserAgent         string    `json:"userAgent,omitempty"`
+	Matched           bool      `json:"matched"`
+	Responses         int       `json:"responses"`
+	ResponseErrors    int       `json:"responseErrors,omitempty"`
+	LocationURL       string    `json:"locationURL,omitempty"`
+	ResponseLocations []string  `json:"responseLocations,omitempty"`
+}
+
+type DLNAHTTPRequestInfo struct {
 	At         time.Time `json:"at"`
 	RemoteAddr string    `json:"remoteAddr,omitempty"`
-	ST         string    `json:"st"`
-	Matched    bool      `json:"matched"`
-	Responses  int       `json:"responses"`
+	Local      bool      `json:"local,omitempty"`
+	Method     string    `json:"method"`
+	Path       string    `json:"path"`
+	Action     string    `json:"action,omitempty"`
+	UserAgent  string    `json:"userAgent,omitempty"`
 }
 
 type SSDPAnnounceInfo struct {
@@ -438,6 +462,7 @@ func New(opts Options) (*App, error) {
 		mdnsStatus:             "未启动",
 	}
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
+	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
 	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.startDLNAResponder()
@@ -511,6 +536,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/files/media", a.handleFileMedia)
 	mux.HandleFunc("/api/preview", a.handlePreview)
 	mux.HandleFunc("/api/displays/probe", a.handleDisplayProbe)
+	mux.HandleFunc("/api/displays/control", a.handleDisplayControl)
 	mux.HandleFunc("/api/displays/alias", a.handleDisplayAlias)
 	mux.HandleFunc("/api/events", a.handleEvents)
 	mux.HandleFunc("/api/logs", a.handleLogs)
@@ -539,18 +565,24 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
+	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
 	mux.HandleFunc("/api/cast/stop", a.handleCastStop)
 	mux.HandleFunc("/dlna/description.xml", a.handleDLNADescription)
+	mux.HandleFunc("/dlna/icon.png", a.handleDLNAIcon)
+	mux.HandleFunc("/dlna/icon-120.png", a.handleDLNAIcon)
 	mux.HandleFunc("/dlna/avtransport.xml", a.handleDLNAAVTransportSCPD)
 	mux.HandleFunc("/dlna/renderingcontrol.xml", a.handleDLNARenderingControlSCPD)
 	mux.HandleFunc("/dlna/connectionmanager.xml", a.handleDLNAConnectionManagerSCPD)
+	mux.HandleFunc("/dlna/x-ms-mediareceiverregistrar.xml", a.handleDLNAMediaReceiverRegistrarSCPD)
 	mux.HandleFunc("/dlna/control/avtransport", a.handleDLNAAVTransportControl)
 	mux.HandleFunc("/dlna/control/renderingcontrol", a.handleDLNARenderingControl)
 	mux.HandleFunc("/dlna/control/connectionmanager", a.handleDLNAConnectionManager)
+	mux.HandleFunc("/dlna/control/x-ms-mediareceiverregistrar", a.handleDLNAMediaReceiverRegistrar)
 	mux.HandleFunc("/dlna/event/avtransport", a.handleDLNAEvent("AVTransport"))
 	mux.HandleFunc("/dlna/event/renderingcontrol", a.handleDLNAEvent("RenderingControl"))
 	mux.HandleFunc("/dlna/event/connectionmanager", a.handleDLNAEvent("ConnectionManager"))
+	mux.HandleFunc("/dlna/event/x-ms-mediareceiverregistrar", a.handleDLNAEvent(msMediaReceiverRegistrarName))
 	mux.HandleFunc("/dial/description.xml", a.handleDIALDescription)
 	mux.HandleFunc("/dial/apps", a.handleDIALApps)
 	mux.HandleFunc("/dial/apps/", a.handleDIALApp)
@@ -2867,13 +2899,13 @@ func discoverURLs(addr string) []string {
 		out = append(out, candidate)
 	}
 	slices.SortStableFunc(out, func(a, b string) int {
-		aLocal := strings.Contains(a, "127.0.0.1")
-		bLocal := strings.Contains(b, "127.0.0.1")
+		aPriority := hostURLPriority(a)
+		bPriority := hostURLPriority(b)
 		switch {
-		case aLocal && !bLocal:
-			return 1
-		case !aLocal && bLocal:
+		case aPriority < bPriority:
 			return -1
+		case aPriority > bPriority:
+			return 1
 		case a < b:
 			return -1
 		case a > b:
@@ -2883,6 +2915,45 @@ func discoverURLs(addr string) []string {
 		}
 	})
 	return out
+}
+
+func hostURLPriority(rawURL string) int {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return 80
+	}
+	host := parsed.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return 90
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return 30
+	}
+	if ip.IsLoopback() {
+		return 90
+	}
+	ip4 := ip.To4()
+	if ip4 == nil {
+		if ip.IsPrivate() {
+			return 5
+		}
+		return 20
+	}
+	switch {
+	case ip4[0] == 192 && ip4[1] == 168:
+		return 0
+	case ip4[0] == 10:
+		return 1
+	case ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31:
+		return 2
+	case ip4[0] == 100 && ip4[1]&0xc0 == 64:
+		return 50
+	case ip4[0] == 169 && ip4[1] == 254:
+		return 60
+	default:
+		return 20
+	}
 }
 
 func parsePort(addr string) string {
@@ -3184,14 +3255,51 @@ func scheduledPowerLabel(action string) string {
 }
 
 func isDangerous(action string) bool {
-	switch action {
+	normalized := strings.ToLower(strings.TrimSpace(action))
+	switch normalized {
 	case "sleep", "restart", "shutdown":
 		return true
 	default:
-		return strings.HasPrefix(action, "shutdown_schedule_") ||
-			strings.HasPrefix(action, "restart_schedule_") ||
-			strings.HasPrefix(action, "display_power_off_")
+		return strings.HasPrefix(normalized, "shutdown_schedule_") ||
+			strings.HasPrefix(normalized, "restart_schedule_") ||
+			strings.HasPrefix(normalized, "display_power_off_") ||
+			strings.HasPrefix(normalized, "display_sleep_") ||
+			isDangerousDisplayVCPAction(normalized)
 	}
+}
+
+func isDangerousDisplayVCPAction(action string) bool {
+	if !strings.HasPrefix(action, "display_vcp_") {
+		return false
+	}
+	rest := strings.TrimPrefix(action, "display_vcp_")
+	codeText, rest, ok := strings.Cut(rest, "_")
+	if !ok {
+		return false
+	}
+	valueText, _, ok := strings.Cut(rest, "_")
+	if !ok {
+		return false
+	}
+	code, err := parseDisplayActionUint(codeText)
+	if err != nil || code != 0xD6 {
+		return false
+	}
+	value, err := parseDisplayActionUint(valueText)
+	return err == nil && value != 0x01
+}
+
+func parseDisplayActionUint(value string) (uint64, error) {
+	text := strings.TrimSpace(value)
+	base := 10
+	digits := text
+	if strings.HasPrefix(strings.ToLower(digits), "0x") {
+		base = 16
+		digits = digits[2:]
+	} else if strings.ContainsAny(strings.ToLower(digits), "abcdef") {
+		base = 16
+	}
+	return strconv.ParseUint(digits, base, 32)
 }
 
 func actionSummary(req actionRequest) string {

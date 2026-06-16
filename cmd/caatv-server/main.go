@@ -27,6 +27,7 @@ func main() {
 		dataDir   = flag.String("data-dir", ".caatv", "directory for state")
 		name      = flag.String("name", "", "device display name")
 		assetsDir = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
+		parentPID = flag.Int("parent-pid", 0, "optional parent process id; exit when it exits")
 		shutdown  = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
 	)
 	flag.Parse()
@@ -93,6 +94,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *parentPID > 0 {
+		var cancelParentWatch context.CancelFunc
+		ctx, cancelParentWatch = context.WithCancel(ctx)
+		defer cancelParentWatch()
+		go watchParentProcess(ctx, *parentPID, logger, cancelParentWatch)
+	}
 
 	select {
 	case err := <-serveErr:

@@ -89,8 +89,12 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.browserMu.Lock()
 		a.browserSource = source
 		a.browserMu.Unlock()
+		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
+		if notifyAVTransport {
+			a.notifyDLNAEventSubscribers("AVTransport")
+		}
 		a.logEvent("浏览器来源上报：%s", firstNonEmpty(source.Title, source.URL))
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "cast": cast})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -159,6 +163,53 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 		UpdatedAt: time.Now(),
 	}
 	return true
+}
+
+func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, bool) {
+	if source.Player == nil {
+		return a.currentCastStatus(), false
+	}
+	playerStatus := sanitizeCastStatus(source.Player.Status)
+	if playerStatus == "" {
+		return a.currentCastStatus(), false
+	}
+
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if !a.castSession.Active || !strings.EqualFold(a.castSession.Mode, "page") || !sameBrowserCastURL(source.URL, a.castSession.URL) {
+		return a.castStatusResponseLocked(), false
+	}
+
+	before := a.castSession
+	a.castSession.Status = playerStatus
+	a.castSession.PositionSeconds = clampSeconds(source.Player.PositionSeconds)
+	if source.Player.DurationSeconds > 0 {
+		a.castSession.DurationSeconds = clampSeconds(source.Player.DurationSeconds)
+	}
+	if source.Player.PlaybackRate > 0 {
+		a.castSession.PlaybackRate = clampCastPlaybackRate(source.Player.PlaybackRate)
+	}
+	if a.castSession.DurationSeconds > 0 && a.castSession.PositionSeconds > a.castSession.DurationSeconds {
+		a.castSession.PositionSeconds = a.castSession.DurationSeconds
+	}
+	a.castSession.UpdatedAt = time.Now()
+	if playerStatus == "ended" && len(a.castQueue) > 0 {
+		previousTitle := a.castSession.Title
+		next := a.popQueuedCastLocked(0)
+		a.startCastPreparedLocked(preparedCastStart{
+			URL:               next.URL,
+			Title:             next.Title,
+			Source:            next.Source,
+			Mode:              next.Mode,
+			ReceiverDisplayID: next.ReceiverDisplayID,
+		}, time.Now(), true)
+		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
+	} else if playerStatus == "ended" {
+		a.castSession.Active = false
+		a.castSession.CommandSeq++
+		a.castSession.Command = "stop"
+	}
+	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 }
 
 func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {

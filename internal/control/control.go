@@ -35,6 +35,9 @@ type DisplayCapabilities struct {
 	PhysicalMonitors int                 `json:"physicalMonitors,omitempty"`
 	Supported        bool                `json:"supported"`
 	Brightness       DisplayFeatureProbe `json:"brightness"`
+	Contrast         DisplayFeatureProbe `json:"contrast"`
+	InputSource      DisplayFeatureProbe `json:"inputSource"`
+	Volume           DisplayFeatureProbe `json:"volume"`
 	Power            DisplayFeatureProbe `json:"power"`
 	Message          string              `json:"message,omitempty"`
 }

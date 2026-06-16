@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +15,16 @@ import (
 
 type displayProbeRequest struct {
 	TargetID string `json:"targetId"`
+}
+
+type displayControlRequest struct {
+	TargetID string          `json:"targetId"`
+	Action   string          `json:"action"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	Level    json.RawMessage `json:"level,omitempty"`
+	Source   string          `json:"source,omitempty"`
+	Code     string          `json:"code,omitempty"`
+	Confirm  bool            `json:"confirm,omitempty"`
 }
 
 func (a *App) handleDisplayProbe(w http.ResponseWriter, r *http.Request) {
@@ -26,9 +38,6 @@ func (a *App) handleDisplayProbe(w http.ResponseWriter, r *http.Request) {
 	} else {
 		device, ok := a.requirePairedDevice(w, r)
 		if !ok {
-			return
-		}
-		if !a.assertControllable(w, device.Token) {
 			return
 		}
 		actorLabel = device.Label
@@ -64,6 +73,47 @@ func (a *App) handleDisplayProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	a.logEvent("显示器 DDC/CI 探测：%s -> E%d", actorLabel, result.DisplayIndex)
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *App) handleDisplayControl(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actorLabel := "桌面端"
+	if !isHostLocalRequest(r) {
+		device, ok := a.requirePairedDevice(w, r)
+		if !ok {
+			return
+		}
+		if !a.assertControllable(w, device.Token) {
+			return
+		}
+		actorLabel = device.Label
+		_ = a.store.TouchDevice(device.Token)
+	}
+
+	var req displayControlRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	action, err := displayControlSystemAction(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := a.performAction(ctx, actionRequest{Type: "system", Action: action, Confirm: req.Confirm}); err != nil {
+		a.logEvent("显示器控制失败：%s -> %s (%v)", actorLabel, action, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	a.logEvent("显示器控制：%s -> %s", actorLabel, action)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "action": action})
 }
 
 func (a *App) handleDisplayAlias(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +166,112 @@ func (a *App) handleDisplayAlias(w http.ResponseWriter, r *http.Request) {
 		"displayAliases": aliases,
 		"displays":       displays,
 	})
+}
+
+func displayControlSystemAction(req displayControlRequest) (string, error) {
+	target := strings.TrimSpace(req.TargetID)
+	if target == "" {
+		return "", errors.New("显示器不能为空")
+	}
+	action := strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(req.Action)))
+	if action == "" {
+		return "", errors.New("显示器动作不能为空")
+	}
+
+	switch action {
+	case "brightness":
+		level, err := displayControlLevel(req)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("display_brightness_%d_%s", level, target), nil
+	case "contrast":
+		level, err := displayControlLevel(req)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("display_contrast_%d_%s", level, target), nil
+	case "volume":
+		level, err := displayControlLevel(req)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("display_volume_%d_%s", level, target), nil
+	case "input", "input_source", "source":
+		source := firstNonEmpty(strings.TrimSpace(req.Source), displayControlText(req.Value))
+		if source == "" {
+			return "", errors.New("输入源不能为空")
+		}
+		return fmt.Sprintf("display_input_%s_%s", displayControlActionSegment(source), target), nil
+	case "power":
+		mode := strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(displayControlText(req.Value)))
+		switch mode {
+		case "on", "wake":
+			return "display_power_on_" + target, nil
+		case "off":
+			return "display_power_off_" + target, nil
+		case "sleep":
+			return "display_sleep_" + target, nil
+		default:
+			return "", errors.New("电源动作必须是 on、off、wake 或 sleep")
+		}
+	case "power_on", "on", "wake":
+		return "display_power_on_" + target, nil
+	case "power_off", "off":
+		return "display_power_off_" + target, nil
+	case "sleep", "power_sleep":
+		return "display_sleep_" + target, nil
+	case "vcp":
+		code := firstNonEmpty(strings.TrimSpace(req.Code), displayControlText(req.Level))
+		value := displayControlText(req.Value)
+		if code == "" || value == "" {
+			return "", errors.New("VCP 控制需要 code 和 value")
+		}
+		return fmt.Sprintf("display_vcp_%s_%s_%s", displayControlNumberSegment(code), displayControlNumberSegment(value), target), nil
+	default:
+		return "", fmt.Errorf("不支持的显示器动作：%s", req.Action)
+	}
+}
+
+func displayControlLevel(req displayControlRequest) (int, error) {
+	text := firstNonEmpty(displayControlText(req.Level), displayControlText(req.Value))
+	if text == "" {
+		return 0, errors.New("数值不能为空")
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return 0, errors.New("数值格式错误")
+	}
+	level := int(value)
+	if level < 0 {
+		return 0, nil
+	}
+	if level > 100 {
+		return 100, nil
+	}
+	return level, nil
+}
+
+func displayControlText(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || strings.EqualFold(text, "null") {
+		return ""
+	}
+	var decoded string
+	if err := json.Unmarshal(raw, &decoded); err == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return text
+}
+
+func displayControlActionSegment(value string) string {
+	replacer := strings.NewReplacer(" ", "", "_", "", "/", "", "\\", "", "-", "")
+	return replacer.Replace(strings.TrimSpace(value))
+}
+
+func displayControlNumberSegment(value string) string {
+	replacer := strings.NewReplacer(" ", "", "_", "")
+	return replacer.Replace(strings.TrimSpace(value))
 }
 
 func resolveDisplayTarget(displays []control.DisplayInfo, target string) (control.DisplayInfo, bool) {

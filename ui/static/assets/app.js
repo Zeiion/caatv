@@ -986,6 +986,9 @@ function cacheUI() {
   ui.sceneGrid = document.getElementById("sceneGrid");
   ui.quickLaunchGrid = document.getElementById("quickLaunchGrid");
   ui.quickTvGrid = document.getElementById("quickTvGrid");
+  ui.mobileEntryPanel = document.getElementById("mobileEntryPanel");
+  ui.mobileEntryGrid = document.getElementById("mobileEntryGrid");
+  ui.mobileEntryMoreButton = document.getElementById("mobileEntryMoreButton");
   ui.thumbFlowGrid = document.getElementById("thumbFlowGrid");
   ui.primaryActionGrid = document.getElementById("primaryActionGrid");
   ui.browserQuickGrid = document.getElementById("browserQuickGrid");
@@ -1007,6 +1010,10 @@ function cacheUI() {
   ui.commandSearchClearButton = document.getElementById("commandSearchClearButton");
   ui.commandSearchResults = document.getElementById("commandSearchResults");
   ui.subCategoryBar = document.getElementById("subCategoryBar");
+  ui.mobileMoreButton = document.getElementById("mobileMoreButton");
+  ui.mobileTabSheet = document.getElementById("mobileTabSheet");
+  ui.mobileTabGrid = document.getElementById("mobileTabGrid");
+  ui.mobileTabCloseButton = document.getElementById("mobileTabCloseButton");
   ui.textComposer = document.getElementById("textComposer");
   ui.keyboardGrid = document.getElementById("keyboardGrid");
   ui.readClipboardButton = document.getElementById("readClipboardButton");
@@ -1240,7 +1247,7 @@ function cacheUI() {
   ui.confirmCancel = document.getElementById("confirmCancel");
   ui.confirmHoldButton = document.getElementById("confirmHoldButton");
   ui.confirmHoldFill = document.getElementById("confirmHoldFill");
-  ui.tabButtons = Array.from(document.querySelectorAll(".tab-button"));
+  ui.tabButtons = Array.from(document.querySelectorAll(".tab-button[data-tab]"));
 }
 
 function bindStaticEvents() {
@@ -1404,6 +1411,9 @@ function bindStaticEvents() {
   ui.commandRouteDockButton?.addEventListener("click", () => pinCurrentRouteToThumbFlow(ui.commandRouteDockButton));
   ui.commandRouteQuickButton?.addEventListener("click", () => pinCurrentRouteToPrimary(ui.commandRouteQuickButton));
   ui.quickCommandButton?.addEventListener("click", openQuickCommandSearch);
+  ui.mobileEntryMoreButton?.addEventListener("click", openMobileTabSheet);
+  ui.mobileMoreButton?.addEventListener("click", openMobileTabSheet);
+  ui.mobileTabCloseButton?.addEventListener("click", closeMobileTabSheet);
   ui.commandSearchInput?.addEventListener("input", handleCommandSearchInput);
   ui.commandSearchInput?.addEventListener("keydown", handleCommandSearchKeydown);
   ui.commandSearchClearButton?.addEventListener("click", clearCommandHistory);
@@ -1427,6 +1437,11 @@ function bindStaticEvents() {
   ui.commandDrawer.addEventListener("pointerup", (event) => {
     if (event.target?.dataset?.commandClose !== undefined) {
       closeCommandDrawer();
+    }
+  });
+  ui.mobileTabSheet?.addEventListener("pointerup", (event) => {
+    if (event.target?.dataset?.mobileTabClose !== undefined) {
+      closeMobileTabSheet();
     }
   });
   bindConfirmSheet();
@@ -1461,6 +1476,8 @@ function renderStaticPanels() {
   renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
   renderActionGrid(ui.systemQuickGrid, QUICK_SYSTEM_ACTIONS);
   renderSceneGrid();
+  renderMobileTabSheet();
+  renderMobileEntryPanel();
   renderThumbFlows();
   renderRoutineGrid();
   renderSleepPresets();
@@ -1500,6 +1517,197 @@ function renderSceneGrid() {
     button.addEventListener("click", () => setActiveTab(item.tab, { openDrawer: true }));
     return button;
   }));
+}
+
+function renderMobileEntryPanel() {
+  if (!ui.mobileEntryGrid) {
+    return;
+  }
+  ui.mobileEntryGrid.replaceChildren(...mobileEntryItems().map(createMobileEntryButton));
+}
+
+function mobileEntryItems() {
+  const items = [];
+  const seen = new Set();
+  const add = (item) => {
+    if (!item?.id || seen.has(item.id)) {
+      return;
+    }
+    seen.add(item.id);
+    items.push(item);
+  };
+
+  const sortedTVProfiles = sortTVProfilesByLauncherUsage(state.tvProfiles || []);
+  const recentTarget = recentLaunchTargets(state.launchers || [], sortedTVProfiles)[0];
+  if (recentTarget?.item) {
+    add(mobileLaunchEntry(recentTarget.item, recentTarget.type, true));
+  } else if (sortedTVProfiles[0]) {
+    add(mobileLaunchEntry(sortedTVProfiles[0], "tv", true));
+  } else if (state.launchers?.[0]) {
+    add(mobileLaunchEntry(state.launchers[0], "launcher", true));
+  } else {
+    add({
+      id: "tab:launch",
+      label: "启动",
+      hint: "TV Mode",
+      icon: "▦",
+      tab: "launch",
+      strong: true,
+    });
+  }
+
+  add({ id: "tab:cast", label: "投屏", hint: state.cast?.active ? "正在播放" : "链接 / 文件", icon: "▣", tab: "cast" });
+  add({ id: "tab:files", label: "文件", hint: "上传 / 投屏", icon: "⇪", tab: "files" });
+  add(mobileControlModeEntry());
+  add({ id: "search", label: "找功能", hint: "动作 / 面板", icon: "⌕", run: openQuickCommandSearch });
+  add({ id: "more", label: "更多", hint: "分类 / Host", icon: "＋", run: openMobileTabSheet });
+  return items.slice(0, 6);
+}
+
+function mobileLaunchEntry(item, type, strong = false) {
+  const linkedLauncher = type === "tv" ? launcherByID(item.launcherId) : item;
+  return {
+    id: `${type}:${item.id}`,
+    label: item.name || (type === "tv" ? "TV Mode" : "启动"),
+    hint: type === "tv" ? "TV Mode" : launchCategoryLabel(linkedLauncher?.category || item.category),
+    icon: type === "tv" ? "TV" : "▦",
+    action: { type, targetId: item.id, label: item.name || (type === "tv" ? "TV Mode" : "启动") },
+    strong,
+  };
+}
+
+function mobileControlModeEntry() {
+  const touchActive = state.controlMode === "touch";
+  return {
+    id: "mode:touch",
+    label: touchActive ? "遥控盘" : "触控板",
+    hint: touchActive ? "方向键" : "滑动鼠标",
+    icon: touchActive ? "◎" : "◌",
+    mode: touchActive ? "button" : "touch",
+  };
+}
+
+function createMobileEntryButton(item) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "mobile-entry-button";
+  if (item.strong) {
+    button.classList.add("action-strong");
+  }
+  button.classList.toggle("is-active", item.tab === state.activeTab || (item.mode && state.controlMode === item.mode));
+
+  const icon = document.createElement("span");
+  icon.className = "mobile-entry-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = item.icon;
+  button.appendChild(icon);
+
+  const title = document.createElement("strong");
+  title.textContent = item.label;
+  button.appendChild(title);
+
+  const hint = document.createElement("small");
+  hint.textContent = item.hint || "";
+  button.appendChild(hint);
+
+  button.addEventListener("click", () => {
+    Promise.resolve(runMobileEntry(item, button)).catch((error) => {
+      showToast(error?.message || "入口执行失败");
+    });
+  });
+  return button;
+}
+
+async function runMobileEntry(item, sourceElement) {
+  if (item.run) {
+    item.run(sourceElement);
+    return true;
+  }
+  if (item.mode) {
+    setControlMode(item.mode);
+    renderMobileEntryPanel();
+    flashElement(sourceElement);
+    return true;
+  }
+  if (item.tab) {
+    setActiveTab(item.tab, { openDrawer: true });
+    return true;
+  }
+  if (item.action) {
+    return executeAction(item.action, sourceElement);
+  }
+  return false;
+}
+
+function renderMobileTabSheet() {
+  if (!ui.mobileTabGrid) {
+    return;
+  }
+  ui.mobileTabGrid.replaceChildren(...SCENE_TABS.map(createMobileTabButton));
+  syncMobileMoreState();
+}
+
+function createMobileTabButton(scene) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "mobile-tab-entry";
+  button.classList.toggle("is-active", scene.tab === state.activeTab);
+
+  const icon = document.createElement("span");
+  icon.className = "mobile-entry-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = scene.icon;
+  button.appendChild(icon);
+
+  const body = document.createElement("span");
+  body.className = "mobile-tab-entry-body";
+  const title = document.createElement("strong");
+  title.textContent = scene.label;
+  body.appendChild(title);
+  const hint = document.createElement("small");
+  hint.textContent = scene.hint;
+  body.appendChild(hint);
+  button.appendChild(body);
+
+  button.addEventListener("click", () => {
+    closeMobileTabSheet();
+    setActiveTab(scene.tab, { openDrawer: true });
+  });
+  return button;
+}
+
+function openMobileTabSheet() {
+  if (!ui.mobileTabSheet) {
+    return;
+  }
+  renderMobileTabSheet();
+  ui.mobileTabSheet.classList.remove("hidden");
+  ui.mobileTabSheet.setAttribute("aria-hidden", "false");
+  document.body.classList.add("mobile-tab-sheet-open");
+  syncMobileMoreState(true);
+}
+
+function closeMobileTabSheet() {
+  if (!ui.mobileTabSheet) {
+    return;
+  }
+  ui.mobileTabSheet.classList.add("hidden");
+  ui.mobileTabSheet.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("mobile-tab-sheet-open");
+  syncMobileMoreState(false);
+}
+
+function syncMobileMoreState(forceExpanded = null) {
+  if (!ui.mobileMoreButton) {
+    return;
+  }
+  const expanded = forceExpanded ?? (ui.mobileTabSheet ? !ui.mobileTabSheet.classList.contains("hidden") : false);
+  ui.mobileMoreButton.setAttribute("aria-expanded", String(expanded));
+  ui.mobileMoreButton.classList.toggle("is-active", isMobileOverflowTab(state.activeTab) || expanded);
+}
+
+function isMobileOverflowTab(tab) {
+  return ["browser", "custom", "system", "settings"].includes(tab);
 }
 
 function renderThumbFlows() {
@@ -1790,6 +1998,8 @@ function resolvePrimaryDynamicAction(type, targetId) {
       return primaryDisplayDDCProbeAction(displayByTarget(targetId));
     case "display-power-off":
       return primaryDisplayPowerAction(displayByTarget(targetId), "off");
+    case "display-power-sleep":
+      return primaryDisplayPowerAction(displayByTarget(targetId), "sleep");
     case "display-power-on":
       return primaryDisplayPowerAction(displayByTarget(targetId), "on");
     default:
@@ -1965,7 +2175,7 @@ function primaryDisplayDDCProbeAction(display) {
   return {
     id: dynamicPrimaryActionID("display-ddc", target),
     label: `检测 ${displayActionLabel(display)}`,
-    hint: "DDC/CI 亮度 / 电源",
+    hint: "DDC/CI 亮度 / 输入源 / 电源",
     icon: "✓",
     type: "display-ddc",
     targetId: target,
@@ -1978,16 +2188,18 @@ function primaryDisplayPowerAction(display, mode) {
     return null;
   }
   const off = mode === "off";
+  const sleep = mode === "sleep";
   const blocked = displayDDCBlockReason(display, "power");
+  const action = sleep ? `display_sleep_${target}` : `display_power_${off ? "off" : "on"}_${target}`;
   return {
-    id: dynamicPrimaryActionID(off ? "display-power-off" : "display-power-on", target),
-    label: `${off ? "关闭" : "打开"} ${displayActionLabel(display)}`,
+    id: dynamicPrimaryActionID(sleep ? "display-power-sleep" : (off ? "display-power-off" : "display-power-on"), target),
+    label: `${sleep ? "休眠" : (off ? "关闭" : "打开")} ${displayActionLabel(display)}`,
     hint: blocked || "DDC/CI 电源",
-    icon: off ? "▭" : "▣",
+    icon: sleep ? "◌" : (off ? "▭" : "▣"),
     type: "system",
-    action: `display_power_${off ? "off" : "on"}_${target}`,
-    danger: off,
-    confirm: off ? displayPowerOffConfirmMessage(display) : "",
+    action,
+    danger: off || sleep,
+    confirm: off || sleep ? displayPowerOffConfirmMessage(display, sleep ? "休眠" : "关闭") : "",
     disabled: Boolean(blocked),
   };
 }
@@ -2042,6 +2254,8 @@ function primaryDynamicTypeLabel(type) {
       return "检测 DDC/CI";
     case "display-power-off":
       return "关闭显示器";
+    case "display-power-sleep":
+      return "休眠显示器";
     case "display-power-on":
       return "打开显示器";
     default:
@@ -3316,10 +3530,10 @@ function buildDisplayCommandSearchItems(display) {
     {
       id: `display:ddc:${target}`,
       label: `${label} 检测 DDC`,
-      hint: "亮度 / 电源兼容",
+      hint: "亮度 / 输入源 / 电源兼容",
       icon: "✓",
       category: "显示器",
-      keywords: [...keywords, "DDC", "DDC/CI", "检测", "自检", "亮度", "电源"],
+      keywords: [...keywords, "DDC", "DDC/CI", "检测", "自检", "亮度", "输入源", "对比度", "音量", "电源"],
       run: (source) => {
         probeDisplayCapabilities(display, source);
         return true;
@@ -3357,7 +3571,17 @@ function buildDisplayCommandSearchItems(display) {
   [25, 50, 75, 100].forEach((level) => {
     items.push(ddcItem(`brightness-${level}`, `亮度 ${level}%`, "DDC/CI", `display_brightness_${level}_${target}`, "brightness", String(level)));
   });
+  DISPLAY_CONTRAST_LEVELS.forEach((level) => {
+    items.push(ddcItem(`contrast-${level}`, `对比度 ${level}`, "DDC/CI", `display_contrast_${level}_${target}`, "contrast", "C"));
+  });
+  DISPLAY_VOLUME_LEVELS.forEach((level) => {
+    items.push(ddcItem(`volume-${level}`, `音量 ${level}`, "DDC/CI", `display_volume_${level}_${target}`, "volume", "V"));
+  });
+  DISPLAY_INPUT_ACTIONS.forEach((source) => {
+    items.push(ddcItem(`input-${source.value}`, `切到 ${source.label}`, "DDC/CI 输入源", `display_input_${source.value}_${target}`, "inputSource", "IN"));
+  });
   items.push(ddcItem("power-off", "关闭屏", "DDC/CI", `display_power_off_${target}`, "power", "▭"));
+  items.push(ddcItem("power-sleep", "休眠屏", "DDC/CI", `display_sleep_${target}`, "power", "◌"));
   items.push(ddcItem("power-on", "打开屏", "DDC/CI", `display_power_on_${target}`, "power", "▣"));
   return items;
 }
@@ -3704,6 +3928,7 @@ function primaryDisplayCandidates() {
       primaryDisplayDDCProbeAction(display),
       ...brightness,
       primaryDisplayPowerAction(display, "off"),
+      primaryDisplayPowerAction(display, "sleep"),
       primaryDisplayPowerAction(display, "on"),
     ].filter(Boolean);
   });
@@ -4628,6 +4853,13 @@ async function executeAction(config, sourceElement) {
     return probeDisplayCapabilities(display, sourceElement);
   }
 
+  if (config.type === "system") {
+    const ready = await ensureSystemActionReady(config, sourceElement);
+    if (!ready) {
+      return false;
+    }
+  }
+
   if (config.confirm) {
     const confirmed = await confirmWithHold(config.label || "确认执行", config.confirm);
     if (!confirmed) {
@@ -4647,6 +4879,81 @@ async function executeAction(config, sourceElement) {
     }
   }
   return ok;
+}
+
+async function ensureSystemActionReady(config, sourceElement) {
+  const blocked = controlActionBlockReason();
+  if (blocked) {
+    showToast(blocked);
+    return false;
+  }
+  const ddcAction = displayDDCActionInfo(config.action);
+  if (!ddcAction) {
+    return true;
+  }
+  const display = displayByTarget(ddcAction.targetId);
+  if (!display) {
+    return true;
+  }
+  return ensureDisplayDDCReady(display, ddcAction.feature, sourceElement);
+}
+
+async function ensureDisplayDDCReady(display, feature, sourceElement) {
+  const target = castDisplayTarget(display);
+  if (!target) {
+    showToast("显示器不可用");
+    return false;
+  }
+  let blocked = displayDDCBlockReason(display, feature);
+  if (blocked) {
+    showToast(blocked);
+    return false;
+  }
+  let justProbed = false;
+  if (!displayCapabilityResult(display)) {
+    const probed = await probeDisplayCapabilities(display, sourceElement);
+    if (!probed) {
+      return false;
+    }
+    justProbed = true;
+    blocked = displayDDCBlockReason(display, feature);
+    if (blocked) {
+      if (!justProbed) {
+        showToast(blocked);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+function displayDDCActionInfo(action) {
+  const value = String(action || "");
+  const brightness = value.match(/^display_brightness_\d+_(.+)$/);
+  if (brightness) {
+    return { feature: "brightness", targetId: brightness[1] };
+  }
+  const contrast = value.match(/^display_contrast_\d+_(.+)$/);
+  if (contrast) {
+    return { feature: "contrast", targetId: contrast[1] };
+  }
+  const volume = value.match(/^display_volume_\d+_(.+)$/);
+  if (volume) {
+    return { feature: "volume", targetId: volume[1] };
+  }
+  const input = value.match(/^display_input_[^_]+_(.+)$/);
+  if (input) {
+    return { feature: "inputSource", targetId: input[1] };
+  }
+  const power = value.match(/^display_power_(?:off|on)_(.+)$/);
+  if (power) {
+    return { feature: "power", targetId: power[1] };
+  }
+  const sleepWake = value.match(/^display_(?:sleep|wake)_(.+)$/);
+  if (sleepWake) {
+    return { feature: "power", targetId: sleepWake[1] };
+  }
+  return null;
 }
 
 async function executeSavedCastAction(config, sourceElement) {
@@ -5653,6 +5960,8 @@ function bindConfirmSheet() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.confirmResolve) {
       resolveConfirm(false);
+    } else if (event.key === "Escape" && ui.mobileTabSheet && !ui.mobileTabSheet.classList.contains("hidden")) {
+      closeMobileTabSheet();
     } else if (event.key === "Escape" && !ui.commandDrawer.classList.contains("hidden")) {
       closeCommandDrawer();
     }
@@ -6613,6 +6922,7 @@ function renderLaunchers(launchers, tvProfiles, syncPanel = true) {
   ui.tvGrid.replaceChildren(...sortedTVProfiles.map((profile) => createLaunchCard(profile, "tv")));
   ui.quickLaunchGrid.replaceChildren(...shortcutLaunchers.slice(0, 3).map((launcher) => createLaunchCard(launcher, "launcher")));
   ui.quickTvGrid.replaceChildren(...sortedTVProfiles.slice(0, 3).map((profile) => createLaunchCard(profile, "tv")));
+  renderMobileEntryPanel();
   renderRecentLaunchTargets(recentLaunchItems);
   renderLauncherManager();
   renderPrimaryActionSurfaces();
@@ -7072,6 +7382,9 @@ function macroDisplayActionLibrary() {
     const label = displayActionLabel(display);
     const name = displayPreferredName(display);
     const brightnessBlocked = displayDDCBlockReason(display, "brightness");
+    const contrastBlocked = displayDDCBlockReason(display, "contrast");
+    const inputBlocked = displayDDCBlockReason(display, "inputSource");
+    const volumeBlocked = displayDDCBlockReason(display, "volume");
     const powerBlocked = displayDDCBlockReason(display, "power");
     const items = [
       { label: `识别 ${label}`, hint: name, step: { type: "system", action: `display_identify_${target}` } },
@@ -7080,6 +7393,7 @@ function macroDisplayActionLibrary() {
     if (!powerBlocked) {
       items.push(
         { label: `打开 ${label}`, hint: "DDC/CI 电源", step: { type: "system", action: `display_power_on_${target}` } },
+        { label: `休眠 ${label}`, hint: "DDC/CI 电源 · 需确认", step: { type: "system", action: `display_sleep_${target}` } },
         { label: `关闭 ${label}`, hint: "DDC/CI 电源 · 需确认", step: { type: "system", action: `display_power_off_${target}` } },
       );
     }
@@ -7089,6 +7403,33 @@ function macroDisplayActionLibrary() {
           label: `${label} 亮度 ${level}%`,
           hint: "DDC/CI 亮度",
           step: { type: "system", action: `display_brightness_${level}_${target}` },
+        });
+      });
+    }
+    if (!contrastBlocked) {
+      DISPLAY_CONTRAST_LEVELS.forEach((level) => {
+        items.push({
+          label: `${label} 对比度 ${level}`,
+          hint: "DDC/CI 对比度",
+          step: { type: "system", action: `display_contrast_${level}_${target}` },
+        });
+      });
+    }
+    if (!inputBlocked) {
+      DISPLAY_INPUT_ACTIONS.forEach((source) => {
+        items.push({
+          label: `${label} 切到 ${source.label}`,
+          hint: "DDC/CI 输入源",
+          step: { type: "system", action: `display_input_${source.value}_${target}` },
+        });
+      });
+    }
+    if (!volumeBlocked) {
+      DISPLAY_VOLUME_LEVELS.forEach((level) => {
+        items.push({
+          label: `${label} 音量 ${level}`,
+          hint: "DDC/CI 音量",
+          step: { type: "system", action: `display_volume_${level}_${target}` },
         });
       });
     }
@@ -7296,7 +7637,8 @@ function isDangerousMacroStep(step) {
     step.action === "shutdown" ||
     String(step.action || "").startsWith("shutdown_schedule_") ||
     String(step.action || "").startsWith("restart_schedule_") ||
-    String(step.action || "").startsWith("display_power_off_")
+    String(step.action || "").startsWith("display_power_off_") ||
+    String(step.action || "").startsWith("display_sleep_")
   );
 }
 
@@ -7383,6 +7725,27 @@ function describeDisplayMacroAction(action) {
   if (brightnessMatch) {
     const display = displayByTarget(brightnessMatch[2]);
     return `${display ? displayActionLabel(display) : brightnessMatch[2]} 亮度 ${brightnessMatch[1]}%`;
+  }
+  const contrastMatch = value.match(/^display_contrast_(\d+)_(.+)$/);
+  if (contrastMatch) {
+    const display = displayByTarget(contrastMatch[2]);
+    return `${display ? displayActionLabel(display) : contrastMatch[2]} 对比度 ${contrastMatch[1]}`;
+  }
+  const volumeMatch = value.match(/^display_volume_(\d+)_(.+)$/);
+  if (volumeMatch) {
+    const display = displayByTarget(volumeMatch[2]);
+    return `${display ? displayActionLabel(display) : volumeMatch[2]} 音量 ${volumeMatch[1]}`;
+  }
+  const inputMatch = value.match(/^display_input_([^_]+)_(.+)$/);
+  if (inputMatch) {
+    const display = displayByTarget(inputMatch[2]);
+    return `${display ? displayActionLabel(display) : inputMatch[2]} 切到 ${displayInputSourceLabel(inputMatch[1])}`;
+  }
+  const sleepPrefix = "display_sleep_";
+  if (value.startsWith(sleepPrefix)) {
+    const target = value.slice(sleepPrefix.length);
+    const display = displayByTarget(target);
+    return `休眠 ${display ? displayActionLabel(display) : target}`;
   }
   const powerPrefix = "display_power_";
   if (value.startsWith(powerPrefix)) {
@@ -7795,6 +8158,17 @@ function createDisplayCard(display) {
   return card;
 }
 
+const DISPLAY_INPUT_ACTIONS = [
+  { label: "HDMI1", value: "hdmi1" },
+  { label: "HDMI2", value: "hdmi2" },
+  { label: "DP1", value: "dp1" },
+  { label: "DP2", value: "dp2" },
+  { label: "USB-C", value: "usbc" },
+];
+
+const DISPLAY_CONTRAST_LEVELS = [50, 75, 100];
+const DISPLAY_VOLUME_LEVELS = [0, 25, 50];
+
 function createDisplayActions(display) {
   const actions = document.createElement("div");
   actions.className = "display-card-actions";
@@ -7827,9 +8201,27 @@ function createDisplayActions(display) {
   });
   hardwareGroup.appendChild(brightnessActions);
 
+  const inputActions = document.createElement("div");
+  inputActions.className = "display-action-row display-action-row-hardware";
+  DISPLAY_INPUT_ACTIONS.forEach((source) => {
+    inputActions.appendChild(createDisplayInputAction(display, source));
+  });
+  hardwareGroup.appendChild(inputActions);
+
+  const adjustmentActions = document.createElement("div");
+  adjustmentActions.className = "display-action-row display-action-row-hardware";
+  DISPLAY_CONTRAST_LEVELS.forEach((level) => {
+    adjustmentActions.appendChild(createDisplayLevelAction(display, "contrast", "对比", "display_contrast", level));
+  });
+  DISPLAY_VOLUME_LEVELS.forEach((level) => {
+    adjustmentActions.appendChild(createDisplayLevelAction(display, "volume", "音量", "display_volume", level));
+  });
+  hardwareGroup.appendChild(adjustmentActions);
+
   const powerActions = document.createElement("div");
   powerActions.className = "display-action-row display-action-row-power";
   powerActions.appendChild(createDisplayPowerAction("关闭屏", "display_power_off", display));
+  powerActions.appendChild(createDisplayPowerAction("休眠屏", "display_sleep", display));
   powerActions.appendChild(createDisplayPowerAction("打开屏", "display_power_on", display));
   hardwareGroup.appendChild(powerActions);
 
@@ -8088,6 +8480,36 @@ function createDisplayBrightnessAction(display, level) {
   return button;
 }
 
+function createDisplayInputAction(display, source) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "action-button display-action-button";
+  button.textContent = source.label;
+  const target = display.id || `display-${display.index}`;
+  const blocked = displayDDCBlockReason(display, "inputSource");
+  button.disabled = Boolean(blocked);
+  button.title = blocked || `切换 ${displayActionLabel(display)} 到 ${source.label}`;
+  button.addEventListener("click", () => {
+    executeDisplayDDCAction(display, "inputSource", `${displayActionLabel(display)} 输入源 ${source.label}`, `display_input_${source.value}_${target}`, button);
+  });
+  return button;
+}
+
+function createDisplayLevelAction(display, feature, label, actionPrefix, level) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "action-button display-action-button";
+  button.textContent = `${label}${level}`;
+  const target = display.id || `display-${display.index}`;
+  const blocked = displayDDCBlockReason(display, feature);
+  button.disabled = Boolean(blocked);
+  button.title = blocked || `设置 ${displayActionLabel(display)} ${displayDDCFeatureLabel(feature)} ${level}`;
+  button.addEventListener("click", () => {
+    executeDisplayDDCAction(display, feature, `${displayActionLabel(display)} ${displayDDCFeatureLabel(feature)} ${level}`, `${actionPrefix}_${level}_${target}`, button);
+  });
+  return button;
+}
+
 function createDisplayPowerAction(label, actionPrefix, display) {
   const button = document.createElement("button");
   button.type = "button";
@@ -8118,7 +8540,7 @@ function createDisplayProbeAction(display) {
   button.type = "button";
   button.className = "action-button display-action-button";
   button.textContent = "检测";
-  button.title = "检测 DDC/CI 亮度与电源兼容性";
+  button.title = "检测 DDC/CI 亮度、电源、输入源、对比度与音量兼容性";
   button.addEventListener("click", () => probeDisplayCapabilities(display, button));
   return button;
 }
@@ -8165,10 +8587,9 @@ function displayCapabilitySummary(display) {
   if (result.error) {
     return `DDC/CI 检测失败：${result.error}`;
   }
-  const brightness = result.brightness?.supported ? displayFeatureDetail("亮度", result.brightness) : "亮度不支持";
-  const power = result.power?.supported ? "电源可控" : "电源不支持";
+  const details = displayCapabilityDetails(result);
   const monitors = Number(result.physicalMonitors || 0);
-  return `${result.supported ? "DDC/CI 可用" : "DDC/CI 未确认"} · ${brightness} · ${power}${monitors ? ` · ${monitors} 个物理屏` : ""}`;
+  return `${result.supported ? "DDC/CI 可用" : "DDC/CI 未确认"} · ${details.join(" · ")}${monitors ? ` · ${monitors} 个物理屏` : ""}`;
 }
 
 function displayCapabilityCompactSummary(display) {
@@ -8185,9 +8606,22 @@ function displayCapabilityCompactSummary(display) {
   }
   const parts = [
     result.brightness?.supported ? "亮度" : "",
+    result.contrast?.supported ? "对比度" : "",
+    result.inputSource?.supported ? "输入源" : "",
+    result.volume?.supported ? "音量" : "",
     result.power?.supported ? "电源" : "",
   ].filter(Boolean);
   return parts.length ? parts.join(" / ") : "不支持";
+}
+
+function displayCapabilityDetails(result) {
+  return [
+    result.brightness?.supported ? displayFeatureDetail("亮度", result.brightness) : "亮度不支持",
+    result.contrast?.supported ? displayFeatureDetail("对比度", result.contrast) : "对比度不支持",
+    result.inputSource?.supported ? displayFeatureDetail("输入源", result.inputSource) : "输入源不支持",
+    result.volume?.supported ? displayFeatureDetail("音量", result.volume) : "音量不支持",
+    result.power?.supported ? "电源可控" : "电源不支持",
+  ];
 }
 
 function displayFeatureDetail(label, feature) {
@@ -8217,8 +8651,18 @@ function displayDDCBlockReason(display, feature) {
   if (result[feature]?.supported) {
     return "";
   }
-  const label = feature === "power" ? "电源" : "亮度";
+  const label = displayDDCFeatureLabel(feature);
   return `检测结果显示 ${displayActionLabel(display)} 不支持 DDC/CI ${label}控制`;
+}
+
+function displayDDCFeatureLabel(feature) {
+  return {
+    brightness: "亮度",
+    contrast: "对比度",
+    inputSource: "输入源",
+    volume: "音量",
+    power: "电源",
+  }[feature] || "硬件";
 }
 
 function displayCapabilityToast(result) {
@@ -8230,6 +8674,15 @@ function displayCapabilityToast(result) {
     const max = Number(result.brightness.maximum || 0);
     details.push(max ? `亮度 ${result.brightness.current}/${max}` : "亮度可控");
   }
+  if (result.contrast?.supported) {
+    details.push(displayFeatureDetail("对比度", result.contrast));
+  }
+  if (result.inputSource?.supported) {
+    details.push(displayFeatureDetail("输入源", result.inputSource));
+  }
+  if (result.volume?.supported) {
+    details.push(displayFeatureDetail("音量", result.volume));
+  }
   if (result.power?.supported) {
     details.push("电源可控");
   }
@@ -8237,13 +8690,13 @@ function displayCapabilityToast(result) {
 }
 
 function displayActionOptions(action, display) {
-  if (!action.startsWith("display_power_off_")) {
+  if (!action.startsWith("display_power_off_") && !action.startsWith("display_sleep_")) {
     return {};
   }
-  return { confirm: displayPowerOffConfirmMessage(display) };
+  return { confirm: displayPowerOffConfirmMessage(display, action.startsWith("display_sleep_") ? "休眠" : "关闭") };
 }
 
-function displayPowerOffConfirmMessage(display) {
+function displayPowerOffConfirmMessage(display, verb = "关闭") {
   const label = displayActionLabel(display);
   const notes = [];
   const target = castDisplayTarget(display);
@@ -8261,7 +8714,7 @@ function displayPowerOffConfirmMessage(display) {
     notes.push("当前应用所在屏");
   }
   const scope = notes.length ? `这是${notes.join("、")}。` : "";
-  return `确认关闭 ${label}？${scope}如果显示器不支持远程唤醒，可能需要手动打开。`;
+  return `确认${verb} ${label}？${scope}如果显示器不支持远程唤醒，可能需要手动打开。`;
 }
 
 function pruneDisplayCapabilities() {
@@ -9183,7 +9636,7 @@ function buildValidationChecklist(report = {}) {
       lines.push("  - [ ] 预览刷新显示该屏画面，E 编号和备注无串屏");
       lines.push("  - [ ] 当前应用可移动到此屏，手机端前台窗口 E 屏立即同步");
       lines.push(`  - [ ] DDC/CI：${validationProbeSummary(probe)}`);
-      lines.push("  - [ ] 若 DDC/CI 支持，亮度 25 / 50 / 75 / 100 和开 / 关屏按预期工作；不支持时按钮保持禁用或有明确提示");
+      lines.push("  - [ ] 若 DDC/CI 支持，亮度、输入源、对比度、音量和开 / 休眠 / 关屏按预期工作；不支持时按钮保持禁用或有明确提示");
     });
   }
 
@@ -9230,9 +9683,14 @@ function validationProbeSummary(probe) {
     return `${probe.status || "error"}，${probe.error}`;
   }
   const capabilities = probe.capabilities || {};
-  const brightness = capabilities.brightness?.supported ? validationCapabilityValue("亮度", capabilities.brightness) : "亮度不支持";
-  const power = capabilities.power?.supported ? "电源支持" : "电源不支持";
-  return `${capabilities.supported ? "支持" : "未确认"}，${brightness}，${power}${capabilities.message ? `，${capabilities.message}` : ""}`;
+  const details = [
+    capabilities.brightness?.supported ? validationCapabilityValue("亮度", capabilities.brightness) : "亮度不支持",
+    capabilities.inputSource?.supported ? validationCapabilityValue("输入源", capabilities.inputSource) : "输入源不支持",
+    capabilities.contrast?.supported ? validationCapabilityValue("对比度", capabilities.contrast) : "对比度不支持",
+    capabilities.volume?.supported ? validationCapabilityValue("音量", capabilities.volume) : "音量不支持",
+    capabilities.power?.supported ? "电源支持" : "电源不支持",
+  ];
+  return `${capabilities.supported ? "支持" : "未确认"}，${details.join("，")}${capabilities.message ? `，${capabilities.message}` : ""}`;
 }
 
 function validationCapabilityValue(label, feature) {
@@ -9270,12 +9728,26 @@ function castCompatibilityReportText(info) {
   }
   const services = Array.isArray(info.services) ? info.services.join(", ") : "";
   const lastSearch = info.lastSSDPSearch || null;
+  const recentSearches = Array.isArray(info.recentSSDPSearches) ? info.recentSSDPSearches : [];
+  const lastHTTP = info.lastDLNAHTTPRequest || null;
+  const recentHTTP = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests : [];
+  const externalSearches = recentSearches.filter((item) => !item.local);
+  const externalHTTP = recentHTTP.filter((item) => !item.local);
+  const externalDIALSearches = externalSearches.filter((item) => item.st === "urn:dial-multiscreen-org:service:dial:1");
+  const externalDLNASearches = externalSearches.filter((item) => item.st !== "urn:dial-multiscreen-org:service:dial:1");
+  const externalDIALHTTP = externalHTTP.filter((item) => String(item.path || "").startsWith("/dial/"));
+  const externalDLNAHTTP = externalHTTP.filter((item) => !String(item.path || "").startsWith("/dial/"));
   const lastAnnounce = info.lastSSDPAnnounce || null;
   return [
     "CAATV Cast Compatibility",
     `Status: ${info.status || "-"}`,
     `SSDP: ${info.ssdpAvailable ? "available" : "unavailable"}`,
-    `Last SSDP Search: ${lastSearch ? `${lastSearch.st || "-"} from ${lastSearch.remoteAddr || "-"} (${lastSearch.matched ? "matched" : "ignored"}, ${Number(lastSearch.responses || 0)} responses)` : "-"}`,
+    `Last SSDP Search: ${lastSearch ? ssdpSearchReportLine(lastSearch) : "-"}`,
+    `Recent SSDP Searches: ${recentSearches.length ? recentSearches.map(ssdpSearchReportLine).join(" | ") : "-"}`,
+    `External SSDP Searches: ${externalSearches.length ? externalSearches.map(ssdpSearchReportLine).join(" | ") : "-"}`,
+    `Last DLNA HTTP: ${lastHTTP ? dlnaHTTPRequestReportLine(lastHTTP) : "-"}`,
+    `Recent DLNA HTTP: ${recentHTTP.length ? recentHTTP.map(dlnaHTTPRequestReportLine).join(" | ") : "-"}`,
+    `External DLNA HTTP: ${externalHTTP.length ? externalHTTP.map(dlnaHTTPRequestReportLine).join(" | ") : "-"}`,
     `Last SSDP Announce: ${lastAnnounce ? `${lastAnnounce.actor || "-"} at ${lastAnnounce.at || "-"} (${Number(lastAnnounce.targets || 0)} targets)` : "-"}`,
     `DIAL: ${info.dialAvailable ? "available" : "unavailable"}`,
     `DIAL App: ${info.dialAppURL || info.dialApplicationURL || "-"}`,
@@ -9360,6 +9832,11 @@ function castCompatibilityRows(info) {
   const routes = Array.isArray(info.routes) ? info.routes : [];
   const subscriberCount = Number(info.eventSubscribers || 0);
   const lastSearch = info.lastSSDPSearch || null;
+  const recentSearches = Array.isArray(info.recentSSDPSearches) ? info.recentSSDPSearches : [];
+  const lastHTTP = info.lastDLNAHTTPRequest || null;
+  const recentHTTP = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests : [];
+  const externalSearches = recentSearches.filter((item) => !item.local);
+  const externalHTTP = recentHTTP.filter((item) => !item.local);
   const lastAnnounce = info.lastSSDPAnnounce || null;
   return [
     ...castCompatibilityRouteRows(routes),
@@ -9371,9 +9848,15 @@ function castCompatibilityRows(info) {
     },
     {
       label: "最近搜索",
-      value: lastSearch ? formatBrowserSourceTime(lastSearch.at) : "未收到",
+      value: lastSearch ? `${formatBrowserSourceTime(lastSearch.at)} · DLNA 外部 ${externalDLNASearches.length} · DIAL 外部 ${externalDIALSearches.length}` : "未收到",
       detail: lastSearch ? ssdpSearchDetail(lastSearch) : "第三方 App 还没有发起 M-SEARCH",
       status: lastSearch ? (lastSearch.matched ? "ok" : "warn") : "info",
+    },
+    {
+      label: "HTTP 拉取",
+      value: lastHTTP ? `${formatBrowserSourceTime(lastHTTP.at)} · DLNA 外部 ${externalDLNAHTTP.length} · DIAL 外部 ${externalDIALHTTP.length}` : "未收到",
+      detail: lastHTTP ? dlnaHTTPRequestDetail(lastHTTP) : "若已有 SSDP 搜索但无 HTTP 拉取，优先排查响应是否到达控制端",
+      status: lastHTTP ? "ok" : "info",
     },
     {
       label: "发现公告",
@@ -9512,12 +9995,48 @@ function ssdpSearchDetail(search) {
   const parts = [
     search.st || "ssdp:all",
     search.remoteAddr || "",
+    search.local ? "本机诊断" : "外部设备",
     `${Number(search.responses || 0)} 个响应`,
+    search.mx ? `MX ${search.mx}` : "",
+    search.userAgent || "",
+    search.locationURL || "",
   ];
+  const errors = Number(search.responseErrors || 0);
+  if (errors > 0) {
+    parts.push(`${errors} 个写出错误`);
+  }
   if (search.matched === false) {
     parts.push("未匹配");
   }
   return parts.filter(Boolean).join(" · ");
+}
+
+function ssdpSearchReportLine(search) {
+  const errors = Number(search.responseErrors || 0);
+  const extras = [
+    search.local ? "local" : "external",
+    `${search.matched ? "matched" : "ignored"}`,
+    `${Number(search.responses || 0)} responses`,
+    errors > 0 ? `${errors} errors` : "",
+    search.mx ? `mx ${search.mx}` : "",
+    search.userAgent ? `ua ${search.userAgent}` : "",
+    search.locationURL ? `location ${search.locationURL}` : "",
+  ].filter(Boolean).join(", ");
+  return `${search.st || "-"} from ${search.remoteAddr || "-"} (${extras})`;
+}
+
+function dlnaHTTPRequestDetail(request) {
+  const parts = [
+    [request.method, request.path].filter(Boolean).join(" "),
+    request.action || "",
+    request.remoteAddr || "",
+    request.local ? "本机诊断" : "外部设备",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function dlnaHTTPRequestReportLine(request) {
+  return `${request.method || "-"} ${request.path || "-"} from ${request.remoteAddr || "-"} (${request.local ? "local" : "external"}, ${request.action || "-"})`;
 }
 
 function ssdpAnnounceDetail(announce) {
@@ -12779,8 +13298,9 @@ function formatDateTime(value) {
 }
 
 async function postAction(payload) {
-  if (!state.token) {
-    showToast("当前设备尚未配对");
+  const blocked = controlActionBlockReason();
+  if (blocked) {
+    showToast(blocked);
     return false;
   }
   try {
@@ -12792,6 +13312,21 @@ async function postAction(payload) {
     refreshBootstrap(true);
     return false;
   }
+}
+
+function controlActionBlockReason() {
+  if (!state.token || !state.bootstrap?.paired) {
+    return "当前设备尚未配对";
+  }
+  if (!state.bootstrap?.canControl) {
+    return "当前设备尚未取得主控";
+  }
+  return "";
+}
+
+function displayInputSourceLabel(value) {
+  const found = DISPLAY_INPUT_ACTIONS.find((source) => source.value === value);
+  return found ? found.label : value;
 }
 
 function ensureSocket() {
@@ -13210,6 +13745,9 @@ function setActiveTab(tab, options = {}) {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
   });
+  renderMobileTabSheet();
+  renderMobileEntryPanel();
+  syncMobileMoreState();
   document.querySelectorAll(".panel").forEach((panel) => {
     panel.classList.toggle("hidden", panel.id !== `panel-${normalizedTab}`);
     panel.classList.toggle("is-active", panel.id === `panel-${normalizedTab}`);
@@ -13232,8 +13770,13 @@ function setActiveTab(tab, options = {}) {
 }
 
 function openCommandDrawer() {
+  closeMobileTabSheet();
   ui.commandDrawer.classList.remove("hidden");
   ui.commandDrawer.setAttribute("aria-hidden", "false");
+  document.body.classList.add("command-drawer-open");
+  if (isMobileViewport()) {
+    return;
+  }
   window.requestAnimationFrame(() => {
     ui.commandDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
   });
@@ -13243,12 +13786,20 @@ function closeCommandDrawer() {
   const wasOpen = !ui.commandDrawer.classList.contains("hidden");
   ui.commandDrawer.classList.add("hidden");
   ui.commandDrawer.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("command-drawer-open");
   if (!wasOpen) {
+    return;
+  }
+  if (isMobileViewport()) {
     return;
   }
   window.requestAnimationFrame(() => {
     ui.remoteScreen.scrollIntoView({ behavior: "smooth", block: "start" });
   });
+}
+
+function isMobileViewport() {
+  return window.matchMedia?.("(max-width: 760px)").matches || false;
 }
 
 function setControlMode(mode, silent = false) {
@@ -13272,6 +13823,7 @@ function setControlMode(mode, silent = false) {
   }
   applyPreferences();
   syncRemoteRouteURL();
+  renderMobileEntryPanel();
   if (shouldCloseDrawer) {
     closeCommandDrawer();
   }

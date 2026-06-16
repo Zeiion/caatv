@@ -109,6 +109,14 @@
         <button id="sceneSuggestionButton" class="smart-cycle-button" type="button">切换</button>
       </section>
 
+      <section id="mobileEntryPanel" class="mobile-entry-panel" aria-label="手机端常用入口">
+        <div class="mobile-entry-head">
+          <span>常用入口</span>
+          <button id="mobileEntryMoreButton" class="smart-cycle-button" type="button">更多</button>
+        </div>
+        <div id="mobileEntryGrid" class="mobile-entry-grid"></div>
+      </section>
+
       <button id="quickCommandButton" class="quick-command-button" type="button" aria-label="快速查找功能">
         <span aria-hidden="true">⌕</span>
         <strong>找功能</strong>
@@ -124,7 +132,24 @@
         <button class="tab-button" data-tab="custom" type="button" role="tab" aria-selected="false" aria-controls="panel-custom"><span class="tab-icon" aria-hidden="true">◇</span><span>自定</span></button>
         <button class="tab-button" data-tab="system" type="button" role="tab" aria-selected="false" aria-controls="panel-system"><span class="tab-icon" aria-hidden="true">⚙</span><span>系统</span></button>
         <button class="tab-button" data-tab="settings" type="button" role="tab" aria-selected="false" aria-controls="panel-settings"><span class="tab-icon" aria-hidden="true">◌</span><span>设置</span></button>
+        <button id="mobileMoreButton" class="tab-button tab-more-button" type="button" aria-expanded="false" aria-controls="mobileTabSheet"><span class="tab-icon" aria-hidden="true">＋</span><span>更多</span></button>
       </nav>
+
+      <div id="mobileTabSheet" class="mobile-tab-sheet hidden" aria-hidden="true">
+        <div class="mobile-tab-backdrop" data-mobile-tab-close></div>
+        <section class="mobile-tab-card" aria-label="更多入口">
+          <div class="mobile-tab-card-head">
+            <strong>更多入口</strong>
+            <button id="mobileTabCloseButton" class="smart-cycle-button" type="button">关闭</button>
+          </div>
+          <div id="mobileTabGrid" class="mobile-tab-grid"></div>
+          <div class="mobile-route-grid" aria-label="页面入口">
+            <a href="/host">Host</a>
+            <a href="/desktop">桌面</a>
+            <a href="/cast">投屏页</a>
+          </div>
+        </section>
+      </div>
 
       <div id="commandDrawer" class="command-drawer hidden" aria-hidden="true">
         <div class="command-drawer-backdrop" data-command-close></div>

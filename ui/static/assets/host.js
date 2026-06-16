@@ -790,12 +790,22 @@ function hostCompatibilityReportText(info) {
   }
   const services = Array.isArray(info.services) ? info.services.join(", ") : "";
   const search = info.lastSSDPSearch || null;
+  const recentSearches = Array.isArray(info.recentSSDPSearches) ? info.recentSSDPSearches : [];
+  const lastHTTP = info.lastDLNAHTTPRequest || null;
+  const recentHTTP = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests : [];
+  const externalSearches = recentSearches.filter((item) => !item.local);
+  const externalHTTP = recentHTTP.filter((item) => !item.local);
   const announce = info.lastSSDPAnnounce || null;
   return [
     "CAATV Cast Compatibility",
     `Status: ${info.status || "-"}`,
     `SSDP: ${info.ssdpAvailable ? "available" : "unavailable"}`,
-    `Last SSDP Search: ${search ? `${search.st || "-"} from ${search.remoteAddr || "-"} (${search.matched ? "matched" : "ignored"}, ${Number(search.responses || 0)} responses)` : "-"}`,
+    `Last SSDP Search: ${search ? hostSSDPSearchReportLine(search) : "-"}`,
+    `Recent SSDP Searches: ${recentSearches.length ? recentSearches.map(hostSSDPSearchReportLine).join(" | ") : "-"}`,
+    `External SSDP Searches: ${externalSearches.length ? externalSearches.map(hostSSDPSearchReportLine).join(" | ") : "-"}`,
+    `Last DLNA HTTP: ${lastHTTP ? hostDLNAHTTPRequestReportLine(lastHTTP) : "-"}`,
+    `Recent DLNA HTTP: ${recentHTTP.length ? recentHTTP.map(hostDLNAHTTPRequestReportLine).join(" | ") : "-"}`,
+    `External DLNA HTTP: ${externalHTTP.length ? externalHTTP.map(hostDLNAHTTPRequestReportLine).join(" | ") : "-"}`,
     `Last SSDP Announce: ${announce ? `${announce.actor || "-"} at ${announce.at || "-"} (${Number(announce.targets || 0)} targets)` : "-"}`,
     `DIAL: ${info.dialAvailable ? "available" : "unavailable"}`,
     `DIAL App: ${info.dialAppURL || info.dialApplicationURL || "-"}`,
@@ -813,6 +823,24 @@ function hostCompatibilityRouteLines(routes = []) {
     return ["- -"];
   }
   return routes.map((route) => `- ${route.label || route.id || "Route"} [${route.status || "info"}]: ${route.useCase || "-"} Boundary: ${route.boundary || "-"}`);
+}
+
+function hostSSDPSearchReportLine(search) {
+  const errors = Number(search.responseErrors || 0);
+  const extras = [
+    search.local ? "local" : "external",
+    search.matched ? "matched" : "ignored",
+    `${Number(search.responses || 0)} responses`,
+    errors > 0 ? `${errors} errors` : "",
+    search.mx ? `mx ${search.mx}` : "",
+    search.userAgent ? `ua ${search.userAgent}` : "",
+    search.locationURL ? `location ${search.locationURL}` : "",
+  ].filter(Boolean).join(", ");
+  return `${search.st || "-"} from ${search.remoteAddr || "-"} (${extras})`;
+}
+
+function hostDLNAHTTPRequestReportLine(request) {
+  return `${request.method || "-"} ${request.path || "-"} from ${request.remoteAddr || "-"} (${request.local ? "local" : "external"}, ${request.action || "-"})`;
 }
 
 async function probeHostLogs() {
@@ -1424,12 +1452,21 @@ function capabilityValue(label, feature) {
 function castCompatibilityDetail(info) {
   const services = (info.services || []).slice(0, 4).join(" / ");
   const appURL = info.dialAppURL || info.dialApplicationURL || "/dial/apps/CAATV";
-  const subscribers = Number(info.eventSubscribers || 0);
-  const search = info.lastSSDPSearch;
-  const searchLabel = search ? `最近搜索 ${search.st || "ssdp:all"} / ${search.responses || 0} 响应` : "未收到 M-SEARCH";
-  const announce = info.lastSSDPAnnounce;
-  const announceLabel = announce ? `最近公告 ${announce.targets || 0} 目标` : "";
-  return [appURL, services, searchLabel, announceLabel, subscribers ? `${subscribers} 个事件订阅` : ""].filter(Boolean).join(" · ");
+	const subscribers = Number(info.eventSubscribers || 0);
+	const search = info.lastSSDPSearch;
+	const recentCount = Array.isArray(info.recentSSDPSearches) ? info.recentSSDPSearches.length : 0;
+	const externalSearches = Array.isArray(info.recentSSDPSearches) ? info.recentSSDPSearches.filter((item) => !item.local) : [];
+	const externalDIALSearches = externalSearches.filter((item) => item.st === "urn:dial-multiscreen-org:service:dial:1");
+	const externalDLNASearches = externalSearches.filter((item) => item.st !== "urn:dial-multiscreen-org:service:dial:1");
+	const httpCount = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests.length : 0;
+	const externalHTTP = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests.filter((item) => !item.local) : [];
+	const externalDIALHTTP = externalHTTP.filter((item) => String(item.path || "").startsWith("/dial/"));
+	const externalDLNAHTTP = externalHTTP.filter((item) => !String(item.path || "").startsWith("/dial/"));
+	const searchLabel = search ? `最近搜索 ${search.st || "ssdp:all"} / ${search.responses || 0} 响应 / DLNA 外部 ${externalDLNASearches.length} / DIAL 外部 ${externalDIALSearches.length} / 共 ${recentCount}` : "未收到 M-SEARCH";
+	const httpLabel = httpCount ? `HTTP 拉取 DLNA 外部 ${externalDLNAHTTP.length} / DIAL 外部 ${externalDIALHTTP.length} / 共 ${httpCount}` : "未收到 DLNA HTTP 拉取";
+	const announce = info.lastSSDPAnnounce;
+	const announceLabel = announce ? `最近公告 ${announce.targets || 0} 目标` : "";
+	return [appURL, services, searchLabel, httpLabel, announceLabel, subscribers ? `${subscribers} 个事件订阅` : ""].filter(Boolean).join(" · ");
 }
 
 function renderCastHelper(data) {
@@ -1634,8 +1671,13 @@ function createDeviceItem(device) {
     `最近活跃：${formatTime(device.lastSeen)}`,
   ]);
   element.classList.add("device-item");
+  const status = element.querySelector(".inline-note");
+  if (status) {
+    status.classList.add("device-status-pill");
+  }
   if (device.active) {
     element.classList.add("is-active");
+    status?.classList.add("is-active");
   }
 
   const actions = document.createElement("div");

@@ -1,5 +1,9 @@
 # CAATV
 
+> Windows Tauri release 的用户入口是 `caatv-desktop-shell.exe`；Go server 已作为内嵌 sidecar 写入 Tauri exe，启动时释放到 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar` 后由桌面壳管理，不需要在 release 目录暴露第二个 `caatv-server.exe`。
+
+排查 DLNA / DIAL 时要确认当前运行的是桌面壳释放到 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar` 的 sidecar，而不只是仓库里的 `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` 已更新。更新 Go sidecar 后需要重新构建并重启 `desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe`，否则 AppData 里可能继续运行旧 hash 的 sidecar，表现为 `/api/cast/compatibility` 缺失或 `/dlna/description.xml` 仍是旧服务描述。
+
 CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域网遥控 MVP。当前实现采用：
 
 - 手机端：内嵌静态 H5 / PWA
@@ -172,10 +176,17 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 阶段 2 是 DLNA / UPnP MediaRenderer 基础兼容：
 
 - SSDP 响应 `M-SEARCH`
-- SSDP 对 `ssdp:all` 搜索会展开返回 rootdevice、uuid、MediaRenderer、AVTransport、RenderingControl、ConnectionManager 和 DIAL 的具体响应
-- SSDP 主动发送并定时重发 `ssdp:alive`，公告 MediaRenderer、AVTransport、RenderingControl、ConnectionManager 和 DIAL
-- `/api/cast/compatibility/announce`：手动重发 SSDP alive 发现公告，并在 `castCompatibility` 中记录最近公告时间、发起端和公告目标数
+- SSDP 对 `ssdp:all` 搜索会展开返回 rootdevice、uuid、MediaRenderer、AVTransport、RenderingControl、ConnectionManager、Microsoft MediaReceiverRegistrar 和 DIAL 的具体响应
+- SSDP 主动发送并定时重发 `ssdp:alive`，公告 MediaRenderer、AVTransport、RenderingControl、ConnectionManager、Microsoft MediaReceiverRegistrar 和 DIAL；DLNA 包会带 `X_DLNADOC: DMR-1.50`，缓存期为 `max-age=1800`
+- `/dlna/description.xml` 的设备类型、SSDP alive 和 `ssdp:all` 公告使用 `MediaRenderer:2`，同时仍对 `MediaRenderer:1` 定向搜索返回匹配 v1 `ST` / `USN`，兼容旧控制端并避免 v2 控制端拉描述后看到 v1 设备类型而过滤
+- 针对部分控制端发送的 `MediaRenderer:2` / `AVTransport:2` 搜索，SSDP 单播响应会保留匹配请求版本的 `ST` / `USN`，避免严格控制端因为响应目标被降成 `:1` 而过滤设备
+- AVTransport、RenderingControl 和 ConnectionManager 会同时在设备描述和 SSDP 中暴露 v1 / v2 服务类型；控制端使用 v2 `SOAPAction` 时，SOAP 响应会保留 v2 命名空间，旧 v1 控制端仍按 v1 命名空间返回
+- DIAL 与 DLNA MediaRenderer 使用独立、确定性的 RFC4122 v5 UUID：DLNA rootdevice / renderer 响应只指向 `/dlna/description.xml`，DIAL 响应只指向 `/dial/description.xml`，避免 `ssdp:all` 场景下控制端按同一 UUID 合并不同 `LOCATION` 后误保留 DIAL 描述，也避免严格控制端因 UUID version / variant 位不标准而过滤设备
+- `/api/cast/compatibility/announce`：手动重发 SSDP alive 发现公告，HTTP 请求最多短暂等待后转入后台发送，避免 Windows UDP 写包卡顿拖挂诊断入口；`castCompatibility` 会记录最近公告时间、发起端和公告目标数
 - App 正常退出时发送 SSDP `ssdp:byebye` 和 Bonjour / mDNS TTL=0 goodbye，并停止 DLNA / Bonjour 后台发现循环，减少控制端与附近主机列表残留
+- 设备描述额外暴露 `urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1`，并对 `IsAuthorized` / `IsValidated` / `RegisterDevice` 给出最小响应，兼容 Windows “投放到设备”和部分严格控制端的预检流程
+- 设备描述提供 `iconList`、`/dlna/icon.png` 和 `/dlna/icon-120.png`，控制端在设备列表阶段拉取图标时会得到可缓存的 PNG，而不是因为图标缺失、尺寸过少或 404 降低展示 / 预检兼容性
+- 设备描述使用按请求 Host 生成的 `URLBase`，服务、事件、图标和 presentation 路径保持 `/dlna/...` / `/cast` 相对引用，兼顾 100.x / 192.x 场景和传统 DLNA 解析器
 - `/dlna/description.xml` 设备描述
 - AVTransport `SetAVTransportURI` 会映射到 CAATV Cast
 - AVTransport / RenderingControl / ConnectionManager 的 SCPD 会声明常用动作 `argumentList` 和相关 stateVariable，减少控制端预校验失败
@@ -187,7 +198,19 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - AVTransport / RenderingControl `eventSubURL` 支持基础 GENA `SUBSCRIBE`、续订和 `UNSUBSCRIBE`，订阅时会发送 `LastChange` 初始事件，并在投屏状态、接收页播放状态、自然结束或音量 / 静音控制变化时通知订阅方；媒体自然结束且无待播队列时，DLNA 状态会变为 STOPPED
 - RenderingControl 提供 ListPresets / SelectPreset 的基础响应；音量 / 静音查询为有状态响应，SetVolume / SetMute 会最佳努力映射到系统媒体键并通过 LastChange 通知控制端
 - DIAL 发现会响应 `urn:dial-multiscreen-org:service:dial:1`，并通过 `/dial/apps/CAATV` 暴露 CAATV 自己的 app 状态、URL 启动和停止投屏；这不是 YouTube / Netflix 等第三方专有 app 的完整兼容
-- `/api/bootstrap` 与 `/api/host` 会返回 `castCompatibility`，手机端投屏页和 Host Console 真机自检会显示 SSDP 可用性、最近一次 M-SEARCH、最近一次手动公告、DLNA / DIAL 描述入口、DIAL app URL 和事件订阅数；手机端和 Host Console 都可复制兼容摘要，并在电视端搜不到时重发发现公告，便于定位控制端是否发起发现、组播发现、系统权限或控制端预检问题
+- `/api/bootstrap` 与 `/api/host` 会返回 `castCompatibility`，手机端投屏页和 Host Console 真机自检会显示 SSDP 可用性、最近一次 M-SEARCH、最近一次手动公告、DLNA / DIAL 描述入口、DIAL app URL 和事件订阅数；最近 SSDP / HTTP 记录会标出本机诊断流量和外部控制端流量，并拆分 DLNA、DIAL 和其他未匹配 SSDP 外部搜索 / HTTP 计数，SSDP 记录还包含 `ST` / `MAN` / `MX` / `User-Agent`，避免排障时把 DIAL 控制端、路由器网关探测或脚本探针误判成 DLNA 电视请求；手机端和 Host Console 都可复制兼容摘要，并在电视端搜不到时重发发现公告，便于定位控制端是否发起发现、组播发现、系统权限或控制端预检问题
+
+DLNA 搜不到时优先看分项计数：`DLNA 定向/ssdp:all/HTTP 外部 0/0/0` 表示现场还没有真实 DLNA MediaRenderer 定向搜索、泛搜索或描述拉取；如果只有 `ssdp:all` 但 HTTP 仍为 0，说明 CAATV 已向泛搜索响应了 DLNA targets，但控制端仍未进入 `/dlna/description.xml` / SOAP 阶段。如果同时看到 `DIAL 搜索` 或 `User-Agent=Lark/...`，只能证明 DIAL 路线可见，不能证明 DLNA 电视投屏路线已经可见。`其他 SSDP 外部` 通常是 `InternetGatewayDevice` 等路由器 / 网关探测，也不算 DLNA 证据。`scripts\dlna-diagnose.ps1` 会把服务端本机 MediaRenderer 探针响应、外部 DLNA 搜索、外部 DIAL 搜索、其他 SSDP 搜索和外部 HTTP 拉取分开列出。
+
+如果 Windows 防火墙规则不明确，可在管理员 PowerShell 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-firewall.ps1 -BaseUrl http://127.0.0.1:4545`。脚本会定位当前监听 `4545` 的 CAATV sidecar，并创建显式 TCP `4545`、SSDP UDP `1900` 入站和 SSDP UDP `1900` 出站 Allow 规则；普通权限运行时只会打印需要提升执行的命令，不会修改系统防火墙。
+
+要排除“本机服务正常但电视同侧网络收不到”的情况，可把 `scripts\dlna-controlpoint-probe.ps1` 放到另一台同局域网 Windows 机器上运行：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -Seconds 6`。它会像 DLNA 控制端一样发送 MediaRenderer v1/v2、AVTransport v2、Microsoft registrar 和 `ssdp:all` M-SEARCH，并继续拉取 DLNA 描述、ConnectionManager 和 Microsoft registrar SOAP；如果这台机器能看到 CAATV，而电视仍搜不到，优先排查电视端应用过滤、路由器 AP 隔离 / IGMP snooping 或电视所在 VLAN。
+
+现场等待电视刷新列表时，优先在 CAATV 主机上运行单命令现场测试：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-field-test.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 120`，然后刷新电视 / 控制端投屏列表。它会同时运行原始 SSDP 抓包和 CAATV 服务端 watch，最后按 raw UDP、服务端记录、服务端 SSDP 响应写回、外部 HTTP 四段链路给出 `Likely gap`。如果结果是 DIAL-only，说明组播并非完全阻断，但当前电视 / App 入口没有发送 DLNA MediaRenderer 或 `ssdp:all` 搜索，需要换到 DLNA / UPnP renderer 投屏入口或启用电视 DLNA renderer。只想观察服务端记录时，可运行 `scripts\dlna-watch.ps1 -BaseUrl http://127.0.0.1:4545 -Seconds 120`；这个脚本默认忽略启动前的历史记录，只打印观察窗口内新出现的外部 DLNA 定向 / `ssdp:all` / DIAL / OTHER 搜索和 HTTP 拉取。
+
+如果需要进一步区分“电视完全没发到主机”和“包到了但 CAATV 没记录 / 控制端没拉 HTTP”，可运行原始 SSDP 抓包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-sniff.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 120`。刷新电视投屏列表时，如果 `Raw M-SEARCH` 仍为 0，优先排查 AP 隔离、IGMP snooping、VLAN 或电视端没有启用 DLNA；如果 raw 有外部 DLNA / `ssdp:all` 但 `Server records` 为 0，优先排查 Windows 防火墙 / UDP 1900 socket；如果 `Server response writes` 有响应且错误为 0 但仍没有外部 HTTP，说明 CAATV 已尝试把 SSDP 200 OK 写回控制端，后续更可能是控制端没有收到响应或收到后过滤了 CAATV。服务端记录会保存实际响应里的完整 `LOCATION`，`ssdp:all` 会列出 DLNA `/dlna/description.xml` 与 DIAL `/dial/description.xml` 两个描述入口。
+
+`scripts\dlna-diagnose.ps1` 默认不再运行 Windows 同机 M-SEARCH 探针，因为这个探针在部分 Windows 网络栈状态下会扰动本机 UDP/HTTP。要做同机主动搜索验证，优先使用 `scripts\dlna-field-test.ps1`；只有明确需要旧探针时再给 `dlna-diagnose.ps1` 传 `-RunMSearchProbe`。
 - 手机端投屏面板支持粘贴剪贴板链接和解析链接，解析后会尽量补标题、识别媒体 / 网页模式，并在页面元数据包含媒体源时改投直连媒体
 - 网页投屏不会强依赖 iframe，接收页会让桌面端用默认浏览器打开目标网页；这让 B 站 / YouTube 等常见禁止嵌入页面仍能进入大屏浏览器
 - 桌面浏览器脚本可把当前页面、可播放媒体候选和播放器状态 POST 到 `/api/cast/browser-source`，手机端会出现“桌面浏览器”候选卡片，用于查看播放状态、倍速、投当前页、投媒体源或加入待播；当该网页正在作为 page 模式投屏时，手机端播放 / 暂停、进度、音量、倍速、清晰度菜单和全屏命令会优先通过助手控制页面里的 video / audio，未找到媒体元素或播放 / 全屏被页面拒绝时会避开输入框并降级为页面级播放器快捷键，再降级到系统媒体键
@@ -290,14 +313,15 @@ Host Console 和 Desktop 大屏页的“真机自检”会集中检查服务 API
 
 它的职责是：
 
-- 启动本地 Go sidecar
-- 载入 `http://127.0.0.1:4545/desktop`
-- 把桌面主页作为电视端外壳使用
-- 监听 sidecar stdout / stderr / 退出事件，异常退出后尝试重启本地服务
-- 展示 sidecar 状态、PID、重启次数和最近日志，并支持手动重启本地服务
-- 启动前先探测并复用已经运行的 `127.0.0.1:4545` 服务，避免脚本和桌面壳重复启动导致端口冲突
-- 持续健康检查 `/api/host`，连续掉线后自动恢复本地服务；复用外部服务时也会在掉线后切回内置 sidecar
-- 系统托盘常驻：关闭窗口默认隐藏到托盘，托盘菜单支持显示窗口、隐藏到托盘和退出 CAATV
+- 作为 Windows 用户唯一入口启动 `caatv-desktop-shell.exe`
+- 从 Tauri exe 内嵌字节释放 Go sidecar 到 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar`
+- release 桌面壳会按内嵌 sidecar 内容释放带 hash 的 `caatv-server-*.exe`；只替换仓库 `src-tauri\binaries` 不会自动刷新已经构建好的桌面壳，改动 sidecar 后需要重新 `cargo build --release` 并重启桌面壳
+- 用 `CREATE_NO_WINDOW` 和 Windows GUI sidecar 构建参数避免黑色 cmd 弹窗
+- 传入 `--parent-pid`，让 Go sidecar 在桌面壳退出后自行关闭
+- 载入 `http://127.0.0.1:4545/desktop`，并提供 Web / Host / Cast 视图切换和外部浏览器快捷入口
+- 展示 sidecar 状态、PID、重启次数和诊断信息，并支持手动重启本地服务
+- 通过 Rust `service_ready` 命令做本机就绪检测，避免 WebView 跨域 fetch 卡住启动页
+- 窗口关闭、托盘退出和 Tauri 事件循环退出都会停止 sidecar；隐藏到托盘仍可通过托盘按钮触发
 - Windows 开机自启：桌面壳通过 HKCU Run 注册表项提供开启 / 关闭开关
 - 非 Windows 平台会在桌面壳里直接标注暂不支持开机自启开关，并禁用按钮，避免误以为只是未开启
 
@@ -399,7 +423,7 @@ go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 - 手机端显示器卡片和 Host Console 显示器列表都可保存 Host 级备注，例如把 E2 标成“客厅电视”。备注会同时绑定 E 编号、系统设备名和 MonitorID，随 `/api/bootstrap` 和 `/api/host` 返回；Host Console、快速指令、投屏目标选择、关屏确认和 Cast handoff 都会优先显示这个别名。
 - Windows 执行层通过 GDI 抓取显示器矩形并返回 JPEG；非 Windows `noop` 模式返回演示 SVG。
 - 当前定位是低频确认画面，不做连续串流、远程桌面替代或高帧率视频传输。
-- 同一张显示器卡片把识别 / 预览 / 移应用 / 投屏目标与硬件控制分层展示，并提供 DDC/CI 检测、指定 E 屏亮度 25 / 50 / 75 / 100 与开 / 关。Windows 会先用只读 VCP 查询探测亮度 / 电源兼容性，再通过 VCP 0x10 调亮度、VCP D6 控电源；检测结果明确不支持时，手机端会禁用对应亮度或电源按钮，仍可使用显示模式切换或全局显示器关闭 / 唤醒。关闭指定 E 屏需要按住确认，后端也会拒绝未确认请求。
+- 同一张显示器卡片把识别 / 预览 / 移应用 / 投屏目标与硬件控制分层展示，并提供 DDC/CI 检测、指定 E 屏亮度 25 / 50 / 75 / 100 与开 / 关。Windows 会先用只读 VCP 查询探测亮度 / 电源兼容性，再通过 VCP 0x10 调亮度、VCP D6 控电源；检测结果明确不支持时，手机端会禁用对应亮度或电源按钮，仍可使用显示模式切换或全局显示器关闭 / 唤醒。部分电视、内屏、采集卡或转接链路会让 Windows 返回 `Access is denied`，CAATV 会把它解释为 DDC/CI 不可用而不是手机权限问题。关闭指定 E 屏需要按住确认，后端也会拒绝未确认请求。
 
 ## 空鼠模式
 

@@ -590,6 +590,14 @@ func (a *App) handleCastStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
+func (a *App) handleCastCompatibilityInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.currentCastCompatibility())
+}
+
 func (a *App) handleCastCompatibilityAnnounce(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -656,6 +664,11 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 
 func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time, rememberPrevious bool) CastStatus {
 	nextSeq := a.castSession.CommandSeq + 1
+	sessionID := fmt.Sprintf("%d", now.UnixNano())
+	if sessionID == a.castSession.ID {
+		now = now.Add(time.Nanosecond)
+		sessionID = fmt.Sprintf("%d", now.UnixNano())
+	}
 	receiverDisplayID := a.castSession.ReceiverDisplayID
 	receiverDisplayName := a.castSession.ReceiverDisplayName
 	if rememberPrevious {
@@ -663,7 +676,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 	}
 	a.castSession = CastStatus{
 		Active:              true,
-		ID:                  fmt.Sprintf("%d", now.UnixNano()),
+		ID:                  sessionID,
 		URL:                 prepared.URL,
 		Title:               prepared.Title,
 		Source:              prepared.Source,
@@ -723,6 +736,13 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	if action == "handoff_display" {
 		return a.handoffCastToDisplay(ctx, req.TargetID)
 	}
+	if action == "queue_next" {
+		response, err := a.playQueuedCast(ctx, "", "投屏控制")
+		if err != nil {
+			return CastStatus{}, err
+		}
+		return response.Cast, nil
+	}
 	if action == "previous" {
 		return a.previousCast(ctx, "投屏控制")
 	}
@@ -750,6 +770,20 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 		}
 		a.logEvent("投屏网页外部打开：%s", status.Title)
 	} else if !browserCommandQueued {
+		if action == "next_episode" {
+			if response, err := a.playQueuedCast(ctx, "", "投屏控制"); err == nil {
+				a.logEvent("投屏控制：%s", action)
+				return response.Cast, nil
+			}
+		}
+		if action == "prev_episode" && strings.EqualFold(status.Mode, "media") {
+			previous, err := a.previousCast(ctx, "投屏控制")
+			if err == nil {
+				a.logEvent("投屏控制：%s", action)
+				return previous, nil
+			}
+			a.logEvent("投屏上一集降级动作失败：%v", err)
+		}
 		if err := a.performCastFallbackControl(ctx, action); err != nil {
 			a.logEvent("投屏控制降级动作失败：%s (%v)", action, err)
 		}
@@ -759,9 +793,29 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	a.logEvent("投屏控制：%s", action)
 	a.notifyDLNAEventSubscribers("AVTransport")
 	if action == "volume_up" || action == "volume_down" || action == "mute" {
+		a.applyRenderingControlAction(action)
 		a.notifyDLNAEventSubscribers("RenderingControl")
 	}
 	return status, nil
+}
+
+func (a *App) applyRenderingControlAction(action string) {
+	a.renderingMu.Lock()
+	defer a.renderingMu.Unlock()
+	switch action {
+	case "volume_up":
+		a.renderingVolume = clampDLNAVolume(a.renderingVolume + 8)
+		if a.renderingVolume > 0 {
+			a.renderingMuted = false
+		}
+	case "volume_down":
+		a.renderingVolume = clampDLNAVolume(a.renderingVolume - 8)
+		if a.renderingVolume > 0 {
+			a.renderingMuted = false
+		}
+	case "mute":
+		a.renderingMuted = !a.renderingMuted
+	}
 }
 
 func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, error) {
@@ -1192,6 +1246,7 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	a.launchCastReceiverIfNeeded(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
+	a.notifyDLNAEventSubscribers("AVTransport")
 	return CastQueuePlayResponse{
 		Cast:  status,
 		Queue: queue,

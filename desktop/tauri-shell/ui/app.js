@@ -1,15 +1,24 @@
-import { invoke } from "@tauri-apps/api/core";
-import { Command } from "@tauri-apps/plugin-shell";
+const tauriApi = window.__TAURI__ || {};
+const invoke = tauriApi.core?.invoke;
 
 const statusText = document.getElementById("statusText");
+const openWebButton = document.getElementById("openWebButton");
+const openHostButton = document.getElementById("openHostButton");
+const openCastButton = document.getElementById("openCastButton");
 const reloadButton = document.getElementById("reloadButton");
 const fullscreenButton = document.getElementById("fullscreenButton");
 const trayButton = document.getElementById("trayButton");
 const autostartButton = document.getElementById("autostartButton");
 const autostartState = document.getElementById("autostartState");
+const currentUrl = document.getElementById("currentUrl");
+const openCurrentButton = document.getElementById("openCurrentButton");
+const copyUrlButton = document.getElementById("copyUrlButton");
+const copyDiagnosticsButton = document.getElementById("copyDiagnosticsButton");
+const routeButtons = Array.from(document.querySelectorAll("[data-route]"));
 const sidecarSummary = document.getElementById("sidecarSummary");
 const sidecarState = document.getElementById("sidecarState");
 const sidecarPid = document.getElementById("sidecarPid");
+const activeRouteLabel = document.getElementById("activeRouteLabel");
 const sidecarRestartCount = document.getElementById("sidecarRestartCount");
 const sidecarRestartButton = document.getElementById("sidecarRestartButton");
 const sidecarLog = document.getElementById("sidecarLog");
@@ -17,16 +26,27 @@ const loadingCard = document.getElementById("loadingCard");
 const desktopFrame = document.getElementById("desktopFrame");
 
 const localServiceURL = "http://127.0.0.1:4545";
+const routeTargets = {
+  desktop: { label: "桌面", path: "/desktop" },
+  web: { label: "Web", path: "/" },
+  host: { label: "Host", path: "/host" },
+  cast: { label: "Cast", path: "/cast" },
+};
 const maxSidecarLogLines = 8;
 const healthCheckIntervalMs = 5000;
 const healthMissLimit = 2;
+const castRouteCheckIntervalMs = 1000;
+
+let currentRoute = "desktop";
+let serviceReady = false;
 let sidecarStarted = false;
 let sidecarChild = null;
-let sidecarCommand = null;
 let sidecarManaged = false;
 let sidecarStartPromise = null;
 let sidecarRestartTimer = 0;
 let sidecarHealthTimer = 0;
+let castRouteTimer = 0;
+let statusResetTimer = 0;
 let sidecarHealthMisses = 0;
 let sidecarHealthChecking = false;
 let sidecarWaitingForDesktop = false;
@@ -34,17 +54,27 @@ let sidecarManualRestart = false;
 let sidecarRestartTotal = 0;
 let sidecarLastEvent = "等待启动";
 let sidecarLines = [];
-let sidecarExitWaiters = [];
 let autostartEnabled = false;
 let autostartSupported = true;
 let runtimePlatform = "";
+let castAutoRouted = false;
+let castReturnRoute = "desktop";
+let lastCastRouteID = "";
 
 document.addEventListener("DOMContentLoaded", () => {
+  openWebButton.addEventListener("click", () => openExternalRoute("web"));
+  openHostButton.addEventListener("click", () => openExternalRoute("host"));
+  openCastButton.addEventListener("click", () => openExternalRoute("cast"));
+  openCurrentButton.addEventListener("click", () => openExternalRoute(currentRoute));
+  copyUrlButton.addEventListener("click", copyCurrentUrl);
+  copyDiagnosticsButton.addEventListener("click", copyDiagnostics);
+  routeButtons.forEach((button) => {
+    button.addEventListener("click", () => setFrameRoute(button.dataset.route));
+  });
+
   reloadButton.addEventListener("click", () => {
-    statusText.textContent = "正在重新连接桌面主页…";
-    bootstrapShell().catch((error) => {
-      statusText.textContent = error.message;
-    });
+    statusText.textContent = "正在重新连接本地服务...";
+    bootstrapShell().catch(handleBootstrapError);
   });
 
   fullscreenButton.addEventListener("click", async () => {
@@ -56,32 +86,33 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   trayButton.addEventListener("click", async () => {
-    await invoke("hide_main_window");
+    if (invoke) {
+      await invoke("hide_main_window");
+    }
   });
 
   autostartButton.addEventListener("click", toggleAutostart);
   sidecarRestartButton.addEventListener("click", restartSidecar);
   hydrateAutostart();
+  renderNavigationState();
   renderSidecarStatus("starting");
   startSidecarHealthMonitor();
-
-  bootstrapShell().catch((error) => {
-    statusText.textContent = error.message;
-    setSidecarEvent(error.message);
-    renderSidecarStatus("error");
-  });
+  startCastRouteMonitor();
+  bootstrapShell().catch(handleBootstrapError);
 });
+
+function handleBootstrapError(error) {
+  const message = readableError(error);
+  statusText.textContent = message;
+  setSidecarEvent(message);
+  renderSidecarStatus("error");
+}
 
 async function bootstrapShell() {
   sidecarHealthMisses = 0;
-  statusText.textContent = "正在检查本地服务…";
+  setServiceReady(false);
+  statusText.textContent = "正在启动内置服务...";
   renderSidecarStatus("starting");
-  if (await isDesktopReady()) {
-    adoptExistingService();
-    await waitForDesktop();
-    return;
-  }
-  statusText.textContent = "正在启动本地 Go sidecar…";
   await startSidecar();
   await waitForDesktop();
 }
@@ -94,7 +125,7 @@ async function startSidecar() {
     return sidecarStartPromise;
   }
 
-  sidecarStartPromise = spawnSidecar();
+  sidecarStartPromise = spawnSidecarViaRust();
   try {
     await sidecarStartPromise;
   } finally {
@@ -102,63 +133,20 @@ async function startSidecar() {
   }
 }
 
-async function spawnSidecar() {
+async function spawnSidecarViaRust() {
+  if (!invoke) {
+    throw new Error("Tauri API 不可用，无法启动内置服务。");
+  }
   sidecarHealthMisses = 0;
   renderSidecarStatus("starting");
-  const command = Command.sidecar("binaries/caatv-server", [
-    "--addr",
-    "127.0.0.1:4545",
-    "--name",
-    "CAATV Desktop",
-  ]);
-
-  command.stdout.on("data", (line) => {
-    const text = String(line).trimEnd();
-    console.log(`[caatv-sidecar] ${text}`);
-    recordSidecarLine("out", text);
-  });
-  command.stderr.on("data", (line) => {
-    const text = String(line).trimEnd();
-    console.error(`[caatv-sidecar] ${text}`);
-    recordSidecarLine("err", text);
-  });
-  command.on("error", (error) => {
-    sidecarStarted = false;
-    sidecarChild = null;
-    sidecarCommand = null;
-    sidecarManaged = false;
-    resolveSidecarExitWaiters();
-    console.error("[caatv-sidecar] error", error);
-    setSidecarEvent(readableError(error));
-    renderSidecarStatus("error");
-    if (!sidecarManualRestart) {
-      statusText.textContent = "本地服务异常，正在尝试重启…";
-      scheduleSidecarRestart();
-    }
-  });
-  command.on("close", (event) => {
-    sidecarStarted = false;
-    sidecarChild = null;
-    sidecarCommand = null;
-    sidecarManaged = false;
-    resolveSidecarExitWaiters();
-    console.warn(`[caatv-sidecar] exited code=${event.code} signal=${event.signal}`);
-    setSidecarEvent(`退出 code=${event.code ?? "-"} signal=${event.signal ?? "-"}`);
-    renderSidecarStatus(sidecarManualRestart ? "starting" : "exited");
-    if (sidecarManualRestart) {
-      sidecarManualRestart = false;
-      return;
-    }
-    statusText.textContent = "本地服务已退出，正在尝试重启…";
-    scheduleSidecarRestart();
-  });
-
-  sidecarCommand = command;
-  sidecarChild = await command.spawn();
+  const pid = await invoke("ensure_sidecar");
   sidecarStarted = true;
   sidecarManaged = true;
-  console.log(`[caatv-sidecar] pid=${sidecarChild.pid}`);
-  setSidecarEvent(`pid=${sidecarChild.pid}`);
+  sidecarChild = {
+    pid,
+    kill: () => invoke("stop_sidecar"),
+  };
+  setSidecarEvent(`pid=${pid}`);
   renderSidecarStatus("running");
 }
 
@@ -169,17 +157,14 @@ function scheduleSidecarRestart() {
   sidecarRestartTimer = window.setTimeout(async () => {
     sidecarRestartTimer = 0;
     try {
-      if (await isDesktopReady()) {
-        adoptExistingService();
-      } else {
-        sidecarRestartTotal += 1;
-        renderSidecarStatus("starting");
-        await startSidecar();
-      }
+      sidecarRestartTotal += 1;
+      renderSidecarStatus("starting");
+      await startSidecar();
       await waitForDesktop();
     } catch (error) {
-      statusText.textContent = error.message;
-      setSidecarEvent(error.message);
+      const message = readableError(error);
+      statusText.textContent = message;
+      setSidecarEvent(message);
       renderSidecarStatus("error");
       scheduleSidecarRestart();
     }
@@ -192,17 +177,19 @@ async function waitForDesktop() {
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (await isDesktopReady()) {
         sidecarHealthMisses = 0;
-        statusText.textContent = "本地服务已就绪，桌面主页加载完成。";
-        setSidecarEvent(sidecarManaged ? "桌面主页可用" : "复用已运行的本地服务");
-        renderSidecarStatus(sidecarManaged ? "ready" : "external");
+        setServiceReady(true);
+        statusText.textContent = `本地服务已就绪，${routeTargets[currentRoute].label} 视图已加载。`;
+        setSidecarEvent(`${routeTargets[currentRoute].label} 视图就绪`);
+        renderSidecarStatus("ready");
         loadingCard.classList.add("hidden");
         desktopFrame.classList.remove("hidden");
-        desktopFrame.src = `${localServiceURL}/desktop`;
+        loadCurrentFrame(true);
+        checkCastRoute();
         return;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      await delay(500);
     }
-    throw new Error("本地服务启动超时，请检查 sidecar 是否编译成功。");
+    throw new Error("本地服务启动超时。");
   } finally {
     sidecarWaitingForDesktop = false;
   }
@@ -212,11 +199,7 @@ async function restartSidecar() {
   window.clearTimeout(sidecarRestartTimer);
   sidecarRestartTimer = 0;
   sidecarHealthMisses = 0;
-  if (!sidecarChild && await isDesktopReady()) {
-    setSidecarEvent("重新连接已运行服务");
-    await waitForDesktop();
-    return;
-  }
+  setServiceReady(false);
   sidecarRestartTotal += 1;
   sidecarManualRestart = Boolean(sidecarChild);
   setSidecarEvent("手动重启");
@@ -226,14 +209,11 @@ async function restartSidecar() {
 
   try {
     if (sidecarChild?.kill) {
-      const exited = waitForSidecarExit(1500);
       await sidecarChild.kill();
-      await exited;
     }
     sidecarManualRestart = false;
     sidecarStarted = false;
     sidecarChild = null;
-    sidecarCommand = null;
     sidecarManaged = false;
     await startSidecar();
     await waitForDesktop();
@@ -254,6 +234,13 @@ function startSidecarHealthMonitor() {
   sidecarHealthTimer = window.setInterval(checkSidecarHealth, healthCheckIntervalMs);
 }
 
+function startCastRouteMonitor() {
+  if (castRouteTimer) {
+    return;
+  }
+  castRouteTimer = window.setInterval(checkCastRoute, castRouteCheckIntervalMs);
+}
+
 async function checkSidecarHealth() {
   if (sidecarHealthChecking || sidecarWaitingForDesktop || sidecarStartPromise || sidecarRestartTimer) {
     return;
@@ -262,11 +249,12 @@ async function checkSidecarHealth() {
   try {
     if (await isDesktopReady()) {
       if (sidecarHealthMisses > 0) {
-        setSidecarEvent("健康检查恢复");
+        setSidecarEvent("健康检查已恢复");
       }
       sidecarHealthMisses = 0;
+      setServiceReady(true);
       if (!desktopFrame.classList.contains("hidden")) {
-        renderSidecarStatus(sidecarManaged ? "ready" : "external");
+        renderSidecarStatus("ready");
       }
       return;
     }
@@ -278,8 +266,9 @@ async function checkSidecarHealth() {
       return;
     }
 
-    statusText.textContent = "本地服务掉线，正在恢复…";
-    setSidecarEvent("健康检查失败，正在恢复本地服务");
+    statusText.textContent = "本地服务已离线，正在恢复...";
+    setServiceReady(false);
+    setSidecarEvent("正在恢复本地服务");
     loadingCard.classList.remove("hidden");
     desktopFrame.classList.add("hidden");
     renderSidecarStatus("recovering");
@@ -291,51 +280,20 @@ async function checkSidecarHealth() {
 
 async function recoverSidecar() {
   sidecarHealthMisses = 0;
+  setServiceReady(false);
   if (sidecarManaged && sidecarChild?.kill) {
     sidecarManualRestart = true;
-    const exited = waitForSidecarExit(1500);
     try {
       await sidecarChild.kill();
-      await exited;
     } finally {
       sidecarManualRestart = false;
       sidecarStarted = false;
       sidecarChild = null;
-      sidecarCommand = null;
       sidecarManaged = false;
     }
   }
   sidecarRestartTotal += 1;
   scheduleSidecarRestart();
-}
-
-function adoptExistingService() {
-  sidecarStarted = false;
-  sidecarChild = null;
-  sidecarCommand = null;
-  sidecarManaged = false;
-  setSidecarEvent("复用已运行的本地服务");
-  renderSidecarStatus("external");
-}
-
-function waitForSidecarExit(timeout) {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      sidecarExitWaiters = sidecarExitWaiters.filter((item) => item !== done);
-      resolve();
-    }, timeout);
-    function done() {
-      window.clearTimeout(timer);
-      resolve();
-    }
-    sidecarExitWaiters.push(done);
-  });
-}
-
-function resolveSidecarExitWaiters() {
-  const waiters = sidecarExitWaiters;
-  sidecarExitWaiters = [];
-  waiters.forEach((resolve) => resolve());
 }
 
 function recordSidecarLine(channel, text) {
@@ -363,16 +321,181 @@ function renderSidecarStatus(state) {
   sidecarState.className = `service-state is-${value}`;
   sidecarSummary.textContent = sidecarLastEvent;
   sidecarPid.textContent = sidecarChild?.pid ? String(sidecarChild.pid) : "-";
+  activeRouteLabel.textContent = routeTargets[currentRoute]?.label || currentRoute;
   sidecarRestartCount.textContent = String(sidecarRestartTotal);
   sidecarLog.textContent = sidecarLines.length ? sidecarLines.join("\n") : "暂无日志";
-  sidecarRestartButton.disabled = value === "starting" && sidecarStartPromise;
-  sidecarRestartButton.textContent = sidecarManaged || !["ready", "external"].includes(value) ? "重启服务" : "重连主页";
+  sidecarRestartButton.disabled = value === "starting" && Boolean(sidecarStartPromise);
+  sidecarRestartButton.textContent = "重启服务";
+}
+
+function setFrameRoute(route, options = {}) {
+  currentRoute = routeTargets[route] ? route : "desktop";
+  if (!options.autoCast) {
+    castAutoRouted = false;
+    if (currentRoute !== "cast") {
+      castReturnRoute = currentRoute;
+    }
+  }
+  renderNavigationState();
+  if (serviceReady || options.force) {
+    loadCurrentFrame(Boolean(options.force));
+  }
+}
+
+function loadCurrentFrame(force = false) {
+  const nextUrl = routeUrl(currentRoute);
+  if (force || desktopFrame.src !== nextUrl) {
+    desktopFrame.src = nextUrl;
+  }
+}
+
+function routeUrl(route) {
+  const target = routeTargets[route] || routeTargets.desktop;
+  return `${localServiceURL}${target.path}`;
+}
+
+function setServiceReady(value) {
+  serviceReady = Boolean(value);
+  renderNavigationState();
+}
+
+function renderNavigationState() {
+  const target = routeTargets[currentRoute] || routeTargets.desktop;
+  currentUrl.textContent = routeUrl(currentRoute);
+  activeRouteLabel.textContent = target.label;
+  routeButtons.forEach((button) => {
+    const active = button.dataset.route === currentRoute;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+
+  for (const button of [openWebButton, openHostButton, openCastButton, openCurrentButton]) {
+    button.disabled = !serviceReady;
+  }
+}
+
+async function openExternalRoute(route) {
+  const target = routeTargets[route] || routeTargets.desktop;
+  const url = routeUrl(route);
+  try {
+    if (invoke) {
+      await invoke("open_external_url", { url });
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    flashStatus(`已在系统浏览器打开 ${target.label}`);
+  } catch (error) {
+    flashStatus(readableError(error));
+  }
+}
+
+async function checkCastRoute() {
+  if (!serviceReady) {
+    return;
+  }
+  try {
+    const response = await fetch(`${localServiceURL}/api/cast/status`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      return;
+    }
+    const cast = await response.json();
+    const castID = String(cast?.id || "");
+    if (cast?.active) {
+      if (currentRoute !== "cast") {
+        castReturnRoute = currentRoute || "desktop";
+        castAutoRouted = true;
+        lastCastRouteID = castID;
+        setFrameRoute("cast", { force: true, autoCast: true });
+        flashStatus("检测到投屏，已切换到 Cast 视图");
+      } else if (castAutoRouted && castID && castID !== lastCastRouteID) {
+        lastCastRouteID = castID;
+        loadCurrentFrame(true);
+      }
+      return;
+    }
+
+    if (castAutoRouted && currentRoute === "cast") {
+      const route = routeTargets[castReturnRoute] ? castReturnRoute : "desktop";
+      castAutoRouted = false;
+      lastCastRouteID = "";
+      setFrameRoute(route, { force: true });
+      flashStatus("投屏已结束，已返回原视图");
+    }
+  } catch {
+    // The health monitor handles service recovery; route switching is best effort.
+  }
+}
+
+async function copyCurrentUrl() {
+  await copyText(routeUrl(currentRoute), "地址已复制");
+}
+
+async function copyDiagnostics() {
+  const lines = [
+    "CAATV 桌面壳诊断",
+    `时间=${new Date().toISOString()}`,
+    `平台=${runtimePlatform || "unknown"}`,
+    `服务就绪=${serviceReady}`,
+    `视图=${currentRoute}`,
+    `地址=${routeUrl(currentRoute)}`,
+    `PID=${sidecarChild?.pid || "-"}`,
+    `状态=${sidecarState?.dataset.state || "unknown"}`,
+    `重启次数=${sidecarRestartTotal}`,
+    `最近事件=${sidecarLastEvent}`,
+  ];
+  await copyText(lines.join("\n"), "诊断信息已复制");
+}
+
+async function copyText(text, successMessage) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      copyTextFallback(text);
+    }
+    flashStatus(successMessage);
+  } catch (error) {
+    try {
+      copyTextFallback(text);
+      flashStatus(successMessage);
+    } catch {
+      flashStatus(readableError(error));
+    }
+  }
+}
+
+function copyTextFallback(text) {
+  const input = document.createElement("textarea");
+  input.value = text;
+  input.setAttribute("readonly", "");
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  document.body.appendChild(input);
+  input.select();
+  const copied = document.execCommand("copy");
+  document.body.removeChild(input);
+  if (!copied) {
+    throw new Error("复制失败");
+  }
+}
+
+function flashStatus(message) {
+  window.clearTimeout(statusResetTimer);
+  statusText.textContent = message;
+  setSidecarEvent(message);
+  renderSidecarStatus();
+  statusResetTimer = window.setTimeout(() => {
+    statusText.textContent = serviceReady
+      ? `本地服务已就绪，${routeTargets[currentRoute].label} 视图已加载。`
+      : "正在启动内置服务...";
+  }, 1800);
 }
 
 function sidecarStateLabel(value) {
   switch (value) {
-    case "external":
-      return "复用中";
     case "ready":
       return "已就绪";
     case "recovering":
@@ -389,8 +512,16 @@ function sidecarStateLabel(value) {
 }
 
 async function isDesktopReady() {
+  if (invoke) {
+    try {
+      return Boolean(await invoke("service_ready"));
+    } catch {
+      return false;
+    }
+  }
+
   try {
-    const response = await fetch(`${localServiceURL}/api/host`);
+    const response = await fetch(`${localServiceURL}/api/host`, { cache: "no-store" });
     return response.ok;
   } catch {
     return false;
@@ -399,6 +530,9 @@ async function isDesktopReady() {
 
 async function hydrateAutostart() {
   try {
+    if (!invoke) {
+      throw new Error("Tauri API 不可用。");
+    }
     runtimePlatform = await invoke("get_runtime_platform");
     autostartSupported = runtimePlatform === "windows";
     autostartEnabled = await invoke("get_autostart_enabled");
@@ -430,12 +564,12 @@ function renderAutostart() {
     const label = runtimePlatform ? platformLabel(runtimePlatform) : "当前平台";
     autostartButton.textContent = "不可用";
     autostartButton.disabled = true;
-    autostartState.textContent = `${label} 暂不支持开机自启开关`;
+    autostartState.textContent = `${label} 暂不支持开机自启开关。`;
     return;
   }
   autostartButton.textContent = autostartEnabled ? "关闭自启" : "开启自启";
   autostartButton.disabled = false;
-  autostartState.textContent = autostartEnabled ? "开机自启已开启" : "开机自启未开启";
+  autostartState.textContent = autostartEnabled ? "开机自启已开启。" : "开机自启未开启。";
 }
 
 function platformLabel(value) {
@@ -453,4 +587,8 @@ function platformLabel(value) {
 
 function readableError(error) {
   return typeof error === "string" ? error : (error?.message || "操作失败");
+}
+
+function delay(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }

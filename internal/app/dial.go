@@ -16,7 +16,9 @@ func (a *App) handleDIALDescription(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	a.rememberDLNAHTTPRequest(r, "DIAL description")
+	baseURL := a.baseURLForRequest(r)
+	w.Header().Set("Application-URL", baseURL+"/dial/apps/")
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
@@ -29,8 +31,8 @@ func (a *App) handleDIALDescription(w http.ResponseWriter, r *http.Request) {
     <modelNumber>0.1</modelNumber>
     <UDN>uuid:%s</UDN>
   </device>
-</root>`, xmlText(a.primaryURL), xmlText(a.deviceName+" DIAL"), xmlText(a.dlnaUUID))
-	_, _ = w.Write([]byte(body))
+</root>`, xmlText(baseURL), xmlText(a.deviceName+" DIAL"), xmlText(a.dialUUID))
+	writeStringResponse(w, "text/xml; charset=utf-8", body)
 }
 
 func (a *App) handleDIALApps(w http.ResponseWriter, r *http.Request) {
@@ -42,11 +44,11 @@ func (a *App) handleDIALApps(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` +
-		`<serviceList xmlns="urn:dial-multiscreen-org:schemas:dial">` +
-		dialAppXML("CAATV", a.currentCastStatus()) +
-		`</serviceList>`))
+	a.rememberDLNAHTTPRequest(r, "DIAL apps")
+	writeStringResponse(w, "application/xml; charset=utf-8", `<?xml version="1.0" encoding="utf-8"?>`+
+		`<serviceList xmlns="urn:dial-multiscreen-org:schemas:dial">`+
+		dialAppXML("CAATV", a.currentCastStatus())+
+		`</serviceList>`)
 }
 
 func (a *App) handleDIALApp(w http.ResponseWriter, r *http.Request) {
@@ -57,20 +59,21 @@ func (a *App) handleDIALApp(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` + dialAppXML("CAATV", a.currentCastStatus())))
+		a.rememberDLNAHTTPRequest(r, "DIAL app")
+		writeStringResponse(w, "application/xml; charset=utf-8", `<?xml version="1.0" encoding="utf-8"?>`+dialAppXML("CAATV", a.currentCastStatus()))
 	case http.MethodPost:
 		a.handleDIALLaunch(w, r)
 	case http.MethodDelete:
+		a.rememberDLNAHTTPRequest(r, "DIAL delete")
 		status := a.stopCast("DIAL")
-		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` + dialAppXML("CAATV", status)))
+		writeStringResponse(w, "application/xml; charset=utf-8", `<?xml version="1.0" encoding="utf-8"?>`+dialAppXML("CAATV", status))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func (a *App) handleDIALLaunch(w http.ResponseWriter, r *http.Request) {
+	a.rememberDLNAHTTPRequest(r, "DIAL launch")
 	launchURL, title := dialLaunchPayload(r)
 	if launchURL != "" {
 		status, err := a.startCast(r.Context(), castStartRequest{URL: launchURL, Title: title, Source: "DIAL"}, "DIAL")

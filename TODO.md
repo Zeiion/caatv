@@ -1,9 +1,130 @@
 # CAATV TODO
 
+## 2026-06-05 投屏接收页 / 桌面内嵌 / 自动连播
+
+- [x] 定位“手机已连接但桌面端或网页内嵌不展示”：`/cast` page 模式原本没有给 iframe 设置 `src`，只显示外部浏览器降级面板；Tauri 外壳也缺少独立 Cast 状态轮询。
+- [x] `/cast` 接收页改为 page 模式内嵌优先：先把目标 URL 加载到 iframe，2.5 秒内没有加载回执再显示外部打开降级并触发 `open_external`。
+- [x] 桌面 Web 页新增轻量 `/api/cast/status` 轮询，投屏开始后无需等待 `/api/host` 重型刷新即可进入 `/cast`。
+- [x] Tauri 桌面壳新增 Cast 路由监控：检测到 active cast 自动切到内嵌 Cast 视图；投屏停止后仅在自动切换场景返回原视图。
+- [x] 浏览器助手上报 page 播放器 `ended` 时，后端同步推进 Host 待播队列，降低手机熄屏/关机后连续播放依赖手机端的概率。
+- [x] Cast 会话 ID 生成补齐单调保护，避免 Windows 连续自动下一条时 `UnixNano()` 分辨率导致新旧会话 ID 复用。
+- [x] 接收页 HTML video 自动播放失败时不再静默吞掉错误，会把浏览器 autoplay 拦截原因上报到 Cast 状态并显示 OSD。
+- [x] `/api/cast/control` 补齐 `queue_next`、无浏览器助手时 `next_episode` 走待播队列、媒体模式 `prev_episode` 走投屏历史 / 回到开头。
+- [x] `/cast` 接收页补齐本地 HTML video 的音量 + / 音量 - / 静音 / 上一集回开头 / 清晰度菜单无能力提示，并同步 OSD 音量状态。
+- [x] 队列播放统一在 `playQueuedCast` 内发送 DLNA AVTransport 事件，手机、宏命令、DLNA Next 和直接 Cast 控制保持状态同步。
+- [ ] 真机复核：Tauri 壳打开 Desktop 视图，手机端发起直接媒体投屏，应在 1 秒左右自动切到 Cast；page URL 能 iframe 的先内嵌，不能 iframe 的降级外部打开。
+- [ ] 真机复核：手机锁屏/关机后，电脑端已打开的 `/cast` 直接媒体队列和桌面浏览器助手 page 队列继续自动下一条；受 DRM / App 私有链接 / iframe 禁止影响的页面单独记录边界。
+
+## 当前 DLNA 排障增量（2026-06-01 晚）
+
+- [x] `scripts/dlna-sniff.ps1` 增加服务端 SSDP 记录明细与 `Server response writes` 聚合，现场可同时看到 raw `M-SEARCH`、CAATV 是否记录搜索、是否写出 SSDP 响应、写回错误数和实际 `LOCATION`。
+- [x] `scripts/dlna-watch.ps1` 将外部 DLNA 定向搜索、`ssdp:all` 泛搜索、DIAL 和 OTHER 分开计数，避免把泛搜索或网关探测误判成明确 DLNA MediaRenderer 搜索。
+- [x] `scripts/dlna-field-test.ps1` 的最终判定加入 `serverResponseWrites` / `serverResponseErrors`，当 CAATV 已记录并成功写回 SSDP 但没有 `/dlna/description.xml` / SOAP 时，明确定位到控制端收不到响应或收到后过滤。
+- [x] SSDP 搜索记录新增 `responseLocations`，保存实际写回响应里的完整 `LOCATION`；`ssdp:all` 现在能同时显示 `/dlna/description.xml` 和 `/dial/description.xml`，已刷新官方 sidecar 并验证运行态 JSON。
+- [x] DLNA 设备描述新增 120px PNG 图标 `/dlna/icon-120.png`，严格控制端在图标预检时可获得更常见的大尺寸图标；本机控制端探针和诊断脚本均校验通过。
+- [x] `scripts/dlna-diagnose.ps1` 默认跳过 Windows 同机 M-SEARCH 探针，避免诊断脚本本身扰动本机 UDP/HTTP 栈；需要主动 M-SEARCH 时改用 `dlna-field-test.ps1` 或显式传 `-RunMSearchProbe`。
+- [x] DIAL 与 DLNA MediaRenderer 拆成独立稳定 UUID，DIAL SSDP / 描述使用 DIAL UUID，DLNA SSDP / 描述继续使用 DLNA UUID，避免严格控制端在 `ssdp:all` 下按同一 UUID 合并不同 `LOCATION` 后只保留 DIAL 描述。
+- [x] 稳定 UUID 生成改为 RFC4122 v5 形态，显式设置 version / variant 位；当前 DLNA UDN 为 `476817b8-70c0-547d-ab23-a648fff0a908`，DIAL UDN 为 `d1fcd16d-0be1-5177-97b9-82f326ac9ef0`，避免严格控制端因 UUID variant 非标准而过滤设备。
+- [x] DLNA 设备描述和 SSDP alive / `ssdp:all` 公告统一到 `MediaRenderer:2`，同时保留 `MediaRenderer:1` 定向 M-SEARCH 兼容响应，避免 v2 控制端拉描述后看到 v1 设备类型而过滤。
+- [x] DLNA 核心服务描述、SSDP 和 SOAP 响应补齐 v2 兼容：AVTransport / RenderingControl / ConnectionManager 同时声明 v1/v2，`ssdp:all` 返回 v1/v2 服务目标，v2 `SOAPAction` 会返回 v2 命名空间，同时保留 v1 控制端兼容。
+- [x] 2026-06-05 发现桌面壳仍在运行旧 AppData sidecar：旧进程 `/api/cast/compatibility` 返回 404，`/dlna/description.xml` 仍只有 v1 核心服务；停止旧桌面壳和 sidecar 后重新构建 release 桌面壳。
+- [x] 2026-06-05 启动重新构建的 `caatv-desktop-shell.exe` 后，AppData sidecar 已刷新为 `caatv-server-fa9c124126a3e37d.exe`，`/api/cast/compatibility`、`MediaRenderer:2` 描述、v2 核心服务和诊断脚本均通过。
+- [ ] 继续等待真实电视 / 控制端刷新后出现外部 `/dlna/description.xml`、DLNA SOAP 或 DIAL app HTTP；当前已证明 DIAL 和部分 `ssdp:all` 可到达，但尚未看到真实外部 DLNA HTTP。
+
+- [x] 合并用户入口到 Tauri exe：把 Go server 作为内嵌 sidecar 资源释放运行，避免 release 目录外露第二个入口
+- [x] Windows 桌面端内置服务无黑色 cmd 弹窗，并随 Tauri exe 启动 / 关闭（构建和启动 / 关闭联动已验证）
+- [x] 修复 Tauri 桌面壳卡在启动页：重写损坏编码的 shell HTML/JS，并把就绪检测改为 Rust 命令避免 WebView 跨域 fetch 卡住
+- [x] 汉化 Tauri 桌面壳：按钮、状态、开机自启、服务面板、诊断提示和 Rust 错误文案已切回中文并重新验证
+- [x] 完成显示器专项控制：单屏休眠 / 唤醒、输入源切换、亮度 / 对比度 / 音量 / 通用 VCP 调节、独立控制接口和手机端 / Desktop 入口
+
 > 详细的当前任务维护见 `todo-list.md`。这个文件保留整体里程碑和一期范围。
+
+## 当前追加任务：DLNA 投屏搜不到
+
+- [x] 定位 Windows 多网卡 / 虚拟网卡环境下 SSDP 发现容易只走默认出口的问题
+- [x] 将 DLNA SSDP 监听与 alive / byebye 发送扩展为可用 IPv4 多播网卡优先，降低电视端搜不到 CAATV 的概率
+- [x] M-SEARCH 响应按请求来源同网段选择 `LOCATION` Host URL，避免返回 Tailscale / loopback 等电视不可达地址
+- [x] `LOCATION` 选择优先使用当前网卡 CIDR，非 /24 或特殊子网再回退到私网段启发式，避免真实 LAN 不在传统网段假设下时选错地址
+- [x] 补充 SSDP 多 socket 写出和同网段 URL 选择测试，并把验证结果记录到 `result.md`
+- [x] 构建并启动当前源码二进制，确认 Host API 显示 SSDP 网卡/IP，并抓到 CAATV SSDP alive 组播公告
+- [x] 增强 DLNA 设备描述元数据（DMR-1.50 / presentationURL / modelDescription）并兼容常见 `MediaRenderer:2`、`AVTransport:2` 搜索目标，降低控制端拉取描述后过滤设备的概率
+- [x] 新增 `scripts/dlna-diagnose.ps1` 一键诊断脚本，复用 Host API、DLNA 描述、SSDP alive 抓包和防火墙规则检查定位现场问题
+- [x] 发现 `.caatv-verify` 临时验证二进制存在 Windows 防火墙入站 Block 规则；切回官方 Tauri sidecar 路径运行后已抓到 7 条 CAATV alive 公告
+- [x] Windows SSDP socket 显式设置 `IP_MULTICAST_IF`、TTL 和 loopback，避免 alive 包仍按默认路由发到错误网卡
+- [x] 修复 `prepare:sidecar` 在 Windows 上直接覆盖 `src-tauri\binaries` 目标 exe 时可能卡在链接/写出的问题：先在仓库临时目录构建，再复制替换
+- [x] 扩展 `scripts/dlna-diagnose.ps1`，加入 M-SEARCH 探针和服务端最近 SSDP 搜索记录输出
+- [x] 启动和手动重发改为 3 轮 SSDP alive burst，提高电视端临时丢包时发现 CAATV 的概率
+- [x] Cast 兼容信息保留最近 12 条 SSDP 搜索记录，并在 Host / Desktop / 手机端报告和诊断脚本中展示，方便判断真实电视是否把 M-SEARCH 发到了主机
+- [x] SSDP 响应写出错误计数字段 `responseErrors` 已以可构建方式重新加入；早期失败尝试保留在 `result.md` 作为 Windows Go 工具链不稳定记录
+- [x] `ConnectionManager.GetProtocolInfo` 增补常见 DLNA profile entries（MP4 AVC / MP3 / AAC），降低控制端发现后按 SinkProtocolInfo 过滤掉设备的概率
+- [x] 新增轻量 `GET /api/cast/compatibility`，诊断脚本不再依赖容易触发慢探测的 `/api/host`
+- [x] `prepare:sidecar` 临时产物改到系统临时目录，避免输出到仓库临时目录时 Windows 偶发卡住
+- [x] Cast 兼容信息新增 DLNA / DIAL HTTP 拉取记录，区分“控制端只发了 M-SEARCH”与“已经拉取描述但后续过滤”
+- [x] SSDP 搜索记录新增响应 `LOCATION` 与写出错误数，便于确认是否返回了电视可达地址以及 UDP 响应是否写出失败
+- [x] Windows SSDP socket 额外设置 `IP_UNICAST_IF`，让 M-SEARCH 单播响应也尽量从收到请求的网卡发出，而不只固定多播公告出口
+- [x] SSDP 响应和公告补齐 `DATE`、`BOOTID.UPNP.ORG`、`CONFIGID.UPNP.ORG` 等兼容头，降低严格控制端丢弃响应的概率
+- [x] `LOCATION` 选择补齐 100.64/10 Tailscale / CGNAT 场景：100.x 控制端返回 100.x Host URL，LAN 控制端仍返回 192.168.x URL
+- [x] `scripts/dlna-diagnose.ps1` 防火墙检查区分已删除临时验证二进制的陈旧 Block 规则，避免误判当前官方 sidecar 被阻断
+- [x] 源码层补齐按 HTTP Host / 来源选择 DLNA / DIAL 描述 `URLBase` 和设备本地服务 URL，避免 100.x 控制端拉到描述后被 192.x 服务地址误导
+- [x] 通过 `-gcflags=all=-N -l` 构建并刷新官方 sidecar，验证 request-aware `URLBase` 在 100.x 和 192.x Host 下都正确；普通优化构建仍需后续恢复
+- [x] 补齐 Microsoft `X_MS_MediaReceiverRegistrar` 服务公告、设备描述、SCPD、SOAP 授权响应和诊断脚本检查，兼容 Windows “投放到设备”和部分严格控制端预检
+- [x] 主动 SSDP 扫描 `MediaRenderer` / `MediaServer` / `ssdp:all` / DIAL，当前局域网只收到本机 CAATV 回包，未发现外部 DLNA renderer 设备响应
+- [x] 扩大最近 SSDP / DLNA HTTP 记录窗口并标记本机诊断流量 vs 外部控制端流量，三端兼容摘要、诊断脚本和 `/api/diagnostics` 均可直接显示外部搜索 / 外部 HTTP 数量
+- [x] DLNA 描述补齐 `iconList` 和 `/dlna/icon.png`，诊断脚本会校验图标 HTTP，避免严格控制端在设备列表阶段因图标缺失降低兼容性
+- [x] 2026-06-01 16:40 复跑 `scripts\dlna-diagnose.ps1`：SSDP、description、icon、ConnectionManager、Microsoft registrar 均通过，记录到 `result.md`
+- [x] SSDP 兼容头继续补强：`CACHE-CONTROL` 提升到 `max-age=1800`，DLNA SSDP 包新增 `X_DLNADOC: DMR-1.50`，`SERVER` 改为更常见的 `UPnP/1.0` 形式
+- [x] 最近 SSDP 搜索记录补充 `MAN` / `MX` / `User-Agent`，诊断脚本和三端报告可看到外部控制端来源；当前外部 DIAL 搜索来自 `Lark/109.0.5414.128...`
+- [x] 手动重发 DLNA / DIAL 发现公告改为 500ms 内返回、后台继续发送，避免 Windows UDP 写包卡顿时拖挂 `/api/cast/compatibility/announce`
+- [x] 清理孤儿 WebView2 后验证新 sidecar：`/api/cast/status`、`/api/cast/compatibility/announce` 和后续状态请求均能快速返回
+- [x] 2026-06-01 17:29 复跑 `scripts\dlna-diagnose.ps1`：SSDP、description、icon、ConnectionManager、Microsoft registrar 均通过，抓到 8 个 alive target，其中 7 个 DLNA 包带 `X_DLNADOC=DMR-1.50`
+- [x] 2026-06-01 17:31 观察到外部 `192.168.1.18` 拉取 `/dial/description.xml`，证明 DIAL SSDP 响应已能进入外部 HTTP 阶段
+- [x] DLNA 设备描述改为 `URLBase` + `/dlna/...` 相对服务路径和图标路径，更贴近常见 UPnP / DLNA DMR 描述格式，同时保留按请求 Host 选择基址
+- [x] `/api/diagnostics`、Host / Desktop / 手机兼容摘要和诊断脚本拆分 DLNA 与 DIAL 外部搜索 / HTTP 计数，避免把 DIAL 可发现误判成 DLNA 可发现
+- [x] 2026-06-01 17:47 观察窗口显示 `DLNA 搜索/HTTP 外部 0/0，DIAL 搜索/HTTP 外部 8/0`，确认当前仍缺真实 DLNA 控制端流量
+- [x] 诊断脚本新增服务端本机 MediaRenderer / Microsoft registrar 探针响应记录：即使 Windows 同机 UDP 收不到回包，也能确认服务端已匹配并写出响应、错误数为 0
+- [x] README 补充 DLNA 搜不到排障说明：`DIAL 搜索` 或 `Lark/...` 只证明 DIAL 路线，不等于 DLNA MediaRenderer 控制端已发起发现
+- [x] 新增 `scripts/dlna-controlpoint-probe.ps1` 外部控制端探针，可在另一台局域网 Windows 机器上发送 MediaRenderer / Microsoft registrar / `ssdp:all` M-SEARCH，并继续校验 DLNA 描述、SCPD 和 SOAP 预检
+- [x] 本机 LAN 地址复跑外部控制端探针：收到 8 个 CAATV SSDP 响应，`/dlna/description.xml`、ConnectionManager 和 Microsoft registrar 校验通过，结果记录到 `result.md`
+- [x] 新增 `scripts/dlna-watch.ps1` 主机侧观察窗口脚本，轮询外部 DLNA / DIAL SSDP 与 HTTP 新记录，方便一边打开电视/控制端投屏列表一边确认真实外部流量是否到达
+- [x] `scripts/dlna-watch.ps1` 解析和短窗口验证通过；默认忽略历史记录后，8 秒窗口内没有新的外部 DLNA MediaRenderer 搜索或 DLNA HTTP/SOAP 证据
+- [x] SSDP 针对 `MediaRenderer:2` / `AVTransport:2` 搜索改为返回匹配请求版本的 `ST` / `USN`，避免严格控制端因响应版本被降成 `:1` 而丢弃设备
+- [x] `scripts/dlna-controlpoint-probe.ps1` 默认加入 `MediaRenderer:2` 和 `AVTransport:2` 探针，并显式检查匹配 v2 `ST` 响应；本机 LAN 探针收到 10 个 CAATV 响应，其中 v2 目标均通过
+- [x] 刷新官方 sidecar 到包含 v2 SSDP 响应的构建，`/api/cast/status`、DLNA 描述、ConnectionManager、Microsoft registrar 和服务端 v2 搜索响应记录均通过
+- [x] 删除本轮 `%TEMP%\caatv-ssdp-version-fast.exe` 临时构建产物，并让 `scripts/dlna-diagnose.ps1` 区分“阻断当前 sidecar”的防火墙规则和“只影响临时验证二进制”的陈旧规则
+- [x] 修正外部 SSDP 计数：未匹配的非 DIAL 搜索（例如 `InternetGatewayDevice:1`）计入 `其他 SSDP 外部`，不再算作 DLNA 证据
+- [x] 修正 `scripts/dlna-watch.ps1` 空历史处理，短窗口验证不再输出空白的伪外部 DLNA HTTP 记录
+- [x] `/api/diagnostics` Windows 验收清单新增外部 DLNA / DIAL 分流摘要，最近 SSDP 搜索摘要显示 `ST=`，避免只看 `Lark/...` UA 时误判成 DLNA 搜索
+- [x] 2026-06-01 19:09 重新构建并刷新官方 sidecar，最终本机 LAN 探针仍收到 10 个 CAATV SSDP 响应，v2 目标和 HTTP/SOAP 预检均通过
+- [x] 2026-06-01 19:09 最终诊断显示 `DLNA=0; DIAL=8; OTHER=0`、外部 HTTP `DLNA=0; DIAL=0`；当前仍没有真实外部 DLNA MediaRenderer HTTP/SOAP
+- [x] 新增 `scripts/dlna-firewall.ps1` 管理员防火墙 helper，显式维护当前 CAATV sidecar 的 TCP `4545`、SSDP UDP `1900` 入站和 SSDP UDP `1900` 出站 Allow 规则；普通权限会打印提升命令，不会修改系统规则
+- [x] `scripts/dlna-diagnose.ps1` 防火墙段补充 `dlna-firewall.ps1` 提示；当前验证能识别官方 sidecar 路径，普通权限运行 helper 按预期提示需要管理员
+- [x] 新增 `scripts/dlna-sniff.ps1` 原始 UDP 1900 抓包工具，现场可区分“电视/控制端没有发 M-SEARCH 到主机”“包到了但 CAATV 没记录”和“CAATV 记录到了但控制端没拉 HTTP”
+- [x] `dlna-sniff.ps1` 与本机 `dlna-controlpoint-probe.ps1` 并发验证通过：raw 层抓到 8 条 DLNA targeted M-SEARCH 和 2 条 `ssdp:all`，服务端对照记录 10 条 DLNA/ALL 搜索
+- [x] 新增 `scripts/dlna-field-test.ps1` 单命令现场测试，同时运行 raw SSDP sniff 和服务端 watch，输出 raw UDP、CAATV 记录、外部 HTTP 三段链路的 `Likely gap`
+- [x] `dlna-field-test.ps1` 空窗口和本机探针模拟窗口验证通过：无刷新时 raw/server/http 均为 0；本机探针刷新时 rawDLNAOrAll=10、serverDLNA=10、externalDLNAHTTP=0，能明确定位到“已记录发现但未进入外部 DLNA HTTP”
+- [x] `dlna-field-test.ps1` 细化 DIAL-only 决策：只看到 DIAL 时不再笼统判断组播/VLAN 问题，而是提示当前入口没有发送 DLNA MediaRenderer / `ssdp:all` 搜索，需要切到 DLNA / UPnP renderer 投屏入口
+- [x] 源码层把 `/api/diagnostics` 兼容摘要从 `DLNA 搜索/HTTP` 拆为 `DLNA 定向/ssdp:all/HTTP`，避免把外部 `ssdp:all` 泛搜索误写成明确 DLNA MediaRenderer 定向搜索；测试断言已补充，后续通过 `go build -x` 成功刷新官方 sidecar 并验证运行态文案
+- [x] 2026-06-01 19:36 真实外部流量显示 `192.168.1.18` 连续发送 `ssdp:all` 且 CAATV 返回 8 个响应，同时仍有 DIAL HTTP `/dial/description.xml`，但没有外部 `/dlna/description.xml` 或 DLNA SOAP
+- [x] 2026-06-01 21:20 拆分 DIAL / DLNA UUID 并刷新官方 sidecar：`/dlna/description.xml` UDN 为 `476817b8-70c0-247d-eb23-a648fff0a908`，`/dial/description.xml` UDN 为 `d1fcd16d-0be1-e177-d7b9-82f326ac9ef0`，本机 SSDP 定向探针确认两类 USN / LOCATION 已分离
+- [x] 2026-06-01 21:34 将稳定 UUID 修正为 RFC4122 v5 形态并刷新官方 sidecar：DLNA version=`5`、variant=`a`，DIAL version=`5`、variant=`9`；默认诊断验证描述、图标、ConnectionManager、Microsoft registrar 均通过
+- [x] 2026-06-01 21:45 将 `/dlna/description.xml` 的 deviceType 和 SSDP alive / `ssdp:all` 最高设备版本统一为 `urn:schemas-upnp-org:device:MediaRenderer:2`，目标测试通过，官方 sidecar 已刷新；本机探针仍收到 10 个 CAATV 响应，v1/v2 MediaRenderer 均可匹配
+- [x] 2026-06-01 21:57 补齐 AVTransport / RenderingControl / ConnectionManager v2 serviceType、SSDP 目标和 v2 SOAP namespace，官方 sidecar 已刷新；诊断捕获 11 个 alive target，本机控制点探针收到 12 个 CAATV SSDP 响应
+- [x] 2026-06-05 排除旧桌面壳缓存干扰：运行中的 `%LOCALAPPDATA%` sidecar 仍是旧 hash，导致新 DLNA 改动只在仓库 sidecar 生效；重新 `cargo build --release` 桌面壳并启动后，当前运行 sidecar hash 更新，`/api/cast/compatibility` 和 v2 描述验证通过
+- [ ] 用真实电视 / 控制端复核是否出现外部 `/dlna/description.xml`、`/dial/apps/CAATV` 或 SOAP HTTP 请求；当前日志已有外部 `/dial/description.xml`，但还没有外部 DLNA HTTP
+- [ ] 在另一台局域网设备运行 `scripts/dlna-controlpoint-probe.ps1` 复核真实外部 DLNA 控制端侧能否收到 CAATV SSDP，并确认服务端出现外部 `/dlna/description.xml` 或 DLNA SOAP 请求；当前已有外部 DIAL HTTP，但还没有外部 DLNA HTTP
 
 ## 本轮目标
 
+- [ ] 使用 Computer Use 做 CAATV 桌面端真机 UI 验证（当前阻塞：Computer Use native pipe path unavailable）
+- [x] 完成显示器单独休眠、输入源切换、亮度调节和其他 DDC/CI 调节能力，并补齐测试与结果记录
+- [x] 严格优化手机端整体入口交互：首屏放置高频入口、底部导航改为 5 个主入口 + 更多、命令面板改为移动端固定抽屉，减少为了找入口而上下滑动
+- [x] 修复 Tauri 内置服务仅监听 127.0.0.1 导致局域网 Host 地址不可用
+- [x] 修复 Host Console / Desktop 已配对设备状态徽标垂直居中对齐
+- [x] 优化 Tauri 桌面端 UI，补齐打开 Web 端、Host/Cast 快捷入口、内嵌视图切换与诊断复制
+- [x] 诊断 Windows Tauri 打包耗时来源，并记录可复现命令、耗时和优化建议
+- [x] 打包并启动 Tauri 桌面壳，确认内置 sidecar 和桌面窗口可用
+- [x] 打包当前 CAATV 项目并启动 release 服务，确认健康检查与访问入口可用
+- [x] 修复手机端遥控器显示器控制：DDC/CI 检测不再误报主控权限，单屏亮度 / 电源动作会先探测能力并把 Windows `Access is denied` 归类为显示器或链路不支持
 - [x] 从 PRD 抽出一期 MVP 闭环
 - [x] 选择 `Go + 内嵌 H5/PWA + WebSocket`
 - [x] 建立项目骨架与说明文档

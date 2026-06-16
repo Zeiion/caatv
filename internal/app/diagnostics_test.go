@@ -52,6 +52,10 @@ func TestDiagnosticsEndpointReturnsReportAndDisplayProbes(t *testing.T) {
 		!diagnosticCheckExists(payload.Checks, "桌面浏览器投屏助手") {
 		t.Fatalf("expected DLNA, DDC and route checks: %+v", payload.Checks)
 	}
+	if !strings.Contains(payload.Report, "DLNA 定向/ssdp:all/HTTP 外部") ||
+		!strings.Contains(payload.ValidationChecklist, "DLNA 定向/ssdp:all/HTTP 外部") {
+		t.Fatalf("diagnostics should split targeted DLNA from ssdp:all:\n%s\n%s", payload.Report, payload.ValidationChecklist)
+	}
 }
 
 func TestDiagnosticsEndpointRequiresPairingForRemoteRequests(t *testing.T) {
