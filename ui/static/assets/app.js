@@ -72,6 +72,9 @@ const AIR_MOUSE_SCALE = 7.2;
 const AIR_MOUSE_MAX_STEP = 42;
 const ACTION_REPEAT_DELAY_MS = 340;
 const ACTION_REPEAT_INTERVAL_MS = 170;
+const TOUCH_REPEAT_INTENT_DELAY_MS = 520;
+const REMOTE_REPEAT_DELAY_MS = 320;
+const REMOTE_REPEAT_INTERVAL_MS = 120;
 const ACTION_REPEAT_KEYS = new Set(["up", "down", "left", "right"]);
 const ACTION_REPEAT_MEDIA = new Set(["volume_up", "volume_down"]);
 const ACTION_REPEAT_SHORTCUTS = new Set([
@@ -239,6 +242,8 @@ const state = {
   pendingSharedCast: null,
   commandSearchQuery: "",
   commandSearchResults: [],
+  commandSearchReturnFocus: null,
+  commandSearchInertRecords: [],
   hostDiscoveryRefreshing: false,
   ws: null,
   wsReady: false,
@@ -1448,6 +1453,7 @@ function bindStaticEvents() {
   ui.mobileTabCloseButton?.addEventListener("click", closeMobileTabSheet);
   ui.commandSearchInput?.addEventListener("input", handleCommandSearchInput);
   ui.commandSearchInput?.addEventListener("keydown", handleCommandSearchKeydown);
+  ui.commandSearchPanel?.addEventListener("keydown", handleCommandSearchDialogKeydown);
   ui.commandSearchClearButton?.addEventListener("click", clearCommandHistory);
   ui.macroNewButton.addEventListener("click", () => {
     startNewMacro();
@@ -1495,6 +1501,9 @@ function bindStaticEvents() {
   window.addEventListener("resize", syncViewportMode);
   window.addEventListener("orientationchange", syncViewportMode);
   document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("pagehide", () => {
+    cancelPointerInteractions({ releaseLocked: true });
+  });
   window.addEventListener("beforeunload", () => {
     cancelPointerInteractions({ releaseLocked: true });
     disableAirMouse(true);
@@ -2507,7 +2516,7 @@ function bindActionButton(button, config) {
         touchActivated = true;
         run();
         repeatTimer = window.setInterval(run, ACTION_REPEAT_INTERVAL_MS);
-      }, ACTION_REPEAT_DELAY_MS);
+      }, TOUCH_REPEAT_INTENT_DELAY_MS);
       return;
     }
     event.preventDefault();
@@ -2657,6 +2666,11 @@ function openQuickCommandSearch() {
   if (!ui.commandSearchPanel) {
     return;
   }
+  const wasHidden = ui.commandSearchPanel.classList.contains("hidden");
+  if (wasHidden) {
+    state.commandSearchReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCommandSearchBackgroundInert(true);
+  }
   ui.commandSearchPanel.classList.remove("hidden");
   ui.commandSearchPanel.setAttribute("aria-hidden", "false");
   document.body.classList.add("command-search-open");
@@ -2671,9 +2685,84 @@ function closeQuickCommandSearch() {
   if (!ui.commandSearchPanel) {
     return;
   }
+  const wasOpen = !ui.commandSearchPanel.classList.contains("hidden");
   ui.commandSearchPanel.classList.add("hidden");
   ui.commandSearchPanel.setAttribute("aria-hidden", "true");
   document.body.classList.remove("command-search-open");
+  setCommandSearchBackgroundInert(false);
+  const returnFocus = state.commandSearchReturnFocus;
+  state.commandSearchReturnFocus = null;
+  if (wasOpen && returnFocus?.isConnected && !returnFocus.disabled) {
+    returnFocus.focus({ preventScroll: true });
+  }
+}
+
+function setCommandSearchBackgroundInert(inert) {
+  if (!ui.commandSearchPanel?.parentElement) {
+    return;
+  }
+  if (inert) {
+    if (state.commandSearchInertRecords.length) {
+      return;
+    }
+    state.commandSearchInertRecords = Array.from(ui.commandSearchPanel.parentElement.children)
+      .filter((element) => element !== ui.commandSearchPanel)
+      .map((element) => ({ element, inertAttribute: element.getAttribute("inert") }));
+    state.commandSearchInertRecords.forEach(({ element }) => element.setAttribute("inert", ""));
+    return;
+  }
+  state.commandSearchInertRecords.forEach(({ element, inertAttribute }) => {
+    if (!element?.isConnected) {
+      return;
+    }
+    if (inertAttribute === null) {
+      element.removeAttribute("inert");
+    } else {
+      element.setAttribute("inert", inertAttribute);
+    }
+  });
+  state.commandSearchInertRecords = [];
+}
+
+function commandSearchFocusableElements() {
+  if (!ui.commandSearchPanel) {
+    return [];
+  }
+  const selector = [
+    "button:not([disabled])",
+    "a[href]",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])",
+  ].join(",");
+  return Array.from(ui.commandSearchPanel.querySelectorAll(selector)).filter((element) => {
+    const style = window.getComputedStyle(element);
+    return !element.closest(".hidden") && style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  });
+}
+
+function handleCommandSearchDialogKeydown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeQuickCommandSearch();
+    return;
+  }
+  if (event.key !== "Tab") {
+    return;
+  }
+  const focusable = commandSearchFocusableElements();
+  if (!focusable.length) {
+    event.preventDefault();
+    return;
+  }
+  const currentIndex = focusable.indexOf(document.activeElement);
+  const nextIndex = event.shiftKey
+    ? (currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1)
+    : (currentIndex < 0 || currentIndex === focusable.length - 1 ? 0 : currentIndex + 1);
+  event.preventDefault();
+  focusable[nextIndex].focus({ preventScroll: true });
 }
 
 function handleCommandSearchInput(event) {
@@ -2682,15 +2771,6 @@ function handleCommandSearchInput(event) {
 }
 
 function handleCommandSearchKeydown(event) {
-  if (event.key === "Escape") {
-    if (ui.commandSearchInput?.value) {
-      event.preventDefault();
-      clearCommandSearch();
-      return;
-    }
-    closeCommandDrawer();
-    return;
-  }
   if (event.key === "Enter") {
     const first = state.commandSearchResults[0];
     if (!first) {
@@ -14754,8 +14834,8 @@ function bindRemoteButton(button, handler, repeat = false) {
           }
           touchActivated = true;
           run();
-          repeatTimer = window.setInterval(run, 120);
-        }, 320);
+          repeatTimer = window.setInterval(run, REMOTE_REPEAT_INTERVAL_MS);
+        }, TOUCH_REPEAT_INTENT_DELAY_MS);
       }
       return;
     }
@@ -14766,8 +14846,8 @@ function bindRemoteButton(button, handler, repeat = false) {
       return;
     }
     delayTimer = window.setTimeout(() => {
-      repeatTimer = window.setInterval(handler, 120);
-    }, 320);
+      repeatTimer = window.setInterval(handler, REMOTE_REPEAT_INTERVAL_MS);
+    }, REMOTE_REPEAT_DELAY_MS);
   });
 
   button.addEventListener("pointermove", (event) => {
@@ -15525,6 +15605,7 @@ function releaseTouchDrag(sendRelease = true) {
 function cancelPointerInteractions(options = {}) {
   const sendRelease = options.sendRelease !== false;
   const releaseLocked = options.releaseLocked === true;
+  cancelConfirmHold();
   [...state.activeInteractionCancels].forEach((cancel) => cancel());
   state.activeInteractionCancels.clear();
   resetTouchGesture({ sendRelease });

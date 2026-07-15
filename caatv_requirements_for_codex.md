@@ -426,10 +426,11 @@
 - 2026-07-11 Windows 接收窗口闭环：`/cast?receiver=tauri` 与独立浏览器心跳上报 `receiverKind`；后端按 Tauri 优先锁定活动接收端，拒绝另一类型心跳覆盖状态，避免双播放。新鲜 Tauri 在线时不重复启动 Chromium；从未收到首个心跳或掉线的媒体接收器由 watchdog 限频重拉，浏览器关闭后可立即重投。
 - 2026-07-11 Windows 接收窗口闭环：接收错误只在明确健康的 loaded / playing 状态后清除，空错误心跳不再覆盖真实失败；手机状态使用“正在唤起电脑 / 正在加载内容 / 接收页已显示 / 播放中 / 投屏异常”等用户可理解阶段，开始请求不再立即宣称完成。
 - 2026-07-15 Windows 真机验收：仓库提供 `scripts\cast-windows-acceptance.ps1`，在本机调用媒体 / 网页 `start`、`handoff_display` 和 `stop`，同时核对投屏状态中的 E 屏坐标与 Win32 顶层窗口真实矩形，识别专用 Chrome / Edge / Brave / Chromium profile，检查负坐标屏、Tauri 状态恢复、网页 profile 清理、可见残窗和残留进程。脚本应自动选择主屏和第二块屏，并在存在负坐标副屏时优先覆盖；只有一块屏、没有负坐标屏或指定浏览器未实际被后端选择时必须明确记为未覆盖，不能伪造通过。每项投屏成功证据必须绑定本次 start 返回的会话 ID：窗口检测前后、handoff 前后及 Stop 前后都要重新核对 active、会话 ID 与目标屏，发现会话替换时只允许安全收口，不得把替换后会话的窗口或停止结果计入原会话。媒体 Stop 与最终收口都必须等待并断言 receiver profile 清空，CIM 查询失败不得作为空结果通过，浏览器路径缺少 `ExecutablePath` 时须从 `CommandLine` 与已安装候选继续识别。`-RequireTauriHidden` 除严格要求投屏前桌面壳处于托盘隐藏 / 最小化状态外，还必须在 Stop 前按同一会话再次断言最终 `receiverKind=tauri`，但隐藏时长仍需人工确认；`-SkipPage` 的严格 Tauri 媒体验收不强制依赖 Chromium。`-RequireNegativeCoordinates` 只有在同一会话的精确状态边界与实际窗口都成功覆盖负坐标屏后才允许通过，连接或预选目标不得冒充实际覆盖。JSON 报告须以 Windows PowerShell 5.1 可读的无 BOM UTF-8 写入，并记录 `SkipMedia`、`SkipPage`、`RequireTauriHidden`、`RequireNegativeCoordinates` 四个执行开关。画面、声音和真实网页内容同样要求人工 `Y / N / S` 确认；`-NonInteractive` 只能产生自动检查报告，不能替代完整真机结论。
+- 2026-07-16 Windows 可用性验收：媒体 start 与 handoff 只有在同一 cast、目标屏、无 `cleanupPending` / error 且 `presentationStatus=presented` 时才可通过；Tauri 换屏还必须观察到递增的 `presentationSeq`。Win32 证据要求同一接收 profile 恰好一个可见大窗口，离屏或旧屏残留大窗同样判失败。媒体阶段自动执行精确 pause、暂停进度稳定、seek 到目标和 resume 后继续推进；网页阶段人工确认手机触控板可对专用窗口点击、滚动和输入。网页外部窗口仍按专用 Chromium profile 采集进程 / 窗口证据，但不得占用媒体 `receiverKind` 租约，状态与验收都必须精确保持空值。JSON 报告同时记录 Windows build、验收脚本 SHA-256、Host 身份和浏览器路径 / 版本，MP4、HLS、DASH 与 Chrome / Edge 仍需在相应真实环境分别保留报告。
 - 2026-07-15 Windows 投屏生命周期：媒体 / 网页 start、换屏、停止、自动续播、接收端切换和共享文件删除必须串行处理。停止、自然结束、跨模式切换、删除当前源文件和应用退出都要关闭对应专用 profile 窗口并释放 receiver lease；队列自动续播必须真实执行 page / media 外部窗口交接，旧会话心跳不得覆盖新会话。
 - 2026-07-15 Windows 窗口呈现：媒体与网页窗口必须按专用 profile 绑定，使用 per-monitor V2 DPI 坐标呈现，并验证可见、目标屏中心及至少 90% 的目标屏覆盖率。指定失效 E 屏、找不到支持的 Chromium、启动或呈现失败都要进入可诊断的投屏错误状态，不得静默回退主屏或系统默认浏览器；诊断报告需要输出接收端类型、心跳年龄、目标屏与最近错误。
 - 2026-07-15 Tauri 接收与退出：Tauri 仅可在原生窗口成功移动、全屏和显示后声明媒体接收权；呈现与恢复失败均需保留状态并持续重试，只有恢复成功才清除原目标屏记录。watchdog 将所有权切到 `browser` 后，即使 Rust 错过瞬时 `preparing` 也必须按 `receiverKind` 恢复旧 Tauri 窗口。Windows 桌面壳必须保持单实例，二次启动只唤醒现有窗口，不得再启动第二个 monitor 或第二份 `/cast?receiver=tauri`。托盘隐藏 / 关闭时不得让正在投屏的 WebView 继续播放但窗口消失；桌面壳退出须通过本机随机令牌请求 sidecar 优雅停机，并为接收器清窗和状态落盘留出时间，超时后才强制结束。
-- 2026-07-15 Windows 呈现事务：每次媒体原生呈现和换屏必须生成独立 `presentationSeq`，Tauri success / error 回写同时携带会话 ID、generation、显示器 ID 与完整矩形，Host 只接受当前 `pending` 目标的精确结果。新会话先进入 `preparing`，旧媒体 / 网页 profile 清理成功后才允许进入 `pending` 或 `presented`；清理失败设置 `cleanupPending`，在 Stop 重试成功前禁止新投屏、换屏、重新打开、播控和自动下一条。
+- 2026-07-15 Windows 呈现事务：Tauri 每次媒体原生呈现与换屏、浏览器每次新启动或 watchdog 重拉都必须生成独立 `presentationSeq`；仅移动仍在运行的同一浏览器接收页面时保留该页面当前身份，若递增代次就必须同步重载为新身份。Tauri success / error 回写同时携带会话 ID、generation、显示器 ID 与完整矩形，Host 只接受当前 `pending` 目标的精确结果。新会话先进入 `preparing`，旧媒体 / 网页 profile 清理成功后才允许进入 `pending` 或 `presented`；清理失败设置 `cleanupPending`，在 Stop 重试成功前禁止新投屏、换屏、重新打开、播控和自动下一条。
 - 2026-07-16 Windows 接收恢复：watchdog 重拉浏览器接收器前必须先关闭并复核旧专用 profile；无法证明清理完成时设置 `cleanupPending` 并停止恢复。重新启动和窗口几何呈现成功后仍保持 preparing / pending，新浏览器会话必须清空旧 receiver 心跳并从本次 launch grace 重新计时，只有相同 cast ID 的新接收页 heartbeat / ready 到达后才可标记 `presented`。生产 CIM 查询必须使用失败即非零退出的严格路径，查询失败不得被解释为“没有残留进程”。
 - 2026-07-16 Windows 接收身份：独立浏览器接收页 URL 与每次心跳必须绑定 cast ID 和 `presentationSeq`；媒体重投、自动下一条或 watchdog 恢复不得复用旧页面身份。旧 generation 的心跳 / 关闭 beacon 必须返回冲突且不能停止新会话；若媒体换屏复用同一个浏览器窗口，就必须保留该窗口当前的接收身份，若递增代次则必须重载为新身份，禁止让现有心跳在换屏后立即失效。Windows 显示器 API 使用由 DeviceName / MonitorID 派生的稳定 ID；`E` / 当前枚举序号仅展示，旧 `display-N` 只有在唯一可迁移时才接受，存在歧义必须拒绝。
 - 2026-07-16 Tauri 内容就绪：原生窗口移动、全屏和可见只代表 `windowPresented`；还必须由同 ID / `presentationSeq` 的 `/cast` iframe 完成固定 origin/source、nonce 与 Host heartbeat 的 `contentReady` 握手后才能 claim `presented`。20 秒超时、Stop、换会话或迟到消息必须恢复窗口并上报明确错误，不得假成功。
@@ -730,7 +731,7 @@
 ### 6.6 局域网内容投屏
 - 手机端提交视频 / 页面 URL，不进行手机屏幕镜像。
 - 桌面端作为投屏接收器，自主打开内容并进入 TV Mode。
-- 手机端投屏后切换为投屏遥控器，控制播放、进度、音量、全屏和停止。
+- 手机端投屏后切换为投屏遥控器；媒体模式提供播放、进度、音量、全屏和停止等精确播控，网页模式只提供真实窗口操作并引导使用触控板，处于 `preparing` / `pending` 时除 Stop 外不允许其它窗口竞争操作。
 - Host 保存待播队列，手机端可从投屏播控中手动播放下一条或指定项，当前内容结束后自动播放队首下一条。
 - Host 保存常用投屏收藏，手机端可把常看链接、解析出的媒体候选或桌面浏览器候选固定在收藏区，避免只依赖滚动的最近投屏历史；收藏区需要展示上次使用状态，常用内容优先靠前。
 - 手机端文件传输面板可把上传到电脑暂存区的本地音视频直接投屏或加入待播队列，勾选多个音视频后可批量投屏、加入待播或收藏，仍属于内容投屏，不采集手机屏幕；上传前需要显示已选文件数量、总大小、可投屏数量，并对超过 128 MB 的单文件提前提示。安装为 PWA 后，系统分享菜单可把一个或多个本地音视频文件直接交给 CAATV，服务端完成权限校验和上传后回到文件页，首个可播放媒体自动投屏，其余可播放媒体加入待播。
@@ -748,18 +749,12 @@
 
 ## 7. 页面与信息架构
 
-### 7.1 手机端页面
-1. 启动页
-2. 设备发现页
-3. 扫码/配对页
-4. 遥控主页
-5. 触摸板页
-6. 键盘输入页
-7. 浏览器控制页
-8. 视频控制页
-9. 自定义面板页
-10. 设备管理页
-11. 设置页
+### 7.1 手机端信息架构
+
+- 连接前流程：启动、设备发现、扫码 / 配对。这些是进入控制器前的状态页，不占用配对后的一级导航。
+- 配对后的一级导航固定为四项：控制、投屏、启动、文件。
+- 控制页按需切换遥控盘、触摸板、空鼠、键盘、浏览器与视频控制子视图；它们不是并列一级入口。
+- 系统、设备、设置、自定义按钮与宏命令从顶部“更多”、快速指令或用户固定的快捷入口进入，避免把低频能力铺成首屏按钮仓库。
 
 ### 7.2 电脑端页面/界面
 1. 托盘菜单

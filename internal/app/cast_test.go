@@ -1246,6 +1246,8 @@ func TestCastHandoffDisplayUpdatesReceiverDisplay(t *testing.T) {
 	if start.Code != http.StatusOK {
 		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
 	}
+	var started CastStatus
+	decodeCastTestJSON(t, start.Body, &started)
 
 	handoff := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
 		"action":   "handoff_display",
@@ -1261,6 +1263,10 @@ func TestCastHandoffDisplayUpdatesReceiverDisplay(t *testing.T) {
 	}
 	if !strings.Contains(status.ReceiverDisplayName, "E2") {
 		t.Fatalf("receiver display name should include E2: %+v", status)
+	}
+	if status.Mode != "page" || status.Status != "loaded" || status.PresentationStatus != "presented" ||
+		status.ReceiverKind != "" || !status.ReceiverUpdatedAt.IsZero() || status.PresentationSeq <= started.PresentationSeq {
+		t.Fatalf("page handoff must preserve an exact external-window presentation without a media receiver lease: before=%+v after=%+v", started, status)
 	}
 }
 

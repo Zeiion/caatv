@@ -589,13 +589,49 @@ async function main() {
         point = await elementCenter(harness.page, "#dpadUp");
         await resetSignals(harness);
         await touchStart(harness.cdp, point);
-        await delay(760);
+        await delay(940);
         await touchEnd(harness.cdp);
         await delay(180);
         const repeatCount = matchingKeyActions(harness.actions, "up").length;
         assert.ok(repeatCount >= 3, `方向键长按没有连发，实际 ${repeatCount} 次`);
         await delay(220);
         assert.equal(matchingKeyActions(harness.actions, "up").length, repeatCount, "方向键松手后仍在连发");
+      });
+    });
+
+    await runCase("慢滚动：480ms 停顿后方向键与普通连发按钮均保持零动作", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        const touchIntentDelay = await harness.page.evaluate(() => TOUCH_REPEAT_INTENT_DELAY_MS);
+        assert.ok(Number.isFinite(touchIntentDelay) && touchIntentDelay >= 500, `触摸连发意图门槛必须至少 500ms，实际 ${touchIntentDelay}ms`);
+
+        await showControlMode(harness.page, "button");
+        let point = await elementCenter(harness.page, "#dpadUp");
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(480);
+        await touchMove(harness.cdp, { x: point.x, y: point.y - 64 });
+        await delay(120);
+        await touchEnd(harness.cdp);
+        await delay(180);
+        assert.equal(matchingKeyActions(harness.actions, "up").length, 0, "方向键停顿 480ms 后滚动仍误执行了向上动作");
+
+        await harness.page.evaluate(() => {
+          setActiveTab("media", { silent: true });
+          setActiveSubcategory("media", "volume", true);
+        });
+        const volumeUp = '#mediaGrid button[data-action-type="media"][data-action="volume_up"]';
+        await harness.page.waitForSelector(volumeUp);
+        await harness.page.locator(volumeUp).scrollIntoViewIfNeeded();
+        point = await elementCenter(harness.page, volumeUp);
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(480);
+        await touchMove(harness.cdp, { x: point.x, y: point.y - 64 });
+        await delay(120);
+        await touchEnd(harness.cdp);
+        await delay(180);
+        const volumeActions = harness.actions.filter((action) => action?.type === "media" && action.action === "volume_up");
+        assert.equal(volumeActions.length, 0, "普通连发动作按钮停顿 480ms 后滚动仍误执行了音量增加");
       });
     });
 
@@ -662,6 +698,58 @@ async function main() {
       });
     });
 
+    await runCase("搜索层：模态语义、焦点循环、关闭恢复与 44px 目标", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        await harness.page.locator("#headerSearchButton").focus();
+        await harness.page.keyboard.press("Enter");
+        await harness.page.waitForSelector("#commandSearchPanel:not(.hidden)");
+        await harness.page.waitForFunction(() => document.activeElement?.id === "commandSearchInput");
+
+        let searchState = await harness.page.evaluate(() => {
+          const panel = document.getElementById("commandSearchPanel");
+          const close = document.getElementById("commandSearchCloseButton").getBoundingClientRect();
+          return {
+            role: panel.getAttribute("role"),
+            modal: panel.getAttribute("aria-modal"),
+            hidden: panel.getAttribute("aria-hidden"),
+            underlyingInert: Boolean(document.getElementById("headerSearchButton").closest("[inert]")),
+            closeWidth: close.width,
+            closeHeight: close.height,
+          };
+        });
+        assert.deepEqual({ role: searchState.role, modal: searchState.modal, hidden: searchState.hidden, underlyingInert: searchState.underlyingInert }, {
+          role: "dialog",
+          modal: "true",
+          hidden: "false",
+          underlyingInert: true,
+        }, "搜索层的模态语义或底层 inert 状态错误");
+        assert.ok(searchState.closeWidth >= 44 && searchState.closeHeight >= 44, `搜索关闭按钮小于 44px：${searchState.closeWidth}x${searchState.closeHeight}`);
+
+        await harness.page.keyboard.press("Shift+Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "commandSearchCloseButton", "Shift+Tab 未从首项循环到末项");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "commandSearchInput", "Tab 未从末项循环到首项");
+        await harness.page.keyboard.press("Escape");
+        await harness.page.waitForSelector("#commandSearchPanel", { state: "hidden" });
+        searchState = await harness.page.evaluate(() => ({
+          focus: document.activeElement?.id,
+          underlyingInert: Boolean(document.getElementById("headerSearchButton").closest("[inert]")),
+        }));
+        assert.deepEqual(searchState, { focus: "headerSearchButton", underlyingInert: false }, "Escape 后未恢复焦点或底层 inert 状态");
+
+        await harness.page.keyboard.press("Enter");
+        await harness.page.waitForFunction(() => document.activeElement?.id === "commandSearchInput");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "commandSearchCloseButton", "关闭按钮无法通过 Tab 到达");
+        await harness.page.keyboard.press("Enter");
+        await harness.page.waitForSelector("#commandSearchPanel", { state: "hidden" });
+        assert.deepEqual(await harness.page.evaluate(() => ({
+          focus: document.activeElement?.id,
+          underlyingInert: Boolean(document.getElementById("headerSearchButton").closest("[inert]")),
+        })), { focus: "headerSearchButton", underlyingInert: false }, "关闭按钮未恢复焦点或 inert 状态");
+      });
+    });
+
     await runCase("确认框：Tab 循环、Escape、键盘按住与焦点恢复", async () => {
       await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
         await resetSignals(harness);
@@ -686,6 +774,47 @@ async function main() {
         await waitForCondition(() => harness.actions.length === 1, "键盘按住完成后没有执行动作");
         assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "headerAdvancedButton", "键盘确认后未恢复触发点焦点");
         assert.deepEqual(harness.actions[0], { type: "system", action: "shutdown", confirm: true }, "键盘按住执行了错误动作");
+      });
+    });
+
+    await runCase("确认框：后台化、pagehide 与导航切换会取消按住计时", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await resetSignals(harness);
+
+        const beginHold = async (triggerSelector) => {
+          await openConfirmation(harness.page, triggerSelector);
+          await harness.page.keyboard.press("Tab");
+          assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmHoldButton", "中断测试前焦点不在按住确认按钮");
+          await harness.page.keyboard.down("Space");
+          await delay(350);
+        };
+        const finishInterruptedHold = async (label) => {
+          await delay(820);
+          await harness.page.keyboard.up("Space");
+          assert.deepEqual(await harness.page.evaluate(() => ({
+            holdTimer: state.confirmHoldTimer,
+            progressTimer: state.confirmProgressTimer,
+          })), { holdTimer: 0, progressTimer: 0 }, `${label} 后确认计时器未清零`);
+          assert.equal(harness.actions.length, 0, `${label} 后仍执行了高风险动作`);
+          await harness.page.keyboard.press("Escape");
+          await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+        };
+
+        await beginHold("#headerSearchButton");
+        await harness.page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+          delete document.hidden;
+        });
+        await finishInterruptedHold("页面后台化");
+
+        await beginHold("#headerAdvancedButton");
+        await harness.page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+        await finishInterruptedHold("pagehide");
+
+        await beginHold("#headerSearchButton");
+        await harness.page.evaluate(() => setActiveTab("files", { silent: true }));
+        await finishInterruptedHold("导航切换");
       });
     });
 

@@ -58,7 +58,8 @@ internal/app/          HTTP / WebSocket 服务与动作路由
 internal/control/      Windows 执行层与非 Windows 降级实现
 internal/store/        配对设备、启动器、TV Mode 配置持久化
 ui/static/             手机端 PWA 与桌面 Host Console 静态资源
-TODO.md                需求拆解与迭代清单
+TODO.md                历史迭代归档（当前任务以 todo-list.md 为准）
+todo-list.md           当前任务与验收状态
 caatv_requirements_for_codex.md
 ```
 
@@ -89,7 +90,9 @@ caatv_requirements_for_codex.md
 - 同时仅允许一个手机持有主控 WebSocket；其他手机可请求接管，由 Host Console / Desktop 确认。批准时服务端先关闭旧连接并释放其仍按住的鼠标键，再开放新主控操作，避免接管瞬间把移动误变成拖拽
 - 主控通道有双向保活：服务端发送协议级 ping，手机端发送应用层 `ping` 并等待 `pong`；超时会提示并自动重连
 
-### 核心页面清单
+### 核心能力子视图
+
+以下手机端条目是四项一级导航内部的子视图，不是平级底栏入口。
 
 - 手机端：
   - 连接页
@@ -172,7 +175,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - `/cast`：桌面端投屏接收页
 - HLS / DASH：投屏状态、队列、最近投屏和收藏会保留规范化 `contentType`；`/cast` 随包加载固定版本的本地 hls.js 1.6.16 与 dash.js 5.2.0，切流、重试、错误、自然结束和 Stop 会销毁旧引擎，不依赖运行时 CDN。连续 fatal 最多重试三次，只有同一播放器代次出现稳定时间进展才恢复预算，`play` / `canplay` 不会制造无限重试
 - 有声 `play()` 成功但可播放画面持续 1.8 秒不前进时，接收页会对同一 generation 仅执行一次静音续播并显示“恢复声音”；暂停、缓冲、拖动、切流、Stop 和失去所有权都会取消守卫，避免黑屏卡住或循环重试
-- `/cast` 媒体接收时会定时上报播放状态、进度、cast ID、`presentationSeq` 和心跳。独立浏览器媒体接收页关闭时用 beacon 上报停止；Tauri iframe 不上报关闭，由桌面壳原生监测管理。窗口出现不等于播放成功，只有相同 ID / generation 的内容心跳到达后才标记 `presented`；浏览器窗口换屏若复用同一页面会保留该接收身份，新会话或 watchdog 重拉则清空旧心跳并生成新身份
+- `/cast` 媒体接收时会定时上报播放状态、进度、cast ID、`presentationSeq` 和心跳。独立浏览器媒体接收页关闭时用 beacon 上报停止；Tauri iframe 不上报关闭，由桌面壳原生监测管理。窗口出现不等于播放成功，只有相同 ID / generation 的内容心跳到达后才标记 `presented`；Tauri 每次原生呈现 / 换屏以及浏览器新启动 / watchdog 重拉都会使用新身份，仅移动仍在运行的同一浏览器页面时保留当前身份
 - Windows 独立接收器使用脱离 HTTP 请求上下文的 Chromium app 进程，启动时带自动播放、目标屏位置 / 尺寸和全屏参数；窗口呈现按 `CAATV Cast` 标题定位并前台化，不再移动任意当前前台窗口。watchdog 先严格清理旧 profile，再拉起绑定新 generation 的接收页并等待真实心跳；清理失败会进入 `cleanupPending`，不会双开
 - Tauri 由 Rust 后台线程持续登记 presence 并读取投屏状态，不依赖隐藏 WebView 的定时器；新鲜 Tauri 接收器在线时不重复启动 Chromium。Windows 桌面壳使用单实例互斥，重复启动只唤醒现有窗口；watchdog 改由 Chromium 接管时会按 `receiverKind` 恢复旧 Tauri 窗口。媒体投屏开始时桌面壳从托盘 / 最小化恢复，移动到目标屏后原生全屏；iframe 还需完成固定 origin/source、nonce、同 ID / generation 与 Host heartbeat 的内容就绪握手，20 秒超时或 Stop / 换会话不会 claim 成功。停止后恢复原可见、位置、尺寸、最小化和全屏状态
 - 网页模式不再尝试 iframe：后端直接启动单实例专用 Chromium app 窗口，按目标屏坐标移动、最大化并前台化；停止或切换内容时关闭该专用窗口，避免只移动提示壳或留下全屏残窗
@@ -241,6 +244,8 @@ go test ./...
 
 `test:mobile-ui` 使用 Playwright 控制本机 Chrome / Edge / Chromium，覆盖 345×734、390×844 横向溢出、触控板拖动误点、方向键与动作按钮切页停止连发、临时按键释放、键盘焦点、文件页渐进披露、网页 `pending` / `preparing` 操作门禁、旧宏守卫及未处理运行时异常；如未自动找到浏览器，可用 `CAATV_CHROME_PATH` 指定可执行文件。`test:cast-player` 覆盖 HLS / DASH 引擎切换、销毁、有限错误恢复和有声播放卡顿的单次静音续播守卫；`test:tauri-shell` 覆盖桌面壳对 iframe 来源、origin、会话 ID、呈现代次、探针和 Stop 迟到结果的握手约束。真实 Windows 窗口、声音与目标屏仍需执行下一节的真机验收。
 
+新增移动端用例还会验证停顿后再滚动仍不误发方向键、高风险确认在后台化 / pagehide / 导航切换时取消，以及全屏搜索层的模态语义、焦点循环、关闭后焦点恢复和 44px 触控目标。当前自动验收共 15 项。
+
 ### Windows 投屏真机验收
 
 在真实 Windows 桌面启动 CAATV 后，可从仓库根目录一键执行媒体 / 网页投屏闭环验收：
@@ -251,6 +256,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-accep
 
 脚本会读取 `/api/bootstrap` 的真实 E 屏坐标，默认从主屏开始并优先把换屏目标选为负坐标副屏；随后分别执行媒体 `start -> handoff -> stop` 和网页 `start -> handoff -> stop`。除检查 `/api/cast/status` 外，它还会尝试启用 per-monitor DPI-aware Win32 坐标，并用顶层窗口矩形核对 Tauri、`caatv-cast-receiver` 和 `caatv-cast-page` 专用 profile 的实际屏幕位置、可见性与全屏覆盖率，记录实际使用的 Chrome / Edge / Brave / Chromium 进程，并在 Stop 后等待并核对网页与媒体接收器 profile 均已清空。每次窗口证据采集前后都会重新读取状态，只有状态仍为 active 且投屏 ID 与本次 start 返回 ID 完全相同才允许通过；handoff 和 Stop 同样执行会话前置与结束校验，检测到会话替换时只做安全收口，不会把被替换会话的窗口或停止结果记为通过。CIM 查询失败会让依赖它的窗口 / 进程清理项失败，不会把“无法查询”误判成“没有残留”。浏览器进程没有 `ExecutablePath` 时，脚本会用 `CommandLine` 和已安装浏览器路径交叉识别。无法启用 DPI 上下文会明确记为 WARN 并返回退出码 `2`，不会伪装成完整通过。完整 JSON 报告以兼容 Windows PowerShell 5.1 的无 BOM UTF-8 写到 `%TEMP%\caatv-cast-acceptance-<时间>.json`，并记录四个严格 / 跳过开关，便于核验报告来源。
 
+在上述 start / handoff / stop 边界之间，脚本还会自动执行精确 pause、暂停进度稳定、seek 到目标附近与 resume 后继续推进。start 和 handoff 必须保持同一 cast、目标屏、无错误 / 清理锁并到达 `presented`；Tauri 换屏还要求 `presentationSeq` 递增。同一接收 profile 只允许一个可见大窗口，旧屏或离屏残留大窗会判失败。网页人工项会要求手机触控板确实能点击、滚动和输入。JSON 报告同时记录 Windows build、验收脚本 SHA-256、Host 身份以及浏览器路径 / 版本。
+
 画面是否真的播放、声音是否可用、网页是否为真实内容而不是提示壳，不能只靠 API 或窗口矩形可靠判断；交互模式会逐项要求操作者输入 `Y / N / S`。退出码 `0` 表示自动检查和人工确认均通过，`1` 表示存在失败，`2` 表示没有已知失败但仍有告警、人工确认或硬件场景未覆盖。无人值守采集可加 `-NonInteractive`，但因此得到的只能是自动检查报告，不能作为完整真机通过结论。
 
 默认媒体使用公开 MP4；无法访问外网时必须明确传入电脑可访问的直连 HTTP(S) 媒体。验证桌面壳后台恢复时，先把 Tauri 隐藏到托盘或最小化至少两分钟，再加 `-RequireTauriHidden`；该严格模式除核对投屏前状态外，还会在 Stop 前重新读取同一会话，要求最终的 `receiverKind=tauri`，浏览器接管不能通过。脚本会记录投屏前后的可见性、最小化状态和窗口矩形，但无法从 Windows API 准确推断窗口已经隐藏了多久，因此仍会要求人工确认。只运行 `-SkipPage -RequireTauriHidden` 的 Tauri 媒体路径不要求安装 Chromium；网页验收或浏览器媒体接管仍需要受支持浏览器。`-RequireNegativeCoordinates` 只有在同一会话的状态边界与实际窗口都成功覆盖负坐标屏后才通过；连接或预选负坐标屏只会记录为候选，不作为实际覆盖证据。显示器选择支持 `E2`、`display-2`、数字序号、设备名或备注，例如：
@@ -260,6 +267,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-accep
   -MediaUrl "http://192.168.1.8/sample.mp4" `
   -StartDisplay E1 -HandoffDisplay E2 `
   -RequireTauriHidden -RequireNegativeCoordinates
+```
+
+Windows 自适应流仍需分别运行并保留独立报告，不能用 MP4 结果代替。可使用电脑可访问的 HLS / DASH 地址；以下公开流仅作联网环境示例：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\cast-windows-acceptance.ps1 -SkipPage `
+  -MediaUrl "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\cast-windows-acceptance.ps1 -SkipPage `
+  -MediaUrl "https://dash.akamaized.net/envivio/EnvivioDash3/manifest.mpd"
 ```
 
 后端按 Chrome -> Edge -> Brave -> Chromium 的已安装顺序选择浏览器；脚本的 `-ExpectedBrowser msedge` 只验证实际选择，不能把一台同时安装 Chrome 的电脑强制改用 Edge。Chrome 与 Edge 都要覆盖时，应分别在实际会被后端选中的环境运行，并保留两份报告。单屏机器无法证明 handoff，未连接负坐标屏也无法证明负坐标路径；脚本会明确记为未完成，不会把它们伪装成通过。

@@ -91,11 +91,11 @@
 
       <div id="lockBanner" class="banner hidden"></div>
 
-      <div id="commandSearchPanel" class="command-search-panel hidden" aria-hidden="true">
+      <div id="commandSearchPanel" class="command-search-panel hidden" role="dialog" aria-modal="true" aria-label="搜索功能" aria-hidden="true">
         <div class="command-search">
           <label class="command-search-field" for="commandSearchInput">
             <span aria-hidden="true">⌕</span>
-            <input id="commandSearchInput" type="search" inputmode="search" autocomplete="off" placeholder="搜索动作、投屏、文件、成员配置">
+            <input id="commandSearchInput" type="search" inputmode="search" autocomplete="off" aria-label="搜索功能" placeholder="搜索动作、投屏、文件、成员配置">
             <button id="commandSearchCloseButton" class="command-search-close" type="button" aria-label="关闭搜索">×</button>
           </label>
           <div id="commandSearchRecentHead" class="command-search-recent-head hidden">

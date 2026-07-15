@@ -482,7 +482,7 @@
   }
 
   .command-search-recent-head .smart-cycle-button {
-    @apply min-h-8 px-2.5 text-[0.76rem];
+    @apply min-h-11 px-3 text-[0.76rem];
   }
 
   .command-search-results {
@@ -690,7 +690,7 @@
   }
 
   .command-search-close {
-    @apply grid h-8 w-8 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.06] text-[1.1rem] text-caa-muted;
+    @apply grid h-11 w-11 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.06] text-[1.1rem] text-caa-muted;
   }
 
   .remote-cockpit {
