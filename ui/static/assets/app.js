@@ -260,6 +260,7 @@ const state = {
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
   okGesture: {
     active: false,
+    pointerId: null,
     lastX: 0,
     lastY: 0,
     startX: 0,
@@ -14439,17 +14440,31 @@ function configureTouchpad() {
 function bindRemoteButton(button, handler, repeat = false) {
   let delayTimer = 0;
   let repeatTimer = 0;
+  let activePointerId = null;
 
-  const clearTimers = () => {
+  const clearTimers = (event) => {
+    if (event && activePointerId !== null && event.pointerId !== activePointerId) {
+      return;
+    }
     button.classList.remove("is-pressed");
     window.clearTimeout(delayTimer);
     window.clearInterval(repeatTimer);
     delayTimer = 0;
     repeatTimer = 0;
+    activePointerId = null;
   };
 
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    if (activePointerId !== null) {
+      return;
+    }
+    activePointerId = event.pointerId;
+    try {
+      button.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture is a best-effort guard on older mobile browsers.
+    }
     button.classList.add("is-pressed");
     handler();
     flashElement(button);
@@ -14463,13 +14478,22 @@ function bindRemoteButton(button, handler, repeat = false) {
 
   button.addEventListener("pointerup", clearTimers);
   button.addEventListener("pointercancel", clearTimers);
-  button.addEventListener("pointerleave", clearTimers);
+  button.addEventListener("lostpointercapture", clearTimers);
+  button.addEventListener("pointerleave", (event) => {
+    if (!button.hasPointerCapture?.(event.pointerId)) {
+      clearTimers(event);
+    }
+  });
 }
 
 function bindOKButton() {
   ui.okButton.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    if (state.okGesture.active) {
+      return;
+    }
     state.okGesture.active = true;
+    state.okGesture.pointerId = event.pointerId;
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
     state.okGesture.startX = event.clientX;
@@ -14489,7 +14513,7 @@ function bindOKButton() {
   });
 
   ui.okButton.addEventListener("pointermove", (event) => {
-    if (!state.okGesture.active) {
+    if (!state.okGesture.active || event.pointerId !== state.okGesture.pointerId) {
       return;
     }
     const dx = event.clientX - state.okGesture.lastX;
@@ -14504,11 +14528,12 @@ function bindOKButton() {
     }
   });
 
-  const finish = (shouldConfirm = true) => {
-    window.clearTimeout(state.okGesture.holdTimer);
-    if (!state.okGesture.active) {
+  const finish = (event, shouldConfirm = true) => {
+    if (!state.okGesture.active || event.pointerId !== state.okGesture.pointerId) {
       return;
     }
+    window.clearTimeout(state.okGesture.holdTimer);
+    state.okGesture.holdTimer = 0;
     if (state.okGesture.dragging) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
       setRemoteHint("拖动完成。OK 已松开鼠标左键。");
@@ -14523,13 +14548,20 @@ function bindOKButton() {
       setRemoteHint("OK 已取消，没有发送确认。");
     }
     state.okGesture.active = false;
+    state.okGesture.pointerId = null;
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
     ui.okButton.classList.remove("is-holding", "is-confirming");
   };
 
-  ui.okButton.addEventListener("pointerup", () => finish(true));
-  ui.okButton.addEventListener("pointercancel", () => finish(false));
+  ui.okButton.addEventListener("pointerup", (event) => finish(event, true));
+  ui.okButton.addEventListener("pointercancel", (event) => finish(event, false));
+  ui.okButton.addEventListener("lostpointercapture", (event) => finish(event, false));
+  ui.okButton.addEventListener("pointerleave", (event) => {
+    if (!ui.okButton.hasPointerCapture?.(event.pointerId)) {
+      finish(event, false);
+    }
+  });
 }
 
 function startOKDrag() {
@@ -14554,6 +14586,9 @@ function setRemoteHint(message) {
 }
 
 function handleTouchStart(event) {
+  if (state.touch.dragActive) {
+    resetTouchGesture();
+  }
   if (event.touches.length >= 3) {
     if (state.threeFingerDrag && !state.dragLocked) {
       const average = averagePoint(event.touches);
@@ -14739,8 +14774,7 @@ function handleTouchEnd(event) {
 
   if (state.touch.mode === "drag" && state.touch.dragActive) {
     if (event.touches.length < 3) {
-      sendPointer({ type: "pointer.up", button: "left" }, true);
-      state.touch.dragActive = false;
+      releaseTouchDrag();
       resetTouchGesture();
       resetTouchpadVisual();
       syncDragState();
@@ -14778,11 +14812,6 @@ function handleTouchEnd(event) {
 }
 
 function handleTouchCancel() {
-  if (state.touch.dragActive) {
-    sendPointer({ type: "pointer.up", button: "left" }, true);
-  }
-  state.touch.dragActive = false;
-  state.touch.dragSource = "";
   clearDoubleTapHold();
   clearPendingEdgeGesture();
   resetTouchGesture();
@@ -15134,6 +15163,7 @@ function edgeHint(edge) {
 }
 
 function resetTouchGesture() {
+  releaseTouchDrag();
   clearPendingEdgeGesture();
   clearDoubleTapHold();
   state.touch.mode = "idle";
@@ -15148,6 +15178,17 @@ function resetTouchGesture() {
   state.touch.dragSource = "";
   state.touch.twoFingerSwipeTriggered = false;
   state.touch.twoFingerVerticalTriggered = false;
+}
+
+function releaseTouchDrag() {
+  if (!state.touch.dragActive) {
+    return false;
+  }
+  sendPointer({ type: "pointer.up", button: "left" }, true);
+  state.touch.dragActive = false;
+  state.touch.dragSource = "";
+  syncDragState();
+  return true;
 }
 
 function detectEdge(x, y, rect) {

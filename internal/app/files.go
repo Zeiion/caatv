@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"caatv/internal/control"
 )
 
 const maxSharedFileBytes int64 = 128 << 20
@@ -504,9 +507,13 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 	}
 	notifyAVTransport := false
 	now := time.Now()
+	stoppedSessionID := ""
 
+	a.castOpMu.Lock()
 	a.castMu.Lock()
 	if castFavoriteURLMatchesSharedFile(a.castSession.URL, fileID) {
+		a.markNativeCastRestorePendingLocked()
+		stoppedSessionID = a.castSession.ID
 		a.castSession.Active = false
 		a.castSession.URL = ""
 		a.castSession.Title = ""
@@ -519,6 +526,17 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 		a.castSession.PlaybackRate = 0
 		a.castSession.ReceiverDisplayID = ""
 		a.castSession.ReceiverDisplayName = ""
+		a.castSession.ReceiverDisplayX = 0
+		a.castSession.ReceiverDisplayY = 0
+		a.castSession.ReceiverDisplayWidth = 0
+		a.castSession.ReceiverDisplayHeight = 0
+		a.castSession.ReceiverKind = ""
+		a.castReceiverReservation = ""
+		a.castSession.ReceiverUpdatedAt = time.Time{}
+		a.castSession.PresentationStatus = "stopped"
+		a.castSession.PresentationError = ""
+		a.castSession.PresentationUpdatedAt = now
+		a.castSession.CleanupPending = false
 		a.castSession.UpdatedAt = now
 		a.castSession.Command = "stop"
 		a.castSession.CommandSeq++
@@ -528,6 +546,22 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 	a.castQueue, summary.Queue = removeSharedFileCastQueueItems(a.castQueue, fileID)
 	a.castBackStack, summary.BackStack = removeSharedFileCastQueueItems(a.castBackStack, fileID)
 	a.castMu.Unlock()
+	var cleanupError error
+	if summary.Current {
+		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+			if err := presenter.CloseCastExternal(context.Background()); err != nil {
+				a.logger.Printf("cast page cleanup after file deletion failed: %v", err)
+				cleanupError = fmt.Errorf("删除文件后清理网页投屏窗口失败：%w", err)
+			}
+		}
+		if err := a.closeDedicatedCastReceiver("删除当前投屏文件"); err != nil {
+			cleanupError = fmt.Errorf("删除文件后清理媒体投屏窗口失败：%w", err)
+		}
+		if cleanupError != nil {
+			a.recordCastCleanupError(stoppedSessionID, cleanupError)
+		}
+	}
+	a.castOpMu.Unlock()
 
 	for _, history := range a.store.CastHistory() {
 		if !castFavoriteURLMatchesSharedFile(history.URL, fileID) {

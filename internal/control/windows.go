@@ -49,6 +49,7 @@ var (
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procMoveWindow          = user32.NewProc("MoveWindow")
 	procShowWindow          = user32.NewProc("ShowWindow")
+	procSetProcessDPI       = user32.NewProc("SetProcessDpiAwarenessContext")
 	dxva2                   = syscall.NewLazyDLL("dxva2.dll")
 	procPhysicalCount       = dxva2.NewProc("GetNumberOfPhysicalMonitorsFromHMONITOR")
 	procPhysicalMonitors    = dxva2.NewProc("GetPhysicalMonitorsFromHMONITOR")
@@ -156,6 +157,13 @@ type physicalMonitor struct {
 }
 
 func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
+	if err := procSetProcessDPI.Find(); err == nil {
+		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4) keeps display bounds,
+		// negative coordinates and HWND movement in the same physical-pixel space.
+		if result, _, _ := procSetProcessDPI.Call(^uintptr(3)); result == 0 && logger != nil {
+			logger.Printf("could not enable per-monitor V2 DPI awareness; Windows cast presentation will verify bounds before reporting success")
+		}
+	}
 	return &WindowsExecutor{logger: logger}
 }
 
@@ -573,11 +581,14 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 		// browser launched with the autoplay policy disabled in a clean app
 		// window. Fall back to the default browser when none is available.
 		if launcher.ID == "cast-receiver" {
-			if receiver := w.chromiumCastReceiverCommand(ctx, launcher.Target); receiver != nil {
-				if err := startDetached(receiver); err == nil {
-					return nil
-				}
+			receiver := w.chromiumCastReceiverCommand(ctx, launcher.Target)
+			if receiver == nil {
+				return errors.New("找不到可用于媒体投屏的 Chrome、Edge、Brave 或 Chromium")
 			}
+			if err := startDetached(receiver); err != nil {
+				return fmt.Errorf("launch cast receiver: %w", err)
+			}
+			return nil
 		}
 		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
 	case "command":
@@ -605,7 +616,7 @@ func startDetached(cmd *exec.Cmd) error {
 // dedicated Chromium app window with autoplay unlocked. A separate user-data-dir
 // guarantees a fresh process so the --autoplay-policy flag actually takes effect
 // even when the user already has the browser open. Returns nil when no supported
-// Chromium browser is installed so the caller can fall back to the default one.
+// Chromium browser is installed; media casting reports that condition explicitly.
 func (w *WindowsExecutor) chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
 	browser := findChromiumBrowser()
 	if browser == "" {
@@ -636,6 +647,7 @@ func (w *WindowsExecutor) castReceiverLaunchDisplay(ctx context.Context, target 
 			if display, err := w.displayByID(ctx, displayID); err == nil {
 				return display, true
 			}
+			return DisplayInfo{}, false
 		}
 	}
 	displays, err := w.Displays(ctx)
@@ -650,9 +662,9 @@ func (w *WindowsExecutor) castReceiverLaunchDisplay(ctx context.Context, target 
 	return displays[0], true
 }
 
-// PresentCastReceiver targets the CAATV receiver window by title, waits for a
-// newly launched Chromium window to exist, then moves and foregrounds that
-// specific window. It never moves the user's unrelated foreground app.
+// PresentCastReceiver binds the CAATV receiver to its dedicated browser profile,
+// waits for the titled app window, then moves and foregrounds that specific HWND.
+// It never moves the user's unrelated foreground app.
 func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -661,15 +673,22 @@ func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID str
 	if !ok {
 		return errors.New("找不到投屏接收显示器")
 	}
+	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-receiver"), "'", "''")
 	script := fmt.Sprintf(`Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class CAATVCastWindow {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
 }
-'@; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-Process -Name chrome,msedge,brave,chromium -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*CAATV Cast*' } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastWindow]::MoveWindow($h, %d, %d, %d, %d, $true); [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null; [CAATVCastWindow]::SetForegroundWindow($h) | Out-Null; if ($moved) { exit 0 }; exit 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit 1`, display.X, display.Y, display.Width, display.Height)
+'@; try { if ([CAATVCastWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 } } catch { exit 3 }; $needle = '%s'; $targetX = %d; $targetY = %d; $targetWidth = %d; $targetHeight = %d; $result = 1; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*CAATV Cast*' } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true); [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null; $top = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); $untop = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); [CAATVCastWindow]::BringWindowToTop($h) | Out-Null; [CAATVCastWindow]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 80; $rect = New-Object 'CAATVCastWindow+RECT'; $rectOK = [CAATVCastWindow]::GetWindowRect($h, [ref]$rect); $centerX = [int](($rect.Left + $rect.Right) / 2); $centerY = [int](($rect.Top + $rect.Bottom) / 2); $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight); $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX)); $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY)); $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight); $visible = [CAATVCastWindow]::IsWindowVisible($h); if ($moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90) { exit 0 }; $result = 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit $result`, profileDir, display.X, display.Y, display.Width, display.Height)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -680,12 +699,31 @@ public static class CAATVCastWindow {
 	return nil
 }
 
+// CloseCastReceiver closes only Chromium processes using CAATV's dedicated
+// receiver profile. Regular Chrome / Edge windows use another profile and are
+// never matched by this cleanup.
+func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-receiver"), "'", "''")
+	script := fmt.Sprintf(`$needle = '%s'; $matches = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
+	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("close cast receiver: %w", err)
+	}
+	return nil
+}
+
 func (w *WindowsExecutor) OpenCastExternal(ctx context.Context, targetURL, displayID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := w.CloseCastExternal(ctx); err != nil {
-		return err
+		return &CastWindowCleanupError{Err: err}
 	}
 	browser := findChromiumBrowser()
 	if browser == "" {
@@ -726,11 +764,17 @@ func (w *WindowsExecutor) PresentCastExternal(ctx context.Context, displayID str
 using System;
 using System.Runtime.InteropServices;
 public static class CAATVCastPageWindow {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
 }
-'@; $needle = '%s'; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastPageWindow]::MoveWindow($h, %d, %d, %d, %d, $true); [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null; [CAATVCastPageWindow]::SetForegroundWindow($h) | Out-Null; if ($moved) { exit 0 }; exit 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit 1`, profileDir, display.X, display.Y, display.Width, display.Height)
+'@; try { if ([CAATVCastPageWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 } } catch { exit 3 }; $needle = '%s'; $targetX = %d; $targetY = %d; $targetWidth = %d; $targetHeight = %d; $result = 1; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastPageWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true); [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null; $top = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); $untop = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); [CAATVCastPageWindow]::BringWindowToTop($h) | Out-Null; [CAATVCastPageWindow]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 80; $rect = New-Object 'CAATVCastPageWindow+RECT'; $rectOK = [CAATVCastPageWindow]::GetWindowRect($h, [ref]$rect); $centerX = [int](($rect.Left + $rect.Right) / 2); $centerY = [int](($rect.Top + $rect.Bottom) / 2); $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight); $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX)); $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY)); $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight); $visible = [CAATVCastPageWindow]::IsWindowVisible($h); if ($moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90) { exit 0 }; $result = 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit $result`, profileDir, display.X, display.Y, display.Width, display.Height)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -746,7 +790,7 @@ func (w *WindowsExecutor) CloseCastExternal(ctx context.Context) error {
 		return err
 	}
 	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-page"), "'", "''")
-	script := fmt.Sprintf(`$needle = '%s'; $matches = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }; $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }; exit 0`, profileDir)
+	script := fmt.Sprintf(`$needle = '%s'; $matches = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -762,6 +806,7 @@ func (w *WindowsExecutor) castReceiverPresentationDisplay(ctx context.Context, d
 		if display, err := w.displayByID(ctx, displayID); err == nil {
 			return display, true
 		}
+		return DisplayInfo{}, false
 	}
 	displays, err := w.Displays(ctx)
 	if err != nil || len(displays) == 0 {

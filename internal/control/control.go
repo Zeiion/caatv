@@ -2,9 +2,33 @@ package control
 
 import (
 	"context"
+	"errors"
 
 	"caatv/internal/store"
 )
+
+type CastWindowCleanupError struct {
+	Err error
+}
+
+func (e *CastWindowCleanupError) Error() string {
+	if e == nil || e.Err == nil {
+		return "cast window cleanup failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *CastWindowCleanupError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func IsCastWindowCleanupError(err error) bool {
+	var cleanupError *CastWindowCleanupError
+	return errors.As(err, &cleanupError)
+}
 
 type DisplayInfo struct {
 	ID         string `json:"id"`
@@ -56,6 +80,13 @@ type DisplayCapabilityProbe interface {
 // in the foreground.
 type CastReceiverPresenter interface {
 	PresentCastReceiver(ctx context.Context, displayID string) error
+}
+
+// CastReceiverCloser is implemented by executors that own a dedicated cast
+// receiver process. It must only close the CAATV-owned receiver and must not
+// affect the user's regular browser windows.
+type CastReceiverCloser interface {
+	CloseCastReceiver(ctx context.Context) error
 }
 
 // CastExternalPresenter opens and repositions the real browser window used for

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,12 +25,13 @@ import (
 
 func main() {
 	var (
-		addr      = flag.String("addr", ":4545", "listen address")
-		dataDir   = flag.String("data-dir", ".caatv", "directory for state")
-		name      = flag.String("name", "", "device display name")
-		assetsDir = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
-		parentPID = flag.Int("parent-pid", 0, "optional parent process id; exit when it exits")
-		shutdown  = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
+		addr          = flag.String("addr", ":4545", "listen address")
+		dataDir       = flag.String("data-dir", ".caatv", "directory for state")
+		name          = flag.String("name", "", "device display name")
+		assetsDir     = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
+		parentPID     = flag.Int("parent-pid", 0, "optional parent process id; exit when it exits")
+		shutdownToken = flag.String("shutdown-token", "", "optional loopback shutdown token used by the desktop shell")
+		shutdown      = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
 	)
 	flag.Parse()
 
@@ -69,9 +72,14 @@ func main() {
 	}
 	defer application.Close()
 
+	shutdownRequested := make(chan struct{}, 1)
+	routes := http.NewServeMux()
+	routes.HandleFunc("/api/shutdown", localShutdownHandler(*shutdownToken, shutdownRequested))
+	routes.Handle("/", application.Routes())
+
 	server := &http.Server{
 		Addr:         *addr,
-		Handler:      application.Routes(),
+		Handler:      routes,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -105,6 +113,8 @@ func main() {
 	case err := <-serveErr:
 		application.Close()
 		fatalf(logger, "listen: %v", err)
+	case <-shutdownRequested:
+		logger.Printf("local shutdown requested")
 	case <-ctx.Done():
 	}
 
@@ -112,6 +122,35 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Printf("shutdown: %v", err)
+	}
+}
+
+func localShutdownHandler(shutdownToken string, shutdownRequested chan<- struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		providedToken := r.Header.Get("X-CAATV-Shutdown")
+		if shutdownToken == "" || len(providedToken) != len(shutdownToken) || subtle.ConstantTimeCompare([]byte(providedToken), []byte(shutdownToken)) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		select {
+		case shutdownRequested <- struct{}{}:
+		default:
+		}
 	}
 }
 

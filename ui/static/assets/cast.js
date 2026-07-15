@@ -17,6 +17,9 @@ let castGateActive = false;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 const CAST_MEDIA_MAX_RETRY = 3;
 const CAST_RECEIVER_KIND = new URL(window.location.href).searchParams.get("receiver") === "tauri" ? "tauri" : "browser";
+const CAST_LAUNCH_ID = new URL(window.location.href).searchParams.get("caatvCast") || "";
+const CAST_RECEIVER_ELIGIBLE = CAST_RECEIVER_KIND === "tauri" || Boolean(CAST_LAUNCH_ID);
+let castWindowCloseRequested = false;
 
 document.addEventListener("DOMContentLoaded", () => {
   castUI.osd = document.getElementById("castOsd");
@@ -258,6 +261,7 @@ function renderCastStatus(status) {
     castMediaRetry = 0;
     castResumeTarget = 0;
     hideCastGate();
+    closeDedicatedReceiverWindow();
     return;
   }
 
@@ -307,6 +311,7 @@ function loadCastTarget(status) {
     castUI.frame.classList.add("hidden");
     castUI.externalPanel?.classList.remove("hidden");
     reportReceiverState("loaded", true);
+    closeDedicatedReceiverWindow();
   }
 }
 
@@ -639,6 +644,9 @@ function reportReceiverHeartbeat() {
 }
 
 function reportReceiverPresence() {
+  if (!CAST_RECEIVER_ELIGIBLE) {
+    return;
+  }
   fetch("/api/cast/receiver", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -664,7 +672,7 @@ function currentReceiverStatus() {
 }
 
 function reportReceiverClosing() {
-  if (CAST_RECEIVER_KIND === "tauri" || !navigator.sendBeacon) {
+  if (!CAST_RECEIVER_ELIGIBLE || CAST_RECEIVER_KIND === "tauri" || !navigator.sendBeacon) {
     return;
   }
   const activeMediaOwner = castStatus?.active && castReceiverOwns(castStatus) && castStatus.mode === "media";
@@ -682,11 +690,14 @@ function reportReceiverClosing() {
 }
 
 function castReceiverOwns(status) {
-  const selectedKind = String(status?.receiverKind || "").trim();
-  if (!selectedKind || selectedKind === CAST_RECEIVER_KIND) {
-    return true;
+  if (!CAST_RECEIVER_ELIGIBLE) {
+    return false;
   }
-  return CAST_RECEIVER_KIND === "tauri";
+  const selectedKind = String(status?.receiverKind || "").trim();
+  if (CAST_RECEIVER_KIND === "tauri") {
+    return selectedKind === "tauri";
+  }
+  return !selectedKind || selectedKind === "browser";
 }
 
 function renderPassiveReceiver() {
@@ -701,6 +712,15 @@ function renderPassiveReceiver() {
   castLastMode = "";
   castLastReportAt = 0;
   hideCastGate();
+  closeDedicatedReceiverWindow();
+}
+
+function closeDedicatedReceiverWindow() {
+  if (CAST_RECEIVER_KIND !== "browser" || !CAST_LAUNCH_ID || castWindowCloseRequested) {
+    return;
+  }
+  castWindowCloseRequested = true;
+  window.setTimeout(() => window.close(), 0);
 }
 
 async function sendCastControl(action) {

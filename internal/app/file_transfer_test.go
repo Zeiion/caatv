@@ -554,6 +554,34 @@ func TestFileDeleteRemovesLocalMediaCastReferences(t *testing.T) {
 	}
 }
 
+func TestRemovingCurrentSharedPageCastClosesDedicatedWindow(t *testing.T) {
+	t.Parallel()
+
+	executor := newCastLifecycleExecutor()
+	application := newMacroTestApp(t, executor)
+	fileID := "page-file"
+	mediaURL := application.primaryURL + "/api/files/media?id=" + fileID
+	start := doCastTestRequest(t, application.Routes(), http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  mediaURL,
+		"mode": "page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	summary, err := application.removeSharedFileCastReferences(fileID)
+	if err != nil {
+		t.Fatalf("remove shared-file cast references: %v", err)
+	}
+	if !summary.Current {
+		t.Fatalf("current shared-file cast was not removed: %+v", summary)
+	}
+	status := application.currentCastStatus()
+	if status.Active || status.ReceiverKind != "" || status.ReceiverDisplayWidth != 0 {
+		t.Fatalf("shared-file removal left cast receiver state behind: %+v", status)
+	}
+	executor.assertCalls(t, []string{"open-page:", "close-page", "close-receiver"})
+}
+
 func TestFileDeleteBatchRemovesSelectedFilesAndLocalMediaCastReferences(t *testing.T) {
 	t.Parallel()
 

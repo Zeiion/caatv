@@ -69,16 +69,19 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castMu                 sync.RWMutex
-	castSession            CastStatus
-	castQueue              []CastQueueItem
-	castBackStack          []CastQueueItem
-	castReceiverRelaunchAt time.Time
-	browserMu              sync.RWMutex
-	browserSource          BrowserSource
-	browserCommand         BrowserCommand
-	dlnaUUID               string
-	dialUUID               string
+	castOpMu                 sync.Mutex
+	castMu                   sync.RWMutex
+	castSession              CastStatus
+	castQueue                []CastQueueItem
+	castBackStack            []CastQueueItem
+	castReceiverRelaunchAt   time.Time
+	castReceiverReservation  string
+	castNativeRestorePending bool
+	browserMu                sync.RWMutex
+	browserSource            BrowserSource
+	browserCommand           BrowserCommand
+	dlnaUUID                 string
+	dialUUID                 string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -503,11 +506,28 @@ func (a *App) Close() {
 			a.sendMDNSGoodbye(mdnsConn)
 			_ = mdnsConn.Close()
 		}
+		a.castOpMu.Lock()
+		defer a.castOpMu.Unlock()
+		var castCleanup sync.WaitGroup
 		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
-			if err := presenter.CloseCastExternal(context.Background()); err != nil {
-				a.logger.Printf("cast page cleanup failed: %v", err)
-			}
+			castCleanup.Add(1)
+			go func() {
+				defer castCleanup.Done()
+				if err := presenter.CloseCastExternal(context.Background()); err != nil {
+					a.logger.Printf("cast page cleanup failed: %v", err)
+				}
+			}()
 		}
+		if closer, ok := a.executor.(control.CastReceiverCloser); ok {
+			castCleanup.Add(1)
+			go func() {
+				defer castCleanup.Done()
+				if err := closer.CloseCastReceiver(context.Background()); err != nil {
+					a.logger.Printf("cast receiver cleanup failed: %v", err)
+				}
+			}()
+		}
+		castCleanup.Wait()
 	})
 }
 

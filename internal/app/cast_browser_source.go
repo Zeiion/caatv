@@ -1,13 +1,17 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"caatv/internal/control"
 )
 
 const (
@@ -89,7 +93,19 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.browserMu.Lock()
 		a.browserSource = source
 		a.browserMu.Unlock()
+		a.castOpMu.Lock()
+		before := a.currentCastStatus()
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
+		cast = a.activateAutomaticCastTransition(r.Context(), before, cast, "浏览器自动下一条")
+		if before.Active && strings.EqualFold(before.Mode, "page") && !cast.Active {
+			if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+				if err := presenter.CloseCastExternal(context.Background()); err != nil {
+					a.logger.Printf("cast page cleanup after natural end failed: %v", err)
+					cast = a.recordCastCleanupError(cast.ID, fmt.Errorf("清理已结束网页投屏窗口失败：%w", err))
+				}
+			}
+		}
+		a.castOpMu.Unlock()
 		if notifyAVTransport {
 			a.notifyDLNAEventSubscribers("AVTransport")
 		}
@@ -179,9 +195,14 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 	if !a.castSession.Active || !strings.EqualFold(a.castSession.Mode, "page") || !sameBrowserCastURL(source.URL, a.castSession.URL) {
 		return a.castStatusResponseLocked(), false
 	}
+	if a.castSession.CleanupPending {
+		return a.castStatusResponseLocked(), false
+	}
 
 	before := a.castSession
-	a.castSession.Status = playerStatus
+	if a.castSession.PresentationStatus != "error" {
+		a.castSession.Status = playerStatus
+	}
 	a.castSession.PositionSeconds = clampSeconds(source.Player.PositionSeconds)
 	if source.Player.DurationSeconds > 0 {
 		a.castSession.DurationSeconds = clampSeconds(source.Player.DurationSeconds)
@@ -206,8 +227,20 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
 	} else if playerStatus == "ended" {
 		a.castSession.Active = false
+		a.castSession.ReceiverKind = ""
+		a.castReceiverReservation = ""
+		a.castSession.ReceiverUpdatedAt = time.Time{}
+		a.castSession.PresentationStatus = "stopped"
+		a.castSession.PresentationError = ""
+		a.castSession.PresentationUpdatedAt = time.Now()
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
+		a.castSession.ReceiverDisplayID = ""
+		a.castSession.ReceiverDisplayName = ""
+		a.castSession.ReceiverDisplayX = 0
+		a.castSession.ReceiverDisplayY = 0
+		a.castSession.ReceiverDisplayWidth = 0
+		a.castSession.ReceiverDisplayHeight = 0
 	}
 	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 }

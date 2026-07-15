@@ -58,8 +58,6 @@ let autostartEnabled = false;
 let autostartSupported = true;
 let runtimePlatform = "";
 let castAutoRouted = false;
-let castPresentationActive = false;
-let castPresentationDisplayKey = "";
 let castReturnRoute = "desktop";
 let lastCastRouteID = "";
 
@@ -399,7 +397,15 @@ async function checkCastRoute() {
   try {
     const cast = await readCastWindowStatus();
     const castID = String(cast?.id || "");
-    if (cast?.active) {
+    const receiverKind = String(cast?.receiverKind || "").toLowerCase();
+    const presentationStatus = String(cast?.presentationStatus || "").toLowerCase();
+    const mediaPresentationReady =
+      cast?.active &&
+      cast?.mode !== "page" &&
+      receiverKind !== "browser" &&
+      (presentationStatus === "pending" || presentationStatus === "presented");
+    document.body.classList.toggle("is-cast-presentation", Boolean(mediaPresentationReady));
+    if (mediaPresentationReady) {
       if (currentRoute !== "cast") {
         castReturnRoute = currentRoute || "desktop";
         castAutoRouted = true;
@@ -410,18 +416,19 @@ async function checkCastRoute() {
         lastCastRouteID = castID;
         loadCurrentFrame(true);
       }
-      if (cast.mode === "page") {
-        await exitCastPresentation();
-      } else {
-        await enterCastPresentation(cast);
+      return;
+    }
+
+    if (cast?.active) {
+      if (castAutoRouted && currentRoute === "cast") {
+        const route = routeTargets[castReturnRoute] ? castReturnRoute : "desktop";
+        castAutoRouted = false;
+        lastCastRouteID = "";
+        setFrameRoute(route, { force: true });
       }
       return;
     }
 
-    if (invoke) {
-      await invoke("report_cast_window_presence").catch(() => {});
-    }
-    await exitCastPresentation();
     if (castAutoRouted && currentRoute === "cast") {
       const route = routeTargets[castReturnRoute] ? castReturnRoute : "desktop";
       castAutoRouted = false;
@@ -446,59 +453,6 @@ async function readCastWindowStatus() {
     throw new Error("读取投屏状态失败");
   }
   return response.json();
-}
-
-async function enterCastPresentation(cast) {
-  document.body.classList.add("is-cast-presentation");
-  const bounds = castDisplayBounds(cast);
-  const displayKey = bounds
-    ? `${cast?.receiverDisplayId || ""}:${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`
-    : String(cast?.receiverDisplayId || "auto");
-  if (castPresentationActive && castPresentationDisplayKey === displayKey) {
-    return;
-  }
-  castPresentationActive = true;
-  if (invoke) {
-    try {
-      await invoke("present_cast_window", { bounds });
-      castPresentationDisplayKey = displayKey;
-    } catch (error) {
-      castPresentationActive = false;
-      castPresentationDisplayKey = "";
-      flashStatus(`投屏窗口前台化失败：${readableError(error)}`);
-    }
-  }
-}
-
-function castDisplayBounds(cast) {
-  const width = Number(cast?.receiverDisplayWidth || 0);
-  const height = Number(cast?.receiverDisplayHeight || 0);
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-    return null;
-  }
-  return {
-    x: Number(cast?.receiverDisplayX || 0),
-    y: Number(cast?.receiverDisplayY || 0),
-    width,
-    height,
-  };
-}
-
-async function exitCastPresentation() {
-  if (!castPresentationActive) {
-    document.body.classList.remove("is-cast-presentation");
-    return;
-  }
-  castPresentationActive = false;
-  castPresentationDisplayKey = "";
-  document.body.classList.remove("is-cast-presentation");
-  if (invoke) {
-    try {
-      await invoke("restore_cast_window");
-    } catch (error) {
-      flashStatus(`恢复窗口失败：${readableError(error)}`);
-    }
-  }
 }
 
 async function copyCurrentUrl() {

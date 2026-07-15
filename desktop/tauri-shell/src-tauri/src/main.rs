@@ -2,14 +2,19 @@
 
 #[cfg(windows)]
 use std::fs;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher, Hasher},
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{mpsc, Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[cfg(windows)]
+use std::{
+    ffi::{c_void, OsStr},
+    os::windows::{ffi::OsStrExt, process::CommandExt},
 };
 use tauri::{
     menu::MenuBuilder,
@@ -18,12 +23,24 @@ use tauri::{
 };
 
 const MAIN_WINDOW: &str = "main";
-fn managed_sidecar() -> &'static Mutex<Option<Child>> {
+struct ManagedSidecar {
+    child: Child,
+    shutdown_token: String,
+}
+
+fn managed_sidecar() -> &'static Mutex<Option<ManagedSidecar>> {
     SIDECAR_CHILD.get_or_init(|| Mutex::new(None))
 }
 
 fn saved_cast_window_state() -> &'static Mutex<Option<CastWindowState>> {
     CAST_WINDOW_STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn cast_window_restore_pending() -> bool {
+    saved_cast_window_state()
+        .lock()
+        .map(|state| state.is_some())
+        .unwrap_or(false)
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +60,12 @@ struct LocalCastStatus {
     id: String,
     #[serde(default)]
     mode: String,
+    #[serde(default)]
+    receiver_kind: String,
+    #[serde(default)]
+    presentation_status: String,
+    #[serde(default)]
+    presentation_seq: u64,
     #[serde(default)]
     receiver_display_id: String,
     #[serde(default)]
@@ -78,20 +101,51 @@ impl LocalCastStatus {
     }
 }
 
+fn should_restore_active_media_window(
+    status: &LocalCastStatus,
+    has_tracked_presentation: bool,
+    has_saved_window_state: bool,
+) -> bool {
+    status.active
+        && status.mode != "page"
+        && (status.receiver_kind.eq_ignore_ascii_case("browser")
+            || matches!(status.presentation_status.as_str(), "preparing" | "error"))
+        && (has_tracked_presentation || has_saved_window_state)
+}
+
 fn stop_sidecar_impl() -> Result<(), String> {
     let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    if let Some(mut child) = guard.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+    if let Some(mut sidecar) = guard.take() {
+        if sidecar.child.try_wait().map_err(to_message)?.is_some() {
+            return Ok(());
+        }
+        let graceful = local_http_request_with_header(
+            "POST",
+            "/api/shutdown",
+            "",
+            Some(("X-CAATV-Shutdown", &sidecar.shutdown_token)),
+        )
+        .is_ok();
+        if graceful {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < deadline {
+                if sidecar.child.try_wait().map_err(to_message)?.is_some() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let _ = sidecar.child.kill();
+        let _ = sidecar.child.wait();
     }
     Ok(())
 }
 
 fn ensure_sidecar_impl() -> Result<u32, String> {
     let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    if let Some(child) = guard.as_mut() {
-        match child.try_wait().map_err(to_message)? {
-            None => return Ok(child.id()),
+    if let Some(sidecar) = guard.as_mut() {
+        match sidecar.child.try_wait().map_err(to_message)? {
+            None => return Ok(sidecar.child.id()),
             Some(_) => {
                 *guard = None;
             }
@@ -105,18 +159,19 @@ fn ensure_sidecar_impl() -> Result<u32, String> {
         );
     }
 
-    let child = spawn_sidecar_impl()?;
-    let pid = child.id();
-    *guard = Some(child);
+    let sidecar = spawn_sidecar_impl()?;
+    let pid = sidecar.child.id();
+    *guard = Some(sidecar);
     Ok(pid)
 }
 
-fn spawn_sidecar_impl() -> Result<Child, String> {
+fn spawn_sidecar_impl() -> Result<ManagedSidecar, String> {
     let sidecar_path = resolve_sidecar_path()?;
     let work_dir = sidecar_path
         .parent()
         .ok_or_else(|| "找不到内置服务目录".to_string())?;
     let parent_pid = std::process::id().to_string();
+    let shutdown_token = generate_shutdown_token();
     let mut command = Command::new(&sidecar_path);
     command
         .arg("--addr")
@@ -125,13 +180,34 @@ fn spawn_sidecar_impl() -> Result<Child, String> {
         .arg("CAATV Desktop")
         .arg("--parent-pid")
         .arg(parent_pid)
+        .arg("--shutdown-token")
+        .arg(&shutdown_token)
         .current_dir(work_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    command.spawn().map_err(to_message)
+    let child = command.spawn().map_err(to_message)?;
+    Ok(ManagedSidecar {
+        child,
+        shutdown_token,
+    })
+}
+
+fn generate_shutdown_token() -> String {
+    let seed = RandomState::new();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut first = seed.build_hasher();
+    first.write_u128(now);
+    first.write_u32(std::process::id());
+    let mut second = seed.build_hasher();
+    second.write_u128(now.rotate_left(37));
+    second.write_usize((&first as *const _) as usize);
+    format!("{:016x}{:016x}", first.finish(), second.finish())
 }
 
 fn resolve_sidecar_path() -> Result<std::path::PathBuf, String> {
@@ -213,12 +289,66 @@ fn local_service_ready() -> bool {
 
 #[cfg(windows)]
 const AUTOSTART_NAME: &str = "CAATV Desktop";
-static SIDECAR_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+static SIDECAR_CHILD: OnceLock<Mutex<Option<ManagedSidecar>>> = OnceLock::new();
 static CAST_WINDOW_STATE: OnceLock<Mutex<Option<CastWindowState>>> = OnceLock::new();
+#[cfg(windows)]
+static WINDOWS_SINGLE_INSTANCE: OnceLock<WindowsSingleInstanceHandles> = OnceLock::new();
 #[cfg(all(windows, target_arch = "x86_64"))]
 const SIDECAR_BYTES: &[u8] = include_bytes!("../binaries/caatv-server-x86_64-pc-windows-msvc.exe");
 
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct WindowsSingleInstanceHandles {
+    mutex: usize,
+    show_event: usize,
+}
+
+#[cfg(windows)]
+const ERROR_ALREADY_EXISTS: u32 = 183;
+#[cfg(windows)]
+const WAIT_OBJECT_0: u32 = 0;
+#[cfg(windows)]
+const INFINITE: u32 = u32::MAX;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    #[link_name = "CreateEventW"]
+    fn create_event_w(
+        event_attributes: *const c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> *mut c_void;
+    #[link_name = "CreateMutexW"]
+    fn create_mutex_w(
+        mutex_attributes: *const c_void,
+        initial_owner: i32,
+        name: *const u16,
+    ) -> *mut c_void;
+    #[link_name = "SetEvent"]
+    fn set_event(event: *mut c_void) -> i32;
+    #[link_name = "WaitForSingleObject"]
+    fn wait_for_single_object(handle: *mut c_void, milliseconds: u32) -> u32;
+    #[link_name = "CloseHandle"]
+    fn close_handle(handle: *mut c_void) -> i32;
+    #[link_name = "GetLastError"]
+    fn get_last_error() -> u32;
+    #[link_name = "SetLastError"]
+    fn set_last_error(error: u32);
+}
+
 fn main() {
+    #[cfg(windows)]
+    match prepare_windows_single_instance() {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            eprintln!("[caatv] 无法建立单实例保护: {error}");
+            return;
+        }
+    }
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
@@ -238,6 +368,8 @@ fn main() {
         ])
         .setup(|app| {
             setup_main_window(app.handle());
+            #[cfg(windows)]
+            setup_windows_single_instance_listener(app.handle());
             setup_tray(app)?;
             setup_sidecar_on_startup();
             setup_cast_monitor(app.handle());
@@ -253,19 +385,104 @@ fn main() {
         });
 }
 
+#[cfg(windows)]
+fn windows_wide_name(value: &str) -> Vec<u16> {
+    OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+#[cfg(windows)]
+fn prepare_windows_single_instance() -> Result<bool, String> {
+    let show_event_name = windows_wide_name(r"Local\CAATVDesktopShell.Show.v1");
+    let mutex_name = windows_wide_name(r"Local\CAATVDesktopShell.Instance.v1");
+    let show_event = unsafe { create_event_w(std::ptr::null(), 0, 0, show_event_name.as_ptr()) };
+    if show_event.is_null() {
+        return Err(format!("创建唤醒事件失败 (Win32 {})", unsafe {
+            get_last_error()
+        }));
+    }
+    unsafe { set_last_error(0) };
+    let mutex = unsafe { create_mutex_w(std::ptr::null(), 0, mutex_name.as_ptr()) };
+    if mutex.is_null() {
+        let error = unsafe { get_last_error() };
+        unsafe {
+            close_handle(show_event);
+        }
+        return Err(format!("创建进程互斥体失败 (Win32 {error})"));
+    }
+    let already_running = unsafe { get_last_error() } == ERROR_ALREADY_EXISTS;
+    if already_running {
+        let signaled = unsafe { set_event(show_event) } != 0;
+        let signal_error = if signaled {
+            0
+        } else {
+            unsafe { get_last_error() }
+        };
+        unsafe {
+            close_handle(mutex);
+            close_handle(show_event);
+        }
+        if !signaled {
+            return Err(format!("唤醒现有窗口失败 (Win32 {signal_error})"));
+        }
+        return Ok(false);
+    }
+    WINDOWS_SINGLE_INSTANCE
+        .set(WindowsSingleInstanceHandles {
+            mutex: mutex as usize,
+            show_event: show_event as usize,
+        })
+        .map_err(|_| "单实例状态已初始化".to_string())?;
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn setup_windows_single_instance_listener(app: &tauri::AppHandle) {
+    let Some(handles) = WINDOWS_SINGLE_INSTANCE.get().copied() else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        let wait_result =
+            unsafe { wait_for_single_object(handles.show_event as *mut c_void, INFINITE) };
+        if wait_result != WAIT_OBJECT_0 {
+            eprintln!("[caatv] 单实例唤醒监听失败 (Win32 wait {wait_result})");
+            return;
+        }
+        let app_for_show = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || {
+            if let Err(error) = show_main_window_impl(&app_for_show) {
+                eprintln!("[caatv] 唤醒现有窗口失败: {error}");
+            }
+        }) {
+            eprintln!("[caatv] 投递现有窗口唤醒失败: {error}");
+            return;
+        }
+    });
+}
+
 fn setup_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let window_for_close = window.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if let Ok(mut saved) = saved_cast_window_state().lock() {
+                let presenting = if let Ok(mut saved) = saved_cast_window_state().lock() {
                     if let Some(state) = saved.as_mut() {
                         state.visible = false;
                         state.minimized = false;
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
+                };
+                if !presenting {
+                    let _ = window_for_close.hide();
                 }
-                let _ = window_for_close.hide();
             }
         });
     }
@@ -279,52 +496,240 @@ fn setup_sidecar_on_startup() {
     });
 }
 
+fn restore_cast_window_from_monitor(app: &tauri::AppHandle) -> Result<(), String> {
+    let app_for_restore = app.clone();
+    let (result_tx, result_rx) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let result = restore_cast_window_impl(&app_for_restore);
+        let _ = result_tx.send(result);
+    })
+    .map_err(to_message)?;
+    result_rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(to_message)?
+}
+
 fn setup_cast_monitor(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut presented_id = String::new();
-        let mut presented_bounds = None;
+        let mut claimed_id = String::new();
+        let mut restored_id = String::new();
+        let mut presented_seq = 0_u64;
+        let mut claimed_seq = 0_u64;
+        let mut restored_seq = 0_u64;
+        let mut status_failures = 0_u8;
+        let mut restore_after_status_loss = false;
+        let mut restore_expected_id = String::new();
+        let mut restore_expected_seq = 0_u64;
         loop {
             match local_cast_status() {
-                Ok(status) if status.active && status.mode != "page" => {
+                Ok(status)
+                    if restore_after_status_loss
+                        && status.active
+                        && status.mode != "page"
+                        && !status.receiver_kind.eq_ignore_ascii_case("browser")
+                        && status.presentation_status == "presented"
+                        && status.id == restore_expected_id
+                        && status.presentation_seq == restore_expected_seq =>
+                {
+                    status_failures = 0;
                     let bounds = status.display_bounds();
-                    if status.id != presented_id || bounds != presented_bounds {
-                        let app_for_present = app.clone();
-                        let _ = app.run_on_main_thread(move || {
-                            if let Err(error) = present_cast_window_impl(&app_for_present, bounds) {
-                                eprintln!("[caatv] 投屏窗口呈现失败: {error}");
+                    let app_for_present = app.clone();
+                    let (result_tx, result_rx) = mpsc::sync_channel(1);
+                    match app.run_on_main_thread(move || {
+                        let result = present_cast_window_impl(&app_for_present, bounds);
+                        let _ = result_tx.send(result);
+                    }) {
+                        Ok(()) => match result_rx.recv_timeout(Duration::from_secs(2)) {
+                            Ok(Ok(())) => {
+                                presented_id = status.id;
+                                presented_seq = status.presentation_seq;
+                                claimed_id = presented_id.clone();
+                                claimed_seq = presented_seq;
+                                restore_after_status_loss = false;
+                                restore_expected_id.clear();
+                                restore_expected_seq = 0;
                             }
-                        });
-                        presented_id = status.id;
-                        presented_bounds = bounds;
+                            Ok(Err(error)) => {
+                                eprintln!("[caatv] 服务恢复后重新呈现投屏窗口失败: {error}");
+                                let _ = restore_cast_window_from_monitor(&app);
+                            }
+                            Err(error) => {
+                                eprintln!("[caatv] 服务恢复后等待投屏窗口呈现超时: {error}");
+                                let _ = restore_cast_window_from_monitor(&app);
+                            }
+                        },
+                        Err(error) => {
+                            eprintln!("[caatv] 服务恢复后投递投屏窗口呈现任务失败: {error}");
+                            let _ = restore_cast_window_from_monitor(&app);
+                        }
+                    }
+                }
+                Ok(status)
+                    if status.active
+                        && status.mode != "page"
+                        && !status.receiver_kind.eq_ignore_ascii_case("browser")
+                        && status.presentation_status == "pending" =>
+                {
+                    status_failures = 0;
+                    restore_after_status_loss = false;
+                    restore_expected_id.clear();
+                    restore_expected_seq = 0;
+                    let bounds = status.display_bounds();
+                    if status.id != presented_id || status.presentation_seq != presented_seq {
+                        let app_for_present = app.clone();
+                        let (result_tx, result_rx) = mpsc::sync_channel(1);
+                        match app.run_on_main_thread(move || {
+                            let result = present_cast_window_impl(&app_for_present, bounds);
+                            let _ = result_tx.send(result);
+                        }) {
+                            Ok(()) => match result_rx.recv_timeout(Duration::from_secs(2)) {
+                                Ok(Ok(())) => {
+                                    presented_id = status.id.clone();
+                                    presented_seq = status.presentation_seq;
+                                }
+                                Ok(Err(error)) => {
+                                    eprintln!("[caatv] 投屏窗口呈现失败: {error}");
+                                    let _ = local_cast_presentation_error(&status, &error);
+                                    let _ = restore_cast_window_from_monitor(&app);
+                                }
+                                Err(error) => {
+                                    eprintln!("[caatv] 等待投屏窗口呈现超时: {error}");
+                                    let _ =
+                                        local_cast_presentation_error(&status, &error.to_string());
+                                    let _ = restore_cast_window_from_monitor(&app);
+                                }
+                            },
+                            Err(error) => {
+                                eprintln!("[caatv] 投递投屏窗口呈现任务失败: {error}");
+                                let _ = local_cast_presentation_error(&status, &error.to_string());
+                            }
+                        }
+                    }
+                    if presented_id == status.id
+                        && presented_seq == status.presentation_seq
+                        && (claimed_id != status.id || claimed_seq != status.presentation_seq)
+                    {
+                        match local_cast_claim(&status) {
+                            Ok(()) => {
+                                claimed_id = status.id.clone();
+                                claimed_seq = status.presentation_seq;
+                            }
+                            Err(error) => {
+                                eprintln!("[caatv] 投屏接收所有权登记失败: {error}");
+                                restore_expected_id = status.id.clone();
+                                restore_expected_seq = status.presentation_seq;
+                                restore_after_status_loss = true;
+                                let _ = restore_cast_window_from_monitor(&app);
+                                presented_id.clear();
+                                claimed_id.clear();
+                                presented_seq = 0;
+                                claimed_seq = 0;
+                            }
+                        }
+                    }
+                }
+                Ok(status) if status.active && status.mode == "page" => {
+                    status_failures = 0;
+                    restore_after_status_loss = false;
+                    restore_expected_id.clear();
+                    restore_expected_seq = 0;
+                    if !presented_id.is_empty() || cast_window_restore_pending() {
+                        match restore_cast_window_from_monitor(&app) {
+                            Ok(()) => {
+                                presented_id.clear();
+                                claimed_id.clear();
+                                presented_seq = 0;
+                                claimed_seq = 0;
+                            }
+                            Err(error) => {
+                                eprintln!("[caatv] 投屏窗口恢复失败: {error}");
+                                if status.presentation_status == "pending" {
+                                    let _ = local_cast_restore_error(&status, &error);
+                                }
+                            }
+                        }
+                    }
+                    if status.presentation_status == "pending"
+                        && (restored_id != status.id || restored_seq != status.presentation_seq)
+                        && !cast_window_restore_pending()
+                    {
+                        match local_cast_restore_success(&status) {
+                            Ok(()) => {
+                                restored_id = status.id;
+                                restored_seq = status.presentation_seq;
+                            }
+                            Err(error) => {
+                                eprintln!("[caatv] 投屏窗口恢复登记失败: {error}");
+                            }
+                        }
                     }
                 }
                 Ok(status) if status.active => {
-                    if !presented_id.is_empty() {
-                        let app_for_restore = app.clone();
-                        let _ = app.run_on_main_thread(move || {
-                            if let Err(error) = restore_cast_window_impl(&app_for_restore) {
+                    status_failures = 0;
+                    restore_after_status_loss = false;
+                    restore_expected_id.clear();
+                    restore_expected_seq = 0;
+                    if should_restore_active_media_window(
+                        &status,
+                        !presented_id.is_empty(),
+                        cast_window_restore_pending(),
+                    ) {
+                        match restore_cast_window_from_monitor(&app) {
+                            Ok(()) => {
+                                presented_id.clear();
+                                claimed_id.clear();
+                                presented_seq = 0;
+                                claimed_seq = 0;
+                            }
+                            Err(error) => {
                                 eprintln!("[caatv] 投屏窗口恢复失败: {error}");
                             }
-                        });
-                        presented_id.clear();
-                        presented_bounds = None;
+                        }
                     }
                 }
                 Ok(_) => {
-                    let _ = local_cast_presence();
-                    if !presented_id.is_empty() {
-                        let app_for_restore = app.clone();
-                        let _ = app.run_on_main_thread(move || {
-                            if let Err(error) = restore_cast_window_impl(&app_for_restore) {
+                    status_failures = 0;
+                    restore_after_status_loss = false;
+                    restore_expected_id.clear();
+                    restore_expected_seq = 0;
+                    let mut restore_succeeded = true;
+                    if !presented_id.is_empty() || cast_window_restore_pending() {
+                        match restore_cast_window_from_monitor(&app) {
+                            Ok(()) => {
+                                presented_id.clear();
+                                claimed_id.clear();
+                                restored_id.clear();
+                                presented_seq = 0;
+                                claimed_seq = 0;
+                                restored_seq = 0;
+                            }
+                            Err(error) => {
+                                restore_succeeded = false;
                                 eprintln!("[caatv] 投屏窗口恢复失败: {error}");
                             }
-                        });
-                        presented_id.clear();
-                        presented_bounds = None;
+                        }
+                    }
+                    if restore_succeeded {
+                        let _ = local_cast_presence();
                     }
                 }
-                Err(_) => {}
+                Err(error) => {
+                    status_failures = status_failures.saturating_add(1);
+                    if status_failures >= 3 && cast_window_restore_pending() {
+                        eprintln!("[caatv] 内置服务连续失联，恢复投屏前窗口: {error}");
+                        if restore_cast_window_from_monitor(&app).is_ok() {
+                            presented_id.clear();
+                            restored_id.clear();
+                            presented_seq = 0;
+                            restored_seq = 0;
+                            restore_expected_id = claimed_id.clone();
+                            restore_expected_seq = claimed_seq;
+                            restore_after_status_loss = true;
+                        }
+                    }
+                }
             }
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -490,7 +895,7 @@ fn restore_cast_window(app: tauri::AppHandle) -> Result<(), String> {
 
 fn restore_cast_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
     let window = main_window(app)?;
-    let state = saved_cast_window_state().lock().map_err(to_message)?.take();
+    let state = *saved_cast_window_state().lock().map_err(to_message)?;
     let Some(state) = state else {
         return Ok(());
     };
@@ -510,6 +915,7 @@ fn restore_cast_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
         window.unminimize().map_err(to_message)?;
         window.set_focus().map_err(to_message)?;
     }
+    saved_cast_window_state().lock().map_err(to_message)?.take();
     Ok(())
 }
 
@@ -522,6 +928,13 @@ fn show_main_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn hide_main_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Ok(mut saved) = saved_cast_window_state().lock() {
+        if let Some(state) = saved.as_mut() {
+            state.visible = false;
+            state.minimized = false;
+            return Ok(());
+        }
+    }
     main_window(app)?.hide().map_err(to_message)
 }
 
@@ -539,12 +952,87 @@ fn local_cast_presence() -> Result<(), String> {
     local_http_request(
         "POST",
         "/api/cast/receiver",
-        r#"{"receiverKind":"tauri","status":"idle"}"#,
+        r#"{"receiverKind":"tauri","status":"idle","nativeRestoreComplete":true}"#,
     )?;
     Ok(())
 }
 
+fn cast_presentation_target(status: &LocalCastStatus) -> serde_json::Value {
+    serde_json::json!({
+        "id": status.id,
+        "presentationSeq": status.presentation_seq,
+        "receiverDisplayId": status.receiver_display_id,
+        "receiverDisplayX": status.receiver_display_x,
+        "receiverDisplayY": status.receiver_display_y,
+        "receiverDisplayWidth": status.receiver_display_width,
+        "receiverDisplayHeight": status.receiver_display_height,
+    })
+}
+
+fn local_cast_presentation_error(status: &LocalCastStatus, error: &str) -> Result<(), String> {
+    let mut body = cast_presentation_target(status);
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| "无法构建投屏呈现失败状态".to_string())?;
+    object.insert("status".to_string(), serde_json::json!("error"));
+    object.insert(
+        "error".to_string(),
+        serde_json::json!(format!("投屏窗口前台化失败：{error}")),
+    );
+    object.insert("presentationError".to_string(), serde_json::json!(true));
+    let body = serde_json::to_string(&body).map_err(to_message)?;
+    local_http_request("POST", "/api/cast/receiver", &body)?;
+    Ok(())
+}
+
+fn local_cast_restore_success(status: &LocalCastStatus) -> Result<(), String> {
+    let mut body = cast_presentation_target(status);
+    body.as_object_mut()
+        .ok_or_else(|| "无法构建投屏窗口恢复状态".to_string())?
+        .insert("presentationSuccess".to_string(), serde_json::json!(true));
+    let body = serde_json::to_string(&body).map_err(to_message)?;
+    local_http_request("POST", "/api/cast/receiver", &body)?;
+    Ok(())
+}
+
+fn local_cast_restore_error(status: &LocalCastStatus, error: &str) -> Result<(), String> {
+    let mut body = cast_presentation_target(status);
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| "无法构建投屏窗口恢复错误状态".to_string())?;
+    object.insert(
+        "error".to_string(),
+        serde_json::json!(format!("投屏窗口恢复失败：{error}")),
+    );
+    object.insert("presentationRetryable".to_string(), serde_json::json!(true));
+    let body = serde_json::to_string(&body).map_err(to_message)?;
+    local_http_request("POST", "/api/cast/receiver", &body)?;
+    Ok(())
+}
+
+fn local_cast_claim(status: &LocalCastStatus) -> Result<(), String> {
+    let mut body = cast_presentation_target(status);
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| "无法构建投屏接收器登记状态".to_string())?;
+    object.insert("receiverKind".to_string(), serde_json::json!("tauri"));
+    object.insert("status".to_string(), serde_json::json!("loading"));
+    object.insert("presentationSuccess".to_string(), serde_json::json!(true));
+    let body = serde_json::to_string(&body).map_err(to_message)?;
+    local_http_request("POST", "/api/cast/receiver", &body)?;
+    Ok(())
+}
+
 fn local_http_request(method: &str, path: &str, body: &str) -> Result<Vec<u8>, String> {
+    local_http_request_with_header(method, path, body, None)
+}
+
+fn local_http_request_with_header(
+    method: &str,
+    path: &str,
+    body: &str,
+    header: Option<(&str, &str)>,
+) -> Result<Vec<u8>, String> {
     let addr: SocketAddr = "127.0.0.1:4545".parse().map_err(to_message)?;
     let timeout = Duration::from_millis(900);
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(to_message)?;
@@ -552,8 +1040,11 @@ fn local_http_request(method: &str, path: &str, body: &str) -> Result<Vec<u8>, S
     stream
         .set_write_timeout(Some(timeout))
         .map_err(to_message)?;
+    let extra_header = header
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+		"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nContent-Type: application/json\r\n{extra_header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).map_err(to_message)?;
@@ -700,4 +1191,40 @@ fn run_reg<const N: usize>(args: [&str; N]) -> Result<(), String> {
 
 fn to_message(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active_media_status(receiver_kind: &str, presentation_status: &str) -> LocalCastStatus {
+        LocalCastStatus {
+            active: true,
+            mode: "media".to_string(),
+            receiver_kind: receiver_kind.to_string(),
+            presentation_status: presentation_status.to_string(),
+            ..LocalCastStatus::default()
+        }
+    }
+
+    #[test]
+    fn browser_owned_media_restores_saved_tauri_window_after_watchdog_fallback() {
+        let status = active_media_status("browser", "presented");
+        assert!(should_restore_active_media_window(&status, false, true));
+        assert!(should_restore_active_media_window(&status, true, false));
+    }
+
+    #[test]
+    fn tauri_owned_presented_media_keeps_native_window_presented() {
+        let status = active_media_status("tauri", "presented");
+        assert!(!should_restore_active_media_window(&status, true, true));
+    }
+
+    #[test]
+    fn preparing_or_failed_media_restores_before_receiver_transition() {
+        for presentation_status in ["preparing", "error"] {
+            let status = active_media_status("", presentation_status);
+            assert!(should_restore_active_media_window(&status, true, false));
+        }
+    }
 }

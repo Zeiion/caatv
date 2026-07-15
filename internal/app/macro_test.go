@@ -253,7 +253,7 @@ func TestMacroCastControlStep(t *testing.T) {
 	if run.Code != http.StatusOK {
 		t.Fatalf("run status=%d body=%s", run.Code, run.Body.String())
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver", "media:play_pause"})
+	executor.assertCalls(t, []string{"launch:cast-receiver"})
 }
 
 func TestMacroCastQueueNextStep(t *testing.T) {
