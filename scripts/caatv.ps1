@@ -114,6 +114,50 @@ function Resolve-FromBase {
   return (Join-Path $Base $Value)
 }
 
+function Get-NormalizedFullPath {
+  param([string]$Path)
+  $FullPath = [System.IO.Path]::GetFullPath($Path)
+  $Root = [System.IO.Path]::GetPathRoot($FullPath)
+  if ($FullPath.Equals($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return $Root
+  }
+  return $FullPath.TrimEnd([char[]]@('\', '/'))
+}
+
+function Test-PathContainsProtectedRoot {
+  param([string]$Candidate, [string]$ProtectedPath)
+  $CandidatePath = Get-NormalizedFullPath $Candidate
+  $ProtectedFullPath = Get-NormalizedFullPath $ProtectedPath
+  if ($CandidatePath.Equals($ProtectedFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return $true
+  }
+  $Prefix = $CandidatePath + [System.IO.Path]::DirectorySeparatorChar
+  return $ProtectedFullPath.StartsWith($Prefix, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-PathHasReparseAncestor {
+  param([string]$Path)
+  $CurrentPath = Get-NormalizedFullPath $Path
+  while (-not [string]::IsNullOrWhiteSpace($CurrentPath)) {
+    if (Test-Path -LiteralPath $CurrentPath) {
+      $Item = Get-Item -LiteralPath $CurrentPath -Force
+      if (($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return $true
+      }
+    }
+    $Parent = [System.IO.Directory]::GetParent($CurrentPath)
+    if ($null -eq $Parent) {
+      break
+    }
+    $ParentPath = Get-NormalizedFullPath $Parent.FullName
+    if ($ParentPath.Equals($CurrentPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+      break
+    }
+    $CurrentPath = $ParentPath
+  }
+  return $false
+}
+
 $RuntimeDir = Resolve-FromBase $AppRoot $DataDir
 $LogDir = Join-Path $RuntimeDir "logs"
 $PidPath = Join-Path $RuntimeDir "caatv.pid"
@@ -122,6 +166,7 @@ $OutLog = Join-Path $LogDir "caatv.out.log"
 $ErrLog = Join-Path $LogDir "caatv.err.log"
 $CssOutLog = Join-Path $LogDir "tailwind.out.log"
 $CssErrLog = Join-Path $LogDir "tailwind.err.log"
+$ReleaseMarkerValue = "CAATV_RELEASE_OUTPUT_V1"
 
 function Get-BaseUrl {
   param([string]$Value)
@@ -152,7 +197,7 @@ function Ensure-RuntimeDirs {
   New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
 }
 
-function Get-PidFromFile {
+function Get-PidRecord {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) {
     return $null
@@ -161,11 +206,73 @@ function Get-PidFromFile {
   if (-not $Raw) {
     return $null
   }
-  $Parsed = 0
-  if (-not [int]::TryParse($Raw, [ref]$Parsed)) {
+  $LegacyPid = 0
+  if ([int]::TryParse($Raw, [ref]$LegacyPid)) {
+    return [PSCustomObject]@{
+      Pid = $LegacyPid
+      ProcessName = ""
+      StartTimeUtcTicks = 0
+      Legacy = $true
+    }
+  }
+  try {
+    $Record = $Raw | ConvertFrom-Json
+  } catch {
     return $null
   }
-  return $Parsed
+  $ParsedPid = 0
+  if (-not [int]::TryParse([string]$Record.pid, [ref]$ParsedPid)) {
+    return $null
+  }
+  $ParsedTicks = 0L
+  if (-not [long]::TryParse([string]$Record.startTimeUtcTicks, [ref]$ParsedTicks)) {
+    return $null
+  }
+  return [PSCustomObject]@{
+    Pid = $ParsedPid
+    ProcessName = [string]$Record.processName
+    StartTimeUtcTicks = $ParsedTicks
+    Legacy = $false
+  }
+}
+
+function Get-PidFromFile {
+  param([string]$Path)
+  $Record = Get-PidRecord $Path
+  if (-not $Record) {
+    return $null
+  }
+  return $Record.Pid
+}
+
+function Write-PidFile {
+  param([string]$Path, [System.Diagnostics.Process]$Process)
+  $Record = [ordered]@{
+    pid = $Process.Id
+    processName = $Process.ProcessName
+    startTimeUtcTicks = $Process.StartTime.ToUniversalTime().Ticks
+  }
+  $Record | ConvertTo-Json -Compress | Set-Content -LiteralPath $Path -Encoding ASCII
+}
+
+function Test-PidRecordMatchesProcess {
+  param($Record, [System.Diagnostics.Process]$Process, [string]$Label)
+  if (-not $Record -or -not $Process) {
+    return $false
+  }
+  if ($Record.Legacy) {
+    # A numeric legacy PID has no start-time identity, so it is never safe to
+    # force-stop even when the current process name and path look familiar.
+    return $false
+  }
+  try {
+    $CurrentTicks = $Process.StartTime.ToUniversalTime().Ticks
+    $CurrentName = $Process.ProcessName
+  } catch {
+    return $false
+  }
+  return $CurrentTicks -eq $Record.StartTimeUtcTicks -and
+    $CurrentName.Equals($Record.ProcessName, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
 function Get-ManagedProcess {
@@ -179,13 +286,19 @@ function Get-ManagedProcess {
 
 function Stop-PidFile {
   param([string]$Path, [string]$Label)
-  $ManagedPid = Get-PidFromFile $Path
-  if (-not $ManagedPid) {
+  $Record = Get-PidRecord $Path
+  if (-not $Record) {
     Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     return
   }
+  $ManagedPid = $Record.Pid
   $Process = Get-Process -Id $ManagedPid -ErrorAction SilentlyContinue
   if ($Process) {
+    if (-not (Test-PidRecordMatchesProcess $Record $Process $Label)) {
+      Write-CaatvLog "refusing to stop $Label pid=$ManagedPid because the PID identity no longer matches"
+      Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+      return
+    }
     Write-CaatvLog "stopping $Label pid=$ManagedPid"
     Stop-Process -Id $ManagedPid -Force -ErrorAction SilentlyContinue
     for ($Index = 0; $Index -lt 30; $Index++) {
@@ -231,9 +344,11 @@ function Follow-LogFiles {
 }
 
 function Wait-ForHealth {
-  $ServerPid = Get-PidFromFile $PidPath
+  $ServerRecord = Get-PidRecord $PidPath
+  $ServerPid = if ($ServerRecord) { $ServerRecord.Pid } else { $null }
   for ($Second = 1; $Second -le $TimeoutSeconds; $Second++) {
-    if ($ServerPid -and -not (Get-Process -Id $ServerPid -ErrorAction SilentlyContinue)) {
+    $ServerProcess = if ($ServerPid) { Get-Process -Id $ServerPid -ErrorAction SilentlyContinue } else { $null }
+    if ($ServerPid -and -not (Test-PidRecordMatchesProcess $ServerRecord $ServerProcess "server")) {
       Write-CaatvLog "server process exited before it became healthy"
       Show-RecentLogs
       throw "server process exited"
@@ -329,14 +444,14 @@ function Start-TailwindWatch {
   Set-Content -LiteralPath $CssOutLog -Value ""
   Set-Content -LiteralPath $CssErrLog -Value ""
   Write-CaatvLog "starting Tailwind watcher"
-  $Args = @("-i", ".\ui\static\assets\app.tailwind.css", "-o", ".\ui\static\assets\app.css", "--watch")
+  $TailwindArgs = @("-i", ".\ui\static\assets\app.tailwind.css", "-o", ".\ui\static\assets\app.css", "--watch")
   $Process = Start-Process -FilePath $TailwindBin `
-    -ArgumentList (Join-Args $Args) `
+    -ArgumentList (Join-Args $TailwindArgs) `
     -WorkingDirectory $RepoRoot `
     -RedirectStandardOutput $CssOutLog `
     -RedirectStandardError $CssErrLog `
     -PassThru
-  Set-Content -LiteralPath $CssPidPath -Value $Process.Id
+  Write-PidFile $CssPidPath $Process
   Write-CaatvLog "Tailwind watcher pid=$($Process.Id)"
 }
 
@@ -364,18 +479,72 @@ function Get-ReleaseDistDir {
   return (Join-Path $AppRoot "dist\caatv-windows-amd64")
 }
 
+function Assert-SafeReleaseDir {
+  param([string]$Path)
+  $ReleasePath = Get-NormalizedFullPath $Path
+  $Root = [System.IO.Path]::GetPathRoot($ReleasePath)
+  if ($ReleasePath.Equals($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Throw-Caatv "release directory cannot be a filesystem root: $ReleasePath"
+  }
+  foreach ($ProtectedPath in @($AppRoot, $RepoRoot, $ScriptDir, $RuntimeDir)) {
+    if ($ProtectedPath -and (Test-PathContainsProtectedRoot $ReleasePath $ProtectedPath)) {
+      Throw-Caatv "release directory cannot equal or contain a protected CAATV path: $ReleasePath"
+    }
+  }
+  if (Test-PathHasReparseAncestor $ReleasePath) {
+    Throw-Caatv "release directory cannot traverse a junction or symbolic link: $ReleasePath"
+  }
+  $MarkerPath = Join-Path $ReleasePath ".caatv-release-output"
+  if (Test-Path -LiteralPath $ReleasePath) {
+    $Item = Get-Item -LiteralPath $ReleasePath -Force
+    if (-not $Item.PSIsContainer) {
+      Throw-Caatv "release directory points to a file: $ReleasePath"
+    }
+    $HasEntries = @(Get-ChildItem -LiteralPath $ReleasePath -Force -ErrorAction SilentlyContinue).Count -gt 0
+    if ($HasEntries) {
+      $MarkerValue = if (Test-Path -LiteralPath $MarkerPath) {
+        (Get-Content -Raw -LiteralPath $MarkerPath).Trim()
+      } else {
+        ""
+      }
+      if (-not $MarkerValue.Equals($ReleaseMarkerValue, [System.StringComparison]::Ordinal)) {
+        Throw-Caatv "release directory is not empty and has no valid CAATV ownership marker: $ReleasePath"
+      }
+    }
+  }
+  return $ReleasePath
+}
+
+function Test-ManagedReleaseDir {
+  param([string]$Path)
+  $MarkerPath = Join-Path (Get-NormalizedFullPath $Path) ".caatv-release-output"
+  if (-not (Test-Path -LiteralPath $MarkerPath)) {
+    return $false
+  }
+  try {
+    return (Get-Content -Raw -LiteralPath $MarkerPath).Trim().Equals($ReleaseMarkerValue, [System.StringComparison]::Ordinal)
+  } catch {
+    return $false
+  }
+}
+
 function Build-Release {
   Require-Source
   Require-Command "go"
   Build-CssOnce $true
-  $ReleaseDir = Get-ReleaseDistDir
+  $ReleaseDir = Assert-SafeReleaseDir (Get-ReleaseDistDir)
   $ExePath = Join-Path $ReleaseDir "caatv.exe"
   $ZipPath = "$ReleaseDir.zip"
+  $ExistingOutputIsManaged = Test-ManagedReleaseDir $ReleaseDir
   Write-CaatvLog "building Windows release package: $ReleaseDir"
+  if ((Test-Path -LiteralPath $ZipPath) -and -not $ExistingOutputIsManaged) {
+    Throw-Caatv "release archive already exists but the output directory has no valid CAATV ownership marker: $ZipPath"
+  }
   if (Test-Path -LiteralPath $ReleaseDir) {
     Remove-Item -LiteralPath $ReleaseDir -Recurse -Force
   }
   New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $ReleaseDir ".caatv-release-output") -Encoding ASCII -Value $ReleaseMarkerValue
 
   $OldGoos = $env:GOOS
   $OldGoarch = $env:GOARCH
@@ -407,7 +576,12 @@ function Build-Release {
   if (Test-Path -LiteralPath $ZipPath) {
     Remove-Item -LiteralPath $ZipPath -Force
   }
-  Compress-Archive -Path (Join-Path $ReleaseDir "*") -DestinationPath $ZipPath -Force
+  $ArchiveFiles = @(
+    $ExePath,
+    (Join-Path $ReleaseDir "README.md"),
+    (Join-Path $ReleaseDir "caatv.ps1")
+  )
+  Compress-Archive -LiteralPath $ArchiveFiles -DestinationPath $ZipPath -Force
   Write-CaatvLog "release package ready:"
   Write-Host "  $ExePath"
   Write-Host "  $ZipPath"
@@ -460,7 +634,7 @@ function Start-CaatvServer {
     -RedirectStandardOutput $OutLog `
     -RedirectStandardError $ErrLog `
     -PassThru
-  Set-Content -LiteralPath $PidPath -Value $Process.Id
+  Write-PidFile $PidPath $Process
   Write-CaatvLog "server pid=$($Process.Id)"
   Wait-ForHealth
   Write-CaatvLog "ready"
@@ -531,8 +705,10 @@ function Invoke-Tauri {
 }
 
 function Show-Status {
-  $ServerPid = Get-PidFromFile $PidPath
-  if ($ServerPid -and (Get-Process -Id $ServerPid -ErrorAction SilentlyContinue)) {
+  $ServerRecord = Get-PidRecord $PidPath
+  $ServerPid = if ($ServerRecord) { $ServerRecord.Pid } else { $null }
+  $ServerProcess = if ($ServerPid) { Get-Process -Id $ServerPid -ErrorAction SilentlyContinue } else { $null }
+  if (Test-PidRecordMatchesProcess $ServerRecord $ServerProcess "server") {
     Write-CaatvLog "server running pid=$ServerPid"
   } else {
     Write-CaatvLog "server not running"
@@ -541,8 +717,10 @@ function Show-Status {
   Write-Host "  runtime dir: $RuntimeDir"
   Write-Host "  stdout log: $OutLog"
   Write-Host "  stderr log: $ErrLog"
-  $TailwindPid = Get-PidFromFile $CssPidPath
-  if ($TailwindPid -and (Get-Process -Id $TailwindPid -ErrorAction SilentlyContinue)) {
+  $TailwindRecord = Get-PidRecord $CssPidPath
+  $TailwindPid = if ($TailwindRecord) { $TailwindRecord.Pid } else { $null }
+  $TailwindProcess = if ($TailwindPid) { Get-Process -Id $TailwindPid -ErrorAction SilentlyContinue } else { $null }
+  if (Test-PidRecordMatchesProcess $TailwindRecord $TailwindProcess "tailwind") {
     Write-Host "  tailwind: running pid=$TailwindPid"
   } else {
     Write-Host "  tailwind: not running"

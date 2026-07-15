@@ -235,11 +235,11 @@ DLNA 搜不到时优先看分项计数：`DLNA 定向/ssdp:all/HTTP 外部 0/0/0
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1
 ```
 
-脚本会读取 `/api/bootstrap` 的真实 E 屏坐标，默认从主屏开始并优先把换屏目标选为负坐标副屏；随后分别执行媒体 `start -> handoff -> stop` 和网页 `start -> handoff -> stop`。除检查 `/api/cast/status` 外，它还会尝试启用 per-monitor DPI-aware Win32 坐标，并用顶层窗口矩形核对 Tauri、`caatv-cast-receiver` 和 `caatv-cast-page` 专用 profile 的实际屏幕位置、可见性与全屏覆盖率，记录实际使用的 Chrome / Edge / Brave / Chromium 进程，并在 Stop 后检查网页 profile、可见残窗和接收器进程。无法启用 DPI 上下文会明确记为 WARN 并返回退出码 `2`，不会伪装成完整通过。完整 JSON 报告默认写到 `%TEMP%\caatv-cast-acceptance-<时间>.json`。
+脚本会读取 `/api/bootstrap` 的真实 E 屏坐标，默认从主屏开始并优先把换屏目标选为负坐标副屏；随后分别执行媒体 `start -> handoff -> stop` 和网页 `start -> handoff -> stop`。除检查 `/api/cast/status` 外，它还会尝试启用 per-monitor DPI-aware Win32 坐标，并用顶层窗口矩形核对 Tauri、`caatv-cast-receiver` 和 `caatv-cast-page` 专用 profile 的实际屏幕位置、可见性与全屏覆盖率，记录实际使用的 Chrome / Edge / Brave / Chromium 进程，并在 Stop 后等待并核对网页与媒体接收器 profile 均已清空。每次窗口证据采集前后都会重新读取状态，只有状态仍为 active 且投屏 ID 与本次 start 返回 ID 完全相同才允许通过；handoff 和 Stop 同样执行会话前置与结束校验，检测到会话替换时只做安全收口，不会把被替换会话的窗口或停止结果记为通过。CIM 查询失败会让依赖它的窗口 / 进程清理项失败，不会把“无法查询”误判成“没有残留”。浏览器进程没有 `ExecutablePath` 时，脚本会用 `CommandLine` 和已安装浏览器路径交叉识别。无法启用 DPI 上下文会明确记为 WARN 并返回退出码 `2`，不会伪装成完整通过。完整 JSON 报告以兼容 Windows PowerShell 5.1 的无 BOM UTF-8 写到 `%TEMP%\caatv-cast-acceptance-<时间>.json`，并记录四个严格 / 跳过开关，便于核验报告来源。
 
 画面是否真的播放、声音是否可用、网页是否为真实内容而不是提示壳，不能只靠 API 或窗口矩形可靠判断；交互模式会逐项要求操作者输入 `Y / N / S`。退出码 `0` 表示自动检查和人工确认均通过，`1` 表示存在失败，`2` 表示没有已知失败但仍有告警、人工确认或硬件场景未覆盖。无人值守采集可加 `-NonInteractive`，但因此得到的只能是自动检查报告，不能作为完整真机通过结论。
 
-默认媒体使用公开 MP4；无法访问外网时必须明确传入电脑可访问的直连 HTTP(S) 媒体。验证桌面壳后台恢复时，先把 Tauri 隐藏到托盘或最小化至少两分钟，再加 `-RequireTauriHidden`；脚本会记录投屏前后的可见性、最小化状态和窗口矩形，但无法从 Windows API 准确推断窗口已经隐藏了多久，因此仍会要求人工确认。显示器选择支持 `E2`、`display-2`、数字序号、设备名或备注，例如：
+默认媒体使用公开 MP4；无法访问外网时必须明确传入电脑可访问的直连 HTTP(S) 媒体。验证桌面壳后台恢复时，先把 Tauri 隐藏到托盘或最小化至少两分钟，再加 `-RequireTauriHidden`；该严格模式除核对投屏前状态外，还会在 Stop 前重新读取同一会话，要求最终的 `receiverKind=tauri`，浏览器接管不能通过。脚本会记录投屏前后的可见性、最小化状态和窗口矩形，但无法从 Windows API 准确推断窗口已经隐藏了多久，因此仍会要求人工确认。只运行 `-SkipPage -RequireTauriHidden` 的 Tauri 媒体路径不要求安装 Chromium；网页验收或浏览器媒体接管仍需要受支持浏览器。`-RequireNegativeCoordinates` 只有在同一会话的状态边界与实际窗口都成功覆盖负坐标屏后才通过；连接或预选负坐标屏只会记录为候选，不作为实际覆盖证据。显示器选择支持 `E2`、`display-2`、数字序号、设备名或备注，例如：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 `
@@ -336,6 +336,8 @@ Host Console 和 Desktop 大屏页的“真机自检”会集中检查服务 API
 - Windows 默认产物：`dist\caatv-windows-amd64\caatv.exe` 和 `dist\caatv-windows-amd64.zip`
 - macOS / Linux 默认产物：`dist/caatv-<goos>-<goarch>/caatv` 和 `.tar.gz`
 
+Windows 的 `-DistDir` 会拒绝盘符根、仓库 / 运行目录、经过 junction / 符号链接的路径，以及任何没有有效 `.caatv-release-output` 所有权标记的非空目录（包括默认目录），避免构建清理误删用户文件；已有压缩包也只有在对应目录带有效标记时才允许覆盖。后台进程 PID 文件同时记录进程名和启动时间，`stop` 只有在当前 PID 身份仍匹配时才会强制终止；旧版纯数字 PID 因无法证明启动时间，只会被拒绝接管，不会触发强制终止。
+
 `package-start` 会运行打包后的产物；如果产物不存在，会先自动执行 `build`。
 
 ## Tauri 桌面壳
@@ -394,6 +396,8 @@ Windows 默认产物：
 
 - `desktop\tauri-shell\src-tauri\target\release\bundle\nsis\*.exe`
 - `desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe`
+
+`npm run tauri:build` 会按宿主平台选择 bundle：Windows 使用 NSIS，macOS 使用 app；`npm run tauri:build:windows` 固定当前支持的 `x86_64-pc-windows-msvc` 目标。Windows 资源构建依赖仓库内的 `src-tauri\icons\icon.ico`，并在编译桌面壳前由 `prepare:sidecar` 生成匹配目标三元组的 Go sidecar；sidecar 会先写入同目录临时文件，再原子替换正式文件，失败时保留上一份可用产物。`CAATV_TAURI_BUILD_DRY_RUN=1` 可只输出将执行的 Tauri 命令，用于检查平台选择而不开始打包。
 
 如需额外打 DMG 包，可在 `desktop/tauri-shell` 下执行 `npm run tauri:build:dmg`。
 

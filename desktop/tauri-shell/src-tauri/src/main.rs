@@ -237,7 +237,38 @@ fn extract_embedded_sidecar() -> Result<std::path::PathBuf, String> {
         fs::rename(&temp_path, &sidecar_path).map_err(to_message)?;
     }
 
+    cleanup_stale_sidecar_files(&sidecar_dir, &sidecar_path);
     Ok(sidecar_path)
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn cleanup_stale_sidecar_files(sidecar_dir: &std::path::Path, active_path: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(sidecar_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == active_path {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if is_hashed_sidecar_cache_file(name) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(any(all(windows, target_arch = "x86_64"), test))]
+fn is_hashed_sidecar_cache_file(name: &str) -> bool {
+    let Some(name) = name.strip_prefix("caatv-server-") else {
+        return false;
+    };
+    let hash = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".tmp"));
+    matches!(hash, Some(hash) if hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
@@ -299,7 +330,7 @@ const SIDECAR_BYTES: &[u8] = include_bytes!("../binaries/caatv-server-x86_64-pc-
 #[cfg(windows)]
 #[derive(Clone, Copy)]
 struct WindowsSingleInstanceHandles {
-    mutex: usize,
+    _mutex: usize,
     show_event: usize,
 }
 
@@ -431,7 +462,7 @@ fn prepare_windows_single_instance() -> Result<bool, String> {
     }
     WINDOWS_SINGLE_INSTANCE
         .set(WindowsSingleInstanceHandles {
-            mutex: mutex as usize,
+            _mutex: mutex as usize,
             show_event: show_event as usize,
         })
         .map_err(|_| "单实例状态已初始化".to_string())?;
@@ -1225,6 +1256,29 @@ mod tests {
         for presentation_status in ["preparing", "error"] {
             let status = active_media_status("", presentation_status);
             assert!(should_restore_active_media_window(&status, true, false));
+        }
+    }
+
+    #[test]
+    fn stale_sidecar_cleanup_only_matches_hashed_executables_and_temps() {
+        for name in [
+            "caatv-server-0123456789abcdef.exe",
+            "caatv-server-ABCDEF0123456789.exe",
+            "caatv-server-0123456789abcdef.tmp",
+        ] {
+            assert!(is_hashed_sidecar_cache_file(name), "expected match: {name}");
+        }
+        for name in [
+            "caatv-server.exe",
+            "caatv-server-0123456789abcde.exe",
+            "caatv-server-0123456789abcdef.dll",
+            "caatv-server-not-a-hash.exe",
+            "other-0123456789abcdef.exe",
+        ] {
+            assert!(
+                !is_hashed_sidecar_cache_file(name),
+                "unexpected match: {name}"
+            );
         }
     }
 }

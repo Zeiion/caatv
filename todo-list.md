@@ -1,5 +1,16 @@
 # CAATV Todo List
 
+## 2026-07-16 当前迭代
+
+- [x] 核对 `main`、提交与工作树状态，确认所有本地分支仍已被 `main` 包含
+- [x] 探测本机 Windows 验收环境：无 Parallels / VirtualBox / QEMU / PowerShell，Remote Desktop 只读检查通道不可用
+- [x] 安装 Windows Rust 目标并对 Tauri `cfg(windows)` 路径执行交叉类型检查，覆盖单实例与窗口恢复代码
+- [x] 使用 cargo-xwin 完成 Windows MSVC Release 桌面壳实际链接，确认生成 PE32+ GUI x86-64，并验证原生 FFI、资源与内嵌 sidecar 可完成链接
+- [x] 补齐 Windows Tauri 必需的 `icons/icon.ico` 和缺失的平台打包入口，解除资源构建与 NSIS 启动阻断
+- [x] 加固 Windows 管理脚本：所有非空输出目录均校验所有权标记、拒绝 junction / 符号链接与未授权压缩包覆盖，并仅在 PID、进程名和启动时间均匹配时强制停止，旧数字 PID 一律不接管
+- [x] 复核 Windows 投屏验收脚本可移植性，消除跨会话 / CIM / owner / profile 清理假通过，并补齐 PowerShell 5.1、无 BOM、严格开关与文档证据
+- [x] 运行本轮回归并提交到 `main`
+
 ## 2026-07-15 当前迭代
 
 - [x] 审计分支关系：`redesign/ia-4tab` 与 `main` 同提交，`master` 已被 `main` 完整包含

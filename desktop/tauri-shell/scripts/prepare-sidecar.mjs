@@ -1,23 +1,27 @@
-import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(process.cwd(), "..", "..");
-const target = resolveTarget(process.platform, process.arch);
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(scriptDir, "..", "..", "..");
+const explicitTarget = readExplicitTarget(process.argv.slice(2));
+const target = resolveTarget(explicitTarget || resolveHostTriple(process.platform, process.arch));
 const outputDir = path.join(root, "desktop", "tauri-shell", "src-tauri", "binaries");
 const output = path.join(outputDir, `caatv-server-${target.triple}${target.ext}`);
-const tempOutputDir = process.env.TEMP || process.env.TMPDIR || root;
 
 mkdirSync(outputDir, { recursive: true });
-mkdirSync(tempOutputDir, { recursive: true });
 
 if (process.env.CAATV_FORCE_SIDECAR_REBUILD !== "1" && sidecarIsFresh(root, output)) {
   console.log(`sidecar already up to date: ${output}`);
   process.exit(0);
 }
 
-const tempOutput = path.join(tempOutputDir, `caatv-sidecar-${process.pid}${target.ext}`);
+const tempOutput = path.join(
+  outputDir,
+  `.caatv-sidecar-stage-${target.triple}-${process.pid}-${Date.now()}${target.ext}`,
+);
 const buildArgs = ["build", ...target.ldflags, "-o", tempOutput, "./cmd/caatv-server"];
 const goEnv = {
   ...process.env,
@@ -29,35 +33,83 @@ if (process.env.GOCACHE) {
   goEnv.GOCACHE = path.resolve(process.env.GOCACHE);
 }
 
-execFileSync("go", buildArgs, {
-  cwd: root,
-  stdio: "inherit",
-  env: goEnv,
-});
-rmSync(output, { force: true });
-copyFileSync(tempOutput, output);
-rmSync(tempOutput, { force: true });
+try {
+  execFileSync("go", buildArgs, {
+    cwd: root,
+    stdio: "inherit",
+    env: goEnv,
+  });
+  renameSync(tempOutput, output);
+} finally {
+  rmSync(tempOutput, { force: true });
+}
 
-function resolveTarget(platform, arch) {
-  if (platform === "darwin" && arch === "arm64") {
+function resolveTarget(triple) {
+  if (triple === "aarch64-apple-darwin") {
     return { triple: "aarch64-apple-darwin", goos: "darwin", goarch: "arm64", ext: "", ldflags: [] };
   }
-  if (platform === "darwin" && arch === "x64") {
+  if (triple === "x86_64-apple-darwin") {
     return { triple: "x86_64-apple-darwin", goos: "darwin", goarch: "amd64", ext: "", ldflags: [] };
   }
-  if (platform === "win32" && arch === "x64") {
+  if (triple === "x86_64-pc-windows-msvc") {
     return { triple: "x86_64-pc-windows-msvc", goos: "windows", goarch: "amd64", ext: ".exe", ldflags: ["-ldflags=-linkmode=internal -H=windowsgui"] };
   }
-  if (platform === "win32" && arch === "arm64") {
-    return { triple: "aarch64-pc-windows-msvc", goos: "windows", goarch: "arm64", ext: ".exe", ldflags: ["-ldflags=-linkmode=internal -H=windowsgui"] };
+  if (triple === "aarch64-pc-windows-msvc") {
+    throw new Error("unsupported sidecar target aarch64-pc-windows-msvc: CAATV Desktop currently supports Windows x64 only");
   }
-  if (platform === "linux" && arch === "x64") {
+  if (triple === "x86_64-unknown-linux-gnu") {
     return { triple: "x86_64-unknown-linux-gnu", goos: "linux", goarch: "amd64", ext: "", ldflags: [] };
   }
-  if (platform === "linux" && arch === "arm64") {
+  if (triple === "aarch64-unknown-linux-gnu") {
     return { triple: "aarch64-unknown-linux-gnu", goos: "linux", goarch: "arm64", ext: "", ldflags: [] };
   }
-  throw new Error(`unsupported host target: ${platform}/${arch}`);
+  throw new Error(`unsupported sidecar target: ${triple}`);
+}
+
+function resolveHostTriple(platform, arch) {
+  const hostTargets = new Map([
+    ["darwin/arm64", "aarch64-apple-darwin"],
+    ["darwin/x64", "x86_64-apple-darwin"],
+    ["win32/x64", "x86_64-pc-windows-msvc"],
+    ["win32/arm64", "aarch64-pc-windows-msvc"],
+    ["linux/x64", "x86_64-unknown-linux-gnu"],
+    ["linux/arm64", "aarch64-unknown-linux-gnu"],
+  ]);
+  const triple = hostTargets.get(`${platform}/${arch}`);
+  if (!triple) {
+    throw new Error(`unsupported host target: ${platform}/${arch}`);
+  }
+  return triple;
+}
+
+function readExplicitTarget(args) {
+  const values = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--target" || arg === "-t") {
+      const value = args[index + 1];
+      if (!value || value.startsWith("-")) {
+        throw new Error(`${arg} requires a Rust target triple`);
+      }
+      values.push(value);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--target=") || arg.startsWith("-t=")) {
+      const value = arg.slice(arg.indexOf("=") + 1);
+      if (!value) {
+        throw new Error(`${arg.split("=")[0]} requires a Rust target triple`);
+      }
+      values.push(value);
+      continue;
+    }
+    throw new Error(`unknown prepare-sidecar argument: ${arg}`);
+  }
+  const unique = [...new Set(values)];
+  if (unique.length > 1) {
+    throw new Error(`conflicting sidecar target triples: ${unique.join(", ")}`);
+  }
+  return unique[0] || "";
 }
 
 function sidecarIsFresh(rootDir, outputPath) {

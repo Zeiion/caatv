@@ -49,7 +49,11 @@ $script:SelectedStartDisplay = $null
 $script:SelectedHandoffDisplay = $null
 $script:CastMayBeActive = $false
 $script:PreTauriWindow = $null
+$script:PreTauriQuerySucceeded = $false
 $script:CimWarningShown = $false
+$script:NegativeDisplays = @()
+$script:NegativeCoverageEvidence = @()
+$script:NegativeCoverageFinalized = $false
 
 function Write-Step {
   param([string]$Message)
@@ -75,6 +79,20 @@ function Get-ObjectValue {
     return $Default
   }
   return $property.Value
+}
+
+function Test-ActiveCastIdentity {
+  param(
+    [object]$Status,
+    [string]$CastId
+  )
+  if ($null -eq $Status -or [string]::IsNullOrWhiteSpace($CastId)) {
+    return $false
+  }
+  return (
+    [bool](Get-ObjectValue $Status "active" $false) -and
+    [string](Get-ObjectValue $Status "id" "") -eq $CastId
+  )
 }
 
 function Add-Result {
@@ -392,7 +410,7 @@ function Get-CimProcessesByProfile {
   param([string]$ProfileLeaf)
   $profilePath = Join-Path ([IO.Path]::GetTempPath()) $ProfileLeaf
   try {
-    return @(
+    $processes = @(
       Get-CimInstance Win32_Process -ErrorAction Stop |
         Where-Object {
           $_.Name -match "^(chrome|msedge|brave|chromium)\.exe$" -and
@@ -400,28 +418,48 @@ function Get-CimProcessesByProfile {
           $_.CommandLine.IndexOf($profilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0
         }
     )
+    return [pscustomobject][ordered]@{
+      querySucceeded = $true
+      processes = $processes
+      error = $null
+    }
   } catch {
+    $queryError = [string]$_.Exception.Message
     if (-not $script:CimWarningShown) {
-      Add-Result "process.cim" "WARN" "Win32_Process query failed; process and window checks are incomplete" ([string]$_.Exception.Message)
+      Add-Result "process.cim" "WARN" "Win32_Process query failed; process and window checks are incomplete" $queryError
       $script:CimWarningShown = $true
     }
-    return @()
+    return [pscustomobject][ordered]@{
+      querySucceeded = $false
+      processes = @()
+      error = $queryError
+    }
   }
 }
 
 function Get-CimProcessesByName {
   param([string]$NamePattern)
   try {
-    return @(
+    $processes = @(
       Get-CimInstance Win32_Process -ErrorAction Stop |
         Where-Object { $_.Name -match $NamePattern }
     )
+    return [pscustomobject][ordered]@{
+      querySucceeded = $true
+      processes = $processes
+      error = $null
+    }
   } catch {
+    $queryError = [string]$_.Exception.Message
     if (-not $script:CimWarningShown) {
-      Add-Result "process.cim" "WARN" "Win32_Process query failed; process and window checks are incomplete" ([string]$_.Exception.Message)
+      Add-Result "process.cim" "WARN" "Win32_Process query failed; process and window checks are incomplete" $queryError
       $script:CimWarningShown = $true
     }
-    return @()
+    return [pscustomobject][ordered]@{
+      querySucceeded = $false
+      processes = @()
+      error = $queryError
+    }
   }
 }
 
@@ -469,17 +507,34 @@ function Get-BrowserNameForProcess {
   param([object]$Process)
   $name = ([string](Get-ObjectValue $Process "Name" "unknown.exe")).ToLowerInvariant().Replace(".exe", "")
   $path = ([string](Get-ObjectValue $Process "ExecutablePath" "")).ToLowerInvariant()
-  if ($path -like "*\microsoft\edge\*") {
+  $commandLine = ([string](Get-ObjectValue $Process "CommandLine" "")).ToLowerInvariant()
+  $identity = "$path $commandLine"
+  foreach ($browser in $script:InstalledBrowsers) {
+    $candidatePath = ([string](Get-ObjectValue $browser "path" "")).ToLowerInvariant()
+    if (-not [string]::IsNullOrWhiteSpace($candidatePath) -and $identity.IndexOf($candidatePath, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      return [string](Get-ObjectValue $browser "name" $name)
+    }
+  }
+  if ($identity -like "*\microsoft\edge\*") {
     return "msedge"
   }
-  if ($path -like "*\bravesoftware\brave-browser\*") {
+  if ($identity -like "*\bravesoftware\brave-browser\*") {
     return "brave"
   }
-  if ($path -like "*\chromium\*") {
+  if ($identity -like "*\chromium\*") {
     return "chromium"
   }
-  if ($path -like "*\google\chrome\*") {
+  if ($identity -like "*\google\chrome\*") {
     return "chrome"
+  }
+  if ([string]::IsNullOrWhiteSpace($path)) {
+    $matchingCandidates = @($script:InstalledBrowsers | Where-Object {
+      $candidateLeaf = [IO.Path]::GetFileName([string](Get-ObjectValue $_ "path" ""))
+      -not [string]::IsNullOrWhiteSpace($candidateLeaf) -and $candidateLeaf.ToLowerInvariant().Replace(".exe", "") -eq $name
+    })
+    if ($matchingCandidates.Count -eq 1) {
+      return [string](Get-ObjectValue $matchingCandidates[0] "name" $name)
+    }
   }
   return $name
 }
@@ -490,13 +545,27 @@ function Get-CastWindows {
     [string]$Mode,
     [string]$ReceiverKind = ""
   )
+  $kind = "receiver"
   if ($Mode -eq "page") {
-    return @(Get-ProcessWindows (Get-CimProcessesByProfile "caatv-cast-page") "page")
+    $kind = "page"
+    $query = Get-CimProcessesByProfile "caatv-cast-page"
+  } elseif ($ReceiverKind -eq "tauri") {
+    $kind = "tauri"
+    $query = Get-CimProcessesByName "^caatv-desktop-shell\.exe$"
+  } else {
+    $query = Get-CimProcessesByProfile "caatv-cast-receiver"
   }
-  if ($ReceiverKind -eq "tauri") {
-    return @(Get-ProcessWindows (Get-CimProcessesByName "^caatv-desktop-shell\.exe$") "tauri")
+  $processes = @((Get-ObjectValue $query "processes" @()))
+  $windows = @()
+  if ([bool](Get-ObjectValue $query "querySucceeded" $false)) {
+    $windows = @(Get-ProcessWindows $processes $kind)
   }
-  return @(Get-ProcessWindows (Get-CimProcessesByProfile "caatv-cast-receiver") "receiver")
+  return [pscustomobject][ordered]@{
+    querySucceeded = [bool](Get-ObjectValue $query "querySucceeded" $false)
+    processes = $processes
+    windows = $windows
+    error = Get-ObjectValue $query "error"
+  }
 }
 
 function Get-LargestWindow {
@@ -562,20 +631,21 @@ function Wait-CastReady {
     $last = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
     $id = [string](Get-ObjectValue $last "id" "")
     $status = ([string](Get-ObjectValue $last "status" "")).ToLowerInvariant()
-    if ($id -eq $CastId) {
+    if ([bool](Get-ObjectValue $last "active" $false) -and $id -eq $CastId) {
       if ($status -eq "error") {
-        return $last
+        return [pscustomobject][ordered]@{ castId = $CastId; matched = $true; status = $last }
       }
       if ($Mode -eq "page" -and $status -eq "loaded") {
-        return $last
+        return [pscustomobject][ordered]@{ castId = $CastId; matched = $true; status = $last }
       }
       if ($Mode -eq "media" -and @("loaded", "playing", "paused") -contains $status) {
-        return $last
+        return [pscustomobject][ordered]@{ castId = $CastId; matched = $true; status = $last }
       }
     }
     Start-Sleep -Milliseconds 500
   } while ((Get-Date) -lt $deadline)
-  return $last
+  $matched = Test-ActiveCastIdentity $last $CastId
+  return [pscustomobject][ordered]@{ castId = $CastId; matched = $matched; status = $last }
 }
 
 function Wait-WindowOnDisplay {
@@ -583,52 +653,108 @@ function Wait-WindowOnDisplay {
     [ValidateSet("media", "page")]
     [string]$Mode,
     [string]$ReceiverKind,
-    [object]$Display
+    [object]$Display,
+    [string]$CastId
   )
   $deadline = (Get-Date).AddSeconds($WaitSeconds)
   $lastWindows = @()
+  $lastQuery = $null
+  $statusBefore = $null
+  $statusAfter = $null
   $best = $null
   do {
-    $lastWindows = @(Get-CastWindows $Mode $ReceiverKind)
-    foreach ($window in $lastWindows) {
-      $assessment = Test-WindowOnDisplay $window $Display
-      if ([bool](Get-ObjectValue $assessment "pass" $false)) {
-        return [pscustomobject]@{ pass = $true; assessment = $assessment; windows = $lastWindows }
+    $statusBefore = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+    if (-not (Test-ActiveCastIdentity $statusBefore $CastId)) {
+      return [pscustomobject]@{
+        pass = $false
+        sessionMatched = $false
+        querySucceeded = $false
+        assessment = $best
+        windows = $lastWindows
+        queryError = $null
+        statusBefore = $statusBefore
+        statusAfter = $statusBefore
       }
-      if ($null -eq $best -or [double](Get-ObjectValue $assessment "coverage" 0) -gt [double](Get-ObjectValue $best "coverage" 0)) {
-        $best = $assessment
+    }
+    $lastQuery = Get-CastWindows $Mode $ReceiverKind
+    $lastWindows = @((Get-ObjectValue $lastQuery "windows" @()))
+    if ([bool](Get-ObjectValue $lastQuery "querySucceeded" $false)) {
+      foreach ($window in $lastWindows) {
+        $assessment = Test-WindowOnDisplay $window $Display
+        if ([bool](Get-ObjectValue $assessment "pass" $false)) {
+          $statusAfter = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+          $sessionMatched = Test-ActiveCastIdentity $statusAfter $CastId
+          return [pscustomobject]@{
+            pass = $sessionMatched
+            sessionMatched = $sessionMatched
+            querySucceeded = $true
+            assessment = $assessment
+            windows = $lastWindows
+            queryError = $null
+            statusBefore = $statusBefore
+            statusAfter = $statusAfter
+          }
+        }
+        if ($null -eq $best -or [double](Get-ObjectValue $assessment "coverage" 0) -gt [double](Get-ObjectValue $best "coverage" 0)) {
+          $best = $assessment
+        }
       }
     }
     Start-Sleep -Milliseconds 400
   } while ((Get-Date) -lt $deadline)
-  return [pscustomobject]@{ pass = $false; assessment = $best; windows = $lastWindows }
+  $statusAfter = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+  return [pscustomobject]@{
+    pass = $false
+    sessionMatched = Test-ActiveCastIdentity $statusAfter $CastId
+    querySucceeded = [bool](Get-ObjectValue $lastQuery "querySucceeded" $false)
+    assessment = $best
+    windows = $lastWindows
+    queryError = Get-ObjectValue $lastQuery "error"
+    statusBefore = $statusBefore
+    statusAfter = $statusAfter
+  }
 }
 
 function Wait-CastInactive {
+  param([string]$CastId = "")
   $deadline = (Get-Date).AddSeconds([Math]::Min($WaitSeconds, 15))
   $last = $null
+  $identityRequired = -not [string]::IsNullOrWhiteSpace($CastId)
   do {
     $last = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+    $actualID = [string](Get-ObjectValue $last "id" "")
     if (-not [bool](Get-ObjectValue $last "active" $false)) {
-      return $last
+      return [pscustomobject][ordered]@{
+        castId = $CastId
+        matched = -not $identityRequired -or $actualID -eq $CastId
+        status = $last
+      }
+    }
+    if ($identityRequired -and $actualID -ne $CastId) {
+      return [pscustomobject][ordered]@{ castId = $CastId; matched = $false; status = $last }
     }
     Start-Sleep -Milliseconds 350
   } while ((Get-Date) -lt $deadline)
-  return $last
+  return [pscustomobject][ordered]@{
+    castId = $CastId
+    matched = -not $identityRequired -or [string](Get-ObjectValue $last "id" "") -eq $CastId
+    status = $last
+  }
 }
 
 function Wait-ProfileProcessesGone {
   param([string]$ProfileLeaf)
   $deadline = (Get-Date).AddSeconds(8)
-  $remaining = @()
+  $lastQuery = $null
   do {
-    $remaining = @(Get-CimProcessesByProfile $ProfileLeaf)
-    if ($remaining.Count -eq 0) {
-      return @()
+    $lastQuery = Get-CimProcessesByProfile $ProfileLeaf
+    $remaining = @((Get-ObjectValue $lastQuery "processes" @()))
+    if ([bool](Get-ObjectValue $lastQuery "querySucceeded" $false) -and $remaining.Count -eq 0) {
+      return $lastQuery
     }
     Start-Sleep -Milliseconds 400
   } while ((Get-Date) -lt $deadline)
-  return @($remaining)
+  return $lastQuery
 }
 
 function Test-StatusDisplay {
@@ -650,6 +776,61 @@ function Test-StatusDisplay {
     pass = $actualID -eq $expectedID -and $actualX -eq $expectedX -and $actualY -eq $expectedY -and $actualWidth -eq $expectedWidth -and $actualHeight -eq $expectedHeight
     actual = [pscustomobject]@{ id = $actualID; x = $actualX; y = $actualY; width = $actualWidth; height = $actualHeight }
     expected = [pscustomobject]@{ id = $expectedID; x = $expectedX; y = $expectedY; width = $expectedWidth; height = $expectedHeight }
+  }
+}
+
+function Register-NegativeCoordinateCoverage {
+  param(
+    [ValidateSet("media", "page")]
+    [string]$Mode,
+    [ValidateSet("start", "handoff")]
+    [string]$Phase,
+    [string]$CastId,
+    [object]$Display,
+    [object]$Status,
+    [object]$WindowResult
+  )
+  if ($null -eq $Display -or -not (Test-ActiveCastIdentity $Status $CastId)) {
+    return
+  }
+  $displayIsNegative = (
+    [int](Get-ObjectValue $Display "x" 0) -lt 0 -or
+    [int](Get-ObjectValue $Display "y" 0) -lt 0
+  )
+  if (-not $displayIsNegative) {
+    return
+  }
+  $statusDisplay = Test-StatusDisplay $Status $Display
+  if (-not [bool](Get-ObjectValue $statusDisplay "pass" $false) -or -not [bool](Get-ObjectValue $WindowResult "pass" $false)) {
+    return
+  }
+  $script:NegativeCoverageEvidence += [pscustomobject][ordered]@{
+    mode = $Mode
+    phase = $Phase
+    castId = $CastId
+    display = $Display
+    status = $Status
+    window = Get-ObjectValue $WindowResult "assessment"
+  }
+}
+
+function Complete-NegativeCoordinateAssessment {
+  if ($script:NegativeCoverageFinalized) {
+    return
+  }
+  $script:NegativeCoverageFinalized = $true
+  if ($script:NegativeCoverageEvidence.Count -gt 0) {
+    Add-Result "display.negative" "PASS" "A same-session cast status and real window both covered a negative-coordinate display" $script:NegativeCoverageEvidence
+    return
+  }
+  if ($RequireNegativeCoordinates) {
+    Add-Result "display.negative" "FAIL" "No same-session start or handoff produced both exact status bounds and a real window on a negative-coordinate display" @{ connectedNegativeDisplays = $script:NegativeDisplays; selectedStartDisplay = $script:SelectedStartDisplay; selectedHandoffDisplay = $script:SelectedHandoffDisplay }
+    return
+  }
+  if ($script:NegativeDisplays.Count -gt 0) {
+    Add-Result "display.negative" "WARN" "Negative-coordinate display coverage was not proven by both same-session status and window evidence" $script:NegativeDisplays
+  } else {
+    Add-Result "display.negative" "SKIP" "No negative-coordinate display is connected; reconnect or rearrange a secondary display to cover this case"
   }
 }
 
@@ -704,19 +885,75 @@ function Confirm-ManualCheck {
 }
 
 function Stop-CastSafely {
+  param(
+    [string]$ExpectedCastId = "",
+    [string]$ResultPrefix = "cleanup"
+  )
+  $identityRequired = -not [string]::IsNullOrWhiteSpace($ExpectedCastId)
+  $preStatus = $null
+  $preflightSucceeded = $false
+  $expectedMatched = -not $identityRequired
   try {
-    Invoke-CaatvJson "POST" "/api/cast/stop" @{} 10 | Out-Null
-    $script:CastMayBeActive = $false
-    return $true
+    $preStatus = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+    $preflightSucceeded = $true
+    $preActive = [bool](Get-ObjectValue $preStatus "active" $false)
+    $preID = [string](Get-ObjectValue $preStatus "id" "")
+    if ($identityRequired) {
+      $expectedMatched = $preActive -and $preID -eq $ExpectedCastId
+      if (-not $expectedMatched) {
+        if (-not $preActive -and $preID -eq $ExpectedCastId) {
+          Add-Result "$ResultPrefix.stop.session" "FAIL" "Expected cast $ExpectedCastId was already inactive before the stop request, so this run cannot prove it executed stop" @{ expectedCastId = $ExpectedCastId; actualCastId = $preID; status = $preStatus }
+        } else {
+          Add-Result "$ResultPrefix.stop.session" "FAIL" "Expected cast $ExpectedCastId is no longer the active cast before stop" @{ expectedCastId = $ExpectedCastId; actualCastId = $preID; status = $preStatus }
+        }
+      }
+    }
+    if (-not $preActive) {
+      return [pscustomobject][ordered]@{
+        requestSucceeded = $true
+        preflightSucceeded = $true
+        expectedMatched = $expectedMatched
+        cleanupAttempted = $false
+        preStatus = $preStatus
+        stopStatus = $preStatus
+      }
+    }
   } catch {
-    Add-Result "cleanup.stop" "FAIL" "CAATV cast stop request failed" ([string]$_.Exception.Message)
-    return $false
+    Add-Result "$ResultPrefix.stop.preflight" "FAIL" "Cast status could not be verified before stop" ([string]$_.Exception.Message)
+  }
+
+  try {
+    $stopStatus = Invoke-CaatvJson "POST" "/api/cast/stop" @{} 10
+    $script:CastMayBeActive = $false
+    return [pscustomobject][ordered]@{
+      requestSucceeded = $true
+      preflightSucceeded = $preflightSucceeded
+      expectedMatched = $expectedMatched
+      cleanupAttempted = $true
+      preStatus = $preStatus
+      stopStatus = $stopStatus
+    }
+  } catch {
+    Add-Result "$ResultPrefix.stop.request" "FAIL" "CAATV cast stop request failed" ([string]$_.Exception.Message)
+    return [pscustomobject][ordered]@{
+      requestSucceeded = $false
+      preflightSucceeded = $preflightSucceeded
+      expectedMatched = $expectedMatched
+      cleanupAttempted = $true
+      preStatus = $preStatus
+      stopStatus = $null
+    }
   }
 }
 
 function Get-TauriWindowSnapshot {
-  $windows = @(Get-CastWindows "media" "tauri")
-  return Get-LargestWindow $windows
+  $query = Get-CastWindows "media" "tauri"
+  $windows = @((Get-ObjectValue $query "windows" @()))
+  return [pscustomobject][ordered]@{
+    querySucceeded = [bool](Get-ObjectValue $query "querySucceeded" $false)
+    window = Get-LargestWindow $windows
+    error = Get-ObjectValue $query "error"
+  }
 }
 
 function Test-MediaStopRestoration {
@@ -724,9 +961,25 @@ function Test-MediaStopRestoration {
     [string]$ReceiverKind,
     [object[]]$Displays
   )
+  $receiverQuery = Wait-ProfileProcessesGone "caatv-cast-receiver"
+  $receiverQuerySucceeded = [bool](Get-ObjectValue $receiverQuery "querySucceeded" $false)
+  $receiverProcesses = @((Get-ObjectValue $receiverQuery "processes" @()))
+  if (-not $receiverQuerySucceeded) {
+    Add-Result "media.stop.process" "FAIL" "The dedicated receiver profile could not be verified after stop because Win32_Process query failed" @{ error = Get-ObjectValue $receiverQuery "error" }
+  } elseif ($receiverProcesses.Count -gt 0) {
+    Add-Result "media.stop.process" "FAIL" "The dedicated receiver profile still has $($receiverProcesses.Count) process(es) after stop" @{ processIds = @($receiverProcesses | ForEach-Object { $_.ProcessId }) }
+  } else {
+    Add-Result "media.stop.process" "PASS" "No standalone receiver profile process remains after stop"
+  }
+
   Start-Sleep -Seconds 2
   if ($ReceiverKind -eq "tauri") {
-    $after = Get-TauriWindowSnapshot
+    $afterQuery = Get-TauriWindowSnapshot
+    if (-not [bool](Get-ObjectValue $afterQuery "querySucceeded" $false)) {
+      Add-Result "media.stop.window" "FAIL" "Tauri window restoration could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $afterQuery "error" }
+      return
+    }
+    $after = Get-ObjectValue $afterQuery "window"
     if ($null -eq $script:PreTauriWindow) {
       if ($null -eq $after -or -not [bool](Get-ObjectValue $after "visible" $false)) {
         Add-Result "media.stop.window" "PASS" "Tauri cast presentation is no longer visible after stop" $after
@@ -766,7 +1019,10 @@ function Test-MediaStopRestoration {
     return
   }
 
-  $receiverProcesses = @(Get-CimProcessesByProfile "caatv-cast-receiver")
+  if (-not $receiverQuerySucceeded) {
+    Add-Result "media.stop.window" "FAIL" "Standalone receiver window cleanup could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $receiverQuery "error" }
+    return
+  }
   $receiverWindows = @(Get-ProcessWindows $receiverProcesses "receiver")
   $visible = @($receiverWindows | Where-Object { [bool](Get-ObjectValue $_ "visible" $false) -and -not [bool](Get-ObjectValue $_ "minimized" $false) })
   if ($visible.Count -eq 0) {
@@ -774,17 +1030,13 @@ function Test-MediaStopRestoration {
   } else {
     Add-Result "media.stop.window" "FAIL" "A visible standalone receiver window remains after stop" @{ windows = $visible; profileProcesses = $receiverProcesses.Count }
   }
-  if ($receiverProcesses.Count -gt 0) {
-    Add-Result "media.stop.process" "FAIL" "The dedicated receiver profile still has $($receiverProcesses.Count) process(es) after stop" @{ processIds = @($receiverProcesses | ForEach-Object { $_.ProcessId }) }
-  } else {
-    Add-Result "media.stop.process" "PASS" "No standalone receiver profile process remains after stop"
-  }
 }
 
 function Invoke-HandoffCheck {
   param(
     [ValidateSet("media", "page")]
     [string]$Mode,
+    [string]$CastId,
     [string]$ReceiverKind,
     [object]$Display
   )
@@ -794,18 +1046,30 @@ function Invoke-HandoffCheck {
   }
   $targetID = [string](Get-ObjectValue $Display "id" "")
   Write-Step ("Handoff {0} cast to {1}" -f $Mode, (Get-DisplayLabel $Display))
-  $status = Invoke-CaatvJson "POST" "/api/cast/control" @{ action = "handoff_display"; targetId = $targetID } 15
-  $statusDisplay = Test-StatusDisplay $status $Display
-  if ([bool](Get-ObjectValue $statusDisplay "pass" $false)) {
+  $preStatus = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+  if (-not (Test-ActiveCastIdentity $preStatus $CastId)) {
+    Add-Result "$Mode.handoff.status" "FAIL" "$Mode handoff was not sent because cast $CastId is no longer active" @{ expectedCastId = $CastId; actualCastId = Get-ObjectValue $preStatus "id" ""; status = $preStatus }
+    Add-Result "$Mode.handoff.window" "FAIL" "$Mode handoff window cannot be attributed to cast $CastId because the active session changed before handoff" $preStatus
+    return
+  }
+  $responseStatus = Invoke-CaatvJson "POST" "/api/cast/control" @{ action = "handoff_display"; targetId = $targetID } 15
+  $responseMatches = Test-ActiveCastIdentity $responseStatus $CastId
+  $windowResult = Wait-WindowOnDisplay $Mode $ReceiverKind $Display $CastId
+  $verifiedStatus = Get-ObjectValue $windowResult "statusAfter" $responseStatus
+  $sameCast = Test-ActiveCastIdentity $verifiedStatus $CastId
+  $statusDisplay = Test-StatusDisplay $verifiedStatus $Display
+  if ($responseMatches -and $sameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false)) {
     Add-Result "$Mode.handoff.status" "PASS" "$Mode handoff status contains the target display and exact bounds" $statusDisplay
   } else {
-    Add-Result "$Mode.handoff.status" "FAIL" "$Mode handoff status does not match the target display" $statusDisplay
+    Add-Result "$Mode.handoff.status" "FAIL" "$Mode handoff did not remain on cast $CastId with the target display" @{ expectedCastId = $CastId; responseCastId = Get-ObjectValue $responseStatus "id" ""; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; display = $statusDisplay; response = $responseStatus; verifiedStatus = $verifiedStatus }
   }
-  $windowResult = Wait-WindowOnDisplay $Mode $ReceiverKind $Display
-  if ([bool](Get-ObjectValue $windowResult "pass" $false)) {
+  if ($sameCast -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
     Add-Result "$Mode.handoff.window" "PASS" "$Mode window moved to $(Get-DisplayLabel $Display)" $windowResult
   } else {
-    Add-Result "$Mode.handoff.window" "FAIL" "$Mode window was not detected on $(Get-DisplayLabel $Display)" $windowResult
+    Add-Result "$Mode.handoff.window" "FAIL" "$Mode window for cast $CastId was not detected on $(Get-DisplayLabel $Display)" @{ expectedCastId = $CastId; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; window = $windowResult }
+  }
+  if ($responseMatches -and $sameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
+    Register-NegativeCoordinateCoverage $Mode "handoff" $CastId $Display $verifiedStatus $windowResult
   }
   Confirm-ManualCheck "$Mode.handoff.visible" "Is the $Mode content visible on $(Get-DisplayLabel $Display), with no unrelated foreground window moved?"
 }
@@ -821,8 +1085,16 @@ function Invoke-MediaAcceptance {
   }
 
   Write-Step ("Start media cast on {0}" -f (Get-DisplayLabel $script:SelectedStartDisplay))
-  $script:PreTauriWindow = Get-TauriWindowSnapshot
-  if ($null -ne $script:PreTauriWindow) {
+  $preTauriQuery = Get-TauriWindowSnapshot
+  $script:PreTauriQuerySucceeded = [bool](Get-ObjectValue $preTauriQuery "querySucceeded" $false)
+  $script:PreTauriWindow = Get-ObjectValue $preTauriQuery "window"
+  if (-not $script:PreTauriQuerySucceeded) {
+    if ($RequireTauriHidden) {
+      Add-Result "media.tauri.precondition" "FAIL" "The required Tauri hidden-state precondition could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $preTauriQuery "error" }
+    } else {
+      Add-Result "media.tauri.precondition" "WARN" "Tauri pre-cast state could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $preTauriQuery "error" }
+    }
+  } elseif ($null -ne $script:PreTauriWindow) {
     $tauriHidden = -not [bool](Get-ObjectValue $script:PreTauriWindow "visible" $false) -or [bool](Get-ObjectValue $script:PreTauriWindow "minimized" $false)
     if ($tauriHidden) {
       Add-Result "media.tauri.precondition" "PASS" "Tauri is hidden or minimized before media start" $script:PreTauriWindow
@@ -852,49 +1124,90 @@ function Invoke-MediaAcceptance {
     Stop-CastSafely | Out-Null
     return
   }
-  $status = Wait-CastReady $castID "media"
+  $ready = Wait-CastReady $castID "media"
+  $status = Get-ObjectValue $ready "status"
+  $sameCast = [bool](Get-ObjectValue $ready "matched" $false) -and [string](Get-ObjectValue $status "id" "") -eq $castID
   $state = ([string](Get-ObjectValue $status "status" "")).ToLowerInvariant()
   $errorMessage = [string](Get-ObjectValue $status "error" "")
-  if (@("loaded", "playing", "paused") -contains $state -and [string]::IsNullOrWhiteSpace($errorMessage)) {
+  if ($sameCast -and @("loaded", "playing", "paused") -contains $state -and [string]::IsNullOrWhiteSpace($errorMessage)) {
     Add-Result "media.start" "PASS" "Media receiver reached $state" $status
   } else {
-    Add-Result "media.start" "FAIL" "Media receiver did not become healthy; use -MediaUrl with a reachable direct media URL if the public sample is blocked" $status
+    Add-Result "media.start" "FAIL" "Cast $castID did not become healthy; use -MediaUrl with a reachable direct media URL if the public sample is blocked" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $status "id" ""; status = $status }
   }
   $receiverKind = ([string](Get-ObjectValue $status "receiverKind" "")).ToLowerInvariant()
-  if (@("tauri", "browser") -contains $receiverKind) {
+  if (-not $sameCast) {
+    Add-Result "media.owner" "FAIL" "Receiver ownership could not be verified for cast $castID" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $status "id" ""; status = $status }
+  } elseif ($RequireTauriHidden -and $receiverKind -ne "tauri") {
+    Add-Result "media.owner" "FAIL" "A -RequireTauriHidden run requires receiverKind=tauri; actual owner is $receiverKind" @{ receiverKind = $receiverKind }
+  } elseif (@("tauri", "browser") -contains $receiverKind) {
     Add-Result "media.owner" "PASS" "Media receiver owner is $receiverKind" @{ receiverKind = $receiverKind }
   } else {
     Add-Result "media.owner" "FAIL" "Media receiver owner was not established" $status
   }
-  $statusDisplay = Test-StatusDisplay $status $script:SelectedStartDisplay
-  if ([bool](Get-ObjectValue $statusDisplay "pass" $false)) {
-    Add-Result "media.display.status" "PASS" "Media status contains the selected display and exact bounds" $statusDisplay
+  $windowResult = Wait-WindowOnDisplay "media" $receiverKind $script:SelectedStartDisplay $castID
+  $verifiedStatus = Get-ObjectValue $windowResult "statusAfter" $status
+  $verifiedSameCast = Test-ActiveCastIdentity $verifiedStatus $castID
+  $verifiedReceiverKind = ([string](Get-ObjectValue $verifiedStatus "receiverKind" "")).ToLowerInvariant()
+  $statusDisplay = Test-StatusDisplay $verifiedStatus $script:SelectedStartDisplay
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false)) {
+    Add-Result "media.display.status" "PASS" "Media status still belongs to this cast and contains the selected display with exact bounds" $statusDisplay
   } else {
-    Add-Result "media.display.status" "FAIL" "Media status display metadata is incomplete or incorrect" $statusDisplay
+    Add-Result "media.display.status" "FAIL" "Media status no longer belongs to this cast or its display metadata is incorrect" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; display = $statusDisplay; status = $verifiedStatus }
   }
-  $windowResult = Wait-WindowOnDisplay "media" $receiverKind $script:SelectedStartDisplay
-  if ([bool](Get-ObjectValue $windowResult "pass" $false)) {
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
     Add-Result "media.display.window" "PASS" "Media window is visible on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   } else {
     Add-Result "media.display.window" "FAIL" "Media window was not detected on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   }
-  if ($receiverKind -eq "browser") {
+  if ($verifiedSameCast -and $verifiedReceiverKind -ne $receiverKind) {
+    Add-Result "media.owner.stable" "FAIL" "Media receiver ownership changed while collecting window evidence" @{ expectedReceiverKind = $receiverKind; actualReceiverKind = $verifiedReceiverKind; status = $verifiedStatus }
+  }
+  if (-not $verifiedSameCast) {
+    Add-Result "media.browser" "FAIL" "Browser ownership cannot be evaluated from another cast session" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" "" }
+  } elseif ($verifiedReceiverKind -eq "browser") {
     Assert-BrowserExpectation "media.browser" $windowResult "Media receiver"
-  } else {
+  } elseif ($verifiedReceiverKind -eq "tauri" -and $SkipPage) {
+    Add-Result "media.browser" "SKIP" "Media is owned by Tauri and page acceptance is skipped, so Chromium is not required for this run"
+  } elseif ($verifiedReceiverKind -eq "tauri") {
     Add-Result "media.browser" "PASS" "Media is owned by Tauri; Chromium selection is covered by the page test"
+  } else {
+    Add-Result "media.browser" "FAIL" "Media receiver kind is unknown, so browser ownership cannot be evaluated" $verifiedStatus
+  }
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
+    Register-NegativeCoordinateCoverage "media" "start" $castID $script:SelectedStartDisplay $verifiedStatus $windowResult
   }
   Confirm-ManualCheck "media.visible" "Is the sample visibly playing on $(Get-DisplayLabel $script:SelectedStartDisplay), with usable picture and sound?"
 
-  Invoke-HandoffCheck "media" $receiverKind $script:SelectedHandoffDisplay
+  Invoke-HandoffCheck "media" $castID $receiverKind $script:SelectedHandoffDisplay
 
   Write-Step "Stop media cast"
-  if (Stop-CastSafely) {
-    $inactive = Wait-CastInactive
-    if (-not [bool](Get-ObjectValue $inactive "active" $true)) {
-      Add-Result "media.stop.status" "PASS" "Media cast status is inactive after stop" $inactive
+  $stopResult = Stop-CastSafely $castID "media"
+  if ($RequireTauriHidden) {
+    $finalMediaStatus = Get-ObjectValue $stopResult "preStatus"
+    $finalOwner = ([string](Get-ObjectValue $finalMediaStatus "receiverKind" "")).ToLowerInvariant()
+    if (
+      [bool](Get-ObjectValue $stopResult "preflightSucceeded" $false) -and
+      [bool](Get-ObjectValue $stopResult "expectedMatched" $false) -and
+      (Test-ActiveCastIdentity $finalMediaStatus $castID) -and
+      $finalOwner -eq "tauri"
+    ) {
+      Add-Result "media.owner.final" "PASS" "The final pre-stop snapshot still belongs to this cast and is owned by Tauri" $finalMediaStatus
     } else {
-      Add-Result "media.stop.status" "FAIL" "Media cast remained active after stop" $inactive
+      Add-Result "media.owner.final" "FAIL" "A -RequireTauriHidden run must still belong to cast $castID with receiverKind=tauri in the final pre-stop snapshot" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $finalMediaStatus "id" ""; receiverKind = $finalOwner; status = $finalMediaStatus }
     }
+  }
+  $inactiveResult = Wait-CastInactive $castID
+  $inactive = Get-ObjectValue $inactiveResult "status"
+  if (
+    [bool](Get-ObjectValue $stopResult "requestSucceeded" $false) -and
+    [bool](Get-ObjectValue $stopResult "expectedMatched" $false) -and
+    [bool](Get-ObjectValue $stopResult "cleanupAttempted" $false) -and
+    [bool](Get-ObjectValue $inactiveResult "matched" $false) -and
+    -not [bool](Get-ObjectValue $inactive "active" $true)
+  ) {
+    Add-Result "media.stop.status" "PASS" "The same media cast is inactive after stop" $inactive
+  } else {
+    Add-Result "media.stop.status" "FAIL" "Stop could not prove that the same media cast became inactive" @{ expectedCastId = $castID; stop = $stopResult; inactive = $inactiveResult }
   }
   Test-MediaStopRestoration $receiverKind $script:Displays
   Confirm-ManualCheck "media.stop.visible" "After stop, is there no full-screen media or idle cast window left over?"
@@ -926,47 +1239,100 @@ function Invoke-PageAcceptance {
     Stop-CastSafely | Out-Null
     return
   }
-  $status = Wait-CastReady $castID "page"
+  $ready = Wait-CastReady $castID "page"
+  $status = Get-ObjectValue $ready "status"
+  $sameCast = [bool](Get-ObjectValue $ready "matched" $false) -and [string](Get-ObjectValue $status "id" "") -eq $castID
   $state = ([string](Get-ObjectValue $status "status" "")).ToLowerInvariant()
   $errorMessage = [string](Get-ObjectValue $status "error" "")
-  if ($state -eq "loaded" -and [string]::IsNullOrWhiteSpace($errorMessage)) {
+  if ($sameCast -and $state -eq "loaded" -and [string]::IsNullOrWhiteSpace($errorMessage)) {
     Add-Result "page.start" "PASS" "Page cast opened its dedicated Chromium content window" $status
   } else {
-    Add-Result "page.start" "FAIL" "Page cast did not reach loaded state" $status
+    Add-Result "page.start" "FAIL" "Cast $castID did not reach the page loaded state" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $status "id" ""; status = $status }
   }
-  $statusDisplay = Test-StatusDisplay $status $script:SelectedStartDisplay
-  if ([bool](Get-ObjectValue $statusDisplay "pass" $false)) {
-    Add-Result "page.display.status" "PASS" "Page status contains the selected display and exact bounds" $statusDisplay
+  $windowResult = Wait-WindowOnDisplay "page" "browser" $script:SelectedStartDisplay $castID
+  $verifiedStatus = Get-ObjectValue $windowResult "statusAfter" $status
+  $verifiedSameCast = Test-ActiveCastIdentity $verifiedStatus $castID
+  $statusDisplay = Test-StatusDisplay $verifiedStatus $script:SelectedStartDisplay
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false)) {
+    Add-Result "page.display.status" "PASS" "Page status still belongs to this cast and contains the selected display with exact bounds" $statusDisplay
   } else {
-    Add-Result "page.display.status" "FAIL" "Page status display metadata is incomplete or incorrect" $statusDisplay
+    Add-Result "page.display.status" "FAIL" "Page status no longer belongs to this cast or its display metadata is incorrect" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; display = $statusDisplay; status = $verifiedStatus }
   }
-  $windowResult = Wait-WindowOnDisplay "page" "browser" $script:SelectedStartDisplay
-  if ([bool](Get-ObjectValue $windowResult "pass" $false)) {
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
     Add-Result "page.display.window" "PASS" "Page content window is visible on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   } else {
     Add-Result "page.display.window" "FAIL" "Page content window was not detected on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   }
-  Assert-BrowserExpectation "page.browser" $windowResult "Page cast"
+  if ($verifiedSameCast) {
+    Assert-BrowserExpectation "page.browser" $windowResult "Page cast"
+  } else {
+    Add-Result "page.browser" "FAIL" "Browser ownership cannot be evaluated from another cast session" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" "" }
+  }
+  if ($verifiedSameCast -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
+    Register-NegativeCoordinateCoverage "page" "start" $castID $script:SelectedStartDisplay $verifiedStatus $windowResult
+  }
   Confirm-ManualCheck "page.visible" "Is the real page content (not only a CAATV status screen) full-screen on $(Get-DisplayLabel $script:SelectedStartDisplay)?"
 
-  Invoke-HandoffCheck "page" "browser" $script:SelectedHandoffDisplay
+  Invoke-HandoffCheck "page" $castID "browser" $script:SelectedHandoffDisplay
 
   Write-Step "Stop page cast"
-  if (Stop-CastSafely) {
-    $inactive = Wait-CastInactive
-    if (-not [bool](Get-ObjectValue $inactive "active" $true)) {
-      Add-Result "page.stop.status" "PASS" "Page cast status is inactive after stop" $inactive
-    } else {
-      Add-Result "page.stop.status" "FAIL" "Page cast remained active after stop" $inactive
-    }
+  $stopResult = Stop-CastSafely $castID "page"
+  $inactiveResult = Wait-CastInactive $castID
+  $inactive = Get-ObjectValue $inactiveResult "status"
+  if (
+    [bool](Get-ObjectValue $stopResult "requestSucceeded" $false) -and
+    [bool](Get-ObjectValue $stopResult "expectedMatched" $false) -and
+    [bool](Get-ObjectValue $stopResult "cleanupAttempted" $false) -and
+    [bool](Get-ObjectValue $inactiveResult "matched" $false) -and
+    -not [bool](Get-ObjectValue $inactive "active" $true)
+  ) {
+    Add-Result "page.stop.status" "PASS" "The same page cast is inactive after stop" $inactive
+  } else {
+    Add-Result "page.stop.status" "FAIL" "Stop could not prove that the same page cast became inactive" @{ expectedCastId = $castID; stop = $stopResult; inactive = $inactiveResult }
   }
-  $remaining = @(Wait-ProfileProcessesGone "caatv-cast-page")
-  if ($remaining.Count -eq 0) {
+  $pageQuery = Wait-ProfileProcessesGone "caatv-cast-page"
+  $remaining = @((Get-ObjectValue $pageQuery "processes" @()))
+  if (-not [bool](Get-ObjectValue $pageQuery "querySucceeded" $false)) {
+    Add-Result "page.stop.process" "FAIL" "Dedicated page profile cleanup could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $pageQuery "error" }
+  } elseif ($remaining.Count -eq 0) {
     Add-Result "page.stop.process" "PASS" "Dedicated page profile processes closed after stop"
   } else {
     Add-Result "page.stop.process" "FAIL" "Dedicated page profile processes remain after stop" @{ processIds = @($remaining | ForEach-Object { $_.ProcessId }) }
   }
   Confirm-ManualCheck "page.stop.visible" "After stop, is the dedicated page window gone with no full-screen residual window?"
+}
+
+function Invoke-FinalCleanupChecks {
+  try {
+    $finalStatus = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+    if (-not [bool](Get-ObjectValue $finalStatus "active" $true)) {
+      Add-Result "final.status" "PASS" "Final cast status is inactive" $finalStatus
+    } else {
+      Add-Result "final.status" "FAIL" "Final cast status is still active" $finalStatus
+    }
+  } catch {
+    Add-Result "final.status" "FAIL" "Final cast status could not be verified" ([string]$_.Exception.Message)
+  }
+
+  $finalReceiverQuery = Wait-ProfileProcessesGone "caatv-cast-receiver"
+  $finalReceiverProcesses = @((Get-ObjectValue $finalReceiverQuery "processes" @()))
+  if (-not [bool](Get-ObjectValue $finalReceiverQuery "querySucceeded" $false)) {
+    Add-Result "final.receiver-process" "FAIL" "Final receiver profile cleanup could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $finalReceiverQuery "error" }
+  } elseif ($finalReceiverProcesses.Count -eq 0) {
+    Add-Result "final.receiver-process" "PASS" "No dedicated receiver profile process remains"
+  } else {
+    Add-Result "final.receiver-process" "FAIL" "Dedicated receiver profile processes remain at the end of the run" @{ processIds = @($finalReceiverProcesses | ForEach-Object { $_.ProcessId }) }
+  }
+
+  $finalPageQuery = Wait-ProfileProcessesGone "caatv-cast-page"
+  $finalPageProcesses = @((Get-ObjectValue $finalPageQuery "processes" @()))
+  if (-not [bool](Get-ObjectValue $finalPageQuery "querySucceeded" $false)) {
+    Add-Result "final.page-process" "FAIL" "Final page profile cleanup could not be verified because Win32_Process query failed" @{ error = Get-ObjectValue $finalPageQuery "error" }
+  } elseif ($finalPageProcesses.Count -eq 0) {
+    Add-Result "final.page-process" "PASS" "No dedicated page profile process remains"
+  } else {
+    Add-Result "final.page-process" "FAIL" "Dedicated page profile processes remain at the end of the run" @{ processIds = @($finalPageProcesses | ForEach-Object { $_.ProcessId }) }
+  }
 }
 
 function Write-Report {
@@ -987,6 +1353,10 @@ function Write-Report {
     selectedStartDisplay = $script:SelectedStartDisplay
     selectedHandoffDisplay = $script:SelectedHandoffDisplay
     nonInteractive = [bool]$NonInteractive
+    skipMedia = [bool]$SkipMedia
+    skipPage = [bool]$SkipPage
+    requireTauriHidden = [bool]$RequireTauriHidden
+    requireNegativeCoordinates = [bool]$RequireNegativeCoordinates
     summary = [pscustomobject]@{
       pass = $passCount
       fail = $failCount
@@ -1000,7 +1370,9 @@ function Write-Report {
   if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
   }
-  $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  $reportJson = $report | ConvertTo-Json -Depth 12
+  $utf8NoBom = New-Object Text.UTF8Encoding($false)
+  [IO.File]::WriteAllText($ReportPath, $reportJson, $utf8NoBom)
   Write-Host ""
   Write-Host "CAATV Windows cast acceptance summary" -ForegroundColor Cyan
   Write-Host "  PASS=$passCount FAIL=$failCount WARN=$warnCount INCOMPLETE=$incompleteCount"
@@ -1042,10 +1414,10 @@ try {
   Write-Detail ("Handoff target: {0}" -f (Get-DisplayLabel $script:SelectedHandoffDisplay))
   Add-Result "display.enumeration" "PASS" "CAATV returned $($script:Displays.Count) display(s)" $script:Displays
 
-  $negativeDisplays = @($script:Displays | Where-Object {
+  $script:NegativeDisplays = @($script:Displays | Where-Object {
     [int](Get-ObjectValue $_ "x" 0) -lt 0 -or [int](Get-ObjectValue $_ "y" 0) -lt 0
   })
-  if ($negativeDisplays.Count -gt 0) {
+  if ($script:NegativeDisplays.Count -gt 0) {
     $startIsNegative = (
       [int](Get-ObjectValue $script:SelectedStartDisplay "x" 0) -lt 0 -or
       [int](Get-ObjectValue $script:SelectedStartDisplay "y" 0) -lt 0
@@ -1056,14 +1428,12 @@ try {
     )
     $selectedNegative = $startIsNegative -or $handoffIsNegative
     if ($selectedNegative) {
-      Add-Result "display.negative" "PASS" "A negative-coordinate display was detected and selected for handoff" $negativeDisplays
+      Add-Result "display.negative-selection" "PASS" "A negative-coordinate display is selected as a candidate; actual coverage still requires same-session status and window evidence" $script:NegativeDisplays
     } else {
-      Add-Result "display.negative" "WARN" "Negative-coordinate display(s) exist but the requested handoff target is different" $negativeDisplays
+      Add-Result "display.negative-selection" "WARN" "Negative-coordinate display(s) are connected, but neither the selected start nor handoff target uses one" $script:NegativeDisplays
     }
-  } elseif ($RequireNegativeCoordinates) {
-    Add-Result "display.negative" "FAIL" "No negative-coordinate display is connected; this required case cannot be automated"
   } else {
-    Add-Result "display.negative" "SKIP" "No negative-coordinate display is connected; reconnect/rearrange a secondary display or use -RequireNegativeCoordinates for a strict run"
+    Add-Result "display.negative-selection" "SKIP" "No negative-coordinate display is connected for selection"
   }
 
   if ($null -eq $script:SelectedHandoffDisplay) {
@@ -1074,10 +1444,18 @@ try {
 
   $script:InstalledBrowsers = @(Find-InstalledChromiumBrowsers)
   if ($script:InstalledBrowsers.Count -eq 0) {
-    throw "No supported Chromium browser was found in the standard Chrome/Edge/Brave/Chromium install paths"
+    if (-not $SkipPage) {
+      throw "No supported Chromium browser was found in the standard Chrome/Edge/Brave/Chromium install paths required by page acceptance"
+    }
+    if ($RequireTauriHidden) {
+      Add-Result "browser.requirement" "PASS" "Chromium is not required because this run skips page acceptance and strictly requires the Tauri media receiver"
+    } else {
+      Add-Result "browser.installed" "WARN" "No supported Chromium browser was found; this media-only run can continue only if Tauri becomes the receiver owner"
+    }
+  } else {
+    Add-Result "browser.installed" "PASS" "Detected supported browser(s): $((@($script:InstalledBrowsers | ForEach-Object { $_.name })) -join ', ')" $script:InstalledBrowsers
   }
-  Add-Result "browser.installed" "PASS" "Detected supported browser(s): $((@($script:InstalledBrowsers | ForEach-Object { $_.name })) -join ', ')" $script:InstalledBrowsers
-  if ($ExpectedBrowser -ne "auto" -and -not @($script:InstalledBrowsers | Where-Object { $_.name -eq $ExpectedBrowser })) {
+  if (-not $SkipPage -and $ExpectedBrowser -ne "auto" -and -not @($script:InstalledBrowsers | Where-Object { $_.name -eq $ExpectedBrowser })) {
     Add-Result "browser.expected-installed" "FAIL" "Expected browser $ExpectedBrowser was not found in a standard install path" $script:InstalledBrowsers
   }
 
@@ -1098,25 +1476,19 @@ try {
     Stop-CastSafely | Out-Null
   }
 
-  $finalStatus = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
-  if (-not [bool](Get-ObjectValue $finalStatus "active" $true)) {
-    Add-Result "final.status" "PASS" "Final cast status is inactive" $finalStatus
-  } else {
-    Add-Result "final.status" "FAIL" "Final cast status is still active" $finalStatus
-  }
-  $finalPageProcesses = @(Get-CimProcessesByProfile "caatv-cast-page")
-  if ($finalPageProcesses.Count -eq 0) {
-    Add-Result "final.page-process" "PASS" "No dedicated page profile process remains"
-  } else {
-    Add-Result "final.page-process" "FAIL" "Dedicated page profile processes remain at the end of the run" @{ processIds = @($finalPageProcesses | ForEach-Object { $_.ProcessId }) }
-  }
 } catch {
   $script:FatalError = [string]$_.Exception.Message
   Add-Result "fatal" "FAIL" "Acceptance run aborted: $($script:FatalError)"
 } finally {
+  if ($null -ne $script:Bootstrap) {
+    Complete-NegativeCoordinateAssessment
+  }
   if ($script:CastMayBeActive -or $null -ne $script:Bootstrap) {
     Write-Step "Best-effort final cast stop"
     Stop-CastSafely | Out-Null
+  }
+  if ($null -ne $script:Bootstrap) {
+    Invoke-FinalCleanupChecks
   }
 }
 
