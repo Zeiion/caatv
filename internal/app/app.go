@@ -75,10 +75,10 @@ type App struct {
 	castBackStack          []CastQueueItem
 	castReceiverRelaunchAt time.Time
 	browserMu              sync.RWMutex
-	browserSource  BrowserSource
-	browserCommand BrowserCommand
-	dlnaUUID       string
-	dialUUID       string
+	browserSource          BrowserSource
+	browserCommand         BrowserCommand
+	dlnaUUID               string
+	dialUUID               string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -502,6 +502,11 @@ func (a *App) Close() {
 		if mdnsConn != nil {
 			a.sendMDNSGoodbye(mdnsConn)
 			_ = mdnsConn.Close()
+		}
+		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+			if err := presenter.CloseCastExternal(context.Background()); err != nil {
+				a.logger.Printf("cast page cleanup failed: %v", err)
+			}
 		}
 	})
 }

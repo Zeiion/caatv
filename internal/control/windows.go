@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -572,21 +573,31 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 		// browser launched with the autoplay policy disabled in a clean app
 		// window. Fall back to the default browser when none is available.
 		if launcher.ID == "cast-receiver" {
-			if receiver := chromiumCastReceiverCommand(ctx, launcher.Target); receiver != nil {
-				if err := receiver.Start(); err == nil {
+			if receiver := w.chromiumCastReceiverCommand(ctx, launcher.Target); receiver != nil {
+				if err := startDetached(receiver); err == nil {
 					return nil
 				}
 			}
 		}
-		cmd = exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
 	case "command":
-		cmd = exec.CommandContext(ctx, launcher.Target)
+		cmd = exec.Command(launcher.Target)
 	default:
 		return fmt.Errorf("unsupported launcher kind: %s", launcher.Kind)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startDetached(cmd); err != nil {
 		return fmt.Errorf("launch %s: %w", launcher.Name, err)
 	}
+	return nil
+}
+
+func startDetached(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// GUI launchers must outlive the HTTP request that triggered them. Releasing
+	// the process handle avoids both request-context termination and handle leaks.
+	_ = cmd.Process.Release()
 	return nil
 }
 
@@ -595,19 +606,173 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 // guarantees a fresh process so the --autoplay-policy flag actually takes effect
 // even when the user already has the browser open. Returns nil when no supported
 // Chromium browser is installed so the caller can fall back to the default one.
-func chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
+func (w *WindowsExecutor) chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
 	browser := findChromiumBrowser()
 	if browser == "" {
 		return nil
 	}
 	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
-	return exec.CommandContext(ctx, browser,
-		"--app="+target,
+	args := []string{
+		"--app=" + target,
 		"--autoplay-policy=no-user-gesture-required",
-		"--user-data-dir="+profileDir,
+		"--user-data-dir=" + profileDir,
+		"--start-fullscreen",
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--disable-session-crashed-bubble",
+	}
+	if display, ok := w.castReceiverLaunchDisplay(ctx, target); ok && display.Width > 0 && display.Height > 0 {
+		args = append(args,
+			fmt.Sprintf("--window-position=%d,%d", display.X, display.Y),
+			fmt.Sprintf("--window-size=%d,%d", display.Width, display.Height),
+		)
+	}
+	return exec.Command(browser, args...)
+}
+
+func (w *WindowsExecutor) castReceiverLaunchDisplay(ctx context.Context, target string) (DisplayInfo, bool) {
+	if parsed, err := url.Parse(target); err == nil {
+		if displayID := strings.TrimSpace(parsed.Query().Get("caatvDisplay")); displayID != "" {
+			if display, err := w.displayByID(ctx, displayID); err == nil {
+				return display, true
+			}
+		}
+	}
+	displays, err := w.Displays(ctx)
+	if err != nil || len(displays) == 0 {
+		return DisplayInfo{}, false
+	}
+	for _, display := range displays {
+		if display.Primary {
+			return display, true
+		}
+	}
+	return displays[0], true
+}
+
+// PresentCastReceiver targets the CAATV receiver window by title, waits for a
+// newly launched Chromium window to exist, then moves and foregrounds that
+// specific window. It never moves the user's unrelated foreground app.
+func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
+	if !ok {
+		return errors.New("找不到投屏接收显示器")
+	}
+	script := fmt.Sprintf(`Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class CAATVCastWindow {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+'@; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-Process -Name chrome,msedge,brave,chromium -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*CAATV Cast*' } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastWindow]::MoveWindow($h, %d, %d, %d, %d, $true); [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null; [CAATVCastWindow]::SetForegroundWindow($h) | Out-Null; if ($moved) { exit 0 }; exit 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit 1`, display.X, display.Y, display.Width, display.Height)
+	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("present cast receiver: %w", err)
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) OpenCastExternal(ctx context.Context, targetURL, displayID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := w.CloseCastExternal(ctx); err != nil {
+		return err
+	}
+	browser := findChromiumBrowser()
+	if browser == "" {
+		return errors.New("找不到可用于网页投屏的 Chromium 浏览器")
+	}
+	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
+	if !ok {
+		return errors.New("找不到网页投屏显示器")
+	}
+	profileDir := filepath.Join(os.TempDir(), "caatv-cast-page")
+	cmd := exec.Command(browser,
+		"--app="+targetURL,
+		"--new-window",
+		"--user-data-dir="+profileDir,
+		"--start-fullscreen",
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-session-crashed-bubble",
+		fmt.Sprintf("--window-position=%d,%d", display.X, display.Y),
+		fmt.Sprintf("--window-size=%d,%d", display.Width, display.Height),
 	)
+	if err := startDetached(cmd); err != nil {
+		return fmt.Errorf("launch cast page: %w", err)
+	}
+	return w.PresentCastExternal(ctx, displayID)
+}
+
+func (w *WindowsExecutor) PresentCastExternal(ctx context.Context, displayID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
+	if !ok {
+		return errors.New("找不到网页投屏显示器")
+	}
+	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-page"), "'", "''")
+	script := fmt.Sprintf(`Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class CAATVCastPageWindow {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+'@; $needle = '%s'; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastPageWindow]::MoveWindow($h, %d, %d, %d, %d, $true); [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null; [CAATVCastPageWindow]::SetForegroundWindow($h) | Out-Null; if ($moved) { exit 0 }; exit 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit 1`, profileDir, display.X, display.Y, display.Width, display.Height)
+	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("present cast page: %w", err)
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) CloseCastExternal(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-page"), "'", "''")
+	script := fmt.Sprintf(`$needle = '%s'; $matches = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }; $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }; exit 0`, profileDir)
+	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("close cast page: %w", err)
+	}
+	return nil
+}
+
+func (w *WindowsExecutor) castReceiverPresentationDisplay(ctx context.Context, displayID string) (DisplayInfo, bool) {
+	if strings.TrimSpace(displayID) != "" {
+		if display, err := w.displayByID(ctx, displayID); err == nil {
+			return display, true
+		}
+	}
+	displays, err := w.Displays(ctx)
+	if err != nil || len(displays) == 0 {
+		return DisplayInfo{}, false
+	}
+	for _, display := range displays {
+		if display.Primary {
+			return display, true
+		}
+	}
+	return displays[0], true
 }
 
 func findChromiumBrowser() string {

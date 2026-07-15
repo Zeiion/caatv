@@ -17,27 +17,32 @@ import (
 )
 
 type CastStatus struct {
-	Active              bool      `json:"active"`
-	ID                  string    `json:"id,omitempty"`
-	URL                 string    `json:"url,omitempty"`
-	Title               string    `json:"title,omitempty"`
-	Source              string    `json:"source,omitempty"`
-	Mode                string    `json:"mode,omitempty"`
-	Status              string    `json:"status,omitempty"`
-	Error               string    `json:"error,omitempty"`
-	PositionSeconds     float64   `json:"positionSeconds,omitempty"`
-	DurationSeconds     float64   `json:"durationSeconds,omitempty"`
-	PlaybackRate        float64   `json:"playbackRate,omitempty"`
-	ReceiverDisplayID   string    `json:"receiverDisplayId,omitempty"`
-	ReceiverDisplayName string    `json:"receiverDisplayName,omitempty"`
-	ReceiverUpdatedAt   time.Time `json:"receiverUpdatedAt,omitempty"`
-	CanPrevious         bool      `json:"canPrevious,omitempty"`
-	StartedAt           time.Time `json:"startedAt,omitempty"`
-	UpdatedAt           time.Time `json:"updatedAt,omitempty"`
-	ReceiverURL         string    `json:"receiverURL,omitempty"`
-	Command             string    `json:"command,omitempty"`
-	CommandValue        float64   `json:"commandValue,omitempty"`
-	CommandSeq          int       `json:"commandSeq,omitempty"`
+	Active                bool      `json:"active"`
+	ID                    string    `json:"id,omitempty"`
+	URL                   string    `json:"url,omitempty"`
+	Title                 string    `json:"title,omitempty"`
+	Source                string    `json:"source,omitempty"`
+	Mode                  string    `json:"mode,omitempty"`
+	Status                string    `json:"status,omitempty"`
+	Error                 string    `json:"error,omitempty"`
+	PositionSeconds       float64   `json:"positionSeconds,omitempty"`
+	DurationSeconds       float64   `json:"durationSeconds,omitempty"`
+	PlaybackRate          float64   `json:"playbackRate,omitempty"`
+	ReceiverKind          string    `json:"receiverKind,omitempty"`
+	ReceiverDisplayID     string    `json:"receiverDisplayId,omitempty"`
+	ReceiverDisplayName   string    `json:"receiverDisplayName,omitempty"`
+	ReceiverDisplayX      int       `json:"receiverDisplayX,omitempty"`
+	ReceiverDisplayY      int       `json:"receiverDisplayY,omitempty"`
+	ReceiverDisplayWidth  int       `json:"receiverDisplayWidth,omitempty"`
+	ReceiverDisplayHeight int       `json:"receiverDisplayHeight,omitempty"`
+	ReceiverUpdatedAt     time.Time `json:"receiverUpdatedAt,omitempty"`
+	CanPrevious           bool      `json:"canPrevious,omitempty"`
+	StartedAt             time.Time `json:"startedAt,omitempty"`
+	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
+	ReceiverURL           string    `json:"receiverURL,omitempty"`
+	Command               string    `json:"command,omitempty"`
+	CommandValue          float64   `json:"commandValue,omitempty"`
+	CommandSeq            int       `json:"commandSeq,omitempty"`
 }
 
 const (
@@ -109,6 +114,7 @@ type castControlRequest struct {
 
 type castReceiverUpdateRequest struct {
 	ID              string   `json:"id,omitempty"`
+	ReceiverKind    string   `json:"receiverKind,omitempty"`
 	Status          string   `json:"status,omitempty"`
 	Error           string   `json:"error,omitempty"`
 	PositionSeconds *float64 `json:"positionSeconds,omitempty"`
@@ -662,7 +668,7 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 	status := a.startCastPreparedLocked(prepared, now, true)
 	a.castMu.Unlock()
 	a.logEvent("投屏开始：%s -> %s（%s）", origin, status.Title, status.Source)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	status = a.activateCastTarget(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, prepared.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -678,24 +684,42 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 	}
 	receiverDisplayID := a.castSession.ReceiverDisplayID
 	receiverDisplayName := a.castSession.ReceiverDisplayName
+	receiverDisplayX := a.castSession.ReceiverDisplayX
+	receiverDisplayY := a.castSession.ReceiverDisplayY
+	receiverDisplayWidth := a.castSession.ReceiverDisplayWidth
+	receiverDisplayHeight := a.castSession.ReceiverDisplayHeight
+	receiverKind := a.castSession.ReceiverKind
+	if prepared.ReceiverDisplayID != "" && prepared.ReceiverDisplayID != receiverDisplayID {
+		receiverDisplayID = prepared.ReceiverDisplayID
+		receiverDisplayName = ""
+		receiverDisplayX = 0
+		receiverDisplayY = 0
+		receiverDisplayWidth = 0
+		receiverDisplayHeight = 0
+	}
 	if rememberPrevious {
 		a.pushPreviousCastLocked(a.castSession, now)
 	}
 	a.castSession = CastStatus{
-		Active:              true,
-		ID:                  sessionID,
-		URL:                 prepared.URL,
-		Title:               prepared.Title,
-		Source:              prepared.Source,
-		Mode:                prepared.Mode,
-		Status:              "loading",
-		ReceiverDisplayID:   receiverDisplayID,
-		ReceiverDisplayName: receiverDisplayName,
-		StartedAt:           now,
-		UpdatedAt:           now,
-		ReceiverURL:         a.primaryURL + "/cast",
-		Command:             "load",
-		CommandSeq:          nextSeq,
+		Active:                true,
+		ID:                    sessionID,
+		URL:                   prepared.URL,
+		Title:                 prepared.Title,
+		Source:                prepared.Source,
+		Mode:                  prepared.Mode,
+		Status:                "loading",
+		ReceiverKind:          receiverKind,
+		ReceiverDisplayID:     receiverDisplayID,
+		ReceiverDisplayName:   receiverDisplayName,
+		ReceiverDisplayX:      receiverDisplayX,
+		ReceiverDisplayY:      receiverDisplayY,
+		ReceiverDisplayWidth:  receiverDisplayWidth,
+		ReceiverDisplayHeight: receiverDisplayHeight,
+		StartedAt:             now,
+		UpdatedAt:             now,
+		ReceiverURL:           a.primaryURL + "/cast",
+		Command:               "load",
+		CommandSeq:            nextSeq,
 	}
 	return a.castStatusResponseLocked()
 }
@@ -866,7 +890,7 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 	a.castMu.Unlock()
 
 	a.logEvent("投屏上一条：%s -> %s", origin, status.Title)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	status = a.activateCastTarget(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -881,16 +905,36 @@ func (a *App) handoffCastToDisplay(ctx context.Context, target string) (CastStat
 
 	a.castMu.RLock()
 	active := a.castSession.Active
+	receiverKind := a.castSession.ReceiverKind
+	mode := a.castSession.Mode
 	a.castMu.RUnlock()
 	if !active {
 		return CastStatus{}, errors.New("当前没有投屏内容")
 	}
 
-	if err := a.executor.SystemCommand(ctx, "window_move_display_"+target); err != nil {
-		return CastStatus{}, fmt.Errorf("移动投屏窗口失败：%w", err)
+	if strings.EqualFold(mode, "page") {
+		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+			if err := presenter.PresentCastExternal(context.WithoutCancel(ctx), target); err != nil {
+				return CastStatus{}, fmt.Errorf("呈现网页投屏窗口失败：%w", err)
+			}
+		} else if receiverKind != "tauri" {
+			if presenter, ok := a.executor.(control.CastReceiverPresenter); ok {
+				if err := presenter.PresentCastReceiver(context.WithoutCancel(ctx), target); err != nil {
+					return CastStatus{}, fmt.Errorf("呈现投屏窗口失败：%w", err)
+				}
+			}
+		}
+	} else if receiverKind != "tauri" {
+		if presenter, ok := a.executor.(control.CastReceiverPresenter); ok {
+			if err := presenter.PresentCastReceiver(context.WithoutCancel(ctx), target); err != nil {
+				return CastStatus{}, fmt.Errorf("呈现投屏窗口失败：%w", err)
+			}
+		} else if err := a.executor.SystemCommand(ctx, "window_move_display_"+target); err != nil {
+			return CastStatus{}, fmt.Errorf("移动投屏窗口失败：%w", err)
+		}
 	}
 
-	displayID, displayName := a.describeCastDisplayTarget(ctx, target)
+	display := a.describeCastDisplayTarget(ctx, target)
 
 	a.castMu.Lock()
 	defer a.castMu.Unlock()
@@ -900,10 +944,14 @@ func (a *App) handoffCastToDisplay(ctx context.Context, target string) (CastStat
 	a.castSession.CommandSeq++
 	a.castSession.Command = "handoff_display"
 	a.castSession.CommandValue = 0
-	a.castSession.ReceiverDisplayID = displayID
-	a.castSession.ReceiverDisplayName = displayName
+	a.castSession.ReceiverDisplayID = display.ID
+	a.castSession.ReceiverDisplayName = display.Name
+	a.castSession.ReceiverDisplayX = display.X
+	a.castSession.ReceiverDisplayY = display.Y
+	a.castSession.ReceiverDisplayWidth = display.Width
+	a.castSession.ReceiverDisplayHeight = display.Height
 	a.castSession.UpdatedAt = time.Now()
-	a.logEvent("投屏移到显示器：%s", displayName)
+	a.logEvent("投屏移到显示器：%s", display.Name)
 	return a.castStatusResponseLocked(), nil
 }
 
@@ -924,6 +972,9 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 	if !status.Active || strings.TrimSpace(status.URL) == "" {
 		return errors.New("当前没有可打开的投屏内容")
 	}
+	if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+		return presenter.OpenCastExternal(context.WithoutCancel(ctx), status.URL, status.ReceiverDisplayID)
+	}
 	return a.executor.Launch(ctx, store.Launcher{
 		ID:       "cast-external",
 		Name:     firstNonEmpty(strings.TrimSpace(status.Title), "CAATV Cast"),
@@ -933,15 +984,61 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 	})
 }
 
+func (a *App) activateCastTarget(ctx context.Context, before CastStatus, now time.Time, status CastStatus) CastStatus {
+	if before.Active && strings.EqualFold(before.Mode, "page") {
+		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+			if err := presenter.CloseCastExternal(context.WithoutCancel(ctx)); err != nil {
+				a.logger.Printf("previous cast page close failed: %v", err)
+			}
+		}
+	}
+	if !strings.EqualFold(status.Mode, "page") {
+		a.launchCastReceiverIfNeeded(ctx, before, now, status)
+		return status
+	}
+
+	openError := a.openExternalCastTarget(context.WithoutCancel(ctx), status)
+	a.castMu.Lock()
+	if a.castSession.Active && a.castSession.ID == status.ID {
+		a.castSession.Command = "open_external"
+		a.castSession.UpdatedAt = time.Now()
+		if openError != nil {
+			a.castSession.Status = "error"
+			a.castSession.Error = openError.Error()
+		} else {
+			a.castSession.Status = "loaded"
+			a.castSession.Error = ""
+		}
+		status = a.castStatusResponseLocked()
+	}
+	a.castMu.Unlock()
+	if openError != nil {
+		a.logger.Printf("cast page launch failed: %v", openError)
+	} else {
+		a.logEvent("投屏网页已在目标屏打开：%s", status.Title)
+	}
+	return status
+}
+
 func (a *App) launchCastReceiverIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus) {
-	if !shouldLaunchCastReceiver(before, now) {
+	launchRequired := shouldLaunchCastReceiver(before, now)
+	launchCtx := context.WithoutCancel(ctx)
+	if launchRequired {
+		if err := a.openCastReceiver(launchCtx, status); err != nil {
+			a.logger.Printf("cast receiver launch failed: %v", err)
+			return
+		}
+		a.setActiveCastReceiverKind(status.ID, "browser")
+		a.logEvent("投屏接收页已拉起：%s", firstNonEmpty(status.ReceiverURL, a.primaryURL+"/cast"))
+	}
+	if !launchRequired && before.ReceiverKind == "tauri" {
 		return
 	}
-	if err := a.openCastReceiver(ctx, status); err != nil {
-		a.logger.Printf("cast receiver launch failed: %v", err)
-		return
+	if presenter, ok := a.executor.(control.CastReceiverPresenter); ok {
+		if err := presenter.PresentCastReceiver(launchCtx, status.ReceiverDisplayID); err != nil {
+			a.logger.Printf("cast receiver presentation failed: %v", err)
+		}
 	}
-	a.logEvent("投屏接收页已拉起：%s", firstNonEmpty(status.ReceiverURL, a.primaryURL+"/cast"))
 }
 
 func shouldLaunchCastReceiver(before CastStatus, now time.Time) bool {
@@ -984,15 +1081,20 @@ func (a *App) recoverCastReceiverIfNeeded(ctx context.Context, now time.Time) bo
 		a.logger.Printf("cast receiver auto-recover failed: %v", err)
 		return false
 	}
+	a.setActiveCastReceiverKind(status.ID, "browser")
+	if presenter, ok := a.executor.(control.CastReceiverPresenter); ok {
+		if err := presenter.PresentCastReceiver(context.WithoutCancel(ctx), status.ReceiverDisplayID); err != nil {
+			a.logger.Printf("cast receiver recovery presentation failed: %v", err)
+		}
+	}
 	a.logEvent("投屏接收页掉线，已自动重新拉起：%s", status.Title)
 	return true
 }
 
 // castReceiverRecoveryTargetLocked decides whether the live media cast needs its
-// receiver relaunched. It only acts on a receiver that was alive (heartbeat seen)
-// and then went silent past the recovery threshold, with a cooldown between
-// attempts. Casts that never reported a heartbeat are left to the start-grace
-// error path so a slow first launch is not duplicated. Caller holds castMu.
+// receiver relaunched. It recovers both receivers that went silent and initial
+// launches that never produced a heartbeat, with a cooldown between attempts.
+// Caller holds castMu.
 func (a *App) castReceiverRecoveryTargetLocked(now time.Time) (CastStatus, bool) {
 	session := a.castSession
 	if !session.Active || !strings.EqualFold(session.Mode, "media") {
@@ -1001,7 +1103,11 @@ func (a *App) castReceiverRecoveryTargetLocked(now time.Time) (CastStatus, bool)
 	if strings.EqualFold(session.Status, "ended") || strings.EqualFold(session.Status, "stopped") {
 		return CastStatus{}, false
 	}
-	if session.ReceiverUpdatedAt.IsZero() || now.Sub(session.ReceiverUpdatedAt) <= castReceiverRecoverAfter {
+	if session.ReceiverUpdatedAt.IsZero() {
+		if session.StartedAt.IsZero() || now.Sub(session.StartedAt) <= castReceiverStartGrace {
+			return CastStatus{}, false
+		}
+	} else if now.Sub(session.ReceiverUpdatedAt) <= castReceiverRecoverAfter {
 		return CastStatus{}, false
 	}
 	if !a.castReceiverRelaunchAt.IsZero() && now.Sub(a.castReceiverRelaunchAt) < castReceiverRecoverCooldown {
@@ -1015,6 +1121,17 @@ func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 	if receiverURL == "" {
 		receiverURL = a.primaryURL + "/cast"
 	}
+	if parsed, err := url.Parse(receiverURL); err == nil {
+		query := parsed.Query()
+		if status.ID != "" {
+			query.Set("caatvCast", status.ID)
+		}
+		if status.ReceiverDisplayID != "" {
+			query.Set("caatvDisplay", status.ReceiverDisplayID)
+		}
+		parsed.RawQuery = query.Encode()
+		receiverURL = parsed.String()
+	}
 	return a.executor.Launch(ctx, store.Launcher{
 		ID:       "cast-receiver",
 		Name:     "CAATV Cast Receiver",
@@ -1027,25 +1144,58 @@ func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus, bool) {
 	a.castMu.Lock()
 	defer a.castMu.Unlock()
+	receiverKind := sanitizeCastReceiverKind(req.ReceiverKind)
+	receiverStatus := sanitizeCastStatus(req.Status)
+	if receiverStatus == "idle" && receiverKind == "" {
+		receiverKind = "browser"
+	}
 	if !a.castSession.Active {
-		if strings.EqualFold(strings.TrimSpace(req.Status), "idle") {
+		if receiverStatus == "offline" && receiverKind != "" && receiverKind == a.castSession.ReceiverKind {
+			a.castSession.ReceiverKind = ""
+			a.castSession.ReceiverUpdatedAt = time.Time{}
+			a.castSession.UpdatedAt = time.Now()
+			return a.castStatusResponseLocked(), false
+		}
+		if receiverStatus == "idle" && shouldAcceptIdleCastReceiver(a.castSession, receiverKind, time.Now()) {
 			a.castSession.Status = "idle"
+			a.castSession.ReceiverKind = receiverKind
 			a.castSession.ReceiverUpdatedAt = time.Now()
 			a.castSession.ReceiverURL = a.primaryURL + "/cast"
 			a.castSession.UpdatedAt = a.castSession.ReceiverUpdatedAt
 		}
 		return a.castStatusResponseLocked(), false
 	}
+	if req.ID == "" && receiverStatus == "idle" {
+		return a.castStatusResponseLocked(), false
+	}
 	if req.ID != "" && req.ID != a.castSession.ID {
+		return a.castStatusResponseLocked(), false
+	}
+	if receiverStatus == "offline" {
+		if receiverKind != "" && receiverKind == a.castSession.ReceiverKind {
+			a.castSession.ReceiverKind = ""
+			a.castSession.ReceiverUpdatedAt = time.Time{}
+			a.castSession.UpdatedAt = time.Now()
+		}
+		return a.castStatusResponseLocked(), false
+	}
+	if !shouldAcceptActiveCastReceiver(a.castSession.ReceiverKind, receiverKind) {
 		return a.castStatusResponseLocked(), false
 	}
 
 	before := a.castSession
-	status := sanitizeCastStatus(req.Status)
+	status := receiverStatus
 	if status != "" {
 		a.castSession.Status = status
 	}
-	a.castSession.Error = strings.TrimSpace(req.Error)
+	if receiverKind != "" {
+		a.castSession.ReceiverKind = receiverKind
+	}
+	if receiverError := strings.TrimSpace(req.Error); receiverError != "" {
+		a.castSession.Error = receiverError
+	} else if status == "playing" || status == "loaded" {
+		a.castSession.Error = ""
+	}
 	if req.PositionSeconds != nil {
 		a.castSession.PositionSeconds = clampSeconds(*req.PositionSeconds)
 	}
@@ -1065,6 +1215,9 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		a.castSession.Error = firstNonEmpty(a.castSession.Error, "投屏接收页已关闭")
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
+		if receiverKind == "browser" {
+			a.castSession.ReceiverUpdatedAt = time.Time{}
+		}
 	}
 	if status == "ended" && len(a.castQueue) > 0 {
 		previousTitle := a.castSession.Title
@@ -1085,6 +1238,35 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 }
 
+func shouldAcceptIdleCastReceiver(session CastStatus, receiverKind string, now time.Time) bool {
+	if receiverKind == "" {
+		return false
+	}
+	if receiverKind == "tauri" || session.ReceiverKind != "tauri" {
+		return true
+	}
+	return session.ReceiverUpdatedAt.IsZero() || now.Sub(session.ReceiverUpdatedAt) > castReceiverStaleAfter
+}
+
+func shouldAcceptActiveCastReceiver(currentKind, receiverKind string) bool {
+	if currentKind == "" || receiverKind == "" || currentKind == receiverKind {
+		return true
+	}
+	return receiverKind == "tauri"
+}
+
+func (a *App) setActiveCastReceiverKind(id, receiverKind string) {
+	receiverKind = sanitizeCastReceiverKind(receiverKind)
+	if receiverKind == "" {
+		return
+	}
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if a.castSession.Active && a.castSession.ID == id {
+		a.castSession.ReceiverKind = receiverKind
+	}
+}
+
 func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
 	if before.Active != after.Active || before.ID != after.ID || before.URL != after.URL {
 		return true
@@ -1099,6 +1281,7 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castMu.Lock()
 	wasActive := a.castSession.Active
 	title := a.castSession.Title
+	mode := a.castSession.Mode
 	if a.castSession.Active {
 		a.logEvent("投屏停止：%s -> %s", origin, title)
 	}
@@ -1112,10 +1295,21 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.PlaybackRate = 0
 	a.castSession.ReceiverDisplayID = ""
 	a.castSession.ReceiverDisplayName = ""
+	a.castSession.ReceiverDisplayX = 0
+	a.castSession.ReceiverDisplayY = 0
+	a.castSession.ReceiverDisplayWidth = 0
+	a.castSession.ReceiverDisplayHeight = 0
 	a.castSession.UpdatedAt = time.Now()
 	a.castSession.ReceiverURL = a.primaryURL + "/cast"
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
+	if wasActive && strings.EqualFold(mode, "page") {
+		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+			if err := presenter.CloseCastExternal(context.Background()); err != nil {
+				a.logger.Printf("cast page close failed: %v", err)
+			}
+		}
+	}
 	if wasActive {
 		a.notifyDLNAEventSubscribers("AVTransport")
 	}
@@ -1309,7 +1503,7 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
 	a.logEvent("投屏播放队列：%s -> %s", origin, status.Title)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	status = a.activateCastTarget(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -1377,7 +1571,16 @@ func cloneCastQueue(items []CastQueueItem) []CastQueueItem {
 	return cloned
 }
 
-func (a *App) describeCastDisplayTarget(ctx context.Context, target string) (string, string) {
+type castDisplayTarget struct {
+	ID     string
+	Name   string
+	X      int
+	Y      int
+	Width  int
+	Height int
+}
+
+func (a *App) describeCastDisplayTarget(ctx context.Context, target string) castDisplayTarget {
 	displays, displayError := a.displaySnapshot(ctx)
 	if displayError == "" {
 		for _, display := range displays {
@@ -1386,11 +1589,18 @@ func (a *App) describeCastDisplayTarget(ctx context.Context, target string) (str
 				if id == "" && display.Index > 0 {
 					id = fmt.Sprintf("display-%d", display.Index)
 				}
-				return id, castDisplayLabel(display)
+				return castDisplayTarget{
+					ID:     id,
+					Name:   castDisplayLabel(display),
+					X:      display.X,
+					Y:      display.Y,
+					Width:  display.Width,
+					Height: display.Height,
+				}
 			}
 		}
 	}
-	return target, strings.ToUpper(target)
+	return castDisplayTarget{ID: target, Name: strings.ToUpper(target)}
 }
 
 func castDisplayMatches(display control.DisplayInfo, target string) bool {
@@ -1569,8 +1779,17 @@ func castStatusForAction(action, fallback string) string {
 
 func sanitizeCastStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "loading", "loaded", "playing", "paused", "ended", "stopped", "error":
+	case "idle", "loading", "loaded", "playing", "paused", "ended", "stopped", "error", "offline":
 		return strings.ToLower(strings.TrimSpace(status))
+	default:
+		return ""
+	}
+}
+
+func sanitizeCastReceiverKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "tauri", "browser":
+		return strings.ToLower(strings.TrimSpace(kind))
 	default:
 		return ""
 	}

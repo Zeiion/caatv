@@ -58,6 +58,7 @@
   }
 
   body.command-drawer-open,
+  body.command-search-open,
   body.mobile-tab-sheet-open {
     @apply overflow-hidden;
   }
@@ -549,6 +550,147 @@
 
   .command-stack .panel {
     @apply border-0 bg-transparent p-0 shadow-none backdrop-blur-none;
+  }
+
+  /* ---- Redesign: 4-tab IA shell ---- */
+  .app-content {
+    @apply block;
+  }
+
+  .app-content .command-sheet {
+    grid-template-rows: none;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .app-content .command-stack {
+    overflow: visible !important;
+  }
+
+  .topbar-actions {
+    @apply flex flex-none items-center gap-2;
+  }
+
+  .topbar-icon-button {
+    @apply grid h-11 w-11 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.05] text-[1.15rem] text-caa-text transition hover:border-caa-lineStrong active:scale-95;
+  }
+
+  .topbar-icon-button.is-active {
+    @apply border-caa-accent/40 bg-caa-accent/20;
+  }
+
+  .sub-tab-bar {
+    @apply flex gap-1.5 overflow-x-auto rounded-full border border-caa-line bg-white/[0.03] p-1.5;
+  }
+
+  .sub-tab-button {
+    @apply min-h-11 flex-none cursor-pointer rounded-full border border-transparent bg-transparent px-4 text-[0.92rem] font-bold text-caa-muted transition;
+  }
+
+  .sub-tab-button.is-active {
+    @apply border-caa-accent/30 bg-caa-accent/20 text-caa-text;
+  }
+
+  .control-panel {
+    @apply grid gap-3;
+  }
+
+  .control-mode-switch {
+    @apply grid w-full;
+  }
+
+  .control-mode-switch .mode-switch-button {
+    @apply min-h-11;
+  }
+
+  /* Enforce an intentional stacking order inside the control tab, overriding
+     the responsive order utilities (incl. order-first = -9999) the cockpit
+     layout applied to these now-shared classes. !important is required because
+     several media queries re-assign order on the same single-class selectors. */
+  .control-panel > .control-mode-switch { order: 0 !important; }
+  .control-panel > .mode-panel { order: 1 !important; }
+  .control-panel > .media-remote-panel { order: 2 !important; }
+  .control-panel > .control-scenes-disclosure { order: 3 !important; }
+  .control-panel > .simple-remote-panel { order: 4 !important; }
+  .control-panel > .control-sleep-disclosure { order: 5 !important; }
+
+  .panel-disclosure {
+    @apply overflow-hidden rounded-lg border border-caa-line bg-white/[0.025];
+  }
+
+  .panel-disclosure > summary {
+    @apply flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-caa-text;
+  }
+
+  .panel-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .panel-disclosure > summary > span:first-child {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .panel-disclosure > summary strong {
+    @apply text-[0.95rem] font-semibold;
+  }
+
+  .panel-disclosure > summary small {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.76rem] text-caa-muted;
+  }
+
+  .disclosure-action {
+    @apply flex-none text-[0.76rem] font-semibold text-caa-cool;
+  }
+
+  .panel-disclosure[open] .disclosure-action {
+    font-size: 0;
+  }
+
+  .panel-disclosure[open] .disclosure-action::after {
+    @apply text-[0.76rem];
+    content: "收起";
+  }
+
+  .control-disclosure > section {
+    @apply m-2 mt-0;
+  }
+
+  .panel-disclosure-body {
+    @apply grid gap-2 p-2 pt-0;
+  }
+
+  .cast-library-disclosure .cast-queue-card,
+  .cast-library-disclosure .cast-favorites-card,
+  .cast-library-disclosure .cast-history-card {
+    @apply mb-0;
+  }
+
+  .bottom-nav {
+    @apply fixed inset-x-0 bottom-0 z-30 mx-auto grid max-w-[760px] grid-cols-4 gap-1 border-t border-caa-lineStrong bg-[rgba(9,13,18,0.96)] px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.45rem)] backdrop-blur;
+  }
+
+  .bottom-nav-button {
+    @apply grid cursor-pointer place-items-center gap-1 rounded-lg border border-transparent bg-transparent py-1.5 text-[0.72rem] font-bold text-caa-muted transition active:scale-95;
+  }
+
+  .bottom-nav-button .bottom-nav-icon {
+    @apply text-[1.3rem] leading-none;
+  }
+
+  .bottom-nav-button.is-active {
+    @apply text-caa-text;
+  }
+
+  .bottom-nav-button.is-active .bottom-nav-icon {
+    @apply text-caa-accent;
+  }
+
+  .command-search-panel {
+    @apply fixed inset-0 z-40 flex flex-col gap-3 bg-[rgba(6,9,13,0.92)] p-4 pt-[calc(env(safe-area-inset-top)+1rem)] backdrop-blur;
+  }
+
+  .command-search-close {
+    @apply grid h-8 w-8 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.06] text-[1.1rem] text-caa-muted;
   }
 
   .remote-cockpit {
@@ -1232,11 +1374,17 @@
   }
 
   body.is-simple-remote .thumb-flow-panel,
+  body.is-simple-remote .control-mode-switch,
+  body.is-simple-remote .control-disclosure,
   body.is-simple-remote .mode-panel,
   body.is-simple-remote .sleep-card,
   body.is-simple-remote .media-remote-panel,
   body.is-simple-remote .smart-panel {
     @apply hidden;
+  }
+
+  body.is-simple-remote .control-panel > .simple-remote-panel {
+    order: 0 !important;
   }
 
   .media-remote-panel {
@@ -1392,6 +1540,9 @@
   body.access-large-text .primary-button,
   body.access-large-text .remote-key-button,
   body.access-large-text .tab-button,
+  body.access-large-text .bottom-nav-button,
+  body.access-large-text .sub-tab-button,
+  body.access-large-text .sub-category-button,
   body.access-large-text .mode-switch-button,
   body.access-large-text .sleep-preset-button {
     @apply min-h-[58px] text-[1rem];
@@ -1439,6 +1590,9 @@
   body.access-high-contrast .primary-button,
   body.access-high-contrast .remote-key-button,
   body.access-high-contrast .tab-button,
+  body.access-high-contrast .bottom-nav-button,
+  body.access-high-contrast .sub-tab-button,
+  body.access-high-contrast .sub-category-button,
   body.access-high-contrast .mode-switch-button,
   body.access-high-contrast .simple-remote-button {
     @apply border-caa-lineStrong bg-white/[0.08];
@@ -1447,6 +1601,9 @@
   body.access-high-contrast .action-strong,
   body.access-high-contrast .primary-button,
   body.access-high-contrast .tab-button.is-active,
+  body.access-high-contrast .bottom-nav-button.is-active,
+  body.access-high-contrast .sub-tab-button.is-active,
+  body.access-high-contrast .sub-category-button.is-active,
   body.access-high-contrast .mode-switch-button.is-active,
   body.access-high-contrast .simple-remote-primary {
     @apply border-caa-accent/70 bg-caa-accent/25;
@@ -3217,7 +3374,7 @@
     }
 
     .cast-control-grid {
-      grid-template-columns: minmax(0, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -3712,5 +3869,36 @@
   .command-drawer.hidden,
   .mobile-tab-sheet.hidden {
     display: none;
+  }
+
+  @media (max-width: 760px) and (max-height: 700px) and (orientation: portrait) {
+    .control-header {
+      @apply px-2.5 py-2;
+    }
+
+    #controllerState,
+    .command-sheet-head,
+    .mode-panel .mode-header,
+    .mode-panel .mode-help,
+    .mode-panel .remote-hint,
+    .remote-key-row {
+      @apply hidden;
+    }
+
+    .sub-tab-bar {
+      @apply p-0.5;
+    }
+
+    .mode-panel {
+      @apply p-2.5;
+    }
+
+    .dpad-shell {
+      @apply mt-0;
+    }
+
+    .touchpad {
+      @apply mt-0 min-h-[190px];
+    }
   }
 }

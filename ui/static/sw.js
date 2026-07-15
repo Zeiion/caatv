@@ -1,4 +1,4 @@
-const CACHE_NAME = "caatv-shell-v13";
+const CACHE_NAME = "caatv-shell-v20";
 const STATIC_ASSETS = [
   "/",
   "/remote",

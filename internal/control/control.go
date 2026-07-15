@@ -51,6 +51,22 @@ type DisplayCapabilityProbe interface {
 	DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error)
 }
 
+// CastReceiverPresenter is implemented by executors that can target the
+// dedicated cast receiver window instead of moving whichever app happens to be
+// in the foreground.
+type CastReceiverPresenter interface {
+	PresentCastReceiver(ctx context.Context, displayID string) error
+}
+
+// CastExternalPresenter opens and repositions the real browser window used for
+// page-mode casts. It keeps the page content, rather than only the receiver
+// status window, on the display selected from the phone.
+type CastExternalPresenter interface {
+	OpenCastExternal(ctx context.Context, targetURL, displayID string) error
+	PresentCastExternal(ctx context.Context, displayID string) error
+	CloseCastExternal(ctx context.Context) error
+}
+
 type ForegroundWindowInfo struct {
 	Title        string `json:"title"`
 	Process      string `json:"process,omitempty"`

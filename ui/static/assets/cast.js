@@ -1,23 +1,22 @@
 const castUI = {};
 let castStatus = null;
+let castLastID = "";
 let castLastURL = "";
 let castLastMode = "";
 let castLastCommandSeq = 0;
 let castLastReportAt = 0;
 let castLastEventKey = "";
-let castExternalOpenedForID = "";
 let castEventsPrimed = false;
 let castOsdTimer = 0;
 let castOsdVolume = 50;
 let castOsdMuted = false;
-let castFrameFallbackTimer = 0;
-let castFrameLoadedForID = "";
 let castMediaRetry = 0;
 let castMediaRetryTimer = 0;
 let castResumeTarget = 0;
 let castGateActive = false;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 const CAST_MEDIA_MAX_RETRY = 3;
+const CAST_RECEIVER_KIND = new URL(window.location.href).searchParams.get("receiver") === "tauri" ? "tauri" : "browser";
 
 document.addEventListener("DOMContentLoaded", () => {
   castUI.osd = document.getElementById("castOsd");
@@ -74,12 +73,6 @@ function bindReceiverStateEvents() {
   video.addEventListener("timeupdate", () => reportReceiverState(video.paused ? "paused" : "playing"));
   video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
   video.addEventListener("error", handleCastMediaError);
-  castUI.frame.addEventListener("load", () => {
-    castFrameLoadedForID = castStatus?.id || "";
-    clearCastFrameFallback();
-    castUI.externalPanel?.classList.add("hidden");
-    reportReceiverState("loaded", true);
-  });
 }
 
 async function refreshCastStatus() {
@@ -246,16 +239,20 @@ function formatDuration(seconds) {
 
 function renderCastStatus(status) {
   castStatus = status;
+  if (status.active && !castReceiverOwns(status)) {
+    renderPassiveReceiver();
+    return;
+  }
   if (!status.active) {
     castUI.idle.classList.remove("hidden");
     castUI.stage.classList.add("hidden");
     castUI.video.pause();
     castUI.video.removeAttribute("src");
     castUI.frame.removeAttribute("src");
+    castLastID = "";
     castLastURL = "";
     castLastMode = "";
     castLastReportAt = 0;
-    castExternalOpenedForID = "";
     castUI.externalPanel?.classList.add("hidden");
     window.clearTimeout(castMediaRetryTimer);
     castMediaRetry = 0;
@@ -270,7 +267,7 @@ function renderCastStatus(status) {
   castUI.source.textContent = `${status.source || "CAATV Cast"} · ${status.mode || "page"}`;
   castUI.openLink.href = status.url;
 
-  if (status.url !== castLastURL || status.mode !== castLastMode) {
+  if (status.id !== castLastID || status.url !== castLastURL || status.mode !== castLastMode) {
     loadCastTarget(status);
   }
   if (status.commandSeq > castLastCommandSeq) {
@@ -280,9 +277,9 @@ function renderCastStatus(status) {
 }
 
 function loadCastTarget(status) {
+  castLastID = status.id || "";
   castLastURL = status.url;
   castLastMode = status.mode;
-  clearCastFrameFallback();
   const isMedia = status.mode === "media";
   castUI.video.classList.toggle("hidden", !isMedia);
   castUI.frame.classList.toggle("hidden", isMedia);
@@ -305,41 +302,12 @@ function loadCastTarget(status) {
   } else {
     castUI.video.pause();
     castUI.video.removeAttribute("src");
-    castFrameLoadedForID = "";
     hideCastGate();
-    castUI.frame.src = status.url;
-    reportReceiverState("loading", true);
-    scheduleCastFrameFallback(status);
-  }
-}
-
-function maybeOpenExternalCast(status) {
-  if (!status?.id || castExternalOpenedForID === status.id) {
-    return;
-  }
-  castExternalOpenedForID = status.id;
-  window.setTimeout(() => {
-    sendCastControl("open_external");
-  }, 120);
-}
-
-function scheduleCastFrameFallback(status) {
-  clearCastFrameFallback();
-  castFrameFallbackTimer = window.setTimeout(() => {
-    if (!castStatus?.active || castStatus.id !== status.id || castFrameLoadedForID === status.id) {
-      return;
-    }
+    castUI.frame.removeAttribute("src");
+    castUI.frame.classList.add("hidden");
     castUI.externalPanel?.classList.remove("hidden");
-    maybeOpenExternalCast(status);
-  }, 2500);
-}
-
-function clearCastFrameFallback() {
-  if (!castFrameFallbackTimer) {
-    return;
+    reportReceiverState("loaded", true);
   }
-  window.clearTimeout(castFrameFallbackTimer);
-  castFrameFallbackTimer = 0;
 }
 
 // playCastVideo guarantees the receiver actually starts playing: it first tries
@@ -564,7 +532,6 @@ function applyCastCommand(status) {
       renderCastStatus({ active: false });
       break;
     case "open_external":
-      maybeOpenExternalCast(status);
       break;
   }
 }
@@ -627,7 +594,7 @@ function isLocalCastVideoVisible(video = castUI.video) {
 }
 
 function reportReceiverState(status, force = false, error = "") {
-  if (!castStatus?.active) {
+  if (!castStatus?.active || !castReceiverOwns(castStatus)) {
     return;
   }
   const now = Date.now();
@@ -638,6 +605,7 @@ function reportReceiverState(status, force = false, error = "") {
 
   const payload = {
     id: castStatus.id,
+    receiverKind: CAST_RECEIVER_KIND,
     status,
   };
   if (error) {
@@ -674,7 +642,7 @@ function reportReceiverPresence() {
   fetch("/api/cast/receiver", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ status: "idle" }),
+    body: JSON.stringify({ receiverKind: CAST_RECEIVER_KIND, status: "idle" }),
   }).catch(() => {});
 }
 
@@ -696,15 +664,43 @@ function currentReceiverStatus() {
 }
 
 function reportReceiverClosing() {
-  if (!castStatus?.active || castStatus.mode !== "media" || !navigator.sendBeacon) {
+  if (CAST_RECEIVER_KIND === "tauri" || !navigator.sendBeacon) {
+    return;
+  }
+  const activeMediaOwner = castStatus?.active && castReceiverOwns(castStatus) && castStatus.mode === "media";
+  const inactiveReceiver = !castStatus?.active;
+  if (!activeMediaOwner && !inactiveReceiver) {
     return;
   }
   const payload = JSON.stringify({
-    id: castStatus.id,
-    status: "stopped",
-    error: "投屏接收页已关闭",
+    id: activeMediaOwner ? castStatus.id : "",
+    receiverKind: CAST_RECEIVER_KIND,
+    status: activeMediaOwner ? "stopped" : "offline",
+    error: activeMediaOwner ? "投屏接收页已关闭" : "",
   });
   navigator.sendBeacon("/api/cast/receiver", new Blob([payload], { type: "application/json" }));
+}
+
+function castReceiverOwns(status) {
+  const selectedKind = String(status?.receiverKind || "").trim();
+  if (!selectedKind || selectedKind === CAST_RECEIVER_KIND) {
+    return true;
+  }
+  return CAST_RECEIVER_KIND === "tauri";
+}
+
+function renderPassiveReceiver() {
+  castUI.idle.classList.remove("hidden");
+  castUI.stage.classList.add("hidden");
+  castUI.video.pause();
+  castUI.video.removeAttribute("src");
+  castUI.frame.removeAttribute("src");
+  castUI.externalPanel?.classList.add("hidden");
+  castLastID = "";
+  castLastURL = "";
+  castLastMode = "";
+  castLastReportAt = 0;
+  hideCastGate();
 }
 
 async function sendCastControl(action) {

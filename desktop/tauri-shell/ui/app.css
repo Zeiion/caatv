@@ -306,6 +306,23 @@ button:disabled {
   background: #05070a;
 }
 
+body.is-cast-presentation .shell {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+body.is-cast-presentation .shell-header,
+body.is-cast-presentation .launcher-panel,
+body.is-cast-presentation .ops-grid {
+  display: none;
+}
+
+body.is-cast-presentation .shell-stage {
+  border: 0;
+  border-radius: 0;
+}
+
 @media (max-width: 1120px) {
   .shell-header,
   .launcher-panel,

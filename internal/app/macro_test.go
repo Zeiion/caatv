@@ -565,6 +565,7 @@ type recordingExecutor struct {
 	mu        sync.Mutex
 	calls     []string
 	failCalls map[string]error
+	launchers []store.Launcher
 }
 
 func (r *recordingExecutor) Name() string {
@@ -648,6 +649,9 @@ func (r *recordingExecutor) SystemCommand(_ context.Context, action string) erro
 }
 
 func (r *recordingExecutor) Launch(_ context.Context, launcher store.Launcher) error {
+	r.mu.Lock()
+	r.launchers = append(r.launchers, launcher)
+	r.mu.Unlock()
 	call := "launch:" + launcher.ID
 	r.record(call)
 	return r.errFor(call)

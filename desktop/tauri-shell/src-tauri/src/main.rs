@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+use std::fs;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
-    fs,
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     process::{Child, Command, Stdio},
@@ -19,6 +20,62 @@ use tauri::{
 const MAIN_WINDOW: &str = "main";
 fn managed_sidecar() -> &'static Mutex<Option<Child>> {
     SIDECAR_CHILD.get_or_init(|| Mutex::new(None))
+}
+
+fn saved_cast_window_state() -> &'static Mutex<Option<CastWindowState>> {
+    CAST_WINDOW_STATE.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Clone, Copy)]
+struct CastWindowState {
+    visible: bool,
+    minimized: bool,
+    fullscreen: bool,
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalCastStatus {
+    active: bool,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    receiver_display_id: String,
+    #[serde(default)]
+    receiver_display_x: i32,
+    #[serde(default)]
+    receiver_display_y: i32,
+    #[serde(default)]
+    receiver_display_width: u32,
+    #[serde(default)]
+    receiver_display_height: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastDisplayBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl LocalCastStatus {
+    fn display_bounds(&self) -> Option<CastDisplayBounds> {
+        if self.receiver_display_width == 0 || self.receiver_display_height == 0 {
+            return None;
+        }
+        Some(CastDisplayBounds {
+            x: self.receiver_display_x,
+            y: self.receiver_display_y,
+            width: self.receiver_display_width,
+            height: self.receiver_display_height,
+        })
+    }
 }
 
 fn stop_sidecar_impl() -> Result<(), String> {
@@ -112,12 +169,14 @@ fn extract_embedded_sidecar() -> Result<std::path::PathBuf, String> {
     Err("当前仅配置 Windows x64 内置 CAATV 服务".to_string())
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
 fn local_app_data_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
 fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in bytes {
@@ -155,6 +214,7 @@ fn local_service_ready() -> bool {
 #[cfg(windows)]
 const AUTOSTART_NAME: &str = "CAATV Desktop";
 static SIDECAR_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+static CAST_WINDOW_STATE: OnceLock<Mutex<Option<CastWindowState>>> = OnceLock::new();
 #[cfg(all(windows, target_arch = "x86_64"))]
 const SIDECAR_BYTES: &[u8] = include_bytes!("../binaries/caatv-server-x86_64-pc-windows-msvc.exe");
 
@@ -170,12 +230,17 @@ fn main() {
             stop_sidecar,
             open_external_url,
             show_main_window,
-            hide_main_window
+            hide_main_window,
+            get_cast_window_status,
+            report_cast_window_presence,
+            present_cast_window,
+            restore_cast_window
         ])
         .setup(|app| {
             setup_main_window(app.handle());
             setup_tray(app)?;
             setup_sidecar_on_startup();
+            setup_cast_monitor(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -190,11 +255,17 @@ fn main() {
 
 fn setup_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let app_for_close = app.clone();
+        let window_for_close = window.clone();
         window.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                let _ = stop_sidecar_impl();
-                app_for_close.exit(0);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if let Ok(mut saved) = saved_cast_window_state().lock() {
+                    if let Some(state) = saved.as_mut() {
+                        state.visible = false;
+                        state.minimized = false;
+                    }
+                }
+                let _ = window_for_close.hide();
             }
         });
     }
@@ -204,6 +275,58 @@ fn setup_sidecar_on_startup() {
     std::thread::spawn(|| {
         if let Err(error) = ensure_sidecar_impl() {
             eprintln!("[caatv] 启动内置服务失败: {error}");
+        }
+    });
+}
+
+fn setup_cast_monitor(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut presented_id = String::new();
+        let mut presented_bounds = None;
+        loop {
+            match local_cast_status() {
+                Ok(status) if status.active && status.mode != "page" => {
+                    let bounds = status.display_bounds();
+                    if status.id != presented_id || bounds != presented_bounds {
+                        let app_for_present = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Err(error) = present_cast_window_impl(&app_for_present, bounds) {
+                                eprintln!("[caatv] 投屏窗口呈现失败: {error}");
+                            }
+                        });
+                        presented_id = status.id;
+                        presented_bounds = bounds;
+                    }
+                }
+                Ok(status) if status.active => {
+                    if !presented_id.is_empty() {
+                        let app_for_restore = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Err(error) = restore_cast_window_impl(&app_for_restore) {
+                                eprintln!("[caatv] 投屏窗口恢复失败: {error}");
+                            }
+                        });
+                        presented_id.clear();
+                        presented_bounds = None;
+                    }
+                }
+                Ok(_) => {
+                    let _ = local_cast_presence();
+                    if !presented_id.is_empty() {
+                        let app_for_restore = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Err(error) = restore_cast_window_impl(&app_for_restore) {
+                                eprintln!("[caatv] 投屏窗口恢复失败: {error}");
+                            }
+                        });
+                        presented_id.clear();
+                        presented_bounds = None;
+                    }
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -309,6 +432,87 @@ fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
     hide_main_window_impl(&app)
 }
 
+#[tauri::command]
+fn get_cast_window_status() -> Result<LocalCastStatus, String> {
+    local_cast_status()
+}
+
+#[tauri::command]
+fn report_cast_window_presence() -> Result<(), String> {
+    local_cast_presence()
+}
+
+#[tauri::command]
+fn present_cast_window(
+    app: tauri::AppHandle,
+    bounds: Option<CastDisplayBounds>,
+) -> Result<(), String> {
+    present_cast_window_impl(&app, bounds)
+}
+
+fn present_cast_window_impl(
+    app: &tauri::AppHandle,
+    bounds: Option<CastDisplayBounds>,
+) -> Result<(), String> {
+    let window = main_window(app)?;
+    {
+        let mut saved = saved_cast_window_state().lock().map_err(to_message)?;
+        if saved.is_none() {
+            *saved = Some(CastWindowState {
+                visible: window.is_visible().map_err(to_message)?,
+                minimized: window.is_minimized().map_err(to_message)?,
+                fullscreen: window.is_fullscreen().map_err(to_message)?,
+                position: window.outer_position().map_err(to_message)?,
+                size: window.outer_size().map_err(to_message)?,
+            });
+        }
+    }
+    window.show().map_err(to_message)?;
+    window.unminimize().map_err(to_message)?;
+    if let Some(bounds) = bounds.filter(|value| value.width > 0 && value.height > 0) {
+        window.set_fullscreen(false).map_err(to_message)?;
+        window
+            .set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y))
+            .map_err(to_message)?;
+        window
+            .set_size(tauri::PhysicalSize::new(bounds.width, bounds.height))
+            .map_err(to_message)?;
+    }
+    window.set_fullscreen(true).map_err(to_message)?;
+    window.set_focus().map_err(to_message)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn restore_cast_window(app: tauri::AppHandle) -> Result<(), String> {
+    restore_cast_window_impl(&app)
+}
+
+fn restore_cast_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
+    let window = main_window(app)?;
+    let state = saved_cast_window_state().lock().map_err(to_message)?.take();
+    let Some(state) = state else {
+        return Ok(());
+    };
+    window.set_fullscreen(false).map_err(to_message)?;
+    window.set_position(state.position).map_err(to_message)?;
+    window.set_size(state.size).map_err(to_message)?;
+    window
+        .set_fullscreen(state.fullscreen)
+        .map_err(to_message)?;
+    if !state.visible {
+        window.hide().map_err(to_message)?;
+    } else if state.minimized {
+        window.show().map_err(to_message)?;
+        window.minimize().map_err(to_message)?;
+    } else {
+        window.show().map_err(to_message)?;
+        window.unminimize().map_err(to_message)?;
+        window.set_focus().map_err(to_message)?;
+    }
+    Ok(())
+}
+
 fn show_main_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
     let window = main_window(app)?;
     window.show().map_err(to_message)?;
@@ -324,6 +528,46 @@ fn hide_main_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
 fn main_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(MAIN_WINDOW)
         .ok_or_else(|| "主窗口不存在".to_string())
+}
+
+fn local_cast_status() -> Result<LocalCastStatus, String> {
+    let response = local_http_request("GET", "/api/cast/status", "")?;
+    serde_json::from_slice(&response).map_err(to_message)
+}
+
+fn local_cast_presence() -> Result<(), String> {
+    local_http_request(
+        "POST",
+        "/api/cast/receiver",
+        r#"{"receiverKind":"tauri","status":"idle"}"#,
+    )?;
+    Ok(())
+}
+
+fn local_http_request(method: &str, path: &str, body: &str) -> Result<Vec<u8>, String> {
+    let addr: SocketAddr = "127.0.0.1:4545".parse().map_err(to_message)?;
+    let timeout = Duration::from_millis(900);
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(to_message)?;
+    stream.set_read_timeout(Some(timeout)).map_err(to_message)?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(to_message)?;
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).map_err(to_message)?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).map_err(to_message)?;
+    let header_end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| "本地投屏状态响应不完整".to_string())?;
+    let headers = String::from_utf8_lossy(&response[..header_end]);
+    if !headers.lines().next().unwrap_or_default().contains(" 200 ") {
+        return Err("本地投屏状态请求失败".to_string());
+    }
+    Ok(response[header_end + 4..].to_vec())
 }
 
 fn allowed_local_url(url: &str) -> Result<String, String> {
