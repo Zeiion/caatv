@@ -1821,6 +1821,18 @@
     @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
   }
 
+  .file-transfer-head {
+    @apply items-center;
+  }
+
+  .file-status-pill {
+    @apply inline-flex min-h-8 shrink-0 items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-muted;
+  }
+
+  .file-status-pill.has-selection {
+    @apply border-caa-cool/40 bg-caa-cool/10 text-caa-text;
+  }
+
   .launcher-recent-card,
   .launcher-editor-card,
   .launcher-manage-card {
@@ -1899,6 +1911,10 @@
 
   .file-filter-row {
     @apply grid grid-cols-[minmax(0,1fr)_118px_minmax(132px,0.62fr)_118px] items-end gap-3;
+  }
+
+  .file-library-tools {
+    @apply grid gap-3;
   }
 
   .file-filter-folder select,
@@ -2088,28 +2104,157 @@
   }
 
   .file-upload-row {
-    @apply grid grid-cols-[minmax(0,1fr)_132px] items-center gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
+    @apply grid grid-cols-1 gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3.5;
   }
 
-  .file-upload-actions {
-    @apply grid grid-cols-1 gap-2;
+  .file-upload-intro {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .file-upload-intro .section-label {
+    @apply mb-0;
+  }
+
+  .file-upload-intro strong {
+    @apply text-base text-caa-text;
+  }
+
+  .file-upload-intro > span:last-child {
+    @apply text-sm leading-snug text-caa-muted;
+  }
+
+  .file-upload-actions,
+  .file-upload-commit-actions {
+    @apply grid grid-cols-2 gap-2;
   }
 
   .file-upload-actions .action-button,
-  .file-upload-actions .primary-button {
-    @apply min-h-11 px-3 py-2 text-center;
+  .file-upload-commit-actions .action-button,
+  .file-upload-commit-actions .primary-button,
+  .file-picker-control {
+    @apply min-h-12 px-3 py-2 text-center;
   }
 
-  .file-upload-row input[type="file"] {
-    @apply min-w-0 text-sm text-caa-muted;
+  .file-picker-control {
+    @apply relative grid cursor-pointer select-none place-items-center overflow-hidden rounded-lg border border-caa-cool/35 bg-caa-cool/10 font-semibold text-caa-text transition hover:border-caa-cool/55 hover:bg-caa-cool/15;
+  }
+
+  .file-picker-control:focus-within {
+    @apply outline outline-2 outline-offset-2 outline-caa-cool;
+  }
+
+  .file-picker-control input[type="file"] {
+    @apply absolute inset-0 h-full w-full cursor-pointer opacity-0;
   }
 
   .file-selection-summary {
-    @apply col-span-2 rounded-md border border-caa-line bg-black/10 px-3 py-2 text-sm text-caa-muted;
+    @apply rounded-md border border-caa-cool/25 bg-caa-cool/10 px-3 py-2 text-sm text-caa-text;
   }
 
   .file-selection-summary.is-error {
     @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
+  }
+
+  .file-management-disclosure {
+    @apply overflow-hidden rounded-lg border border-caa-line bg-white/[0.025];
+  }
+
+  .file-management-summary {
+    @apply flex min-h-14 cursor-pointer list-none items-center gap-3 px-3.5 py-2.5 transition hover:bg-white/[0.045];
+  }
+
+  .file-management-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .file-management-summary::after {
+    content: "⌄";
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgba(223, 233, 240, 0.14);
+    border-radius: 999px;
+    color: oklch(77% 0.13 185);
+    background: rgba(255, 255, 255, 0.04);
+    transition: transform 160ms ease;
+  }
+
+  .file-management-disclosure[open] .file-management-summary::after {
+    transform: rotate(180deg);
+  }
+
+  .file-management-disclosure.has-selection {
+    @apply border-caa-cool/30 bg-caa-cool/5;
+  }
+
+  .file-management-summary-copy {
+    @apply grid min-w-0 flex-1 gap-0.5;
+  }
+
+  .file-management-summary-copy .section-label {
+    @apply mb-0;
+  }
+
+  .file-management-summary-copy strong {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.98rem] text-caa-text;
+  }
+
+  .file-management-selection {
+    @apply inline-flex min-h-8 shrink-0 items-center rounded-full border border-caa-line bg-white/[0.04] px-2.5 text-[0.78rem] text-caa-muted;
+  }
+
+  .file-management-selection.is-active {
+    @apply border-caa-cool/45 bg-caa-cool/15 font-semibold text-caa-text;
+  }
+
+  .file-management-body {
+    @apply grid gap-3 border-t border-caa-line p-3;
+  }
+
+  .file-selection-toolbar {
+    @apply grid grid-cols-1 gap-3;
+  }
+
+  .file-selection-toolbar-copy {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .file-selection-toolbar-copy strong {
+    @apply text-sm text-caa-text;
+  }
+
+  .file-selection-toolbar-copy span,
+  .file-clear-row > span {
+    @apply text-[0.82rem] leading-snug text-caa-muted;
+  }
+
+  .file-selection-controls,
+  .file-bulk-actions {
+    @apply grid grid-cols-2 gap-2;
+  }
+
+  .file-selection-controls .action-button,
+  .file-bulk-actions .action-button,
+  .file-clear-row .action-button {
+    @apply min-h-11 justify-center px-2.5 py-2 text-center text-sm;
+  }
+
+  .file-clear-row {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-caa-danger/20 bg-caa-danger/10 p-2.5;
+  }
+
+  .file-empty {
+    @apply grid min-h-[118px] content-center justify-items-center gap-1.5 text-center;
+  }
+
+  .file-empty strong {
+    @apply text-[0.96rem] text-caa-text;
+  }
+
+  .file-empty span {
+    @apply max-w-[34rem] text-sm leading-relaxed text-caa-muted;
   }
 
   .file-download-button {
@@ -2186,12 +2331,51 @@
   }
 
   .file-card-actions {
-    @apply grid-cols-2;
+    @apply grid gap-2.5;
   }
 
-  .file-card-actions .action-button,
-  .file-card-actions .primary-button {
-    @apply min-h-10 justify-center px-2.5 py-2 text-center text-sm;
+  .file-card-primary-actions,
+  .file-card-secondary-actions {
+    @apply grid grid-cols-2 gap-2;
+  }
+
+  .file-card-primary-actions:not(.with-cast-action) {
+    @apply grid-cols-1;
+  }
+
+  .file-card-primary-actions .action-button,
+  .file-card-primary-actions .primary-button,
+  .file-card-secondary-actions .action-button {
+    @apply min-h-11 justify-center px-2.5 py-2 text-center text-sm;
+  }
+
+  .file-card-more {
+    @apply overflow-hidden rounded-lg border border-caa-line bg-white/[0.025];
+  }
+
+  .file-card-more-summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-sm font-semibold text-caa-text;
+  }
+
+  .file-card-more-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .file-card-more-summary::after {
+    content: "⌄";
+    @apply shrink-0 text-caa-muted transition-transform;
+  }
+
+  .file-card-more[open] .file-card-more-summary::after {
+    @apply rotate-180;
+  }
+
+  .file-card-more-hint {
+    @apply ml-auto truncate text-xs font-medium text-caa-muted;
+  }
+
+  .file-card-secondary-actions {
+    @apply border-t border-caa-line p-2.5;
   }
 
   .file-rename-form {
@@ -2828,6 +3012,26 @@
     @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-3;
   }
 
+  .cast-page-control-guide {
+    @apply grid gap-3 rounded-lg border border-caa-cool/30 bg-caa-cool/10 p-3;
+  }
+
+  .cast-page-control-guide > div {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .cast-page-control-guide strong {
+    @apply text-sm font-semibold text-caa-text;
+  }
+
+  .cast-page-control-guide span {
+    @apply text-xs leading-relaxed text-caa-muted;
+  }
+
+  .cast-page-control-guide .action-button {
+    @apply min-h-11 justify-center;
+  }
+
   .cast-browser-source-card {
     @apply grid gap-3.5 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-4;
   }
@@ -2886,9 +3090,12 @@
   }
 
   @media (min-width: 520px) {
-    .cast-source-actions,
-    .file-card-actions.with-cast-pins {
+    .cast-source-actions {
       grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+    }
+
+    .file-card-secondary-actions {
+      grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
     }
   }
 
@@ -2977,6 +3184,8 @@
   }
 
   .cast-control-card > .setting-head,
+  .cast-control-card > .cast-page-control-guide,
+  .cast-control-card > .inline-note,
   .cast-control-card > .cast-control-grid,
   .cast-control-card > .cast-display-panel,
   .cast-control-card > .action-wide {
@@ -2986,6 +3195,31 @@
 
 @layer utilities {
   @media (min-width: 780px) {
+    .file-upload-row {
+      @apply grid-cols-[minmax(0,1fr)_minmax(260px,0.78fr)] items-center;
+    }
+
+    .file-upload-actions,
+    .file-upload-commit-actions {
+      @apply col-start-2;
+    }
+
+    .file-selection-summary {
+      @apply col-span-2;
+    }
+
+    .file-selection-toolbar {
+      @apply grid-cols-[minmax(0,1fr)_auto] items-center;
+    }
+
+    .file-selection-controls {
+      @apply min-w-[240px];
+    }
+
+    .file-bulk-actions {
+      @apply grid-cols-4;
+    }
+
     .launch-columns {
       @apply grid-cols-2;
     }
@@ -2995,10 +3229,6 @@
     }
 
     .display-action-row-core {
-      @apply grid-cols-4;
-    }
-
-    .file-card-actions {
       @apply grid-cols-4;
     }
 
@@ -3071,6 +3301,11 @@
 
     h2 {
       @apply text-[1.55rem];
+    }
+
+    #panel-cast > .panel-header,
+    #panel-files > .panel-header {
+      @apply flex-col gap-1;
     }
 
     .shell-topbar,
@@ -3285,7 +3520,7 @@
     }
 
     .remote-key-button {
-      @apply min-h-[40px] p-1.5 text-[0.82rem];
+      @apply min-h-11 p-1.5 text-[0.82rem];
     }
 
     .dpad-shell {
@@ -3313,6 +3548,15 @@
       @apply hidden;
     }
 
+    .touchpad-edge,
+    .touchpad-copy span {
+      @apply hidden;
+    }
+
+    .touchpad-copy {
+      @apply top-1/2 -translate-y-1/2;
+    }
+
     .tab-button {
       @apply min-h-[46px] basis-[52px] px-1 py-1 text-[0.72rem];
     }
@@ -3322,7 +3566,7 @@
     }
 
     body.is-remote-active .toast {
-      @apply top-3 bottom-auto max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
+      @apply top-auto bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
     }
 
     .scheduler-row {
@@ -3342,6 +3586,48 @@
     .macro-text-row,
     .macro-actions {
       @apply grid-cols-1;
+    }
+
+    .file-transfer-card {
+      @apply gap-3 p-2.5;
+    }
+
+    .file-transfer-head {
+      @apply w-full flex-row items-center;
+    }
+
+    .file-transfer-head > div {
+      @apply min-w-0;
+    }
+
+    .file-upload-row {
+      @apply p-3;
+    }
+
+    .file-filter-row {
+      @apply grid-cols-2 gap-2;
+    }
+
+    .file-filter-search,
+    .file-filter-folder {
+      @apply col-span-2;
+    }
+
+    .file-filter-row .field {
+      @apply gap-1.5;
+    }
+
+    .file-management-summary {
+      @apply px-3 py-2.5;
+    }
+
+    .file-management-body {
+      @apply p-2.5;
+    }
+
+    .file-folder-trail,
+    .file-folder-browser {
+      @apply p-1.5;
     }
 
     .macro-step-controls {
@@ -3876,7 +4162,6 @@
       @apply px-2.5 py-2;
     }
 
-    #controllerState,
     .command-sheet-head,
     .mode-panel .mode-header,
     .mode-panel .mode-help,

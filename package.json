@@ -12,9 +12,16 @@
     "tauri:dev": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-dev",
     "tauri:build": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-build",
     "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
+    "build:cast-vendor": "node ./scripts/vendor-cast-players.mjs",
+    "test:cast-player": "node ./scripts/test-cast-player.mjs",
+    "test:tauri-shell": "node ./desktop/tauri-shell/tests/app-readiness.test.mjs",
+    "test:mobile-ui": "node ./scripts/mobile-ui-acceptance.mjs",
     "watch:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --watch"
   },
   "devDependencies": {
+    "dashjs": "5.2.0",
+    "hls.js": "1.6.16",
+    "playwright-core": "^1.60.0",
     "tailwindcss": "3.4.17"
   }
 }

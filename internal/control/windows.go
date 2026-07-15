@@ -190,7 +190,6 @@ func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
 		}
 
 		display := DisplayInfo{
-			ID:         fmt.Sprintf("display-%d", len(displays)+1),
 			Index:      len(displays) + 1,
 			DeviceName: deviceName,
 			Adapter:    utf16String(adapter.DeviceString[:]),
@@ -212,6 +211,7 @@ func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
 				display.MonitorID = utf16String(monitor.DeviceID[:])
 			}
 		}
+		display.ID = WindowsDisplayStableID(display.DeviceName, display.MonitorID)
 		if display.Name == "" {
 			display.Name = display.Adapter
 		}
@@ -707,7 +707,7 @@ func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
 		return err
 	}
 	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-receiver"), "'", "''")
-	script := fmt.Sprintf(`$needle = '%s'; $matches = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
+	script := fmt.Sprintf(`$needle = '%s'; function Get-CAATVProfileProcesses { try { return @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }) } catch { Write-Error ('CAATV process query failed: ' + $_.Exception.Message); exit 4 } }; $matches = @(Get-CAATVProfileProcesses); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; @(Get-CAATVProfileProcesses) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CAATVProfileProcesses); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -790,7 +790,7 @@ func (w *WindowsExecutor) CloseCastExternal(ctx context.Context) error {
 		return err
 	}
 	profileDir := strings.ReplaceAll(filepath.Join(os.TempDir(), "caatv-cast-page"), "'", "''")
-	script := fmt.Sprintf(`$needle = '%s'; $matches = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
+	script := fmt.Sprintf(`$needle = '%s'; function Get-CAATVProfileProcesses { try { return @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(chrome|msedge|brave|chromium)\.exe$' -and $_.CommandLine -like ('*' + $needle + '*') }) } catch { Write-Error ('CAATV process query failed: ' + $_.Exception.Message); exit 4 } }; $matches = @(Get-CAATVProfileProcesses); $matches | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }; if ($matches.Count -gt 0) { Start-Sleep -Milliseconds 350; @(Get-CAATVProfileProcesses) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 180 }; $remaining = @(Get-CAATVProfileProcesses); if ($remaining.Count -gt 0) { exit 2 }; exit 0`, profileDir)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -1352,18 +1352,11 @@ func (w *WindowsExecutor) maximizeForegroundWindow(_ context.Context) error {
 }
 
 func (w *WindowsExecutor) displayByID(ctx context.Context, target string) (DisplayInfo, error) {
-	target = strings.ToLower(strings.TrimSpace(target))
 	displays, err := w.Displays(ctx)
 	if err != nil {
 		return DisplayInfo{}, err
 	}
-	for _, display := range displays {
-		index := strconv.Itoa(display.Index)
-		if target == display.ID || target == index || target == "e"+index || target == strings.ToLower(display.DeviceName) {
-			return display, nil
-		}
-	}
-	return DisplayInfo{}, fmt.Errorf("display not found: %s", target)
+	return ResolveWindowsDisplayTarget(displays, target)
 }
 
 func (w *WindowsExecutor) displayContainingRect(ctx context.Context, rect monitorRect) (DisplayInfo, bool) {

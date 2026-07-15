@@ -275,6 +275,10 @@ func displayControlNumberSegment(value string) string {
 }
 
 func resolveDisplayTarget(displays []control.DisplayInfo, target string) (control.DisplayInfo, bool) {
+	if isWindowsDisplaySnapshot(displays, target) {
+		display, err := control.ResolveWindowsDisplayTarget(displays, target)
+		return display, err == nil
+	}
 	for _, display := range displays {
 		if castDisplayMatches(display, target) {
 			return display, true

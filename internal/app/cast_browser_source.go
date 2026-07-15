@@ -1,23 +1,17 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
-
-	"caatv/internal/control"
 )
 
 const (
 	maxBrowserSourceCandidates = 12
 	browserSourceTTL           = 30 * time.Minute
-	browserCommandTTL          = 2 * time.Minute
 )
 
 type BrowserSource struct {
@@ -49,15 +43,6 @@ type BrowserMediaCandidate struct {
 	Mode        string `json:"mode,omitempty"`
 }
 
-type BrowserCommand struct {
-	Seq       int       `json:"seq"`
-	Action    string    `json:"action"`
-	Value     float64   `json:"value,omitempty"`
-	CastID    string    `json:"castId,omitempty"`
-	URL       string    `json:"url,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
-}
-
 func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 	writeBrowserSourceCORS(w)
 	if r.Method == http.MethodOptions {
@@ -71,10 +56,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未配对"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"browserSource":  a.currentBrowserSource(),
-			"browserCommand": a.currentBrowserCommandSince(r.URL.Query().Get("since")),
-		})
+		writeJSON(w, http.StatusOK, map[string]any{"browserSource": a.currentBrowserSource()})
 	case http.MethodPost:
 		if !isLocalNetworkRequest(r) && !a.allowCastRead(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未配对"})
@@ -93,22 +75,10 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.browserMu.Lock()
 		a.browserSource = source
 		a.browserMu.Unlock()
-		a.castOpMu.Lock()
-		before := a.currentCastStatus()
-		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
-		cast = a.activateAutomaticCastTransition(r.Context(), before, cast, "浏览器自动下一条")
-		if before.Active && strings.EqualFold(before.Mode, "page") && !cast.Active {
-			if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
-				if err := presenter.CloseCastExternal(context.Background()); err != nil {
-					a.logger.Printf("cast page cleanup after natural end failed: %v", err)
-					cast = a.recordCastCleanupError(cast.ID, fmt.Errorf("清理已结束网页投屏窗口失败：%w", err))
-				}
-			}
-		}
-		a.castOpMu.Unlock()
-		if notifyAVTransport {
-			a.notifyDLNAEventSubscribers("AVTransport")
-		}
+		// Browser helpers describe the source tab and extract candidate media.
+		// They are not the dedicated page-cast window, so a same-URL report must
+		// never claim, control, advance, or stop the active cast session.
+		cast := a.currentCastStatus()
 		a.logEvent("浏览器来源上报：%s", firstNonEmpty(source.Title, source.URL))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "cast": cast})
 	default:
@@ -138,111 +108,6 @@ func (a *App) currentBrowserSource() *BrowserSource {
 		source.Player = &player
 	}
 	return &source
-}
-
-func (a *App) currentBrowserCommandSince(rawSince string) *BrowserCommand {
-	since := 0
-	if rawSince != "" {
-		if parsed, err := strconv.Atoi(strings.TrimSpace(rawSince)); err == nil && parsed > 0 {
-			since = parsed
-		}
-	}
-	a.browserMu.RLock()
-	defer a.browserMu.RUnlock()
-	if a.browserCommand.Seq <= since || a.browserCommand.Seq == 0 || time.Since(a.browserCommand.UpdatedAt) > browserCommandTTL {
-		return nil
-	}
-	command := a.browserCommand
-	return &command
-}
-
-func (a *App) queueBrowserSourceCommand(action string, value float64, status CastStatus) bool {
-	action = strings.ToLower(strings.TrimSpace(action))
-	if !isBrowserSourceCommandAction(action) || !status.Active || strings.ToLower(status.Mode) != "page" {
-		return false
-	}
-	a.browserMu.Lock()
-	defer a.browserMu.Unlock()
-	if a.browserSource.URL == "" || time.Since(a.browserSource.UpdatedAt) > browserSourceTTL || !sameBrowserCastURL(a.browserSource.URL, status.URL) {
-		return false
-	}
-	seq := a.browserCommand.Seq + 1
-	if seq <= 0 {
-		seq = 1
-	}
-	a.browserCommand = BrowserCommand{
-		Seq:       seq,
-		Action:    action,
-		Value:     normalizeBrowserCommandValue(action, value),
-		CastID:    status.ID,
-		URL:       status.URL,
-		UpdatedAt: time.Now(),
-	}
-	return true
-}
-
-func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, bool) {
-	if source.Player == nil {
-		return a.currentCastStatus(), false
-	}
-	playerStatus := sanitizeCastStatus(source.Player.Status)
-	if playerStatus == "" {
-		return a.currentCastStatus(), false
-	}
-
-	a.castMu.Lock()
-	defer a.castMu.Unlock()
-	if !a.castSession.Active || !strings.EqualFold(a.castSession.Mode, "page") || !sameBrowserCastURL(source.URL, a.castSession.URL) {
-		return a.castStatusResponseLocked(), false
-	}
-	if a.castSession.CleanupPending {
-		return a.castStatusResponseLocked(), false
-	}
-
-	before := a.castSession
-	if a.castSession.PresentationStatus != "error" {
-		a.castSession.Status = playerStatus
-	}
-	a.castSession.PositionSeconds = clampSeconds(source.Player.PositionSeconds)
-	if source.Player.DurationSeconds > 0 {
-		a.castSession.DurationSeconds = clampSeconds(source.Player.DurationSeconds)
-	}
-	if source.Player.PlaybackRate > 0 {
-		a.castSession.PlaybackRate = clampCastPlaybackRate(source.Player.PlaybackRate)
-	}
-	if a.castSession.DurationSeconds > 0 && a.castSession.PositionSeconds > a.castSession.DurationSeconds {
-		a.castSession.PositionSeconds = a.castSession.DurationSeconds
-	}
-	a.castSession.UpdatedAt = time.Now()
-	if playerStatus == "ended" && len(a.castQueue) > 0 {
-		previousTitle := a.castSession.Title
-		next := a.popQueuedCastLocked(0)
-		a.startCastPreparedLocked(preparedCastStart{
-			URL:               next.URL,
-			Title:             next.Title,
-			Source:            next.Source,
-			Mode:              next.Mode,
-			ReceiverDisplayID: next.ReceiverDisplayID,
-		}, time.Now(), true)
-		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
-	} else if playerStatus == "ended" {
-		a.castSession.Active = false
-		a.castSession.ReceiverKind = ""
-		a.castReceiverReservation = ""
-		a.castSession.ReceiverUpdatedAt = time.Time{}
-		a.castSession.PresentationStatus = "stopped"
-		a.castSession.PresentationError = ""
-		a.castSession.PresentationUpdatedAt = time.Now()
-		a.castSession.CommandSeq++
-		a.castSession.Command = "stop"
-		a.castSession.ReceiverDisplayID = ""
-		a.castSession.ReceiverDisplayName = ""
-		a.castSession.ReceiverDisplayX = 0
-		a.castSession.ReceiverDisplayY = 0
-		a.castSession.ReceiverDisplayWidth = 0
-		a.castSession.ReceiverDisplayHeight = 0
-	}
-	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 }
 
 func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
@@ -372,44 +237,6 @@ func resolveBrowserSourceURL(base string, raw string) string {
 		return ""
 	}
 	return baseURL.ResolveReference(parsed).String()
-}
-
-func isBrowserSourceCommandAction(action string) bool {
-	switch action {
-	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "volume_up", "volume_down":
-		return true
-	default:
-		return false
-	}
-}
-
-func normalizeBrowserCommandValue(action string, value float64) float64 {
-	switch action {
-	case "seek":
-		return clampSeconds(value)
-	default:
-		return value
-	}
-}
-
-func sameBrowserCastURL(aURL string, bURL string) bool {
-	aURL = strings.TrimSpace(aURL)
-	bURL = strings.TrimSpace(bURL)
-	if aURL == "" || bURL == "" {
-		return false
-	}
-	if aURL == bURL {
-		return true
-	}
-	parsedA, errA := url.Parse(aURL)
-	parsedB, errB := url.Parse(bURL)
-	if errA != nil || errB != nil {
-		return false
-	}
-	if parsedA.Scheme != parsedB.Scheme || !strings.EqualFold(parsedA.Host, parsedB.Host) || parsedA.Path != parsedB.Path || parsedA.RawQuery != parsedB.RawQuery {
-		return false
-	}
-	return true
 }
 
 func trimBrowserSourceText(value string, limit int) string {

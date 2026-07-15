@@ -74,6 +74,7 @@ type CastHistoryItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	ContentType       string    `json:"contentType,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	LastCastAt        time.Time `json:"lastCastAt"`
 	Count             int       `json:"count,omitempty"`
@@ -85,6 +86,7 @@ type CastFavoriteItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	ContentType       string    `json:"contentType,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	SavedAt           time.Time `json:"savedAt"`
 	LastUsedAt        time.Time `json:"lastUsedAt,omitempty"`
@@ -469,6 +471,7 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 	item.Title = strings.TrimSpace(item.Title)
 	item.Source = strings.TrimSpace(item.Source)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 	item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
 	item.LastCastAt = time.Now()
 	if item.Count <= 0 {
@@ -489,6 +492,9 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 		}
 		if item.Mode == "" {
 			item.Mode = existing.Mode
+		}
+		if item.ContentType == "" {
+			item.ContentType = existing.ContentType
 		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
@@ -646,6 +652,7 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 	item.Title = strings.TrimSpace(item.Title)
 	item.Source = strings.TrimSpace(item.Source)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 	item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
 	now := time.Now()
 	item.SavedAt = now
@@ -664,6 +671,9 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 		}
 		if item.Mode == "" {
 			item.Mode = existing.Mode
+		}
+		if item.ContentType == "" {
+			item.ContentType = existing.ContentType
 		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
@@ -1482,6 +1492,7 @@ func normalizeState(state *State) {
 	seenHistory := map[string]bool{}
 	for _, item := range state.CastHistory {
 		item.URL = strings.TrimSpace(item.URL)
+		item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 		if item.URL == "" {
 			continue
 		}
@@ -1509,6 +1520,7 @@ func normalizeState(state *State) {
 	seenFavorites := map[string]bool{}
 	for _, item := range state.CastFavorites {
 		item.URL = strings.TrimSpace(item.URL)
+		item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 		if item.URL == "" {
 			continue
 		}

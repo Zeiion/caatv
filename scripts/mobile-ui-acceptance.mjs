@@ -1,0 +1,935 @@
+#!/usr/bin/env node
+
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import process from "node:process";
+
+const require = createRequire(import.meta.url);
+
+function loadPlaywright() {
+  let coreError;
+  try {
+    return { module: require("playwright-core"), source: "playwright-core" };
+  } catch (error) {
+    coreError = error;
+  }
+  try {
+    return { module: require("playwright"), source: "playwright" };
+  } catch (error) {
+    throw new Error(
+      `无法加载 playwright-core 或 playwright。playwright-core: ${coreError?.message || coreError}; playwright: ${error?.message || error}`,
+    );
+  }
+}
+
+function normalizeBaseURL(value) {
+  const url = new URL(value || "http://127.0.0.1:8788");
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`CAATV_BASE_URL 必须是 http(s) URL，当前为 ${url.href}`);
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  url.search = "";
+  url.hash = "";
+  return url.href.replace(/\/$/, "");
+}
+
+function resolveChromePath(explicitPath) {
+  if (explicitPath) {
+    if (!existsSync(explicitPath)) {
+      throw new Error(`CAATV_CHROME_PATH 不存在：${explicitPath}`);
+    }
+    return explicitPath;
+  }
+
+  const candidates = process.platform === "darwin"
+    ? [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ]
+    : process.platform === "win32"
+      ? [
+        `${process.env.PROGRAMFILES || "C:\\Program Files"}\\Google\\Chrome\\Application\\chrome.exe`,
+        `${process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)"}\\Google\\Chrome\\Application\\chrome.exe`,
+        `${process.env.PROGRAMFILES || "C:\\Program Files"}\\Microsoft\\Edge\\Application\\msedge.exe`,
+      ]
+      : [
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+      ];
+  return candidates.find((candidate) => existsSync(candidate));
+}
+
+const BASE_URL = normalizeBaseURL(process.env.CAATV_BASE_URL);
+const CHROME_PATH = resolveChromePath(process.env.CAATV_CHROME_PATH);
+const { module: playwright, source: PLAYWRIGHT_SOURCE } = loadPlaywright();
+const { chromium } = playwright;
+
+const VIEWPORTS = [
+  { width: 345, height: 734 },
+  { width: 390, height: 844 },
+];
+
+const QA_FILES = [
+  {
+    id: "mobile-ui-file-1",
+    name: "验收文件.txt",
+    relativePath: "验收文件.txt",
+    size: 128,
+    contentType: "text/plain",
+    uploadedAt: "2026-07-16T00:00:00Z",
+    uploadedBy: "Mobile UI Acceptance",
+    downloadUrl: "/api/files/download?id=mobile-ui-file-1",
+    castable: false,
+  },
+  {
+    id: "mobile-ui-file-2",
+    name: "演示片段.mp4",
+    relativePath: "媒体/演示片段.mp4",
+    size: 2048,
+    contentType: "video/mp4",
+    uploadedAt: "2026-07-16T00:01:00Z",
+    uploadedBy: "Mobile UI Acceptance",
+    downloadUrl: "/api/files/download?id=mobile-ui-file-2",
+    streamUrl: "/api/files/stream?id=mobile-ui-file-2",
+    castable: true,
+  },
+];
+
+const results = [];
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForCondition(predicate, message, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return;
+    }
+    await delay(25);
+  }
+  throw new Error(message);
+}
+
+async function runCase(name, fn) {
+  const startedAt = Date.now();
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS ${name} (${Date.now() - startedAt}ms)`);
+  } catch (error) {
+    results.push({ name, ok: false, error });
+    console.error(`FAIL ${name}`);
+    console.error(error?.stack || error);
+  }
+}
+
+async function fetchBootstrapTemplate() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${BASE_URL}/api/bootstrap`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`GET /api/bootstrap 返回 HTTP ${response.status}`);
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function createHarness(browser, bootstrapTemplate, viewport, options = {}) {
+  const control = {
+    files: clone(options.files || []),
+    cast: options.cast ? clone(options.cast) : clone(bootstrapTemplate.cast || null),
+    castQueue: options.castQueue ? clone(options.castQueue) : clone(bootstrapTemplate.castQueue || { items: [], max: 64 }),
+    offline: false,
+  };
+  const actions = [];
+  const castRequests = [];
+  const pageErrors = [];
+  const context = await browser.newContext({
+    viewport,
+    isMobile: true,
+    hasTouch: true,
+    locale: "zh-CN",
+    deviceScaleFactor: 1,
+  });
+
+  await context.addInitScript(() => {
+    localStorage.setItem("caatv.token", "mobile-ui-acceptance-token");
+    localStorage.setItem("caatv.deviceLabel", "Mobile UI Acceptance");
+    localStorage.setItem("caatv.activeTab", "control");
+    localStorage.setItem("caatv.controlMode", "button");
+    localStorage.setItem("caatv.tapToClick", "true");
+    localStorage.setItem("caatv.threeFingerDrag", "true");
+    localStorage.setItem("caatv.hapticFeedback", "false");
+    window.__caatvSentFrames = [];
+
+    class AcceptanceWebSocket extends EventTarget {
+      constructor(url) {
+        super();
+        this.url = String(url);
+        this.readyState = AcceptanceWebSocket.CONNECTING;
+        this.protocol = "";
+        this.extensions = "";
+        this.binaryType = "blob";
+        setTimeout(() => {
+          if (this.readyState !== AcceptanceWebSocket.CONNECTING) {
+            return;
+          }
+          this.readyState = AcceptanceWebSocket.OPEN;
+          this.dispatchEvent(new Event("open"));
+        }, 0);
+      }
+
+      send(data) {
+        if (this.readyState !== AcceptanceWebSocket.OPEN) {
+          throw new DOMException("WebSocket is not open", "InvalidStateError");
+        }
+        let parsed = data;
+        try {
+          parsed = JSON.parse(String(data));
+        } catch {
+          // Keep non-JSON frames visible to the acceptance runner.
+        }
+        window.__caatvSentFrames.push(parsed);
+        if (parsed?.type === "ping") {
+          setTimeout(() => {
+            if (this.readyState === AcceptanceWebSocket.OPEN) {
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "pong" }) }));
+            }
+          }, 0);
+        }
+      }
+
+      close() {
+        if (this.readyState === AcceptanceWebSocket.CLOSING || this.readyState === AcceptanceWebSocket.CLOSED) {
+          return;
+        }
+        this.readyState = AcceptanceWebSocket.CLOSING;
+        setTimeout(() => {
+          this.readyState = AcceptanceWebSocket.CLOSED;
+          this.dispatchEvent(new CloseEvent("close", { code: 1000, reason: "acceptance cleanup", wasClean: true }));
+        }, 0);
+      }
+    }
+
+    AcceptanceWebSocket.CONNECTING = 0;
+    AcceptanceWebSocket.OPEN = 1;
+    AcceptanceWebSocket.CLOSING = 2;
+    AcceptanceWebSocket.CLOSED = 3;
+    Object.defineProperty(window, "WebSocket", {
+      configurable: true,
+      writable: true,
+      value: AcceptanceWebSocket,
+    });
+  });
+
+  await context.route("**/api/bootstrap*", async (route) => {
+    if (control.offline) {
+      await route.abort("failed");
+      return;
+    }
+    const payload = {
+      ...clone(bootstrapTemplate),
+      paired: true,
+      canControl: true,
+      trustedLAN: false,
+      requiresPairCode: true,
+      deviceLabel: "Mobile UI Acceptance",
+      controllerLabel: "Mobile UI Acceptance",
+      files: clone(control.files),
+      cast: clone(control.cast),
+      castQueue: clone(control.castQueue),
+      defaultTouchMode: "button",
+    };
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify(payload),
+    });
+  });
+
+  await context.route("**/api/action", async (route) => {
+    let body = null;
+    try {
+      body = route.request().postDataJSON();
+    } catch {
+      body = route.request().postData();
+    }
+    actions.push(body);
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ ok: true }),
+    });
+  });
+
+  await context.route("**/api/cast/control", async (route) => {
+    const body = route.request().postDataJSON();
+    castRequests.push({ path: "/api/cast/control", body });
+    control.cast = { ...clone(control.cast), command: body.action, commandValue: body.value || 0 };
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(control.cast),
+    });
+  });
+
+  const page = await context.newPage();
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await page.goto(`${BASE_URL}/?panel=control`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#remoteScreen:not(.hidden)", { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById("controllerState")?.textContent?.includes("已配对"), null, {
+    timeout: 10000,
+  });
+  const cdp = await context.newCDPSession(page);
+
+  return {
+    context,
+    page,
+    cdp,
+    actions,
+    castRequests,
+    control,
+    pageErrors,
+    async close() {
+      await context.close();
+    },
+  };
+}
+
+async function withHarness(browser, bootstrapTemplate, viewport, options, fn) {
+  const harness = await createHarness(browser, bootstrapTemplate, viewport, options);
+  try {
+    const result = await fn(harness);
+    await harness.page.waitForTimeout(0);
+    assert.deepEqual(
+      harness.pageErrors.map((error) => error?.stack || error?.message || String(error)),
+      [],
+      "页面出现未处理的运行时异常",
+    );
+    return result;
+  } finally {
+    await harness.close();
+  }
+}
+
+async function resetSignals(harness) {
+  harness.actions.length = 0;
+  await harness.page.evaluate(() => {
+    window.__caatvSentFrames.length = 0;
+  });
+}
+
+async function sentFrames(harness) {
+  return await harness.page.evaluate(() => [...window.__caatvSentFrames]);
+}
+
+function pointerFrames(frames, type) {
+  return frames.filter((frame) => frame && typeof frame === "object" && frame.type === type);
+}
+
+function matchingKeyActions(actions, key) {
+  return actions.filter((action) => action?.type === "key" && action.key === key);
+}
+
+async function elementCenter(page, selector) {
+  const box = await page.locator(selector).boundingBox();
+  assert.ok(box, `${selector} 不可见或没有边界框`);
+  return {
+    x: Math.round(box.x + box.width / 2),
+    y: Math.round(box.y + box.height / 2),
+  };
+}
+
+function touchPoint(x, y, id = 1) {
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    id,
+    radiusX: 1,
+    radiusY: 1,
+    force: 1,
+  };
+}
+
+async function touchStart(cdp, point, id = 1) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [touchPoint(point.x, point.y, id)],
+  });
+}
+
+async function touchMove(cdp, point, id = 1) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [touchPoint(point.x, point.y, id)],
+  });
+}
+
+async function touchEnd(cdp) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
+async function tap(cdp, point, holdMs = 70) {
+  await touchStart(cdp, point);
+  await delay(holdMs);
+  await touchEnd(cdp);
+}
+
+async function drag(cdp, start, end, moveWaitMs = 70) {
+  await touchStart(cdp, start);
+  await delay(35);
+  await touchMove(cdp, end);
+  await delay(moveWaitMs);
+  await touchEnd(cdp);
+}
+
+async function showControlMode(page, mode) {
+  const button = mode === "touch" ? "#touchModeButton" : "#buttonModeButton";
+  const panel = mode === "touch" ? "#modePanelTouch" : "#modePanelButton";
+  await page.locator(button).click();
+  await page.waitForFunction((selector) => {
+    const element = document.querySelector(selector);
+    return element && !element.classList.contains("hidden");
+  }, panel);
+}
+
+async function assertViewportAndTouchCopy(harness, viewport) {
+  await showControlMode(harness.page, "touch");
+  const report = await harness.page.evaluate(() => {
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return !element.classList.contains("hidden") &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity || 1) > 0 &&
+        rect.width > 0 &&
+        rect.height > 0;
+    };
+    const toRect = (element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        name: element.id ? `#${element.id}` : `.${element.className}`,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+      };
+    };
+    const labels = [
+      document.getElementById("gestureHint"),
+      document.querySelector(".touchpad-copy"),
+      ...document.querySelectorAll(".touchpad-edge"),
+    ].filter(Boolean).filter(isVisible).map(toRect);
+    const overlaps = [];
+    for (let leftIndex = 0; leftIndex < labels.length; leftIndex += 1) {
+      for (let rightIndex = leftIndex + 1; rightIndex < labels.length; rightIndex += 1) {
+        const left = labels[leftIndex];
+        const right = labels[rightIndex];
+        const intersects = left.left < right.right - 0.5 &&
+          left.right > right.left + 0.5 &&
+          left.top < right.bottom - 0.5 &&
+          left.bottom > right.top + 0.5;
+        if (intersects) {
+          overlaps.push(`${left.name} ↔ ${right.name}`);
+        }
+      }
+    }
+    const root = document.documentElement;
+    const body = document.body;
+    const touchpad = document.getElementById("touchpad").getBoundingClientRect();
+    return {
+      rootScrollWidth: root.scrollWidth,
+      rootClientWidth: root.clientWidth,
+      bodyScrollWidth: body.scrollWidth,
+      innerWidth: window.innerWidth,
+      touchpadLeft: touchpad.left,
+      touchpadRight: touchpad.right,
+      labels,
+      overlaps,
+    };
+  });
+  assert.ok(report.rootScrollWidth <= report.rootClientWidth + 1, `${viewport.width}px document 横向溢出：${JSON.stringify(report)}`);
+  assert.ok(report.bodyScrollWidth <= report.innerWidth + 1, `${viewport.width}px body 横向溢出：${JSON.stringify(report)}`);
+  assert.ok(report.touchpadLeft >= -1 && report.touchpadRight <= report.innerWidth + 1, `${viewport.width}px 触控板超出视口`);
+  assert.deepEqual(report.overlaps, [], `${viewport.width}px 触控板文案相交：${report.overlaps.join(", ")}`);
+}
+
+async function startOKDrag(harness) {
+  await showControlMode(harness.page, "button");
+  await resetSignals(harness);
+  const center = await elementCenter(harness.page, "#okButton");
+  await touchStart(harness.cdp, center);
+  await delay(35);
+  await touchMove(harness.cdp, { x: center.x + 18, y: center.y });
+  await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.down").length === 1, "OK 拖动没有发出 pointer.down");
+  return center;
+}
+
+async function assertSingleDownUp(harness, label) {
+  await delay(100);
+  const frames = await sentFrames(harness);
+  const downs = pointerFrames(frames, "pointer.down");
+  const ups = pointerFrames(frames, "pointer.up");
+  assert.equal(downs.length, 1, `${label} 应只有一个 pointer.down，实际 ${downs.length}`);
+  assert.equal(ups.length, 1, `${label} 应只有一个 pointer.up，实际 ${ups.length}`);
+  assert.equal(downs[0].button, "left", `${label} pointer.down 不是左键`);
+  assert.equal(ups[0].button, "left", `${label} pointer.up 不是左键`);
+}
+
+async function openConfirmation(page, triggerSelector) {
+  await page.evaluate((selector) => {
+    document.querySelector(selector)?.focus();
+    void executeAction({
+      type: "system",
+      action: "shutdown",
+      label: "移动端验收",
+      confirm: "确认键盘按住与焦点行为。",
+    });
+  }, triggerSelector);
+  await page.waitForSelector("#confirmSheet:not(.hidden)");
+}
+
+async function navigateToFiles(page) {
+  await page.locator('[data-primary="files"]').click();
+  await page.waitForSelector("#panel-files:not(.hidden)");
+}
+
+async function navigateToCastControl(page) {
+  await page.evaluate(() => {
+    setActiveTab("cast", { openDrawer: true, silent: true });
+    setActiveSubcategory("cast", "control", true);
+  });
+  await page.waitForSelector("#castControlCard:not(.hidden)");
+}
+
+async function main() {
+  const bootstrapTemplate = await fetchBootstrapTemplate();
+  const launchOptions = {
+    headless: true,
+    args: ["--disable-background-networking", "--no-first-run", "--no-default-browser-check"],
+    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : {}),
+  };
+  const browser = await chromium.launch(launchOptions);
+  console.log(`CAATV mobile UI acceptance: ${BASE_URL}`);
+  console.log(`Playwright: ${PLAYWRIGHT_SOURCE}; Chrome: ${CHROME_PATH || "Playwright bundled Chromium"}`);
+
+  try {
+    for (const viewport of VIEWPORTS) {
+      await runCase(`viewport ${viewport.width}x${viewport.height}: 无横向溢出且触控板文案不相交`, async () => {
+        await withHarness(browser, bootstrapTemplate, viewport, {}, async (harness) => {
+          await assertViewportAndTouchCopy(harness, viewport);
+        });
+      });
+    }
+
+    await runCase("触控板：拖动不 click，轻点恰好一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await showControlMode(harness.page, "touch");
+        const box = await harness.page.locator("#touchpad").boundingBox();
+        assert.ok(box, "触控板不可见");
+        const point = { x: Math.round(box.x + box.width * 0.56), y: Math.round(box.y + box.height * 0.56) };
+
+        await resetSignals(harness);
+        await drag(harness.cdp, point, { x: point.x + 22, y: point.y });
+        await delay(160);
+        let frames = await sentFrames(harness);
+        assert.equal(pointerFrames(frames, "pointer.click").length, 0, "触控板拖动误发 click");
+        assert.equal(pointerFrames(frames, "pointer.double_click").length, 0, "触控板拖动误发 double click");
+
+        await resetSignals(harness);
+        await tap(harness.cdp, point);
+        await delay(180);
+        frames = await sentFrames(harness);
+        const clicks = pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "left");
+        assert.equal(clicks.length, 1, `触控板轻点应发一次左键，实际 ${clicks.length}`);
+      });
+    });
+
+    await runCase("方向键：滚动手势不执行、轻点一次、长按连发", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await showControlMode(harness.page, "button");
+        let point = await elementCenter(harness.page, "#dpadUp");
+
+        await resetSignals(harness);
+        await drag(harness.cdp, point, { x: point.x, y: point.y - 64 }, 90);
+        await delay(180);
+        assert.equal(matchingKeyActions(harness.actions, "up").length, 0, "方向键上的滚动手势误执行了向上动作");
+
+        await harness.page.locator("#dpadUp").scrollIntoViewIfNeeded();
+        point = await elementCenter(harness.page, "#dpadUp");
+        await resetSignals(harness);
+        await tap(harness.cdp, point);
+        await waitForCondition(() => matchingKeyActions(harness.actions, "up").length >= 1, "方向键轻点未执行");
+        await delay(160);
+        assert.equal(matchingKeyActions(harness.actions, "up").length, 1, "方向键轻点执行次数不是 1");
+
+        point = await elementCenter(harness.page, "#dpadUp");
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(760);
+        await touchEnd(harness.cdp);
+        await delay(180);
+        const repeatCount = matchingKeyActions(harness.actions, "up").length;
+        assert.ok(repeatCount >= 3, `方向键长按没有连发，实际 ${repeatCount} 次`);
+        await delay(220);
+        assert.equal(matchingKeyActions(harness.actions, "up").length, repeatCount, "方向键松手后仍在连发");
+      });
+    });
+
+    await runCase("长按连发：切页会停止方向键与动作按钮计时器", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await showControlMode(harness.page, "button");
+        let point = await elementCenter(harness.page, "#dpadUp");
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(100);
+        await harness.page.evaluate(() => setActiveTab("files", { silent: true }));
+        await delay(620);
+        assert.equal(matchingKeyActions(harness.actions, "up").length, 0, "切页后方向键仍在连发");
+        await touchEnd(harness.cdp);
+
+        await harness.page.evaluate(() => {
+          setActiveTab("media", { silent: true });
+          setActiveSubcategory("media", "volume", true);
+        });
+        const volumeUp = '#mediaGrid button[data-action-type="media"][data-action="volume_up"]';
+        await harness.page.waitForSelector(volumeUp);
+        point = await elementCenter(harness.page, volumeUp);
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(100);
+        await harness.page.evaluate(() => setActiveTab("files", { silent: true }));
+        await delay(620);
+        const volumeActions = harness.actions.filter((action) => action?.type === "media" && action.action === "volume_up");
+        assert.equal(volumeActions.length, 0, "切页后动作按钮仍在连发");
+        await touchEnd(harness.cdp);
+      });
+    });
+
+    await runCase("临时 pointer.down：切模式恰好释放一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await startOKDrag(harness);
+        await harness.page.evaluate(() => document.getElementById("touchModeButton")?.click());
+        await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.up").length === 1, "切模式没有释放临时 pointer.down");
+        await touchEnd(harness.cdp);
+        await assertSingleDownUp(harness, "切模式");
+      });
+    });
+
+    await runCase("临时 pointer.down：切页恰好释放一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await startOKDrag(harness);
+        await harness.page.evaluate(() => document.querySelector('[data-primary="files"]')?.click());
+        await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.up").length === 1, "切页没有释放临时 pointer.down");
+        await touchEnd(harness.cdp);
+        await assertSingleDownUp(harness, "切页");
+      });
+    });
+
+    await runCase("OK：键盘 Enter 恰好发送一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await showControlMode(harness.page, "button");
+        await resetSignals(harness);
+        await harness.page.locator("#okButton").focus();
+        await harness.page.keyboard.press("Enter");
+        await delay(180);
+        const frames = await sentFrames(harness);
+        const clicks = pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "left");
+        assert.equal(clicks.length, 1, `OK Enter 应发送一次左键，实际 ${clicks.length}`);
+      });
+    });
+
+    await runCase("确认框：Tab 循环、Escape、键盘按住与焦点恢复", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await resetSignals(harness);
+        await openConfirmation(harness.page, "#headerSearchButton");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmCancel", "确认框初始焦点不在取消按钮");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmHoldButton", "Tab 未移动到按住确认");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmCancel", "Tab 未在确认框内循环");
+        await harness.page.keyboard.press("Escape");
+        await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "headerSearchButton", "Escape 后未恢复触发点焦点");
+        assert.equal(harness.actions.length, 0, "Escape 取消仍执行了系统动作");
+
+        await openConfirmation(harness.page, "#headerAdvancedButton");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmHoldButton", "键盘按住前焦点不在确认按钮");
+        await harness.page.keyboard.down("Space");
+        await delay(1120);
+        await harness.page.keyboard.up("Space");
+        await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+        await waitForCondition(() => harness.actions.length === 1, "键盘按住完成后没有执行动作");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "headerAdvancedButton", "键盘确认后未恢复触发点焦点");
+        assert.deepEqual(harness.actions[0], { type: "system", action: "shutdown", confirm: true }, "键盘按住执行了错误动作");
+      });
+    });
+
+    await runCase("文件页：空态、待上传、文件态与选择态渐进披露", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], { files: [] }, async (harness) => {
+        await navigateToFiles(harness.page);
+        let state = await harness.page.evaluate(() => ({
+          manageHidden: document.getElementById("fileManageDetails").classList.contains("hidden"),
+          libraryHidden: document.getElementById("fileLibraryTools").classList.contains("hidden"),
+          bulkHidden: document.getElementById("fileBulkActions").classList.contains("hidden"),
+          commitHidden: document.getElementById("fileUploadCommitActions").classList.contains("hidden"),
+          summaryHidden: document.getElementById("fileSelectionSummary").classList.contains("hidden"),
+        }));
+        assert.deepEqual(state, {
+          manageHidden: true,
+          libraryHidden: true,
+          bulkHidden: true,
+          commitHidden: true,
+          summaryHidden: true,
+        }, "文件空态暴露了管理或批量按钮");
+
+        await harness.page.locator("#fileInput").setInputFiles({
+          name: "待上传.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("mobile-ui-acceptance"),
+        });
+        await harness.page.waitForFunction(() => !document.getElementById("fileUploadCommitActions").classList.contains("hidden"));
+        state = await harness.page.evaluate(() => ({
+          commitVisible: !document.getElementById("fileUploadCommitActions").classList.contains("hidden"),
+          summaryVisible: !document.getElementById("fileSelectionSummary").classList.contains("hidden"),
+          uploadText: document.getElementById("fileUploadButton").textContent,
+        }));
+        assert.equal(state.commitVisible, true, "选择本地文件后未显示上传确认区");
+        assert.equal(state.summaryVisible, true, "选择本地文件后未显示摘要");
+        assert.match(state.uploadText, /上传 1 个文件/, "上传按钮没有明确文件数量");
+
+        await harness.page.locator("#fileInput").setInputFiles([]);
+        await harness.page.waitForFunction(() => document.getElementById("fileUploadCommitActions").classList.contains("hidden"));
+        harness.control.files = clone(QA_FILES);
+        await harness.page.reload({ waitUntil: "domcontentloaded" });
+        await harness.page.waitForSelector("#remoteScreen:not(.hidden)");
+        await navigateToFiles(harness.page);
+        state = await harness.page.evaluate(() => {
+          const details = document.getElementById("fileManageDetails");
+          const firstCard = document.querySelector(".file-card");
+          return {
+            manageVisible: !details.classList.contains("hidden"),
+            manageOpen: details.open,
+            libraryVisible: !document.getElementById("fileLibraryTools").classList.contains("hidden"),
+            bulkHidden: document.getElementById("fileBulkActions").classList.contains("hidden"),
+            selection: document.getElementById("fileManageSelection").textContent,
+            fileMoreOpen: firstCard?.querySelector(".file-card-more")?.open,
+            primaryActions: [...(firstCard?.querySelectorAll(".file-card-primary-actions > *") || [])].map((item) => item.textContent.trim()),
+            secondaryActions: firstCard?.querySelectorAll(".file-card-secondary-actions > *").length || 0,
+          };
+        });
+        assert.deepEqual(state, {
+          manageVisible: true,
+          manageOpen: false,
+          libraryVisible: true,
+          bulkHidden: true,
+          selection: "选择与批量",
+          fileMoreOpen: false,
+          primaryActions: ["下载", "投屏"],
+          secondaryActions: 7,
+        }, "有文件但未选择时 disclosure 状态错误");
+
+        await harness.page.locator(".file-card-more summary").first().click();
+        assert.equal(await harness.page.evaluate(() => document.querySelector(".file-card-more")?.open), true, "单文件低频操作无法展开");
+        await harness.page.locator(".file-card-more summary").first().click();
+
+        await harness.page.locator('#fileList input[type="checkbox"]').first().click();
+        await harness.page.waitForFunction(() => document.getElementById("fileManageDetails").open);
+        state = await harness.page.evaluate(() => ({
+          manageOpen: document.getElementById("fileManageDetails").open,
+          bulkVisible: !document.getElementById("fileBulkActions").classList.contains("hidden"),
+          clearVisible: !document.getElementById("fileClearSelectionButton").classList.contains("hidden"),
+          selection: document.getElementById("fileManageSelection").textContent,
+          bulkButtons: document.querySelectorAll("#fileBulkActions button").length,
+        }));
+        assert.equal(state.manageOpen, true, "选择文件后管理区没有自动展开");
+        assert.equal(state.bulkVisible, true, "选择文件后批量入口没有出现");
+        assert.equal(state.clearVisible, true, "选择文件后取消选择入口没有出现");
+        assert.equal(state.selection, "已选 1", "选择数量不明确");
+        assert.equal(state.bulkButtons, 7, "批量功能入口数量发生丢失");
+
+        await harness.page.locator("#fileClearSelectionButton").click();
+        await harness.page.waitForFunction(() => !document.getElementById("fileManageDetails").open);
+        assert.equal(await harness.page.evaluate(() => document.getElementById("fileBulkActions").classList.contains("hidden")), true, "取消选择后批量入口仍可见");
+      });
+    });
+
+    await runCase("网页投屏：仅展示真实窗口操作并引导触控板", async () => {
+      const pageCast = {
+        active: true,
+        id: "mobile-page-cast",
+        url: "https://example.com/watch",
+        title: "网页投屏验收",
+        source: "Mobile UI Acceptance",
+        mode: "page",
+        status: "playing",
+        presentationStatus: "presented",
+        positionSeconds: 42,
+        durationSeconds: 360,
+        playbackRate: 1.5,
+        canPrevious: false,
+        receiverDisplayId: "display-1",
+        receiverDisplayName: "E1 客厅屏",
+      };
+      const queue = {
+        max: 64,
+        items: [{ id: "queued-1", url: "https://example.com/next.mp4", title: "下一条", mode: "media" }],
+      };
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], { cast: pageCast, castQueue: queue }, async (harness) => {
+        await navigateToCastControl(harness.page);
+        const pageState = await harness.page.evaluate(() => ({
+          progressHidden: document.getElementById("castProgressPanel").classList.contains("hidden"),
+          guideVisible: !document.getElementById("castPageControlGuide").classList.contains("hidden"),
+          advancedHidden: document.getElementById("castAdvancedControls").classList.contains("hidden"),
+          meta: document.getElementById("castStatusMeta").textContent,
+          actions: [...document.querySelectorAll("#castControlGrid button")].map((button) => button.dataset.action),
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        assert.equal(pageState.progressHidden, true, "网页投屏仍显示虚假的播放器进度");
+        assert.equal(pageState.guideVisible, true, "网页投屏没有触控板引导");
+        assert.equal(pageState.advancedHidden, true, "网页投屏仍显示更多精确播控");
+        assert.deepEqual(pageState.actions, ["open_external", "queue_next"], "网页投屏暴露了不可靠动作");
+        assert.doesNotMatch(pageState.meta, /播放中|已暂停|1\.5x/i, "网页投屏元信息伪装成精确播放器状态");
+        assert.ok(pageState.overflow <= 1, `345px 网页投屏横向溢出 ${pageState.overflow}px`);
+
+        const guarded = await harness.page.evaluate(() => controlRemoteCast("play_pause"));
+        assert.equal(guarded, false, "网页播放动作未被前端守卫拒绝");
+        assert.equal(harness.castRequests.length, 0, "被拒绝的网页播控仍发送了 API 请求");
+
+        harness.castRequests.length = 0;
+        await resetSignals(harness);
+        const preparingState = await harness.page.evaluate(async () => {
+          state.displayError = "";
+          if (!state.displays?.length) {
+            state.displays = [{
+              id: "display-1",
+              index: 1,
+              name: "移动端验收显示器",
+              primary: true,
+              x: 0,
+              y: 0,
+              width: 1920,
+              height: 1080,
+            }];
+          }
+          state.cast = {
+            ...state.cast,
+            canPrevious: true,
+            presentationStatus: "preparing",
+          };
+          renderRemoteCast(state.cast);
+          const conflictActions = new Set(["open_external", "previous", "queue_next", "handoff_display"]);
+          const macroActions = macroCastActionLibrary().map((item) => item.step?.action || "");
+          const displayButtons = [...document.querySelectorAll("#castDisplayList button")];
+          const directResults = {
+            reopen: await controlRemoteCast("open_external"),
+            next: await playNextCast(),
+            handoff: await handoffRemoteCast(state.displays?.[0] || { id: "display-1", index: 1 }, null),
+            macro: await executeMacro({
+              id: "legacy-page-transition-macro",
+              steps: [{ type: "cast", action: "queue_next" }],
+            }, null),
+          };
+          return {
+            actions: [...document.querySelectorAll("#castControlGrid button")].map((button) => ({
+              action: button.dataset.action,
+              disabled: button.disabled,
+            })),
+            allDisplayButtonsDisabled: displayButtons.length > 0 && displayButtons.every((button) => button.disabled),
+            conflictingMacroActions: macroActions.filter((action) => conflictActions.has(action)),
+            directResults,
+          };
+        });
+        assert.deepEqual(preparingState.actions, [
+          { action: "open_external", disabled: true },
+          { action: "previous", disabled: true },
+          { action: "queue_next", disabled: true },
+        ], "preparing 网页投屏仍暴露可执行的竞争动作");
+        assert.equal(preparingState.allDisplayButtonsDisabled, true, "preparing 网页投屏仍允许移屏");
+        assert.deepEqual(preparingState.conflictingMacroActions, [], "宏动作库仍暴露网页窗口竞争动作");
+        assert.deepEqual(preparingState.directResults, {
+          reopen: false,
+          next: false,
+          handoff: false,
+          macro: false,
+        }, "preparing 网页投屏的直接调用守卫失效");
+        assert.equal(harness.castRequests.length, 0, "preparing 网页投屏仍发送了 Cast API 请求");
+        assert.equal(harness.actions.length, 0, "旧宏在 preparing 网页投屏期间仍提交执行");
+
+        await harness.page.locator("#castTouchpadButton").click();
+        await harness.page.waitForSelector("#modePanelTouch:not(.hidden)");
+        assert.equal(await harness.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true, "打开触控板后出现横向溢出");
+
+        await navigateToCastControl(harness.page);
+        const mediaState = await harness.page.evaluate(() => {
+          state.cast = { ...state.cast, mode: "media", status: "playing", presentationStatus: "presented" };
+          renderRemoteCast(state.cast);
+          return {
+            progressVisible: !document.getElementById("castProgressPanel").classList.contains("hidden"),
+            playVisible: Boolean(document.querySelector('#castControlGrid button[data-action="play_pause"]')),
+          };
+        });
+        assert.deepEqual(mediaState, { progressVisible: true, playVisible: true }, "媒体投屏精确播控回归失败");
+      });
+    });
+
+    await runCase("服务不可达：controllerState 在短屏可见", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        harness.control.offline = true;
+        await harness.page.evaluate(() => refreshBootstrap(false));
+        await harness.page.waitForFunction(() => document.getElementById("controllerState")?.textContent === "服务不可达");
+        const state = await harness.page.evaluate(() => {
+          const element = document.getElementById("controllerState");
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return {
+            text: element.textContent,
+            danger: element.classList.contains("status-danger"),
+            visible: !element.classList.contains("hidden") && style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0,
+          };
+        });
+        assert.deepEqual(state, { text: "服务不可达", danger: true, visible: true }, "服务不可达状态未在 controllerState 明确可见");
+      });
+    });
+  } finally {
+    await browser.close();
+  }
+
+  const failed = results.filter((result) => !result.ok);
+  if (failed.length) {
+    console.error(`FAIL mobile UI acceptance: ${results.length - failed.length}/${results.length} passed, ${failed.length} failed`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`PASS mobile UI acceptance: ${results.length}/${results.length} passed`);
+}
+
+main().catch((error) => {
+  console.error("FAIL mobile UI acceptance: fatal error");
+  console.error(error?.stack || error);
+  process.exitCode = 1;
+});

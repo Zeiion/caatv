@@ -254,9 +254,11 @@ const state = {
   confirmHoldTimer: 0,
   confirmProgressTimer: 0,
   confirmHoldStartedAt: 0,
+  confirmReturnFocus: null,
   autoPairCode: "",
   autoTrustPairing: false,
   dragLocked: false,
+  activeInteractionCancels: new Set(),
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
   okGesture: {
     active: false,
@@ -1084,11 +1086,14 @@ function cacheUI() {
   ui.castStatusTitle = document.getElementById("castStatusTitle");
   ui.castStatusMeta = document.getElementById("castStatusMeta");
   ui.castAdvancedControlGrid = document.getElementById("castAdvancedControlGrid");
+  ui.castAdvancedControls = document.getElementById("castAdvancedControls");
   ui.castProgressPanel = document.getElementById("castProgressPanel");
   ui.castProgressRange = document.getElementById("castProgressRange");
   ui.castProgressCurrent = document.getElementById("castProgressCurrent");
   ui.castProgressDuration = document.getElementById("castProgressDuration");
   ui.castErrorText = document.getElementById("castErrorText");
+  ui.castPageControlGuide = document.getElementById("castPageControlGuide");
+  ui.castTouchpadButton = document.getElementById("castTouchpadButton");
   ui.castControlGrid = document.getElementById("castControlGrid");
   ui.castDisplayPanel = document.getElementById("castDisplayPanel");
   ui.castDisplayStatus = document.getElementById("castDisplayStatus");
@@ -1100,7 +1105,14 @@ function cacheUI() {
   ui.fileFolderPickButton = document.getElementById("fileFolderPickButton");
   ui.fileUploadButton = document.getElementById("fileUploadButton");
   ui.fileUploadCastButton = document.getElementById("fileUploadCastButton");
+  ui.fileUploadCommitActions = document.getElementById("fileUploadCommitActions");
   ui.fileSelectionSummary = document.getElementById("fileSelectionSummary");
+  ui.fileManageDetails = document.getElementById("fileManageDetails");
+  ui.fileManageTitle = document.getElementById("fileManageTitle");
+  ui.fileManageSelection = document.getElementById("fileManageSelection");
+  ui.fileBulkSelectionStatus = document.getElementById("fileBulkSelectionStatus");
+  ui.fileBulkActions = document.getElementById("fileBulkActions");
+  ui.fileLibraryTools = document.getElementById("fileLibraryTools");
   ui.fileSearchInput = document.getElementById("fileSearchInput");
   ui.fileTypeFilter = document.getElementById("fileTypeFilter");
   ui.fileFolderFilter = document.getElementById("fileFolderFilter");
@@ -1310,6 +1322,7 @@ function bindStaticEvents() {
   ui.castDiagnosticsCopyButton?.addEventListener("click", copyDiagnosticsReport);
   ui.castValidationCopyButton?.addEventListener("click", copyValidationChecklist);
   ui.castStopButton.addEventListener("click", stopRemoteCast);
+  ui.castTouchpadButton?.addEventListener("click", () => setControlMode("touch"));
   ui.castProgressRange.addEventListener("input", renderPendingCastSeek);
   ui.castProgressRange.addEventListener("change", seekRemoteCastFromRange);
   ui.fileInput?.addEventListener("change", () => {
@@ -1483,9 +1496,7 @@ function bindStaticEvents() {
   window.addEventListener("orientationchange", syncViewportMode);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("beforeunload", () => {
-    if (state.dragLocked) {
-      sendPointer({ type: "pointer.up", button: "left" }, true);
-    }
+    cancelPointerInteractions({ releaseLocked: true });
     disableAirMouse(true);
     stopVoiceControl(true);
     void releaseScreenWakeLock();
@@ -2383,6 +2394,8 @@ function createActionButton(config) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "action-button";
+  button.dataset.actionType = String(config.type || "");
+  button.dataset.action = String(config.action || "");
   if (config.strong) {
     button.classList.add("action-strong");
   }
@@ -2467,6 +2480,13 @@ function bindActionButton(button, config) {
     touchActivated = false;
   };
 
+  const cancelInteraction = () => {
+    ignoreClickUntil = Date.now() + 520;
+    clearTimers();
+    resetTouchPointer();
+    state.activeInteractionCancels.delete(cancelInteraction);
+  };
+
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button !== 0) {
       return;
@@ -2479,6 +2499,7 @@ function bindActionButton(button, config) {
       touchMoved = false;
       touchActivated = false;
       button.classList.add("is-pressed");
+      state.activeInteractionCancels.add(cancelInteraction);
       delayTimer = window.setTimeout(() => {
         if (touchMoved || touchPointerID !== event.pointerId) {
           return;
@@ -2492,6 +2513,7 @@ function bindActionButton(button, config) {
     event.preventDefault();
     button.setPointerCapture?.(event.pointerId);
     button.classList.add("is-pressed");
+    state.activeInteractionCancels.add(cancelInteraction);
     run();
     delayTimer = window.setTimeout(() => {
       run();
@@ -2505,32 +2527,28 @@ function bindActionButton(button, config) {
     }
     if (Math.hypot(event.clientX - touchStartX, event.clientY - touchStartY) >= TOUCH_POINTER_ACTIVATION_PX) {
       touchMoved = true;
-      clearTimers();
+      cancelInteraction();
     }
   });
   button.addEventListener("pointerup", (event) => {
     ignoreClickUntil = Date.now() + 320;
     if (event.pointerId === touchPointerID) {
       const shouldRun = !touchMoved && !touchActivated;
-      clearTimers();
-      resetTouchPointer();
+      cancelInteraction();
       if (shouldRun) {
         run();
       }
       return;
     }
-    clearTimers();
+    cancelInteraction();
   });
-  button.addEventListener("pointercancel", () => {
-    clearTimers();
-    resetTouchPointer();
-  });
+  button.addEventListener("pointercancel", cancelInteraction);
+  button.addEventListener("lostpointercapture", cancelInteraction);
   button.addEventListener("pointerleave", (event) => {
     if (event.pointerId === touchPointerID) {
       touchMoved = true;
-      resetTouchPointer();
     }
-    clearTimers();
+    cancelInteraction();
   });
   button.addEventListener("click", (event) => {
     if (Date.now() < ignoreClickUntil) {
@@ -3136,7 +3154,7 @@ function buildCommandSearchItems() {
   addActionSearchItems(add, "浏览器", BROWSER_ACTIONS);
   addActionSearchItems(add, "视频", [...MEDIA_ACTIONS, ...VIDEO_SITE_ACTIONS]);
   addActionSearchItems(add, "系统", SYSTEM_ACTIONS);
-  addActionSearchItems(add, "投屏", SMART_ACTIONS.cast || []);
+  addActionSearchItems(add, "投屏", castActionsForStatus(state.cast));
   addActionSearchItems(add, "常用", [...SMART_ACTIONS.keyboard, ...SMART_ACTIONS.launch, ...SMART_ACTIONS.system]);
 
   [
@@ -6074,9 +6092,30 @@ function bindConfirmSheet() {
   ui.confirmHoldButton.addEventListener("pointerup", cancelConfirmHold);
   ui.confirmHoldButton.addEventListener("pointerleave", cancelConfirmHold);
   ui.confirmHoldButton.addEventListener("pointercancel", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+      startConfirmHold(event);
+    }
+  });
+  ui.confirmHoldButton.addEventListener("keyup", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      cancelConfirmHold();
+    }
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.confirmResolve) {
-      resolveConfirm(false);
+    if (state.confirmResolve) {
+      if (event.key === "Escape") {
+        resolveConfirm(false);
+      } else if (event.key === "Tab") {
+        const focusable = [ui.confirmCancel, ui.confirmHoldButton];
+        const currentIndex = focusable.indexOf(document.activeElement);
+        const nextIndex = event.shiftKey
+          ? (currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1)
+          : (currentIndex < 0 || currentIndex === focusable.length - 1 ? 0 : currentIndex + 1);
+        event.preventDefault();
+        focusable[nextIndex].focus({ preventScroll: true });
+      }
     } else if (event.key === "Escape" && ui.commandSearchPanel && !ui.commandSearchPanel.classList.contains("hidden")) {
       closeQuickCommandSearch();
     }
@@ -6086,11 +6125,13 @@ function bindConfirmSheet() {
 function confirmWithHold(title, message) {
   return new Promise((resolve) => {
     cancelConfirmHold();
+    state.confirmReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     state.confirmResolve = resolve;
     ui.confirmTitle.textContent = title;
     ui.confirmMessage.textContent = message;
     ui.confirmHoldFill.style.transform = "scaleX(0)";
     ui.confirmSheet.classList.remove("hidden");
+    ui.confirmSheet.setAttribute("aria-hidden", "false");
     ui.confirmCancel.focus({ preventScroll: true });
   });
 }
@@ -6100,10 +6141,15 @@ function startConfirmHold(event) {
     return;
   }
   event.preventDefault();
+  if (state.confirmHoldTimer) {
+    return;
+  }
   const holdMs = 1000;
   state.confirmHoldStartedAt = performance.now();
   ui.confirmHoldButton.classList.add("is-holding");
-  ui.confirmHoldButton.setPointerCapture?.(event.pointerId);
+  if (Number.isFinite(event.pointerId)) {
+    ui.confirmHoldButton.setPointerCapture?.(event.pointerId);
+  }
   const tick = () => {
     const progress = Math.min(1, (performance.now() - state.confirmHoldStartedAt) / holdMs);
     ui.confirmHoldFill.style.transform = `scaleX(${progress})`;
@@ -6135,6 +6181,10 @@ function resolveConfirm(confirmed) {
   state.confirmResolve = null;
   cancelConfirmHold();
   ui.confirmSheet.classList.add("hidden");
+  ui.confirmSheet.setAttribute("aria-hidden", "true");
+  const returnFocus = state.confirmReturnFocus;
+  state.confirmReturnFocus = null;
+  returnFocus?.focus?.({ preventScroll: true });
   if (confirmed) {
     vibrate([12, 24, 12]);
   }
@@ -7420,7 +7470,7 @@ function macroActionLibrary() {
 }
 
 function macroCastActionLibrary() {
-  const controlActions = CAST_ACTION_GROUPS.cast.flatMap((action) => {
+  const controlActions = castActionsForStatus(state.cast).filter((action) => !action.disabled).flatMap((action) => {
     if (action.type === "cast-control") {
       return [{
         label: castMacroActionLabel(action),
@@ -7481,7 +7531,8 @@ function macroCastActionLibrary() {
       step: { type: "cast", action: "handoff_display", targetId: target },
     }];
   });
-  return [...controlActions, ...savedCastActions, ...handoffActions];
+  return [...controlActions, ...savedCastActions, ...handoffActions]
+    .filter((item) => !macroStepConflictsWithPageCastTransition(item.step, state.cast));
 }
 
 function castMacroActionLabel(action) {
@@ -7884,6 +7935,18 @@ function macroNeedsConfirm(macro) {
   return (macro?.steps || []).some(isDangerousMacroStep);
 }
 
+function macroStepConflictsWithPageCastTransition(step, status) {
+  if (!pageCastTransitionBlocked(status) || step?.type !== "cast") {
+    return false;
+  }
+  const safeActions = new Set(["stop", "favorite_queue", "history_queue"]);
+  return !safeActions.has(String(step.action || "").toLowerCase());
+}
+
+function macroConflictsWithPageCastTransition(macro, status = state.cast) {
+  return (macro?.steps || []).some((step) => macroStepConflictsWithPageCastTransition(step, status));
+}
+
 function startNewMacro() {
   state.macroEditingId = "";
   state.macroDraftSteps = [];
@@ -7978,6 +8041,10 @@ async function deleteMacro(macro) {
 async function executeMacro(macro, sourceElement) {
   if (!macro?.targetId && !macro?.id) {
     showToast("宏命令不存在");
+    return false;
+  }
+  if (macroConflictsWithPageCastTransition(macro)) {
+    showToast(pageCastTransitionBlockMessage(state.cast));
     return false;
   }
   const needsConfirm = macroNeedsConfirm(macro);
@@ -9370,24 +9437,91 @@ function renderRemoteCast(status) {
       return;
     }
   }
+  const pageMode = active && String(status?.mode || "").toLowerCase() === "page";
   ui.castStatusTitle.textContent = active ? (status.title || "未命名投屏") : "未投屏";
   ui.castStatusMeta.textContent = active
-    ? [
-      status.source || "CAATV Cast",
-      castReceiverStatusLabel(status),
-      formatBrowserPlaybackRate(status.playbackRate),
-      status.receiverDisplayName || "",
-    ].filter(Boolean).join(" · ")
+    ? (pageMode
+      ? [status.source || "CAATV Cast", castPagePresentationLabel(status), status.receiverDisplayName || ""]
+      : [status.source || "CAATV Cast", castReceiverStatusLabel(status), formatBrowserPlaybackRate(status.playbackRate), status.receiverDisplayName || ""]
+    ).filter(Boolean).join(" · ")
     : "等待链接";
   renderCastProgress(status);
+  ui.castProgressPanel?.classList.toggle("hidden", pageMode);
+  ui.castPageControlGuide?.classList.toggle("hidden", !pageMode || Boolean(status?.cleanupPending));
   renderCastDisplayHandoff(status);
   const activeCastGroup = getActiveGroup("cast").type;
   ui.castControlCard.classList.toggle("hidden", !active || state.activeTab !== "cast" || (activeCastGroup !== "cast-control" && activeCastGroup !== "cast-all"));
-  const primaryActions = SMART_ACTIONS.cast.filter((action) =>
-    ["play_pause", "seek_back", "seek_forward", "volume_down", "mute", "volume_up"].includes(action.action));
-  const advancedActions = SMART_ACTIONS.cast.filter((action) => !primaryActions.includes(action));
+  const availableActions = castActionsForStatus(status);
+  const primaryActions = pageMode
+    ? availableActions
+    : availableActions.filter((action) => ["play_pause", "seek_back", "seek_forward", "volume_down", "mute", "volume_up"].includes(action.action));
+  const advancedActions = pageMode ? [] : availableActions.filter((action) => !primaryActions.includes(action));
   renderActionGrid(ui.castControlGrid, primaryActions);
   renderActionGrid(ui.castAdvancedControlGrid, advancedActions);
+  ui.castAdvancedControls?.classList.toggle("hidden", pageMode || advancedActions.length === 0);
+}
+
+function castActionsForStatus(status) {
+  const actions = SMART_ACTIONS.cast || [];
+  if (!status?.active || String(status.mode || "").toLowerCase() !== "page") {
+    return actions.filter((action) => action.action !== "open_external");
+  }
+  if (status.cleanupPending) {
+    return [];
+  }
+  const transitionBlocked = pageCastTransitionBlocked(status);
+  const output = [];
+  const reopen = actions.find((action) => action.action === "open_external");
+  if (reopen) {
+    output.push({ ...reopen, label: "重新打开网页", hint: "桌面投屏窗口", disabled: transitionBlocked });
+  }
+  if (status.canPrevious) {
+    const previous = actions.find((action) => action.action === "previous");
+    if (previous) {
+      output.push({ ...previous, disabled: transitionBlocked });
+    }
+  }
+  if (state.castQueue.length > 0) {
+    const next = actions.find((action) => action.type === "cast-next");
+    if (next) {
+      output.push({ ...next, action: "queue_next", disabled: transitionBlocked });
+    }
+  }
+  return output;
+}
+
+function castPresentationTransitionPending(status) {
+  const presentationStatus = String(status?.presentationStatus || "").toLowerCase();
+  return presentationStatus === "pending" || presentationStatus === "preparing";
+}
+
+function pageCastTransitionBlocked(status) {
+  return Boolean(
+    status?.active &&
+    String(status.mode || "").toLowerCase() === "page" &&
+    (status.cleanupPending || castPresentationTransitionPending(status)),
+  );
+}
+
+function pageCastTransitionBlockMessage(status) {
+  return status?.cleanupPending ? "投屏窗口待清理，请先停止投屏" : "桌面窗口仍在打开，请稍候";
+}
+
+function castPagePresentationLabel(status) {
+  if (status?.cleanupPending) {
+    return "窗口待清理";
+  }
+  switch (String(status?.presentationStatus || "").toLowerCase()) {
+    case "pending":
+    case "preparing":
+      return "正在打开桌面窗口";
+    case "error":
+      return "桌面窗口异常";
+    case "presented":
+      return "桌面窗口已打开";
+    default:
+      return "网页投屏";
+  }
 }
 
 function castReceiverStatusLabel(status) {
@@ -10279,6 +10413,7 @@ function createCastDisplayAction(display, status) {
   button.classList.toggle("action-strong", Boolean(active));
   button.textContent = `移到 ${displayActionLabel(display)}`;
   button.title = displayPreferredName(display);
+  button.disabled = pageCastTransitionBlocked(status);
   button.addEventListener("click", () => handoffRemoteCast(display, button));
   return button;
 }
@@ -10398,6 +10533,7 @@ function applyCastProbe(result) {
     url,
     title,
     mode: String(result?.mode || "").trim().slice(0, 24),
+    contentType: String(result?.contentType || "").trim().toLowerCase().slice(0, 96),
     sourceUrl: normalizeCastInputURL(result?.sourceUrl || ""),
   };
   setCastProbeStatus(castProbeStatusLabel(result));
@@ -10529,6 +10665,7 @@ function useCastProbeCandidate(candidate) {
     url: candidate.url,
     title: candidate.title || "",
     mode: candidate.mode || "",
+    contentType: candidate.contentType || "",
     sourceUrl: "",
   };
   setCastProbeStatus(`${candidate.mode === "media" ? "媒体" : "网页"} · 已选择候选`);
@@ -10542,6 +10679,7 @@ function castProbeCandidatePayload(candidate) {
     title: candidate.title || ui.castTitleInput.value.trim(),
     source: "链接解析",
     mode: candidate.mode || "",
+    contentType: candidate.contentType || "",
     addedAt: new Date().toISOString(),
   };
 }
@@ -10579,6 +10717,7 @@ function castQueuePayloadFromInputs() {
     title,
     source: "手机遥控器",
     mode: state.castProbeDraft?.url === castURL ? state.castProbeDraft.mode : "",
+    contentType: state.castProbeDraft?.url === castURL ? state.castProbeDraft.contentType : "",
     addedAt: new Date().toISOString(),
   };
 }
@@ -10600,6 +10739,7 @@ async function startCastPayload(payload, options = {}) {
         title: castPayload.title || "",
         source: castPayload.source || "手机遥控器",
         mode: castPayload.mode || "",
+        contentType: castPayload.contentType || "",
         receiverDisplayId: castPayload.receiverDisplayId || "",
       },
     });
@@ -10692,6 +10832,29 @@ async function saveCastFavoritePayload(payload, toastMessage = "已收藏投屏�
 }
 
 async function playNextCast() {
+  if (pageCastTransitionBlocked(state.cast)) {
+    showToast(pageCastTransitionBlockMessage(state.cast));
+    return false;
+  }
+  if (state.cast?.active) {
+    try {
+      state.cast = await request("/api/cast/control", {
+        method: "POST",
+        auth: true,
+        body: { id: state.cast.id, action: "queue_next" },
+      });
+      rememberCastHistoryLocal(state.cast);
+      renderRemoteCast(state.cast);
+      setActiveSubcategory("cast", "control", true);
+      showToast("已播放下一条");
+      await refreshBootstrap(true);
+      return true;
+    } catch (error) {
+      showToast(error.message);
+      void refreshBootstrap(true);
+      return false;
+    }
+  }
   try {
     const response = await request("/api/cast/queue/next", {
       method: "POST",
@@ -10810,6 +10973,7 @@ function normalizeCastQueue(items, limit = MAX_CAST_QUEUE) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "手机遥控器").trim().slice(0, 32) || "手机遥控器",
       mode: String(item?.mode || "").trim().slice(0, 24),
+      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       addedAt: String(item?.addedAt || new Date().toISOString()),
     });
@@ -10859,6 +11023,7 @@ function rememberCastHistoryLocal(item) {
     title: item?.title,
     source: item?.source,
     mode: item?.mode,
+    contentType: item?.contentType,
     receiverDisplayId: item?.receiverDisplayId,
     lastCastAt: new Date().toISOString(),
     count: 1,
@@ -10942,6 +11107,7 @@ function normalizeCastHistory(items, limit = MAX_CAST_HISTORY) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "").trim().slice(0, 32),
       mode: String(item?.mode || "").trim().slice(0, 24),
+      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       lastCastAt: String(item?.lastCastAt || item?.addedAt || new Date().toISOString()),
       count: Math.max(1, Number(item?.count || 1) || 1),
@@ -10968,6 +11134,7 @@ function normalizeCastFavorites(items, limit = MAX_CAST_FAVORITES) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "").trim().slice(0, 32),
       mode: String(item?.mode || "").trim().slice(0, 24),
+      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       savedAt: String(item?.savedAt || item?.addedAt || new Date().toISOString()),
       lastUsedAt: String(item?.lastUsedAt || ""),
@@ -11711,16 +11878,28 @@ async function controlRemoteCast(action, value = 0) {
     showToast("当前没有投屏内容");
     return false;
   }
+  if (String(state.cast.mode || "").toLowerCase() === "page") {
+    const allowed = new Set(["open_external", "previous"]);
+    if (!allowed.has(action) || (action === "previous" && !state.cast.canPrevious)) {
+      showToast("网页投屏请用触控板操作桌面窗口");
+      return false;
+    }
+    if (pageCastTransitionBlocked(state.cast)) {
+      showToast(pageCastTransitionBlockMessage(state.cast));
+      return false;
+    }
+  }
   try {
     state.cast = await request("/api/cast/control", {
       method: "POST",
       auth: true,
-      body: { action, value },
+      body: { id: state.cast.id, action, value },
     });
     renderRemoteCast(state.cast);
     return true;
   } catch (error) {
     showToast(error.message);
+    void refreshBootstrap(true);
     return false;
   }
 }
@@ -11728,6 +11907,10 @@ async function controlRemoteCast(action, value = 0) {
 async function handoffRemoteCast(display, sourceElement) {
   if (!state.cast?.active) {
     showToast("当前没有投屏内容");
+    return false;
+  }
+  if (pageCastTransitionBlocked(state.cast)) {
+    showToast(pageCastTransitionBlockMessage(state.cast));
     return false;
   }
   const target = castDisplayTarget(display);
@@ -11739,7 +11922,7 @@ async function handoffRemoteCast(display, sourceElement) {
     state.cast = await request("/api/cast/control", {
       method: "POST",
       auth: true,
-      body: { action: "handoff_display", targetId: target },
+      body: { id: state.cast.id, action: "handoff_display", targetId: target },
     });
     flashElement(sourceElement);
     renderRemoteCast(state.cast);
@@ -11750,6 +11933,7 @@ async function handoffRemoteCast(display, sourceElement) {
     return true;
   } catch (error) {
     showToast(error.message);
+    void refreshBootstrap(true);
     return false;
   }
 }
@@ -11760,12 +11944,17 @@ async function stopRemoteCast() {
     return;
   }
   try {
-    state.cast = await request("/api/cast/stop", { method: "POST", auth: true });
+    state.cast = await request("/api/cast/stop", {
+      method: "POST",
+      auth: true,
+      body: { id: state.cast.id },
+    });
     renderRemoteCast(state.cast);
     setActiveSubcategory("cast", "start");
     showToast("已停止投屏");
   } catch (error) {
     showToast(error.message);
+    void refreshBootstrap(true);
   }
 }
 
@@ -11774,6 +11963,7 @@ function renderSharedFiles() {
     return;
   }
   const files = state.files || [];
+  const hasFiles = files.length > 0;
   pruneSelectedFileIDs(files);
   renderSharedFileFolderOptions(files);
   renderSharedFileFolderBrowser(files);
@@ -11783,16 +11973,19 @@ function renderSharedFiles() {
     ? `${filtered.length} / ${files.length} 个文件`
     : (files.length ? `${files.length} 个文件` : "暂无文件");
   ui.fileStatus.textContent = selectedCount > 0 ? `${statusText} · 已选 ${selectedCount}` : statusText;
+  ui.fileStatus.classList.toggle("has-selection", selectedCount > 0);
+  ui.fileLibraryTools?.classList.toggle("hidden", !hasFiles);
+  ui.fileList.classList.toggle("is-empty", !hasFiles || filtered.length === 0);
   if (ui.fileClearButton) {
-    ui.fileClearButton.disabled = files.length === 0;
+    ui.fileClearButton.disabled = !hasFiles;
   }
   renderSharedFileSelectionState(filtered);
-  if (!files.length) {
-    ui.fileList.replaceChildren(createFileEmpty("还没有传到电脑的文件"));
+  if (!hasFiles) {
+    ui.fileList.replaceChildren(createFileEmpty("还没有传到电脑的文件", "先从上方选择文件或文件夹，选好后再上传。"));
     return;
   }
   if (!filtered.length) {
-    ui.fileList.replaceChildren(createFileEmpty("没有匹配文件"));
+    ui.fileList.replaceChildren(createFileEmpty("没有匹配文件", "试试更换类型、目录，或清除搜索条件。"));
     return;
   }
   ui.fileList.replaceChildren(...filtered.map(createFileCard));
@@ -11808,18 +12001,48 @@ function pruneSelectedFileIDs(files) {
 }
 
 function renderSharedFileSelectionState(visibleFiles = currentVisibleSharedFiles()) {
+  const files = state.files || [];
+  const hasFiles = files.length > 0;
   const selectedCount = state.selectedFileIDs.size;
+  const hasSelection = selectedCount > 0;
   const selectedFiles = selectedSharedFiles(visibleFiles);
   const selectedCastableCount = selectedFiles.filter(fileCastable).length;
   const selectedFavoriteableCount = selectedFiles.filter((file) => fileCastable(file) && !fileIsFavorited(file)).length;
   const visibleSelectable = (visibleFiles || []).map((file) => file.id).filter(Boolean);
   const visibleUnselected = visibleSelectable.filter((id) => !state.selectedFileIDs.has(id));
+  if (ui.fileManageDetails) {
+    const hadSelection = ui.fileManageDetails.dataset.selectionActive === "true";
+    ui.fileManageDetails.classList.toggle("hidden", !hasFiles);
+    ui.fileManageDetails.classList.toggle("has-selection", hasSelection);
+    if (!hasFiles) {
+      ui.fileManageDetails.open = false;
+    } else if (hasSelection && !hadSelection) {
+      ui.fileManageDetails.open = true;
+    } else if (!hasSelection && hadSelection) {
+      ui.fileManageDetails.open = false;
+    }
+    ui.fileManageDetails.dataset.selectionActive = String(hasSelection);
+  }
+  if (ui.fileManageTitle) {
+    const filtered = visibleSelectable.length;
+    const filterActive = fileFilterActive(state.fileSearchQuery, state.fileTypeFilter, state.fileFolderFilter);
+    ui.fileManageTitle.textContent = filterActive ? `管理 ${filtered} / ${files.length} 个文件` : `管理 ${files.length} 个文件`;
+  }
+  if (ui.fileManageSelection) {
+    ui.fileManageSelection.textContent = hasSelection ? `已选 ${selectedCount}` : "选择与批量";
+    ui.fileManageSelection.classList.toggle("is-active", hasSelection);
+  }
+  if (ui.fileBulkSelectionStatus) {
+    ui.fileBulkSelectionStatus.textContent = hasSelection ? `已选择 ${selectedCount} 个文件` : "选择文件后批量操作";
+  }
+  ui.fileBulkActions?.classList.toggle("hidden", !hasSelection);
   if (ui.fileSelectVisibleButton) {
     ui.fileSelectVisibleButton.disabled = visibleUnselected.length === 0;
     ui.fileSelectVisibleButton.textContent = visibleSelectable.length > 0 && visibleUnselected.length === 0 ? "已全选" : "全选当前";
   }
   if (ui.fileClearSelectionButton) {
-    ui.fileClearSelectionButton.disabled = selectedCount === 0;
+    ui.fileClearSelectionButton.disabled = !hasSelection;
+    ui.fileClearSelectionButton.classList.toggle("hidden", !hasSelection);
   }
   if (ui.fileCastSelectedButton) {
     ui.fileCastSelectedButton.disabled = selectedCastableCount === 0;
@@ -12236,10 +12459,14 @@ function renderFileSelectionSummary() {
   }
   const files = selectedSharedUploadFiles();
   const summary = summarizeSelectedFiles(files);
+  const hasSelection = summary.count > 0;
   ui.fileSelectionSummary.textContent = summary.text;
   ui.fileSelectionSummary.classList.toggle("is-error", summary.tooLargeCount > 0);
+  ui.fileSelectionSummary.classList.toggle("hidden", !hasSelection);
+  ui.fileUploadCommitActions?.classList.toggle("hidden", !hasSelection);
   if (ui.fileUploadButton) {
-    ui.fileUploadButton.disabled = summary.count === 0 || summary.tooLargeCount > 0;
+    ui.fileUploadButton.disabled = !hasSelection || summary.tooLargeCount > 0;
+    ui.fileUploadButton.textContent = hasSelection ? `上传 ${summary.count} 个文件` : "上传文件";
   }
   if (ui.fileUploadCastButton) {
     ui.fileUploadCastButton.disabled = summary.castableCount === 0 || summary.tooLargeCount > 0;
@@ -12331,10 +12558,17 @@ function fileMatchesTypeFilter(file, type) {
   return kind === type;
 }
 
-function createFileEmpty(text) {
+function createFileEmpty(text, hint = "") {
   const item = document.createElement("div");
-  item.className = "display-empty inline-note";
-  item.textContent = text;
+  item.className = "display-empty file-empty";
+  const title = document.createElement("strong");
+  title.textContent = text;
+  item.appendChild(title);
+  if (hint) {
+    const copy = document.createElement("span");
+    copy.textContent = hint;
+    item.appendChild(copy);
+  }
   return item;
 }
 
@@ -12371,38 +12605,42 @@ function createFileCard(file) {
   card.appendChild(head);
 
   const actions = document.createElement("div");
-  actions.className = "display-card-actions file-card-actions";
+  actions.className = "file-card-actions";
+  const primaryActions = document.createElement("div");
+  primaryActions.className = "file-card-primary-actions";
+  const secondaryActions = document.createElement("div");
+  secondaryActions.className = "file-card-secondary-actions";
   const download = document.createElement("a");
   download.className = "primary-button file-download-button";
   download.href = fileDownloadHref(file);
   download.target = "_blank";
   download.rel = "noreferrer";
   download.textContent = "下载";
-  actions.appendChild(download);
+  primaryActions.appendChild(download);
 
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.className = "action-button";
   copyLink.textContent = "复制链接";
   copyLink.addEventListener("click", () => copySharedFileDownloadLink(file, copyLink));
-  actions.appendChild(copyLink);
+  secondaryActions.appendChild(copyLink);
 
   if (fileCastable(file)) {
-    actions.classList.add("with-cast-pins");
+    primaryActions.classList.add("with-cast-action");
 
     const cast = document.createElement("button");
     cast.type = "button";
     cast.className = "action-button action-strong";
     cast.textContent = "投屏";
     cast.addEventListener("click", () => castSharedFile(file));
-    actions.appendChild(cast);
+    primaryActions.appendChild(cast);
 
     const queue = document.createElement("button");
     queue.type = "button";
     queue.className = "action-button";
     queue.textContent = "待播";
     queue.addEventListener("click", () => queueSharedFile(file));
-    actions.appendChild(queue);
+    secondaryActions.appendChild(queue);
 
     const favorite = document.createElement("button");
     favorite.type = "button";
@@ -12410,9 +12648,9 @@ function createFileCard(file) {
     favorite.textContent = fileIsFavorited(file) ? "已收藏" : "收藏";
     favorite.disabled = fileIsFavorited(file);
     favorite.addEventListener("click", () => favoriteSharedFile(file));
-    actions.appendChild(favorite);
+    secondaryActions.appendChild(favorite);
 
-    appendSharedFilePinButtons(actions, file);
+    appendSharedFilePinButtons(secondaryActions, file);
   }
 
   const rename = document.createElement("button");
@@ -12420,14 +12658,27 @@ function createFileCard(file) {
   rename.className = "action-button";
   rename.textContent = "重命名";
   rename.addEventListener("click", () => enterSharedFileRename(card, file));
-  actions.appendChild(rename);
+  secondaryActions.appendChild(rename);
 
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "action-button action-danger";
   remove.textContent = "删除";
   remove.addEventListener("click", () => deleteSharedFile(file));
-  actions.appendChild(remove);
+  secondaryActions.appendChild(remove);
+
+  const moreActions = document.createElement("details");
+  moreActions.className = "file-card-more";
+  const moreSummary = document.createElement("summary");
+  moreSummary.className = "file-card-more-summary";
+  const moreLabel = document.createElement("span");
+  moreLabel.textContent = "更多操作";
+  const moreHint = document.createElement("span");
+  moreHint.className = "file-card-more-hint";
+  moreHint.textContent = fileCastable(file) ? "待播、收藏、整理" : "复制、整理、删除";
+  moreSummary.append(moreLabel, moreHint);
+  moreActions.append(moreSummary, secondaryActions);
+  actions.append(primaryActions, moreActions);
   card.appendChild(actions);
   return card;
 }
@@ -13566,13 +13817,10 @@ function ensureSocket() {
   });
 
   socket.addEventListener("close", () => {
+    cancelPointerInteractions({ releaseLocked: true, sendRelease: false });
     state.wsReady = false;
     state.ws = null;
     stopWSHeartbeat();
-    if (state.dragLocked) {
-      state.dragLocked = false;
-      syncDragState();
-    }
     if (state.bootstrap?.paired && state.bootstrap.canControl) {
       setConnectionState("主控通道断开", "status-danger");
       scheduleReconnect();
@@ -13587,6 +13835,7 @@ function ensureSocket() {
 }
 
 function closeSocket() {
+  cancelPointerInteractions({ releaseLocked: true });
   if (state.reconnectTimer) {
     window.clearTimeout(state.reconnectTimer);
     state.reconnectTimer = 0;
@@ -13634,6 +13883,7 @@ function sendWSHeartbeat() {
 }
 
 function reconnectSocket(reason) {
+  cancelPointerInteractions({ releaseLocked: true });
   stopWSHeartbeat();
   state.wsReady = false;
   if (state.ws) {
@@ -13643,10 +13893,6 @@ function reconnectSocket(reason) {
       // noop
     }
     state.ws = null;
-  }
-  if (state.dragLocked) {
-    state.dragLocked = false;
-    syncDragState();
   }
   setConnectionState(reason || "主控通道异常", "status-danger");
   scheduleReconnect();
@@ -13666,6 +13912,13 @@ function setConnectionState(label, className) {
   ui.connectionBadge.textContent = label;
   ui.connectionBadge.classList.remove("status-ok", "status-danger", "status-pending");
   ui.connectionBadge.classList.add(className);
+  if (ui.controllerState) {
+    ui.controllerState.classList.remove("status-ok", "status-danger", "status-pending");
+    ui.controllerState.classList.add(className);
+    if (className !== "status-ok") {
+      ui.controllerState.textContent = label;
+    }
+  }
 }
 
 function handleSensitivityChange(event) {
@@ -13760,6 +14013,7 @@ async function handleScreenWakeToggle(event) {
 
 function handleVisibilityChange() {
   if (document.hidden) {
+    cancelPointerInteractions({ releaseLocked: true });
     void releaseScreenWakeLock();
     syncAccessibilityUI();
     return;
@@ -14003,6 +14257,9 @@ function renderSubTabBar(primary) {
 
 function setActiveTab(tab, options = {}) {
   const normalizedTab = tab === "control" || ACTION_GROUPS[tab] ? tab : "control";
+  if (normalizedTab !== state.activeTab) {
+    cancelPointerInteractions({ releaseLocked: true });
+  }
   state.activeTab = normalizedTab;
   localStorage.setItem(STORAGE_KEYS.activeTab, normalizedTab);
   state.smartBatch = 0;
@@ -14046,7 +14303,11 @@ function isMobileViewport() {
 
 function setControlMode(mode, silent = false) {
   const shouldCloseDrawer = !silent && !ui.commandDrawer.classList.contains("hidden");
-  state.controlMode = normalizeControlMode(mode);
+  const normalizedMode = normalizeControlMode(mode);
+  if (normalizedMode !== state.controlMode) {
+    cancelPointerInteractions({ releaseLocked: true });
+  }
+  state.controlMode = normalizedMode;
   if (!silent && state.activeTab !== "control") {
     setPrimaryTab("control", { sub: "control", silent: true });
   }
@@ -14441,8 +14702,13 @@ function bindRemoteButton(button, handler, repeat = false) {
   let delayTimer = 0;
   let repeatTimer = 0;
   let activePointerId = null;
+  let touchPointerId = null;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchMoved = false;
+  let touchActivated = false;
 
-  const clearTimers = (event) => {
+  const cancelInteraction = (event) => {
     if (event && activePointerId !== null && event.pointerId !== activePointerId) {
       return;
     }
@@ -14452,22 +14718,50 @@ function bindRemoteButton(button, handler, repeat = false) {
     delayTimer = 0;
     repeatTimer = 0;
     activePointerId = null;
+    touchPointerId = null;
+    touchMoved = false;
+    touchActivated = false;
+    state.activeInteractionCancels.delete(cancelInteraction);
+  };
+
+  const run = () => {
+    handler();
+    flashElement(button);
   };
 
   button.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
     if (activePointerId !== null) {
       return;
     }
     activePointerId = event.pointerId;
+    state.activeInteractionCancels.add(cancelInteraction);
     try {
       button.setPointerCapture?.(event.pointerId);
     } catch {
       // Pointer capture is a best-effort guard on older mobile browsers.
     }
     button.classList.add("is-pressed");
-    handler();
-    flashElement(button);
+    if (event.pointerType === "touch") {
+      touchPointerId = event.pointerId;
+      touchStartX = event.clientX;
+      touchStartY = event.clientY;
+      touchMoved = false;
+      touchActivated = false;
+      if (repeat) {
+        delayTimer = window.setTimeout(() => {
+          if (touchMoved || touchPointerId !== event.pointerId) {
+            return;
+          }
+          touchActivated = true;
+          run();
+          repeatTimer = window.setInterval(run, 120);
+        }, 320);
+      }
+      return;
+    }
+
+    event.preventDefault();
+    run();
     if (!repeat) {
       return;
     }
@@ -14476,12 +14770,40 @@ function bindRemoteButton(button, handler, repeat = false) {
     }, 320);
   });
 
-  button.addEventListener("pointerup", clearTimers);
-  button.addEventListener("pointercancel", clearTimers);
-  button.addEventListener("lostpointercapture", clearTimers);
+  button.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== touchPointerId || touchMoved) {
+      return;
+    }
+    if (Math.hypot(event.clientX - touchStartX, event.clientY - touchStartY) >= TOUCH_POINTER_ACTIVATION_PX) {
+      touchMoved = true;
+      cancelInteraction(event);
+    }
+  });
+
+  button.addEventListener("pointerup", (event) => {
+    if (event.pointerId === touchPointerId) {
+      if (!touchMoved && !touchActivated) {
+        run();
+      }
+      cancelInteraction(event);
+      return;
+    }
+    cancelInteraction(event);
+  });
+  button.addEventListener("pointercancel", cancelInteraction);
+  button.addEventListener("lostpointercapture", cancelInteraction);
   button.addEventListener("pointerleave", (event) => {
+    if (event.pointerId === touchPointerId && !button.hasPointerCapture?.(event.pointerId)) {
+      touchMoved = true;
+    }
     if (!button.hasPointerCapture?.(event.pointerId)) {
-      clearTimers(event);
+      cancelInteraction(event);
+    }
+  });
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (event.detail === 0) {
+      run();
     }
   });
 }
@@ -14560,6 +14882,13 @@ function bindOKButton() {
   ui.okButton.addEventListener("pointerleave", (event) => {
     if (!ui.okButton.hasPointerCapture?.(event.pointerId)) {
       finish(event, false);
+    }
+  });
+  ui.okButton.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (event.detail === 0 && !state.okGesture.active && sendPointer({ type: "pointer.click", button: "left" })) {
+      flashElement(ui.okButton);
+      setRemoteHint("OK 确认已发送。");
     }
   });
 }
@@ -15162,8 +15491,8 @@ function edgeHint(edge) {
   }
 }
 
-function resetTouchGesture() {
-  releaseTouchDrag();
+function resetTouchGesture(options = {}) {
+  releaseTouchDrag(options.sendRelease !== false);
   clearPendingEdgeGesture();
   clearDoubleTapHold();
   state.touch.mode = "idle";
@@ -15180,15 +15509,58 @@ function resetTouchGesture() {
   state.touch.twoFingerVerticalTriggered = false;
 }
 
-function releaseTouchDrag() {
+function releaseTouchDrag(sendRelease = true) {
   if (!state.touch.dragActive) {
     return false;
   }
-  sendPointer({ type: "pointer.up", button: "left" }, true);
+  if (sendRelease) {
+    sendPointer({ type: "pointer.up", button: "left" }, true);
+  }
   state.touch.dragActive = false;
   state.touch.dragSource = "";
   syncDragState();
   return true;
+}
+
+function cancelPointerInteractions(options = {}) {
+  const sendRelease = options.sendRelease !== false;
+  const releaseLocked = options.releaseLocked === true;
+  [...state.activeInteractionCancels].forEach((cancel) => cancel());
+  state.activeInteractionCancels.clear();
+  resetTouchGesture({ sendRelease });
+  if (ui.touchpad) {
+    resetTouchpadVisual();
+  }
+
+  window.clearTimeout(state.okGesture.holdTimer);
+  state.okGesture.holdTimer = 0;
+  if (state.okGesture.dragging && sendRelease) {
+    sendPointer({ type: "pointer.up", button: "left" }, true);
+  }
+  state.okGesture.active = false;
+  state.okGesture.pointerId = null;
+  state.okGesture.dragging = false;
+  state.okGesture.longPress = false;
+  ui.okButton?.classList.remove("is-holding", "is-confirming");
+
+  state.touch.mouseActive = false;
+  if (state.pointerQueue.raf) {
+    window.cancelAnimationFrame(state.pointerQueue.raf);
+  }
+  state.pointerQueue.dx = 0;
+  state.pointerQueue.dy = 0;
+  state.pointerQueue.scroll = 0;
+  state.pointerQueue.raf = 0;
+
+  if (releaseLocked && state.dragLocked) {
+    if (sendRelease) {
+      sendPointer({ type: "pointer.up", button: "left" }, true);
+    }
+    state.dragLocked = false;
+  }
+  if (ui.dragState && ui.dragToggleButton) {
+    syncDragState();
+  }
 }
 
 function detectEdge(x, y, rect) {

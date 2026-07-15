@@ -144,10 +144,10 @@
                 <div class="dpad-shell">
                   <button id="dpadUp" class="dpad-button dpad-up" type="button" aria-label="上">▲</button>
                   <button id="dpadLeft" class="dpad-button dpad-left" type="button" aria-label="左">◀</button>
-                  <div id="okButton" class="ok-button" role="button" tabindex="0" aria-label="OK">
+                  <button id="okButton" class="ok-button" type="button" aria-label="OK">
                     <strong>OK</strong>
                     <span>轻点确认 / 按住拖动鼠标</span>
-                  </div>
+                  </button>
                   <button id="dpadRight" class="dpad-button dpad-right" type="button" aria-label="右">▶</button>
                   <button id="dpadDown" class="dpad-button dpad-down" type="button" aria-label="下">▼</button>
                 </div>
@@ -434,10 +434,17 @@
                     <span id="castProgressDuration">--:--</span>
                   </div>
                   <input id="castProgressRange" type="range" min="0" max="0" step="1" value="0" disabled>
-                  <p id="castErrorText" class="inline-note is-error hidden"></p>
+                </div>
+                <p id="castErrorText" class="inline-note is-error hidden"></p>
+                <div id="castPageControlGuide" class="cast-page-control-guide hidden">
+                  <div>
+                    <strong>网页投屏由桌面浏览器运行</strong>
+                    <span>播放、进度和音量请用手机触控板操作投屏窗口。</span>
+                  </div>
+                  <button id="castTouchpadButton" class="action-button action-strong" type="button">打开触控板</button>
                 </div>
                 <div id="castControlGrid" class="action-grid compact-grid cast-control-grid"></div>
-                <details class="panel-disclosure cast-control-more">
+                <details id="castAdvancedControls" class="panel-disclosure cast-control-more">
                   <summary>
                     <span>
                       <strong>更多播控</strong>
@@ -555,67 +562,101 @@
                 <p class="subline">把手机文件传到电脑，或下载电脑端暂存文件。</p>
               </div>
               <section id="fileTransferCard" class="file-transfer-card">
-                <div class="setting-head">
+                <div class="setting-head file-transfer-head">
                   <div>
                     <p class="section-label">Files</p>
                     <h3>传到电脑</h3>
                   </div>
-                  <div class="display-head-actions">
-                    <span id="fileStatus" class="inline-note">暂无文件</span>
-                    <button id="fileSelectVisibleButton" class="action-button" type="button" disabled>全选当前</button>
-                    <button id="fileClearSelectionButton" class="action-button" type="button" disabled>取消选择</button>
-                    <button id="fileCastSelectedButton" class="action-button action-strong" type="button" disabled>投屏选中</button>
-                    <button id="fileQueueSelectedButton" class="action-button action-strong" type="button" disabled>待播选中</button>
-                    <button id="fileFavoriteSelectedButton" class="action-button" type="button" disabled>收藏选中</button>
-                    <button id="fileCopySelectedLinksButton" class="action-button" type="button" disabled>复制选中链接</button>
-                    <button id="fileMoveSelectedButton" class="action-button" type="button" disabled>移动选中</button>
-                    <button id="fileDownloadSelectedButton" class="action-button" type="button" disabled>下载选中</button>
-                    <button id="fileDeleteSelectedButton" class="action-button action-danger" type="button" disabled>删除选中</button>
-                    <button id="fileClearButton" class="action-button action-danger" type="button" disabled>清空</button>
-                  </div>
+                  <span id="fileStatus" class="file-status-pill" aria-live="polite">暂无文件</span>
                 </div>
                 <div class="file-upload-row">
-                  <input id="fileInput" type="file" multiple>
-                  <input id="fileFolderInput" class="hidden" type="file" multiple webkitdirectory directory>
+                  <div class="file-upload-intro">
+                    <span class="section-label">从手机选择</span>
+                    <strong>文件或文件夹</strong>
+                    <span>选好后再确认上传，音视频也可以直接投屏。</span>
+                  </div>
                   <div class="file-upload-actions">
+                    <label class="file-picker-control">
+                      <input id="fileInput" type="file" multiple aria-label="选择手机文件" aria-describedby="fileSelectionSummary">
+                      <span>选择文件</span>
+                    </label>
+                    <input id="fileFolderInput" class="hidden" type="file" multiple webkitdirectory directory>
                     <button id="fileFolderPickButton" class="action-button" type="button">选择文件夹</button>
+                  </div>
+                  <div id="fileUploadCommitActions" class="file-upload-commit-actions hidden">
                     <button id="fileUploadButton" class="primary-button" type="button" disabled>上传文件</button>
                     <button id="fileUploadCastButton" class="action-button" type="button" disabled>上传并投屏</button>
                   </div>
-                  <div id="fileSelectionSummary" class="file-selection-summary" aria-live="polite">未选择文件</div>
+                  <div id="fileSelectionSummary" class="file-selection-summary hidden" aria-live="polite">未选择文件</div>
                 </div>
-                <div class="file-filter-row">
-                  <label class="field file-filter-search">
-                    <span>查找</span>
-                    <input id="fileSearchInput" type="search" autocomplete="off" placeholder="文件名 / 上传人 / 路径">
-                  </label>
-                  <label class="field file-filter-type">
-                    <span>类型</span>
-                    <select id="fileTypeFilter">
-                      <option value="all">全部</option>
-                      <option value="video">视频</option>
-                      <option value="audio">音频</option>
-                      <option value="other">其它</option>
-                    </select>
-                  </label>
-                  <label class="field file-filter-folder">
-                    <span>目录</span>
-                    <select id="fileFolderFilter">
-                      <option value="all">全部目录</option>
-                    </select>
-                  </label>
-                  <label class="field file-filter-sort">
-                    <span>排序</span>
-                    <select id="fileSortSelect">
-                      <option value="newest">最新</option>
-                      <option value="oldest">最旧</option>
-                      <option value="name">名称</option>
-                      <option value="size">大小</option>
-                    </select>
-                  </label>
+                <details id="fileManageDetails" class="file-management-disclosure hidden">
+                  <summary class="file-management-summary">
+                    <span class="file-management-summary-copy">
+                      <span class="section-label">文件管理</span>
+                      <strong id="fileManageTitle">管理文件</strong>
+                    </span>
+                    <span id="fileManageSelection" class="file-management-selection" aria-live="polite">未选择</span>
+                  </summary>
+                  <div class="file-management-body">
+                    <div class="file-selection-toolbar">
+                      <div class="file-selection-toolbar-copy">
+                        <strong id="fileBulkSelectionStatus">选择文件后批量操作</strong>
+                        <span>可在下方逐项勾选，或一次选择当前结果。</span>
+                      </div>
+                      <div class="file-selection-controls">
+                        <button id="fileSelectVisibleButton" class="action-button" type="button" disabled>全选当前</button>
+                        <button id="fileClearSelectionButton" class="action-button hidden" type="button" disabled>取消选择</button>
+                      </div>
+                    </div>
+                    <div id="fileBulkActions" class="file-bulk-actions hidden" aria-label="选中文件的批量操作">
+                      <button id="fileCastSelectedButton" class="action-button action-strong" type="button" disabled>投屏选中</button>
+                      <button id="fileQueueSelectedButton" class="action-button action-strong" type="button" disabled>待播选中</button>
+                      <button id="fileFavoriteSelectedButton" class="action-button" type="button" disabled>收藏选中</button>
+                      <button id="fileDownloadSelectedButton" class="action-button" type="button" disabled>下载选中</button>
+                      <button id="fileMoveSelectedButton" class="action-button" type="button" disabled>移动选中</button>
+                      <button id="fileCopySelectedLinksButton" class="action-button" type="button" disabled>复制选中链接</button>
+                      <button id="fileDeleteSelectedButton" class="action-button action-danger" type="button" disabled>删除选中</button>
+                    </div>
+                    <div class="file-clear-row">
+                      <span>清理电脑上的全部暂存文件</span>
+                      <button id="fileClearButton" class="action-button action-danger" type="button" disabled>清空全部</button>
+                    </div>
+                  </div>
+                </details>
+                <div id="fileLibraryTools" class="file-library-tools hidden">
+                  <div class="file-filter-row">
+                    <label class="field file-filter-search">
+                      <span>查找</span>
+                      <input id="fileSearchInput" type="search" autocomplete="off" placeholder="文件名 / 上传人 / 路径">
+                    </label>
+                    <label class="field file-filter-type">
+                      <span>类型</span>
+                      <select id="fileTypeFilter">
+                        <option value="all">全部</option>
+                        <option value="video">视频</option>
+                        <option value="audio">音频</option>
+                        <option value="other">其它</option>
+                      </select>
+                    </label>
+                    <label class="field file-filter-folder">
+                      <span>目录</span>
+                      <select id="fileFolderFilter">
+                        <option value="all">全部目录</option>
+                      </select>
+                    </label>
+                    <label class="field file-filter-sort">
+                      <span>排序</span>
+                      <select id="fileSortSelect">
+                        <option value="newest">最新</option>
+                        <option value="oldest">最旧</option>
+                        <option value="name">名称</option>
+                        <option value="size">大小</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div id="fileFolderTrail" class="file-folder-trail" aria-label="当前目录"></div>
+                  <div id="fileFolderBrowser" class="file-folder-browser" aria-label="目录浏览"></div>
                 </div>
-                <div id="fileFolderTrail" class="file-folder-trail" aria-label="当前目录"></div>
-                <div id="fileFolderBrowser" class="file-folder-browser" aria-label="目录浏览"></div>
                 <div id="fileList" class="file-list"></div>
               </section>
             </section>
@@ -1134,7 +1175,7 @@
     </section>
 
     <div id="toast" class="toast hidden" aria-live="polite"></div>
-    <div id="confirmSheet" class="confirm-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div id="confirmSheet" class="confirm-sheet hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="confirmTitle">
       <div class="confirm-backdrop" data-confirm-cancel></div>
       <section class="confirm-card">
         <p class="section-label">高风险动作</p>

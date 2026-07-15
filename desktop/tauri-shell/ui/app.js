@@ -36,6 +36,8 @@ const maxSidecarLogLines = 8;
 const healthCheckIntervalMs = 5000;
 const healthMissLimit = 2;
 const castRouteCheckIntervalMs = 1000;
+const castContentProbeType = "caatv:cast-content-probe:v1";
+const castContentReadyType = "caatv:cast-content-ready:v1";
 
 let currentRoute = "desktop";
 let serviceReady = false;
@@ -59,7 +61,11 @@ let autostartSupported = true;
 let runtimePlatform = "";
 let castAutoRouted = false;
 let castReturnRoute = "desktop";
-let lastCastRouteID = "";
+let lastCastRouteKey = "";
+let castPresentationTarget = null;
+let castContentProbe = null;
+let castContentReadyReportInFlight = "";
+let castContentProbeSerial = 0;
 
 document.addEventListener("DOMContentLoaded", () => {
   openWebButton.addEventListener("click", () => openExternalRoute("web"));
@@ -93,6 +99,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   autostartButton.addEventListener("click", toggleAutostart);
   sidecarRestartButton.addEventListener("click", restartSidecar);
+  desktopFrame.addEventListener("load", handleDesktopFrameLoad);
+  window.addEventListener("message", handleCastContentReadyMessage);
   hydrateAutostart();
   renderNavigationState();
   renderSidecarStatus("starting");
@@ -351,8 +359,17 @@ function loadCurrentFrame(force = false) {
 
 function routeUrl(route) {
   const target = routeTargets[route] || routeTargets.desktop;
-  const query = route === "cast" ? "?receiver=tauri" : "";
+  const query = route === "cast" ? castRouteQuery(castPresentationTarget) : "";
   return `${localServiceURL}${target.path}${query}`;
+}
+
+function castRouteQuery(target) {
+  const params = new URLSearchParams({ receiver: "tauri" });
+  if (target?.castId && target.presentationSeq > 0) {
+    params.set("caatvCast", target.castId);
+    params.set("caatvPresentationSeq", String(target.presentationSeq));
+  }
+  return `?${params.toString()}`;
 }
 
 function setServiceReady(value) {
@@ -390,32 +407,162 @@ async function openExternalRoute(route) {
   }
 }
 
+function castPresentationTargetFromStatus(cast) {
+  const castId = String(cast?.id || "").trim();
+  const presentationSeq = Number(cast?.presentationSeq || 0);
+  const mode = String(cast?.mode || "").trim().toLowerCase();
+  const receiverKind = String(cast?.receiverKind || "").trim().toLowerCase();
+  const presentationStatus = String(cast?.presentationStatus || "").trim().toLowerCase();
+  if (
+    !cast?.active ||
+    mode === "page" ||
+    receiverKind === "browser" ||
+    !["pending", "presented"].includes(presentationStatus) ||
+    !castId ||
+    !Number.isSafeInteger(presentationSeq) ||
+    presentationSeq <= 0
+  ) {
+    return null;
+  }
+  return {
+    castId,
+    presentationSeq,
+    awaitingContentReady: presentationStatus === "pending",
+  };
+}
+
+function castPresentationKey(target) {
+  return target ? JSON.stringify([target.castId, target.presentationSeq]) : "";
+}
+
+function syncCastPresentationTarget(nextTarget) {
+  const previousKey = castPresentationKey(castPresentationTarget);
+  const nextKey = castPresentationKey(nextTarget);
+  castPresentationTarget = nextTarget;
+  if (previousKey !== nextKey) {
+    castContentProbe = null;
+    castContentReadyReportInFlight = "";
+  }
+  return previousKey !== nextKey;
+}
+
+function handleDesktopFrameLoad() {
+  castContentProbe = null;
+  sendCastContentProbe();
+}
+
+function currentCastContentProbe() {
+  const target = castPresentationTarget;
+  if (!target?.awaitingContentReady) {
+    return null;
+  }
+  const key = castPresentationKey(target);
+  if (castContentProbe?.key === key) {
+    return castContentProbe;
+  }
+  castContentProbeSerial += 1;
+  const randomPart = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
+  castContentProbe = {
+    key,
+    probeId: `${Date.now().toString(36)}-${castContentProbeSerial}-${randomPart}`,
+  };
+  return castContentProbe;
+}
+
+function sendCastContentProbe() {
+  if (currentRoute !== "cast" || !desktopFrame.contentWindow) {
+    return;
+  }
+  const target = castPresentationTarget;
+  const probe = currentCastContentProbe();
+  if (!target || !probe) {
+    return;
+  }
+  desktopFrame.contentWindow.postMessage({
+    type: castContentProbeType,
+    castId: target.castId,
+    presentationSeq: target.presentationSeq,
+    probeId: probe.probeId,
+  }, localServiceURL);
+}
+
+function castContentReadyMessageMatchesTarget(event, target, probe, frameWindow) {
+  const data = event?.data;
+  return Boolean(
+    target?.awaitingContentReady &&
+    probe?.key === castPresentationKey(target) &&
+    event?.source === frameWindow &&
+    event?.origin === localServiceURL &&
+    data?.type === castContentReadyType &&
+    data?.heartbeat === true &&
+    String(data?.castId || "").trim() === target.castId &&
+    Number(data?.presentationSeq || 0) === target.presentationSeq &&
+    String(data?.probeId || "") === probe.probeId
+  );
+}
+
+function castContentReadyMessageMatches(event) {
+  return castContentReadyMessageMatchesTarget(
+    event,
+    castPresentationTarget,
+    castContentProbe,
+    desktopFrame.contentWindow,
+  );
+}
+
+async function handleCastContentReadyMessage(event) {
+  if (!invoke || !castContentReadyMessageMatches(event)) {
+    return;
+  }
+  const target = castPresentationTarget;
+  const key = castPresentationKey(target);
+  if (!target || castContentReadyReportInFlight === key) {
+    return;
+  }
+  castContentReadyReportInFlight = key;
+  try {
+    await invoke("report_cast_content_ready", {
+      report: {
+        castId: target.castId,
+        presentationSeq: target.presentationSeq,
+      },
+    });
+  } catch {
+    // Geometry may still be settling or the cast may have stopped. The next
+    // status-confirmed probe retries; Rust independently rejects stale targets.
+  } finally {
+    if (castContentReadyReportInFlight === key) {
+      castContentReadyReportInFlight = "";
+    }
+  }
+}
+
 async function checkCastRoute() {
   if (!serviceReady) {
     return;
   }
   try {
     const cast = await readCastWindowStatus();
-    const castID = String(cast?.id || "");
-    const receiverKind = String(cast?.receiverKind || "").toLowerCase();
-    const presentationStatus = String(cast?.presentationStatus || "").toLowerCase();
-    const mediaPresentationReady =
-      cast?.active &&
-      cast?.mode !== "page" &&
-      receiverKind !== "browser" &&
-      (presentationStatus === "pending" || presentationStatus === "presented");
+    const nextTarget = castPresentationTargetFromStatus(cast);
+    const targetChanged = syncCastPresentationTarget(nextTarget);
+    const routeKey = castPresentationKey(nextTarget);
+    const mediaPresentationReady = Boolean(nextTarget);
+    if (targetChanged) {
+      renderNavigationState();
+    }
     document.body.classList.toggle("is-cast-presentation", Boolean(mediaPresentationReady));
     if (mediaPresentationReady) {
       if (currentRoute !== "cast") {
         castReturnRoute = currentRoute || "desktop";
         castAutoRouted = true;
-        lastCastRouteID = castID;
+        lastCastRouteKey = routeKey;
         setFrameRoute("cast", { force: true, autoCast: true });
         flashStatus("检测到投屏，已切换到 Cast 视图");
-      } else if (castAutoRouted && castID && castID !== lastCastRouteID) {
-        lastCastRouteID = castID;
+      } else if (targetChanged || routeKey !== lastCastRouteKey) {
+        lastCastRouteKey = routeKey;
         loadCurrentFrame(true);
       }
+      sendCastContentProbe();
       return;
     }
 
@@ -423,7 +570,7 @@ async function checkCastRoute() {
       if (castAutoRouted && currentRoute === "cast") {
         const route = routeTargets[castReturnRoute] ? castReturnRoute : "desktop";
         castAutoRouted = false;
-        lastCastRouteID = "";
+        lastCastRouteKey = "";
         setFrameRoute(route, { force: true });
       }
       return;
@@ -432,7 +579,7 @@ async function checkCastRoute() {
     if (castAutoRouted && currentRoute === "cast") {
       const route = routeTargets[castReturnRoute] ? castReturnRoute : "desktop";
       castAutoRouted = false;
-      lastCastRouteID = "";
+      lastCastRouteKey = "";
       setFrameRoute(route, { force: true });
       flashStatus("投屏已结束，已返回原视图");
     }
@@ -617,4 +764,13 @@ function readableError(error) {
 
 function delay(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+if (globalThis.__CAATV_DESKTOP_TEST__) {
+  globalThis.__castDesktopTest = {
+    castPresentationTargetFromStatus,
+    castPresentationKey,
+    castRouteQuery,
+    castContentReadyMessageMatchesTarget,
+  };
 }

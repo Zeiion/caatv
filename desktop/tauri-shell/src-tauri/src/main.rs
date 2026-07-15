@@ -23,6 +23,7 @@ use tauri::{
 };
 
 const MAIN_WINDOW: &str = "main";
+const CAST_CONTENT_READY_TIMEOUT: Duration = Duration::from_secs(20);
 struct ManagedSidecar {
     child: Child,
     shutdown_token: String,
@@ -34,6 +35,16 @@ fn managed_sidecar() -> &'static Mutex<Option<ManagedSidecar>> {
 
 fn saved_cast_window_state() -> &'static Mutex<Option<CastWindowState>> {
     CAST_WINDOW_STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn cast_presentation_gate() -> &'static Mutex<CastPresentationGate> {
+    CAST_PRESENTATION_GATE.get_or_init(|| Mutex::new(CastPresentationGate::default()))
+}
+
+fn clear_cast_presentation_gate() {
+    if let Ok(mut gate) = cast_presentation_gate().lock() {
+        gate.clear();
+    }
 }
 
 fn cast_window_restore_pending() -> bool {
@@ -78,6 +89,82 @@ struct LocalCastStatus {
     receiver_display_height: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CastPresentationTarget {
+    id: String,
+    seq: u64,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastContentReadyReport {
+    cast_id: String,
+    presentation_seq: u64,
+}
+
+#[derive(Default)]
+struct CastPresentationGate {
+    window_presented: Option<CastPresentationTarget>,
+    window_presented_at: Option<Instant>,
+    content_ready: Option<CastPresentationTarget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CastContentReadiness {
+    WindowPending,
+    ContentPending,
+    Ready,
+    TimedOut,
+}
+
+impl CastPresentationGate {
+    fn mark_window_presented(&mut self, target: CastPresentationTarget, now: Instant) {
+        if self.window_presented.as_ref() != Some(&target) {
+            self.content_ready = None;
+        }
+        self.window_presented = Some(target);
+        self.window_presented_at = Some(now);
+    }
+
+    fn mark_content_ready(
+        &mut self,
+        target: &CastPresentationTarget,
+        now: Instant,
+    ) -> Result<(), String> {
+        if self.window_presented.as_ref() != Some(target) {
+            return Err("投屏窗口尚未完成当前会话的几何呈现".to_string());
+        }
+        if self.window_presented_at.is_some_and(|started| {
+            now.saturating_duration_since(started) >= CAST_CONTENT_READY_TIMEOUT
+        }) {
+            return Err("投屏接收内容就绪消息已超过握手时限".to_string());
+        }
+        self.content_ready = Some(target.clone());
+        Ok(())
+    }
+
+    fn readiness(&self, target: &CastPresentationTarget, now: Instant) -> CastContentReadiness {
+        if self.window_presented.as_ref() != Some(target) {
+            return CastContentReadiness::WindowPending;
+        }
+        if self.content_ready.as_ref() == Some(target) {
+            return CastContentReadiness::Ready;
+        }
+        if self.window_presented_at.is_some_and(|started| {
+            now.saturating_duration_since(started) >= CAST_CONTENT_READY_TIMEOUT
+        }) {
+            return CastContentReadiness::TimedOut;
+        }
+        CastContentReadiness::ContentPending
+    }
+
+    fn clear(&mut self) {
+        self.window_presented = None;
+        self.window_presented_at = None;
+        self.content_ready = None;
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CastDisplayBounds {
@@ -98,6 +185,25 @@ impl LocalCastStatus {
             width: self.receiver_display_width,
             height: self.receiver_display_height,
         })
+    }
+
+    fn presentation_target(&self) -> Option<CastPresentationTarget> {
+        let id = self.id.trim();
+        if id.is_empty() || self.presentation_seq == 0 {
+            return None;
+        }
+        Some(CastPresentationTarget {
+            id: id.to_string(),
+            seq: self.presentation_seq,
+        })
+    }
+
+    fn is_pending_tauri_media_target(&self, target: &CastPresentationTarget) -> bool {
+        self.active
+            && !self.mode.eq_ignore_ascii_case("page")
+            && !self.receiver_kind.eq_ignore_ascii_case("browser")
+            && self.presentation_status.eq_ignore_ascii_case("pending")
+            && self.presentation_target().as_ref() == Some(target)
     }
 }
 
@@ -322,6 +428,7 @@ fn local_service_ready() -> bool {
 const AUTOSTART_NAME: &str = "CAATV Desktop";
 static SIDECAR_CHILD: OnceLock<Mutex<Option<ManagedSidecar>>> = OnceLock::new();
 static CAST_WINDOW_STATE: OnceLock<Mutex<Option<CastWindowState>>> = OnceLock::new();
+static CAST_PRESENTATION_GATE: OnceLock<Mutex<CastPresentationGate>> = OnceLock::new();
 #[cfg(windows)]
 static WINDOWS_SINGLE_INSTANCE: OnceLock<WindowsSingleInstanceHandles> = OnceLock::new();
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -394,6 +501,7 @@ fn main() {
             hide_main_window,
             get_cast_window_status,
             report_cast_window_presence,
+            report_cast_content_ready,
             present_cast_window,
             restore_cast_window
         ])
@@ -540,7 +648,32 @@ fn restore_cast_window_from_monitor(app: &tauri::AppHandle) -> Result<(), String
         .map_err(to_message)?
 }
 
+fn mark_cast_window_presented(status: &LocalCastStatus) -> Result<(), String> {
+    let target = status
+        .presentation_target()
+        .ok_or_else(|| "投屏状态缺少会话标识或呈现序号".to_string())?;
+    cast_presentation_gate()
+        .lock()
+        .map_err(to_message)?
+        .mark_window_presented(target, Instant::now());
+    Ok(())
+}
+
+fn cast_content_readiness(
+    status: &LocalCastStatus,
+    now: Instant,
+) -> Result<CastContentReadiness, String> {
+    let target = status
+        .presentation_target()
+        .ok_or_else(|| "投屏状态缺少会话标识或呈现序号".to_string())?;
+    Ok(cast_presentation_gate()
+        .lock()
+        .map_err(to_message)?
+        .readiness(&target, now))
+}
+
 fn setup_cast_monitor(app: &tauri::AppHandle) {
+    clear_cast_presentation_gate();
     let app = app.clone();
     std::thread::spawn(move || {
         let mut presented_id = String::new();
@@ -578,6 +711,7 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                                 presented_seq = status.presentation_seq;
                                 claimed_id = presented_id.clone();
                                 claimed_seq = presented_seq;
+                                clear_cast_presentation_gate();
                                 restore_after_status_loss = false;
                                 restore_expected_id.clear();
                                 restore_expected_seq = 0;
@@ -616,25 +750,36 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                             let _ = result_tx.send(result);
                         }) {
                             Ok(()) => match result_rx.recv_timeout(Duration::from_secs(2)) {
-                                Ok(Ok(())) => {
-                                    presented_id = status.id.clone();
-                                    presented_seq = status.presentation_seq;
-                                }
+                                Ok(Ok(())) => match mark_cast_window_presented(&status) {
+                                    Ok(()) => {
+                                        presented_id = status.id.clone();
+                                        presented_seq = status.presentation_seq;
+                                    }
+                                    Err(error) => {
+                                        eprintln!("[caatv] 记录投屏窗口呈现状态失败: {error}");
+                                        let _ = local_cast_presentation_error(&status, &error);
+                                        let _ = restore_cast_window_from_monitor(&app);
+                                        clear_cast_presentation_gate();
+                                    }
+                                },
                                 Ok(Err(error)) => {
                                     eprintln!("[caatv] 投屏窗口呈现失败: {error}");
                                     let _ = local_cast_presentation_error(&status, &error);
                                     let _ = restore_cast_window_from_monitor(&app);
+                                    clear_cast_presentation_gate();
                                 }
                                 Err(error) => {
                                     eprintln!("[caatv] 等待投屏窗口呈现超时: {error}");
                                     let _ =
                                         local_cast_presentation_error(&status, &error.to_string());
                                     let _ = restore_cast_window_from_monitor(&app);
+                                    clear_cast_presentation_gate();
                                 }
                             },
                             Err(error) => {
                                 eprintln!("[caatv] 投递投屏窗口呈现任务失败: {error}");
                                 let _ = local_cast_presentation_error(&status, &error.to_string());
+                                clear_cast_presentation_gate();
                             }
                         }
                     }
@@ -642,17 +787,49 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                         && presented_seq == status.presentation_seq
                         && (claimed_id != status.id || claimed_seq != status.presentation_seq)
                     {
-                        match local_cast_claim(&status) {
-                            Ok(()) => {
-                                claimed_id = status.id.clone();
-                                claimed_seq = status.presentation_seq;
-                            }
-                            Err(error) => {
-                                eprintln!("[caatv] 投屏接收所有权登记失败: {error}");
-                                restore_expected_id = status.id.clone();
-                                restore_expected_seq = status.presentation_seq;
-                                restore_after_status_loss = true;
+                        match cast_content_readiness(&status, Instant::now()) {
+                            Ok(CastContentReadiness::Ready) => match local_cast_claim(&status) {
+                                Ok(()) => {
+                                    claimed_id = status.id.clone();
+                                    claimed_seq = status.presentation_seq;
+                                    clear_cast_presentation_gate();
+                                }
+                                Err(error) => {
+                                    eprintln!("[caatv] 投屏接收所有权登记失败: {error}");
+                                    restore_expected_id = status.id.clone();
+                                    restore_expected_seq = status.presentation_seq;
+                                    restore_after_status_loss = true;
+                                    let _ = restore_cast_window_from_monitor(&app);
+                                    clear_cast_presentation_gate();
+                                    presented_id.clear();
+                                    claimed_id.clear();
+                                    presented_seq = 0;
+                                    claimed_seq = 0;
+                                }
+                            },
+                            Ok(CastContentReadiness::TimedOut) => {
+                                let error = format!(
+                                    "投屏接收页在窗口呈现后 {} 秒内未完成会话握手",
+                                    CAST_CONTENT_READY_TIMEOUT.as_secs()
+                                );
+                                eprintln!("[caatv] {error}");
+                                let _ = local_cast_content_error(&status, &error);
                                 let _ = restore_cast_window_from_monitor(&app);
+                                clear_cast_presentation_gate();
+                                presented_id.clear();
+                                claimed_id.clear();
+                                presented_seq = 0;
+                                claimed_seq = 0;
+                            }
+                            Ok(
+                                CastContentReadiness::WindowPending
+                                | CastContentReadiness::ContentPending,
+                            ) => {}
+                            Err(error) => {
+                                eprintln!("[caatv] 读取投屏内容就绪状态失败: {error}");
+                                let _ = local_cast_content_error(&status, &error);
+                                let _ = restore_cast_window_from_monitor(&app);
+                                clear_cast_presentation_gate();
                                 presented_id.clear();
                                 claimed_id.clear();
                                 presented_seq = 0;
@@ -663,6 +840,7 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                 }
                 Ok(status) if status.active && status.mode == "page" => {
                     status_failures = 0;
+                    clear_cast_presentation_gate();
                     restore_after_status_loss = false;
                     restore_expected_id.clear();
                     restore_expected_seq = 0;
@@ -699,6 +877,7 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                 }
                 Ok(status) if status.active => {
                     status_failures = 0;
+                    clear_cast_presentation_gate();
                     restore_after_status_loss = false;
                     restore_expected_id.clear();
                     restore_expected_seq = 0;
@@ -722,6 +901,7 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                 }
                 Ok(_) => {
                     status_failures = 0;
+                    clear_cast_presentation_gate();
                     restore_after_status_loss = false;
                     restore_expected_id.clear();
                     restore_expected_seq = 0;
@@ -751,6 +931,7 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                     if status_failures >= 3 && cast_window_restore_pending() {
                         eprintln!("[caatv] 内置服务连续失联，恢复投屏前窗口: {error}");
                         if restore_cast_window_from_monitor(&app).is_ok() {
+                            clear_cast_presentation_gate();
                             presented_id.clear();
                             restored_id.clear();
                             presented_seq = 0;
@@ -876,6 +1057,28 @@ fn get_cast_window_status() -> Result<LocalCastStatus, String> {
 #[tauri::command]
 fn report_cast_window_presence() -> Result<(), String> {
     local_cast_presence()
+}
+
+#[tauri::command]
+fn report_cast_content_ready(report: CastContentReadyReport) -> Result<bool, String> {
+    let target = CastPresentationTarget {
+        id: report.cast_id.trim().to_string(),
+        seq: report.presentation_seq,
+    };
+    if target.id.is_empty() || target.seq == 0 {
+        return Err("投屏内容就绪消息缺少会话标识或呈现序号".to_string());
+    }
+
+    let status = local_cast_status()?;
+    if !status.is_pending_tauri_media_target(&target) {
+        return Err("投屏会话已停止、已切换或不再等待内容就绪".to_string());
+    }
+
+    cast_presentation_gate()
+        .lock()
+        .map_err(to_message)?
+        .mark_content_ready(&target, Instant::now())?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -1016,6 +1219,22 @@ fn local_cast_presentation_error(status: &LocalCastStatus, error: &str) -> Resul
     Ok(())
 }
 
+fn local_cast_content_error(status: &LocalCastStatus, error: &str) -> Result<(), String> {
+    let mut body = cast_presentation_target(status);
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| "无法构建投屏内容加载失败状态".to_string())?;
+    object.insert("status".to_string(), serde_json::json!("error"));
+    object.insert(
+        "error".to_string(),
+        serde_json::json!(format!("投屏接收内容未就绪：{error}")),
+    );
+    object.insert("presentationError".to_string(), serde_json::json!(true));
+    let body = serde_json::to_string(&body).map_err(to_message)?;
+    local_http_request("POST", "/api/cast/receiver", &body)?;
+    Ok(())
+}
+
 fn local_cast_restore_success(status: &LocalCastStatus) -> Result<(), String> {
     let mut body = cast_presentation_target(status);
     body.as_object_mut()
@@ -1050,8 +1269,22 @@ fn local_cast_claim(status: &LocalCastStatus) -> Result<(), String> {
     object.insert("status".to_string(), serde_json::json!("loading"));
     object.insert("presentationSuccess".to_string(), serde_json::json!(true));
     let body = serde_json::to_string(&body).map_err(to_message)?;
-    local_http_request("POST", "/api/cast/receiver", &body)?;
+    let response = local_http_request("POST", "/api/cast/receiver", &body)?;
+    let claimed: LocalCastStatus = serde_json::from_slice(&response).map_err(to_message)?;
+    if !cast_claim_response_matches(status, &claimed) {
+        return Err("投屏会话在接收器登记期间已停止或切换".to_string());
+    }
     Ok(())
+}
+
+fn cast_claim_response_matches(requested: &LocalCastStatus, claimed: &LocalCastStatus) -> bool {
+    claimed.active
+        && claimed.id == requested.id
+        && claimed.presentation_seq == requested.presentation_seq
+        && claimed
+            .presentation_status
+            .eq_ignore_ascii_case("presented")
+        && claimed.receiver_kind.eq_ignore_ascii_case("tauri")
 }
 
 fn local_http_request(method: &str, path: &str, body: &str) -> Result<Vec<u8>, String> {
@@ -1100,7 +1333,7 @@ fn allowed_local_url(url: &str) -> Result<String, String> {
         "http://localhost:4545",
         "http://localhost:4545/",
     ];
-    if allowed.iter().any(|prefix| value == *prefix)
+    if allowed.contains(&value)
         || value.starts_with("http://127.0.0.1:4545/")
         || value.starts_with("http://localhost:4545/")
     {
@@ -1231,10 +1464,19 @@ mod tests {
     fn active_media_status(receiver_kind: &str, presentation_status: &str) -> LocalCastStatus {
         LocalCastStatus {
             active: true,
+            id: "cast-a".to_string(),
             mode: "media".to_string(),
             receiver_kind: receiver_kind.to_string(),
             presentation_status: presentation_status.to_string(),
+            presentation_seq: 7,
             ..LocalCastStatus::default()
+        }
+    }
+
+    fn presentation_target(id: &str, seq: u64) -> CastPresentationTarget {
+        CastPresentationTarget {
+            id: id.to_string(),
+            seq,
         }
     }
 
@@ -1257,6 +1499,144 @@ mod tests {
             let status = active_media_status("", presentation_status);
             assert!(should_restore_active_media_window(&status, true, false));
         }
+    }
+
+    #[test]
+    fn window_presentation_does_not_imply_content_ready() {
+        let now = Instant::now();
+        let target = presentation_target("cast-a", 7);
+        let mut gate = CastPresentationGate::default();
+
+        gate.mark_window_presented(target.clone(), now);
+
+        assert_eq!(
+            gate.readiness(&target, now),
+            CastContentReadiness::ContentPending
+        );
+    }
+
+    #[test]
+    fn content_ready_requires_the_exact_presented_cast_and_sequence() {
+        let now = Instant::now();
+        let target = presentation_target("cast-a", 7);
+        let mut gate = CastPresentationGate::default();
+        gate.mark_window_presented(target.clone(), now);
+
+        for stale in [
+            presentation_target("cast-b", 7),
+            presentation_target("cast-a", 8),
+        ] {
+            assert!(gate.mark_content_ready(&stale, now).is_err());
+            assert_eq!(
+                gate.readiness(&target, now),
+                CastContentReadiness::ContentPending
+            );
+        }
+
+        gate.mark_content_ready(&target, now).unwrap();
+        assert_eq!(gate.readiness(&target, now), CastContentReadiness::Ready);
+    }
+
+    #[test]
+    fn a_new_presentation_sequence_invalidates_prior_content_readiness() {
+        let now = Instant::now();
+        let first = presentation_target("cast-a", 7);
+        let next = presentation_target("cast-a", 8);
+        let mut gate = CastPresentationGate::default();
+        gate.mark_window_presented(first.clone(), now);
+        gate.mark_content_ready(&first, now).unwrap();
+
+        gate.mark_window_presented(next.clone(), now + Duration::from_secs(1));
+
+        assert_eq!(
+            gate.readiness(&next, now + Duration::from_secs(1)),
+            CastContentReadiness::ContentPending
+        );
+        assert!(gate
+            .mark_content_ready(&first, now + Duration::from_secs(1))
+            .is_err());
+    }
+
+    #[test]
+    fn missing_iframe_handshake_times_out_instead_of_claiming() {
+        let now = Instant::now();
+        let target = presentation_target("cast-a", 7);
+        let mut gate = CastPresentationGate::default();
+        gate.mark_window_presented(target.clone(), now);
+
+        assert_eq!(
+            gate.readiness(
+                &target,
+                now + CAST_CONTENT_READY_TIMEOUT - Duration::from_millis(1)
+            ),
+            CastContentReadiness::ContentPending
+        );
+        assert_eq!(
+            gate.readiness(&target, now + CAST_CONTENT_READY_TIMEOUT),
+            CastContentReadiness::TimedOut
+        );
+        assert!(gate
+            .mark_content_ready(&target, now + CAST_CONTENT_READY_TIMEOUT)
+            .is_err());
+    }
+
+    #[test]
+    fn stopped_or_changed_cast_rejects_late_content_ready() {
+        let target = presentation_target("cast-a", 7);
+        let mut status = active_media_status("", "pending");
+        assert!(status.is_pending_tauri_media_target(&target));
+
+        status.active = false;
+        assert!(!status.is_pending_tauri_media_target(&target));
+        status.active = true;
+        status.id = "cast-b".to_string();
+        assert!(!status.is_pending_tauri_media_target(&target));
+        status.id = "cast-a".to_string();
+        status.presentation_seq = 8;
+        assert!(!status.is_pending_tauri_media_target(&target));
+        status.presentation_seq = 7;
+        status.presentation_status = "presented".to_string();
+        assert!(!status.is_pending_tauri_media_target(&target));
+    }
+
+    #[test]
+    fn content_ready_command_payload_uses_the_parent_message_contract() {
+        let report: CastContentReadyReport = serde_json::from_value(serde_json::json!({
+            "castId": "cast-a",
+            "presentationSeq": 7,
+        }))
+        .unwrap();
+        assert_eq!(report.cast_id, "cast-a");
+        assert_eq!(report.presentation_seq, 7);
+    }
+
+    #[test]
+    fn claim_requires_an_exact_active_presented_tauri_response() {
+        let requested = active_media_status("", "pending");
+        let exact = active_media_status("tauri", "presented");
+        assert!(cast_claim_response_matches(&requested, &exact));
+
+        let mut stopped = active_media_status("tauri", "presented");
+        stopped.active = false;
+        assert!(!cast_claim_response_matches(&requested, &stopped));
+        let wrong_id = LocalCastStatus {
+            id: "cast-b".to_string(),
+            ..active_media_status("tauri", "presented")
+        };
+        assert!(!cast_claim_response_matches(&requested, &wrong_id));
+        let wrong_seq = LocalCastStatus {
+            presentation_seq: 8,
+            ..active_media_status("tauri", "presented")
+        };
+        assert!(!cast_claim_response_matches(&requested, &wrong_seq));
+        assert!(!cast_claim_response_matches(
+            &requested,
+            &active_media_status("tauri", "pending")
+        ));
+        assert!(!cast_claim_response_matches(
+            &requested,
+            &active_media_status("browser", "presented")
+        ));
     }
 
     #[test]

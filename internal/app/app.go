@@ -57,11 +57,13 @@ type App struct {
 	pairMu   sync.RWMutex
 	pairCode string
 
-	controlMu       sync.RWMutex
-	activeToken     string
-	activeLabel     string
-	activeConnCount map[string]int
-	takeoverRequest *controlTakeoverRequest
+	controlMu         sync.RWMutex
+	activeToken       string
+	activeLabel       string
+	activeConnCount   map[string]int
+	controlSwitching  bool
+	controlWSSessions map[string]map[*wsControlSession]struct{}
+	takeoverRequest   *controlTakeoverRequest
 
 	eventMu sync.Mutex
 	events  []Event
@@ -79,7 +81,6 @@ type App struct {
 	castNativeRestorePending bool
 	browserMu                sync.RWMutex
 	browserSource            BrowserSource
-	browserCommand           BrowserCommand
 	dlnaUUID                 string
 	dialUUID                 string
 
@@ -418,6 +419,17 @@ type wsMessage struct {
 	Button string  `json:"button,omitempty"`
 }
 
+type wsControlSession struct {
+	mu      sync.Mutex
+	conn    *websocket.Conn
+	revoked bool
+	pressed map[string]struct{}
+}
+
+func newWSControlSession(conn *websocket.Conn) *wsControlSession {
+	return &wsControlSession{conn: conn, pressed: map[string]struct{}{}}
+}
+
 func New(opts Options) (*App, error) {
 	if opts.Store == nil {
 		return nil, errors.New("store is required")
@@ -458,6 +470,7 @@ func New(opts Options) (*App, error) {
 			},
 		},
 		activeConnCount:        map[string]int{},
+		controlWSSessions:      map[string]map[*wsControlSession]struct{}{},
 		renderingVolume:        50,
 		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
 		done:                   make(chan struct{}),
@@ -2049,6 +2062,7 @@ func castRequestFromFavorite(item store.CastFavoriteItem) castStartRequest {
 		Title:             item.Title,
 		Source:            firstNonEmpty(item.Source, "投屏收藏"),
 		Mode:              item.Mode,
+		ContentType:       item.ContentType,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}
 }
@@ -2059,6 +2073,7 @@ func castRequestFromHistory(item store.CastHistoryItem) castStartRequest {
 		Title:             item.Title,
 		Source:            firstNonEmpty(item.Source, "最近投屏"),
 		Mode:              item.Mode,
+		ContentType:       item.ContentType,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}
 }
@@ -2381,6 +2396,12 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		a.releaseControl(device.Token)
 		return
 	}
+	session := newWSControlSession(conn)
+	if !a.registerWSControlSession(device.Token, session) {
+		_ = conn.Close()
+		a.releaseControl(device.Token)
+		return
+	}
 
 	var writeMu sync.Mutex
 	writeWSJSON := func(payload any) error {
@@ -2396,7 +2417,12 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		close(done)
 		pingTicker.Stop()
-		_ = conn.Close()
+		releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelRelease()
+		for _, releaseErr := range session.revoke(releaseCtx, a.executor) {
+			a.logger.Printf("ws pointer release failed: label=%q remote=%s err=%v", device.Label, r.RemoteAddr, releaseErr)
+		}
+		a.unregisterWSControlSession(device.Token, session)
 		a.releaseControl(device.Token)
 		a.logEvent("主控断开：%s（%s）", device.Label, disconnectReason)
 	}()
@@ -2442,30 +2468,98 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		session.mu.Lock()
+		if session.revoked {
+			session.mu.Unlock()
+			disconnectReason = "主控已切换给其他设备"
+			break
+		}
 		if _, stillPaired := a.store.ValidateToken(device.Token); !stillPaired {
+			session.mu.Unlock()
 			_ = writeWSJSON(map[string]string{"type": "device_removed"})
 			disconnectReason = "配对设备已解绑"
 			break
 		}
 		if ok, controllerLabel := a.canControl(device.Token); !ok {
+			session.mu.Unlock()
 			_ = writeWSJSON(map[string]string{"type": "control_lost", "controller": controllerLabel})
 			disconnectReason = "主控已切换给其他设备"
 			break
 		}
 		if response, ok := wsHeartbeatResponse(msg); ok {
+			session.mu.Unlock()
 			if err := writeWSJSON(response); err != nil {
 				disconnectReason = "写入心跳响应失败：" + err.Error()
 				break
 			}
 			continue
 		}
-		if err := a.handleWSMessage(r.Context(), msg); err != nil {
-			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": err.Error()}); writeErr != nil {
+		handleErr := a.handleWSMessage(r.Context(), msg)
+		trackWSPointerButton(session.pressed, msg, handleErr)
+		session.mu.Unlock()
+		if handleErr != nil {
+			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": handleErr.Error()}); writeErr != nil {
 				disconnectReason = "写入错误消息失败：" + writeErr.Error()
 				break
 			}
 		}
 	}
+}
+
+func trackWSPointerButton(pressed map[string]struct{}, msg wsMessage, actionErr error) {
+	if actionErr != nil {
+		return
+	}
+	button := strings.ToLower(strings.TrimSpace(msg.Button))
+	if button == "" {
+		return
+	}
+	switch msg.Type {
+	case "pointer.down":
+		pressed[button] = struct{}{}
+	case "pointer.up":
+		delete(pressed, button)
+	}
+}
+
+func releaseWSPointerButtons(ctx context.Context, executor control.Executor, pressed map[string]struct{}) []error {
+	buttons := make([]string, 0, len(pressed))
+	for button := range pressed {
+		buttons = append(buttons, button)
+	}
+	slices.Sort(buttons)
+
+	errs := make([]error, 0, len(buttons))
+	for _, button := range buttons {
+		if err := executor.ButtonUp(ctx, button); err != nil {
+			errs = append(errs, fmt.Errorf("release %s: %w", button, err))
+			continue
+		}
+		delete(pressed, button)
+	}
+	return errs
+}
+
+func (session *wsControlSession) revoke(ctx context.Context, executor control.Executor) []error {
+	session.mu.Lock()
+	session.revoked = true
+	conn := session.conn
+	pressed := session.pressed
+	session.pressed = map[string]struct{}{}
+	session.mu.Unlock()
+
+	if conn != nil {
+		_ = conn.Close()
+	}
+	errs := releaseWSPointerButtons(ctx, executor, pressed)
+	if len(pressed) > 0 {
+		session.mu.Lock()
+		for button := range pressed {
+			session.pressed[button] = struct{}{}
+		}
+		session.mu.Unlock()
+	}
+	return errs
 }
 
 func wsHeartbeatResponse(msg wsMessage) (map[string]string, bool) {
@@ -2618,6 +2712,9 @@ func (a *App) acquireControl(token, label string) bool {
 	defer a.controlMu.Unlock()
 	a.pruneTakeoverLocked(time.Now())
 
+	if a.controlSwitching {
+		return false
+	}
 	if a.activeToken != "" && a.activeToken != token {
 		return false
 	}
@@ -2646,10 +2743,39 @@ func (a *App) canControl(token string) (bool, string) {
 	a.controlMu.RLock()
 	defer a.controlMu.RUnlock()
 
+	if a.controlSwitching {
+		return false, a.activeLabel
+	}
 	if a.activeToken == "" || a.activeToken == token {
 		return true, a.activeLabel
 	}
 	return false, a.activeLabel
+}
+
+func (a *App) registerWSControlSession(token string, session *wsControlSession) bool {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	if a.controlSwitching || a.activeToken != token {
+		return false
+	}
+	if a.controlWSSessions == nil {
+		a.controlWSSessions = map[string]map[*wsControlSession]struct{}{}
+	}
+	if a.controlWSSessions[token] == nil {
+		a.controlWSSessions[token] = map[*wsControlSession]struct{}{}
+	}
+	a.controlWSSessions[token][session] = struct{}{}
+	return true
+}
+
+func (a *App) unregisterWSControlSession(token string, session *wsControlSession) {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	sessions := a.controlWSSessions[token]
+	delete(sessions, session)
+	if len(sessions) == 0 {
+		delete(a.controlWSSessions, token)
+	}
 }
 
 func (a *App) renameActiveController(token, label string) {
@@ -2693,6 +2819,9 @@ func (a *App) requestControlTakeover(token, label string) ControlTakeoverInfo {
 	defer a.controlMu.Unlock()
 	now := time.Now()
 	a.pruneTakeoverLocked(now)
+	if a.controlSwitching {
+		return ControlTakeoverInfo{Active: false}
+	}
 	if a.activeToken == "" || a.activeToken == token {
 		return ControlTakeoverInfo{Active: false}
 	}
@@ -2712,18 +2841,41 @@ func (a *App) requestControlTakeover(token, label string) ControlTakeoverInfo {
 
 func (a *App) respondControlTakeover(id string, approve bool) (ControlTakeoverInfo, error) {
 	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
 	a.pruneTakeoverLocked(time.Now())
 	if a.takeoverRequest == nil || a.takeoverRequest.ID != strings.TrimSpace(id) {
+		a.controlMu.Unlock()
 		return ControlTakeoverInfo{}, errors.New("接管请求不存在或已过期")
 	}
 	request := *a.takeoverRequest
 	a.takeoverRequest = nil
-	if approve {
-		a.activeToken = request.Token
-		a.activeLabel = request.Label
-		a.activeConnCount = map[string]int{}
+	if !approve {
+		a.controlMu.Unlock()
+		return takeoverInfoFromRequest(request), nil
 	}
+
+	oldToken := a.activeToken
+	sessions := make([]*wsControlSession, 0, len(a.controlWSSessions[oldToken]))
+	for session := range a.controlWSSessions[oldToken] {
+		sessions = append(sessions, session)
+	}
+	a.controlSwitching = true
+	a.controlMu.Unlock()
+
+	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 2*time.Second)
+	for _, session := range sessions {
+		for _, releaseErr := range session.revoke(releaseCtx, a.executor) {
+			a.logger.Printf("takeover pointer release failed: controller=%q err=%v", request.CurrentLabel, releaseErr)
+		}
+	}
+	cancelRelease()
+
+	a.controlMu.Lock()
+	delete(a.controlWSSessions, oldToken)
+	a.activeToken = request.Token
+	a.activeLabel = request.Label
+	a.activeConnCount = map[string]int{}
+	a.controlSwitching = false
+	a.controlMu.Unlock()
 	return takeoverInfoFromRequest(request), nil
 }
 

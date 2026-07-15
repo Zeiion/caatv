@@ -292,7 +292,7 @@ function Find-InstalledChromiumBrowsers {
   foreach ($candidate in $candidates) {
     foreach ($root in $roots) {
       $path = Join-Path $root $candidate.relative
-      if (Test-Path -LiteralPath $path) {
+      if (Test-Path -LiteralPath $path -PathType Leaf) {
         $found += [pscustomobject]@{ name = $candidate.name; path = $path }
         break
       }
@@ -923,7 +923,11 @@ function Stop-CastSafely {
   }
 
   try {
-    $stopStatus = Invoke-CaatvJson "POST" "/api/cast/stop" @{} 10
+    $stopCastID = if ($identityRequired) { $ExpectedCastId } else { [string](Get-ObjectValue $preStatus "id" "") }
+    if ([string]::IsNullOrWhiteSpace($stopCastID)) {
+      throw "The active cast ID could not be established before stop"
+    }
+    $stopStatus = Invoke-CaatvJson "POST" "/api/cast/stop" @{ id = $stopCastID } 10
     $script:CastMayBeActive = $false
     return [pscustomobject][ordered]@{
       requestSucceeded = $true
@@ -1052,7 +1056,7 @@ function Invoke-HandoffCheck {
     Add-Result "$Mode.handoff.window" "FAIL" "$Mode handoff window cannot be attributed to cast $CastId because the active session changed before handoff" $preStatus
     return
   }
-  $responseStatus = Invoke-CaatvJson "POST" "/api/cast/control" @{ action = "handoff_display"; targetId = $targetID } 15
+  $responseStatus = Invoke-CaatvJson "POST" "/api/cast/control" @{ id = $CastId; action = "handoff_display"; targetId = $targetID } 15
   $responseMatches = Test-ActiveCastIdentity $responseStatus $CastId
   $windowResult = Wait-WindowOnDisplay $Mode $ReceiverKind $Display $CastId
   $verifiedStatus = Get-ObjectValue $windowResult "statusAfter" $responseStatus
