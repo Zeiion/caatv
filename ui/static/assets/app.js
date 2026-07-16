@@ -43,6 +43,7 @@ const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 const MAX_UPLOAD_BATCH_COUNT = 12;
 const WS_HEARTBEAT_MS = 25 * 1000;
 const WS_PONG_TIMEOUT_MS = 10 * 1000;
+const CAST_STATUS_POLL_MS = 3 * 1000;
 const VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 const CASTABLE_FILE_EXTENSIONS = new Set([...VIDEO_FILE_EXTENSIONS, ...AUDIO_FILE_EXTENSIONS]);
@@ -224,6 +225,9 @@ const state = {
   foregroundError: "",
   sceneSuggestion: null,
   cast: null,
+  castStatusUnavailable: false,
+  castStatusRequestSeq: 0,
+  bootstrapRequestSeq: 0,
   castProbeDraft: null,
   castProbeCandidates: [],
   castReceiverDisplayID: localStorage.getItem(STORAGE_KEYS.castReceiverDisplay) || "",
@@ -255,6 +259,7 @@ const state = {
   wsPongTimer: 0,
   reconnectTimer: 0,
   pollTimer: 0,
+  castPollTimer: 0,
   toastTimer: 0,
   shutdownStatusTimer: 0,
   smartBatch: 0,
@@ -311,6 +316,7 @@ const state = {
     doubleTapHoldTimer: 0,
     twoFingerSwipeTriggered: false,
     twoFingerVerticalTriggered: false,
+    twoFingerTapEligible: false,
     lastTapAt: 0,
     lastTapX: 0,
     lastTapY: 0,
@@ -743,6 +749,11 @@ document.addEventListener("DOMContentLoaded", () => {
       refreshBootstrap(true);
     }
   }, 10000);
+  state.castPollTimer = window.setInterval(() => {
+    if (!document.hidden && castStatusNeedsPolling()) {
+      refreshCastStatus(true);
+    }
+  }, CAST_STATUS_POLL_MS);
 });
 
 function applyRouteFromURL() {
@@ -6419,10 +6430,19 @@ async function handlePairSubmit(event) {
 }
 
 async function refreshBootstrap(silent = false) {
+  const requestSeq = ++state.bootstrapRequestSeq;
+  const castRequestSeq = ++state.castStatusRequestSeq;
   try {
     const data = await request("/api/bootstrap", { method: "GET", auth: true });
+    if (requestSeq !== state.bootstrapRequestSeq) {
+      return false;
+    }
     state.bootstrap = data;
-    renderBootstrap(data);
+    const applyCast = castRequestSeq === state.castStatusRequestSeq;
+    if (applyCast) {
+      state.castStatusUnavailable = false;
+    }
+    renderBootstrap(data, { applyCast });
 
     if (!data.paired && state.token) {
       resetStoredPairing();
@@ -6438,12 +6458,58 @@ async function refreshBootstrap(silent = false) {
     } else if (!data.canControl) {
       closeSocket();
     }
+    return true;
   } catch (error) {
+    if (requestSeq !== state.bootstrapRequestSeq) {
+      return false;
+    }
     if (!silent) {
       showToast(error.message);
     }
     setConnectionState("服务不可达", "status-danger");
+    if (castRequestSeq === state.castStatusRequestSeq) {
+      markCastStatusUnavailable();
+    }
+    return false;
   }
+}
+
+function castStatusNeedsPolling(status = state.cast) {
+  return Boolean(status?.active || castNeedsRecovery(status));
+}
+
+async function refreshCastStatus(silent = true) {
+  if (!state.token || !state.bootstrap?.paired || !castStatusNeedsPolling()) {
+    return false;
+  }
+  const requestSeq = ++state.castStatusRequestSeq;
+  try {
+    const status = await request("/api/cast/status", { method: "GET", auth: true });
+    if (requestSeq !== state.castStatusRequestSeq) {
+      return false;
+    }
+    state.castStatusUnavailable = false;
+    state.cast = status || null;
+    renderRemoteCast(state.cast);
+    return true;
+  } catch (error) {
+    if (requestSeq !== state.castStatusRequestSeq) {
+      return false;
+    }
+    markCastStatusUnavailable();
+    if (!silent) {
+      showToast(error.message);
+    }
+    return false;
+  }
+}
+
+function markCastStatusUnavailable() {
+  if (!castStatusNeedsPolling()) {
+    return;
+  }
+  state.castStatusUnavailable = true;
+  renderRemoteCast(state.cast);
 }
 
 async function pairTrustedLANDevice(silent = false) {
@@ -6477,8 +6543,10 @@ async function pairTrustedLANDevice(silent = false) {
   }
 }
 
-function renderBootstrap(data) {
-  state.cast = data.cast || null;
+function renderBootstrap(data, options = {}) {
+  if (options.applyCast !== false) {
+    state.cast = data.cast || null;
+  }
   state.browserSource = data.browserSource || null;
   state.castCompatibility = data.castCompatibility || null;
   if (data.castQueue) {
@@ -9624,8 +9692,16 @@ function renderRemoteCast(status) {
   }
   renderBottomNavCastStatus(status);
   const active = Boolean(status?.active);
+  const recovery = castNeedsRecovery(status);
   const selectedCastGroup = getActiveGroup("cast");
-  if (status && status.active === false && (selectedCastGroup.id === "all" || selectedCastGroup.id === "control")) {
+  if (recovery && selectedCastGroup.id !== "all" && selectedCastGroup.id !== "control") {
+    state.activeSubcategories = { ...state.activeSubcategories, cast: "control" };
+    localStorage.setItem(STORAGE_KEYS.activeSubcategories, JSON.stringify(state.activeSubcategories));
+    if (state.activeTab === "cast") {
+      renderCommandPanel();
+      return;
+    }
+  } else if (status && status.active === false && !recovery && (selectedCastGroup.id === "all" || selectedCastGroup.id === "control")) {
     state.activeSubcategories = { ...state.activeSubcategories, cast: "start" };
     localStorage.setItem(STORAGE_KEYS.activeSubcategories, JSON.stringify(state.activeSubcategories));
     if (state.activeTab === "cast") {
@@ -9634,22 +9710,29 @@ function renderRemoteCast(status) {
     }
   }
   const pageMode = active && String(status?.mode || "").toLowerCase() === "page";
-  const statusTitle = active ? (status.title || "未命名投屏") : "未投屏";
-  const statusMeta = active
-    ? (pageMode
-      ? [status.source || "CAATV Cast", castPagePresentationLabel(status), status.receiverDisplayName || ""]
-      : [status.source || "CAATV Cast", castReceiverStatusLabel(status), formatBrowserPlaybackRate(status.playbackRate), status.receiverDisplayName || ""]
-    ).filter(Boolean).join(" · ")
-    : "等待链接";
+  const statusTitle = active ? (status.title || "未命名投屏") : (recovery ? (status?.title || "投屏待恢复") : "未投屏");
+  const statusMeta = state.castStatusUnavailable && (active || recovery)
+    ? "服务离线 · 状态待确认"
+    : active
+      ? (pageMode
+        ? [status.source || "CAATV Cast", castPagePresentationLabel(status), status.receiverDisplayName || ""]
+        : [status.source || "CAATV Cast", castReceiverStatusLabel(status), formatBrowserPlaybackRate(status.playbackRate), status.receiverDisplayName || ""]
+      ).filter(Boolean).join(" · ")
+      : recovery
+        ? [status?.source || "CAATV Cast", status?.cleanupPending ? "窗口待清理" : "投屏异常", status?.receiverDisplayName || ""].filter(Boolean).join(" · ")
+        : "等待链接";
   setTextIfChanged(ui.castStatusTitle, statusTitle);
   setTextIfChanged(ui.castStatusMeta, statusMeta);
   setTextIfChanged(ui.castStatusAnnouncement, `投屏状态：${statusTitle}。${statusMeta}`);
   renderCastProgress(status);
-  ui.castProgressPanel?.classList.toggle("hidden", pageMode);
+  ui.castProgressPanel?.classList.toggle("hidden", pageMode || !active);
   ui.castPageControlGuide?.classList.toggle("hidden", !pageMode || Boolean(status?.cleanupPending));
   renderCastDisplayHandoff(status);
   const activeCastGroup = getActiveGroup("cast").type;
-  ui.castControlCard.classList.toggle("hidden", !active || state.activeTab !== "cast" || (activeCastGroup !== "cast-control" && activeCastGroup !== "cast-all"));
+  ui.castControlCard.classList.toggle("hidden", (!active && !recovery) || state.activeTab !== "cast" || (activeCastGroup !== "cast-control" && activeCastGroup !== "cast-all"));
+  if (ui.castStopButton) {
+    ui.castStopButton.textContent = !active && recovery ? "重试清理" : "停止投屏";
+  }
   const availableActions = castActionsForStatus(status);
   const primaryActions = pageMode
     ? availableActions
@@ -9660,8 +9743,17 @@ function renderRemoteCast(status) {
   ui.castAdvancedControls?.classList.toggle("hidden", pageMode || advancedActions.length === 0);
 }
 
+function castNeedsRecovery(status) {
+  const presentation = String(status?.presentationStatus || "").toLowerCase();
+  const playback = String(status?.status || "").toLowerCase();
+  return Boolean(status?.cleanupPending || status?.error || presentation === "error" || playback === "error");
+}
+
 function castActionsForStatus(status) {
   const actions = SMART_ACTIONS.cast || [];
+  if (!status?.active && castNeedsRecovery(status)) {
+    return [];
+  }
   if (!status?.active || String(status.mode || "").toLowerCase() !== "page") {
     return actions.filter((action) => action.action !== "open_external");
   }
@@ -9754,19 +9846,26 @@ function renderBottomNavCastStatus(status) {
   }
   const presentation = String(status?.presentationStatus || "").toLowerCase();
   const playback = String(status?.status || "").toLowerCase();
-  const failed = Boolean(status?.error || status?.cleanupPending || presentation === "error" || playback === "error");
+  const failed = castNeedsRecovery(status);
   const active = Boolean(status?.active);
-  const visible = failed || active;
+  const unavailable = Boolean(state.castStatusUnavailable && (failed || active));
+  const visible = failed || active || unavailable;
+  const castButton = ui.bottomNavCastStatus.closest('[data-primary="cast"]');
   ui.bottomNavCastStatus.classList.toggle("hidden", !visible);
   if (!visible) {
     ui.bottomNavCastStatus.removeAttribute("data-state");
     ui.bottomNavCastStatus.textContent = "";
+    castButton?.setAttribute("aria-label", "投屏");
     return;
   }
-  ui.bottomNavCastStatus.dataset.state = failed ? "error" : "active";
-  ui.bottomNavCastStatus.textContent = failed
-    ? "异常"
-    : (["pending", "preparing"].includes(presentation) || playback === "loading" ? "连接中" : "进行中");
+  const label = unavailable
+    ? "离线"
+    : failed
+      ? "异常"
+      : (["pending", "preparing"].includes(presentation) || playback === "loading" ? "连接中" : "进行中");
+  ui.bottomNavCastStatus.dataset.state = unavailable ? "offline" : (failed ? "error" : "active");
+  ui.bottomNavCastStatus.textContent = label;
+  castButton?.setAttribute("aria-label", `投屏，${label}`);
 }
 
 function renderCastCompatibility() {
@@ -12159,7 +12258,8 @@ async function handoffRemoteCast(display, sourceElement) {
 }
 
 async function stopRemoteCast() {
-  if (!state.cast?.active) {
+  const recovery = castNeedsRecovery(state.cast);
+  if (!state.cast?.active && !recovery) {
     showToast("当前没有投屏内容");
     return;
   }
@@ -12169,9 +12269,12 @@ async function stopRemoteCast() {
       auth: true,
       body: { id: state.cast.id },
     });
+    state.castStatusUnavailable = false;
     renderRemoteCast(state.cast);
-    setActiveSubcategory("cast", "start");
-    showToast("已停止投屏");
+    if (!castNeedsRecovery(state.cast)) {
+      setActiveSubcategory("cast", "start");
+    }
+    showToast(recovery ? "投屏窗口已清理" : "已停止投屏");
   } catch (error) {
     showToast(error.message);
     void refreshBootstrap(true);
@@ -14252,6 +14355,7 @@ function handleVisibilityChange() {
   } else {
     syncAccessibilityUI();
   }
+  void refreshBootstrap(true);
 }
 
 async function syncScreenWakeLock(options = {}) {
@@ -15196,15 +15300,21 @@ function handleTouchStart(event) {
 
   if (event.touches.length === 2) {
     const average = averagePoint(event.touches);
+    const priorPointerMovement = state.touch.mode === "pointer" && (
+      state.touch.moved ||
+      state.touch.movementStarted ||
+      state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX
+    );
     state.touch.mode = "scroll";
     state.touch.startAverageX = average.x;
     state.touch.startAverageY = average.y;
     state.touch.lastAverageX = average.x;
     state.touch.lastAverageY = average.y;
-    state.touch.moved = false;
+    state.touch.moved = priorPointerMovement;
     state.touch.travelDistance = 0;
     state.touch.twoFingerSwipeTriggered = false;
     state.touch.twoFingerVerticalTriggered = false;
+    state.touch.twoFingerTapEligible = !priorPointerMovement;
     setTouchpadMode("scroll", "双指滚动 · 左右滑切换");
     updateTouchpadCursor(average.x, average.y);
     event.preventDefault();
@@ -15270,6 +15380,7 @@ function handleTouchMove(event) {
     state.touch.lastAverageY = average.y;
     if (Math.hypot(totalX, totalY) >= TOUCH_POINTER_ACTIVATION_PX || state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX) {
       state.touch.moved = true;
+      state.touch.twoFingerTapEligible = false;
     }
     if (maybeTriggerTwoFingerSwipe(totalX, totalY, average)) {
       event.preventDefault();
@@ -15284,6 +15395,13 @@ function handleTouchMove(event) {
       queuePointerScroll(deltaY * 18 * state.scrollSensitivity * (state.naturalScroll ? -1 : 1));
       updateTouchpadCursor(average.x, average.y);
     }
+    event.preventDefault();
+    return;
+  }
+
+  if (state.touch.mode === "scroll" && event.touches.length === 1) {
+    state.touch.twoFingerTapEligible = false;
+    state.touch.moved = true;
     event.preventDefault();
     return;
   }
@@ -15376,7 +15494,12 @@ function handleTouchEnd(event) {
     return;
   }
 
-  if (!state.touch.moved && state.touch.mode === "scroll") {
+  if (state.touch.mode === "scroll" && event.touches.length > 0) {
+    event.preventDefault();
+    return;
+  }
+
+  if (!state.touch.moved && state.touch.twoFingerTapEligible && state.touch.mode === "scroll") {
     const x = state.touch.lastAverageX;
     const y = state.touch.lastAverageY;
     resetTouchGesture();
@@ -15763,6 +15886,7 @@ function resetTouchGesture(options = {}) {
   state.touch.dragSource = "";
   state.touch.twoFingerSwipeTriggered = false;
   state.touch.twoFingerVerticalTriggered = false;
+  state.touch.twoFingerTapEligible = false;
 }
 
 function releaseTouchDrag(sendRelease = true) {
@@ -15823,7 +15947,7 @@ function cancelPointerInteractions(options = {}) {
 }
 
 function detectEdge(x, y, rect) {
-  if (window.matchMedia("(max-width: 760px), (pointer: coarse)").matches) {
+  if (window.matchMedia("(max-width: 760px), (pointer: coarse), (any-pointer: coarse)").matches || navigator.maxTouchPoints > 0) {
     return "";
   }
   if (x - rect.left < 28) return "left";

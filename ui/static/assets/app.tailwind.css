@@ -681,6 +681,10 @@
     @apply border-red-400/70 bg-red-950 text-red-100;
   }
 
+  .cast-nav-status[data-state="offline"] {
+    @apply border-amber-300/60 bg-amber-950 text-amber-100;
+  }
+
   .bottom-nav-button .bottom-nav-icon {
     @apply text-[1.3rem] leading-none;
   }
@@ -4163,6 +4167,12 @@
   .command-drawer.hidden,
   .mobile-tab-sheet.hidden {
     display: none;
+  }
+
+  @media (any-pointer: coarse) {
+    .touchpad-edge {
+      display: none;
+    }
   }
 
   @media (max-width: 760px) and (max-height: 780px) and (orientation: portrait) {

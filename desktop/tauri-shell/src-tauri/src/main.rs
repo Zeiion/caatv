@@ -675,6 +675,25 @@ fn restore_cast_window_from_monitor(app: &tauri::AppHandle) -> Result<(), String
         .map_err(to_message)?
 }
 
+fn maintain_presented_cast_window_from_monitor(
+    app: &tauri::AppHandle,
+    bounds: Option<CastDisplayBounds>,
+) -> Result<(), String> {
+    let app_for_check = app.clone();
+    let (result_tx, result_rx) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let result = main_window(&app_for_check).and_then(|window| {
+            verify_cast_window_presentation(&window, bounds)
+                .or_else(|_| present_cast_window_impl(&app_for_check, bounds))
+        });
+        let _ = result_tx.send(result);
+    })
+    .map_err(to_message)?;
+    result_rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(to_message)?
+}
+
 fn mark_cast_window_presented(status: &LocalCastStatus) -> Result<(), String> {
     let target = status
         .presentation_target()
@@ -862,6 +881,34 @@ fn setup_cast_monitor(app: &tauri::AppHandle) {
                                 presented_seq = 0;
                                 claimed_seq = 0;
                             }
+                        }
+                    }
+                }
+                Ok(status)
+                    if status.active
+                        && status.mode != "page"
+                        && !status.receiver_kind.eq_ignore_ascii_case("browser")
+                        && status.presentation_status == "presented" =>
+                {
+                    status_failures = 0;
+                    restore_after_status_loss = false;
+                    restore_expected_id.clear();
+                    restore_expected_seq = 0;
+                    match maintain_presented_cast_window_from_monitor(&app, status.display_bounds())
+                    {
+                        Ok(()) => {
+                            presented_id = status.id;
+                            presented_seq = status.presentation_seq;
+                        }
+                        Err(error) => {
+                            eprintln!("[caatv] 投屏窗口存活或目标屏复核失败: {error}");
+                            let _ = local_cast_presentation_error(&status, &error);
+                            let _ = restore_cast_window_from_monitor(&app);
+                            clear_cast_presentation_gate();
+                            presented_id.clear();
+                            claimed_id.clear();
+                            presented_seq = 0;
+                            claimed_seq = 0;
                         }
                     }
                 }
@@ -1375,7 +1422,17 @@ fn local_cast_restore_success(status: &LocalCastStatus) -> Result<(), String> {
         .ok_or_else(|| "无法构建投屏窗口恢复状态".to_string())?
         .insert("presentationSuccess".to_string(), serde_json::json!(true));
     let body = serde_json::to_string(&body).map_err(to_message)?;
-    local_http_request("POST", "/api/cast/receiver", &body)?;
+    // The Host opens and verifies the page only after this restore
+    // acknowledgement. Chromium cold start can exceed the normal 900 ms status
+    // heartbeat budget, so keep this one bounded request alive long enough for
+    // the final exact-HWND presentation result.
+    local_http_request_with_timeout(
+        "POST",
+        "/api/cast/receiver",
+        &body,
+        None,
+        Duration::from_secs(9),
+    )?;
     Ok(())
 }
 
@@ -1431,8 +1488,17 @@ fn local_http_request_with_header(
     body: &str,
     header: Option<(&str, &str)>,
 ) -> Result<Vec<u8>, String> {
+    local_http_request_with_timeout(method, path, body, header, Duration::from_millis(900))
+}
+
+fn local_http_request_with_timeout(
+    method: &str,
+    path: &str,
+    body: &str,
+    header: Option<(&str, &str)>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let addr: SocketAddr = "127.0.0.1:4545".parse().map_err(to_message)?;
-    let timeout = Duration::from_millis(900);
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(to_message)?;
     stream.set_read_timeout(Some(timeout)).map_err(to_message)?;
     stream

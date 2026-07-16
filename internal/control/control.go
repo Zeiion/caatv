@@ -82,6 +82,14 @@ type CastReceiverPresenter interface {
 	PresentCastReceiver(ctx context.Context, displayID string) error
 }
 
+// CastReceiverPresentationVerifier checks that the exact CAATV-owned media
+// receiver window is still visible, non-minimized, and occupying the selected
+// display. Verification must not move or focus a healthy window; the caller
+// invokes PresentCastReceiver only when this check fails.
+type CastReceiverPresentationVerifier interface {
+	VerifyCastReceiverPresentation(ctx context.Context, displayID string) error
+}
+
 // CastReceiverCloser is implemented by executors that own a dedicated cast
 // receiver process. It must only close the CAATV-owned receiver and must not
 // affect the user's regular browser windows.
@@ -102,6 +110,13 @@ type CastExternalPresenter interface {
 	OpenCastExternal(ctx context.Context, targetURL, displayID string) error
 	PresentCastExternal(ctx context.Context, displayID string) error
 	CloseCastExternal(ctx context.Context) error
+}
+
+// CastExternalPresentationVerifier checks the exact CAATV-owned page window
+// after its initial presentation so minimize/move/close and display-topology
+// changes cannot leave a healthy-looking cast with no visible picture.
+type CastExternalPresentationVerifier interface {
+	VerifyCastExternalPresentation(ctx context.Context, displayID string) error
 }
 
 // CastExternalInputBinding is an exact, point-in-time identity for the page

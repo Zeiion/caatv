@@ -292,6 +292,9 @@ const instrumentedSource = `${castSource}\n;globalThis.__castTest = {
   guardTimer() { return castSoundProgressGuardTimer; },
   currentStatus() { return currentReceiverStatus(); },
   soundBlocked() { return castSoundBlocked; },
+  timeline(now) { return observeCastMediaTimeline(now); },
+  resetTimeline() { resetCastMediaTimelineWatchdog(); },
+  timelineFrozen() { return castMediaTimelineFrozen; },
   retry() { return castMediaRetry; },
   retryTimer() { return castMediaRetryTimer; }
 };`;
@@ -376,6 +379,25 @@ runTimeouts(1800);
 await Promise.resolve();
 assert.equal(video.muted, false, "normally advancing playback must remain sound-on");
 assert.equal(video.playCount, progressingPlayCount, "normally advancing playback must not retry");
+
+context.__castTest.resetTimeline();
+const freezeReportsBefore = receiverReports.length;
+assert.equal(context.__castTest.timeline(1000), false, "timeline watchdog must establish a baseline first");
+assert.equal(context.__castTest.timeline(36001), true, "a fixed finite timeline beyond 35 seconds must freeze");
+assert.equal(context.__castTest.timelineFrozen(), true);
+assert.equal(context.__castTest.currentStatus(), "error", "a silent decoder freeze must stop reporting playing");
+assert.equal(receiverReports.length, freezeReportsBefore + 1, "timeline freeze must report exactly once");
+assert.match(receiverReports.at(-1).error, /35 秒未推进/);
+
+video.currentTime += 1;
+assert.equal(context.__castTest.timeline(37000), false, "real progress must clear the frozen state");
+assert.equal(context.__castTest.timelineFrozen(), false);
+video.muted = true;
+video.volume = 0;
+assert.equal(context.__castTest.timeline(73001), true, "muted volume=0 playback must use the same freeze watchdog");
+assert.equal(context.__castTest.currentStatus(), "error");
+video.muted = false;
+video.volume = 0.5;
 
 context.__castTest.render({
   active: true,

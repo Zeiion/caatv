@@ -83,7 +83,8 @@ func TestPresentCastReceiverRequiresOneExactVisibleWindowAndForegroundOrTopmost(
 		`$topmost = (([CAATVCastWindow]::GetWindowLong($h, -20) -band 0x00000008) -ne 0)`,
 		`$windowCoverage =`,
 		`-and $windowCoverage -ge 0.90`,
-		`if ($geometryPass -and ($isForeground -or $topmost)) { exit 0 }`,
+		`if ($geometryPass -and ($isForeground -or $topmost)) {`,
+		`CAATV_CAST_RECEIVER_IDENTITY=`,
 		`if ($focusFailureObserved) { exit 5 }`,
 		`case castReceiverAmbiguousWindowExit:`,
 		`exact profile 存在多个可见投屏窗口，目标有歧义`,
@@ -245,7 +246,7 @@ func TestWindowsPageCastGlobalInputsUseForegroundGuard(t *testing.T) {
 func TestWindowsPageCastPersistsOneExactTopLevelWindowBinding(t *testing.T) {
 	source := readWindowsExecutorSource(t)
 
-	if !strings.Contains(source, "castPageWindowHWND     atomic.Uint64") {
+	if !strings.Contains(source, "castPageWindowHWND") || !strings.Contains(source, "castPageWindowHWND         atomic.Uint64") {
 		t.Fatal("WindowsExecutor does not persist the bound page-cast HWND")
 	}
 	if strings.Contains(source, "visibleWindowForProcess(") {

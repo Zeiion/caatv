@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 
@@ -74,6 +75,11 @@ const VIEWPORTS = [
 ];
 const COARSE_POINTER_VIEWPORT = { width: 820, height: 900 };
 const SERVICE_WORKER_PATH = new URL("../ui/static/sw.js", import.meta.url);
+const VISUAL_ARTIFACT_DIR = String(process.env.CAATV_UI_ARTIFACT_DIR || "").trim();
+
+if (VISUAL_ARTIFACT_DIR) {
+  mkdirSync(VISUAL_ARTIFACT_DIR, { recursive: true });
+}
 
 const QA_FILES = [
   {
@@ -105,6 +111,19 @@ const results = [];
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function captureVisualArtifact(page, name) {
+  if (!VISUAL_ARTIFACT_DIR) {
+    return;
+  }
+  const artifactPath = join(VISUAL_ARTIFACT_DIR, `${name}.png`);
+  await page.screenshot({
+    path: artifactPath,
+    type: "png",
+    animations: "disabled",
+  });
+  console.log(`ARTIFACT ${artifactPath}`);
 }
 
 async function waitForCondition(predicate, message, timeoutMs = 3000) {
@@ -148,23 +167,23 @@ async function fetchBootstrapTemplate() {
   }
 }
 
-function assertServiceWorkerV23(source, label) {
+function assertServiceWorkerV25(source, label) {
   assert.match(
     source,
-    /const CACHE_NAME = ["']caatv-shell-v23["'];/,
-    `${label} 未使用 caatv-shell-v23`,
+    /const CACHE_NAME = ["']caatv-shell-v25["'];/,
+    `${label} 未使用 caatv-shell-v25`,
   );
-  assert.doesNotMatch(source, /caatv-shell-v22/, `${label} 仍引用旧缓存 caatv-shell-v22`);
+  assert.doesNotMatch(source, /caatv-shell-v24/, `${label} 仍引用旧缓存 caatv-shell-v24`);
 }
 
 async function assertServiceWorkerCacheVersion() {
-  assertServiceWorkerV23(readFileSync(SERVICE_WORKER_PATH, "utf8"), "工作树 Service Worker");
+  assertServiceWorkerV25(readFileSync(SERVICE_WORKER_PATH, "utf8"), "工作树 Service Worker");
   const response = await fetch(`${BASE_URL}/sw.js`, {
     cache: "no-store",
     headers: { "Cache-Control": "no-cache" },
   });
   assert.equal(response.ok, true, `GET /sw.js 返回 HTTP ${response.status}`);
-  assertServiceWorkerV23(await response.text(), "服务端 Service Worker");
+  assertServiceWorkerV25(await response.text(), "服务端 Service Worker");
 }
 
 function clone(value) {
@@ -176,10 +195,13 @@ async function createHarness(browser, bootstrapTemplate, viewport, options = {})
     files: clone(options.files || []),
     cast: options.cast ? clone(options.cast) : clone(bootstrapTemplate.cast || null),
     castQueue: options.castQueue ? clone(options.castQueue) : clone(bootstrapTemplate.castQueue || { items: [], max: 64 }),
+    stopCastResponse: options.stopCastResponse ? clone(options.stopCastResponse) : null,
     offline: false,
   };
   const actions = [];
   const castRequests = [];
+  const bootstrapRequests = [];
+  const castStatusRequests = [];
   const pageErrors = [];
   const context = await browser.newContext({
     viewport,
@@ -260,6 +282,7 @@ async function createHarness(browser, bootstrapTemplate, viewport, options = {})
   });
 
   await context.route("**/api/bootstrap*", async (route) => {
+    bootstrapRequests.push(route.request().url());
     if (control.offline) {
       await route.abort("failed");
       return;
@@ -284,6 +307,22 @@ async function createHarness(browser, bootstrapTemplate, viewport, options = {})
         "content-type": "application/json; charset=utf-8",
       },
       body: JSON.stringify(payload),
+    });
+  });
+
+  await context.route("**/api/cast/status*", async (route) => {
+    castStatusRequests.push(route.request().url());
+    if (control.offline) {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify(clone(control.cast)),
     });
   });
 
@@ -313,6 +352,26 @@ async function createHarness(browser, bootstrapTemplate, viewport, options = {})
     });
   });
 
+  await context.route("**/api/cast/stop", async (route) => {
+    const body = route.request().postDataJSON();
+    castRequests.push({ path: "/api/cast/stop", body });
+    control.cast = control.stopCastResponse
+      ? clone(control.stopCastResponse)
+      : {
+        ...clone(control.cast || {}),
+        active: false,
+        cleanupPending: false,
+        error: "",
+        status: "stopped",
+        presentationStatus: "stopped",
+      };
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(control.cast),
+    });
+  });
+
   const page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error));
   await page.goto(`${BASE_URL}/?panel=control`, { waitUntil: "domcontentloaded" });
@@ -328,6 +387,8 @@ async function createHarness(browser, bootstrapTemplate, viewport, options = {})
     cdp,
     actions,
     castRequests,
+    bootstrapRequests,
+    castStatusRequests,
     control,
     pageErrors,
     async close() {
@@ -426,6 +487,13 @@ async function touchEnd(cdp) {
   });
 }
 
+async function touchEndMany(cdp, remainingPoints) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: remainingPoints,
+  });
+}
+
 async function tap(cdp, point, holdMs = 70) {
   await touchStart(cdp, point);
   await delay(holdMs);
@@ -451,7 +519,9 @@ async function showControlMode(page, mode) {
 }
 
 async function assertViewportAndTouchCopy(harness, viewport) {
+  await captureVisualArtifact(harness.page, `mobile-${viewport.width}x${viewport.height}-buttons`);
   await showControlMode(harness.page, "touch");
+  await captureVisualArtifact(harness.page, `mobile-${viewport.width}x${viewport.height}-touchpad`);
   const report = await harness.page.evaluate(() => {
     const isVisible = (element) => {
       const style = getComputedStyle(element);
@@ -520,9 +590,17 @@ async function assertTouchpadEdgesStayPointerMoves(harness, environmentLabel) {
   const environment = await harness.page.evaluate(() => ({
     phone: window.matchMedia("(max-width: 760px)").matches,
     coarse: window.matchMedia("(pointer: coarse)").matches,
-    edgeGesturesDisabled: window.matchMedia("(max-width: 760px), (pointer: coarse)").matches,
+    anyCoarse: window.matchMedia("(any-pointer: coarse)").matches,
+    maxTouchPoints: navigator.maxTouchPoints,
+    edgeGesturesDisabled: window.matchMedia("(max-width: 760px), (pointer: coarse), (any-pointer: coarse)").matches || navigator.maxTouchPoints > 0,
+    visibleEdgeLabels: [...document.querySelectorAll(".touchpad-edge")].filter((element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
+    }).map((element) => element.textContent.trim()),
   }));
   assert.equal(environment.edgeGesturesDisabled, true, `${environmentLabel} 未命中手机/粗指针手势保护：${JSON.stringify(environment)}`);
+  assert.deepEqual(environment.visibleEdgeLabels, [], `${environmentLabel} 仍展示已禁用的边缘快捷标签：${JSON.stringify(environment)}`);
 
   const box = await harness.page.locator("#touchpad").boundingBox();
   assert.ok(box, `${environmentLabel} 触控板不可见`);
@@ -637,7 +715,7 @@ async function navigateToCastControl(page) {
 }
 
 async function main() {
-  await runCase("Service Worker：缓存升级到 v23 且不再引用 v22", assertServiceWorkerCacheVersion);
+  await runCase("Service Worker：缓存升级到 v25 且不再引用 v24", assertServiceWorkerCacheVersion);
   const bootstrapTemplate = await fetchBootstrapTemplate();
   const launchOptions = {
     headless: true,
@@ -656,6 +734,21 @@ async function main() {
         });
       });
     }
+
+    await runCase("手机一级入口：固定为控制 / 投屏 / 启动 / 文件四项", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        const items = await harness.page.locator("#bottomNav [data-primary]").evaluateAll((buttons) => buttons.map((button) => ({
+          primary: button.dataset.primary,
+          label: button.querySelector(":scope > span:nth-of-type(2)")?.textContent?.trim() || "",
+        })));
+        assert.deepEqual(items, [
+          { primary: "control", label: "控制" },
+          { primary: "cast", label: "投屏" },
+          { primary: "launch", label: "启动" },
+          { primary: "files", label: "文件" },
+        ], "手机一级入口数量、顺序或命名发生回退");
+      });
+    });
 
     await runCase("触控板：拖动不 click，轻点恰好一次", async () => {
       await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
@@ -677,6 +770,43 @@ async function main() {
         frames = await sentFrames(harness);
         const clicks = pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "left");
         assert.equal(clicks.length, 1, `触控板轻点应发一次左键，实际 ${clicks.length}`);
+      });
+    });
+
+    await runCase("触控板：单指移动后加入第二指不误发右键，两指轻点仍恰好一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await showControlMode(harness.page, "touch");
+        const box = await harness.page.locator("#touchpad").boundingBox();
+        assert.ok(box, "触控板不可见");
+        const first = touchPoint(box.x + box.width * 0.42, box.y + box.height * 0.5, 1);
+        const movedFirst = touchPoint(first.x + 24, first.y, 1);
+        const second = touchPoint(first.x + 72, first.y + 10, 2);
+
+        await resetSignals(harness);
+        await touchStart(harness.cdp, first, 1);
+        await delay(35);
+        await touchMove(harness.cdp, movedFirst, 1);
+        await delay(35);
+        await touchStartMany(harness.cdp, [movedFirst, second]);
+        await delay(45);
+        await touchEndMany(harness.cdp, [movedFirst]);
+        await delay(45);
+        await touchEnd(harness.cdp);
+        await delay(160);
+        let frames = await sentFrames(harness);
+        assert.equal(pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "right").length, 0, "1→2→1 触点转换误发右键");
+
+        await resetSignals(harness);
+        await touchStart(harness.cdp, first, 1);
+        await delay(35);
+        await touchStartMany(harness.cdp, [first, second]);
+        await delay(55);
+        await touchEndMany(harness.cdp, [first]);
+        await delay(35);
+        await touchEnd(harness.cdp);
+        await delay(160);
+        frames = await sentFrames(harness);
+        assert.equal(pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "right").length, 1, "两指轻点未恰好发送一次右键");
       });
     });
 
@@ -1573,6 +1703,108 @@ async function main() {
       });
     });
 
+    await runCase("投屏清理失败：异常卡保留重试入口并可完成第二次 Stop", async () => {
+      const failedCast = {
+        active: false,
+        id: "mobile-cleanup-retry-cast",
+        url: "https://example.com/video.mp4",
+        title: "清理失败验收",
+        source: "Mobile UI Acceptance",
+        mode: "media",
+        status: "error",
+        presentationStatus: "error",
+        cleanupPending: true,
+        error: "投屏窗口仍未关闭",
+        receiverKind: "browser",
+      };
+      const cleanedCast = {
+        ...failedCast,
+        active: false,
+        status: "stopped",
+        presentationStatus: "stopped",
+        cleanupPending: false,
+        error: "",
+      };
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], { cast: failedCast, stopCastResponse: cleanedCast }, async (harness) => {
+        await harness.page.locator('[data-primary="cast"]').click();
+        await harness.page.waitForSelector("#castControlCard:not(.hidden)");
+        const before = await harness.page.evaluate(() => ({
+          title: document.getElementById("castStatusTitle")?.textContent?.trim(),
+          error: document.getElementById("castErrorText")?.textContent?.trim(),
+          stopLabel: document.getElementById("castStopButton")?.textContent?.trim(),
+          navLabel: document.querySelector('[data-primary="cast"]')?.getAttribute("aria-label"),
+          startHidden: document.getElementById("castStartCard")?.classList.contains("hidden"),
+        }));
+        assert.deepEqual(before, {
+          title: "清理失败验收",
+          error: "投屏窗口仍未关闭",
+          stopLabel: "重试清理",
+          navLabel: "投屏，异常",
+          startHidden: true,
+        }, "active=false 清理失败没有把错误与恢复入口前置");
+
+        await harness.page.locator("#castStopButton").click();
+        await waitForCondition(() => harness.castRequests.some((request) => request.path === "/api/cast/stop"), "重试清理没有发送 Stop 请求");
+        await harness.page.waitForFunction(() => document.getElementById("bottomNavCastStatus")?.classList.contains("hidden"));
+        assert.deepEqual(
+          harness.castRequests.filter((request) => request.path === "/api/cast/stop"),
+          [{ path: "/api/cast/stop", body: { id: failedCast.id } }],
+          "重试清理 Stop 请求不精确",
+        );
+        assert.equal(await harness.page.locator('[data-primary="cast"]').getAttribute("aria-label"), "投屏", "清理完成后底栏可访问名称仍残留异常");
+      });
+    });
+
+    await runCase("投屏状态链：回前台立即刷新，离线旧状态改为可访问的“离线”", async () => {
+      const mediaCast = {
+        active: true,
+        id: "mobile-live-cast",
+        url: "https://example.com/video.mp4",
+        title: "跨页状态验收",
+        source: "Mobile UI Acceptance",
+        mode: "media",
+        status: "playing",
+        presentationStatus: "presented",
+        receiverKind: "browser",
+      };
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], { cast: mediaCast }, async (harness) => {
+        const bootstrapCount = harness.bootstrapRequests.length;
+        await harness.page.evaluate(() => handleVisibilityChange());
+        await waitForCondition(() => harness.bootstrapRequests.length > bootstrapCount, "页面回前台没有立即请求 bootstrap");
+
+        harness.control.offline = true;
+        await harness.page.evaluate(() => refreshCastStatus(true));
+        const offline = await harness.page.evaluate(() => {
+          const badge = document.getElementById("bottomNavCastStatus");
+          const button = badge?.closest('[data-primary="cast"]');
+          return {
+            text: badge?.textContent?.trim(),
+            state: badge?.dataset?.state,
+            navLabel: button?.getAttribute("aria-label"),
+            meta: document.getElementById("castStatusMeta")?.textContent?.trim(),
+          };
+        });
+        assert.deepEqual(offline, {
+          text: "离线",
+          state: "offline",
+          navLabel: "投屏，离线",
+          meta: "服务离线 · 状态待确认",
+        }, "服务离线后仍把旧投屏状态显示为进行中");
+
+        harness.control.offline = false;
+        await harness.page.evaluate(() => refreshCastStatus(true));
+        assert.deepEqual(await harness.page.evaluate(() => ({
+          text: document.getElementById("bottomNavCastStatus")?.textContent?.trim(),
+          state: document.getElementById("bottomNavCastStatus")?.dataset?.state,
+          navLabel: document.querySelector('[data-primary="cast"]')?.getAttribute("aria-label"),
+        })), {
+          text: "进行中",
+          state: "active",
+          navLabel: "投屏，进行中",
+        }, "服务恢复后投屏状态没有恢复可感知语义");
+      });
+    });
+
     await runCase("投屏异常：离开投屏页后底栏仍显示非纯颜色“异常”徽标", async () => {
       const mediaCast = {
         active: true,
@@ -1627,6 +1859,7 @@ async function main() {
           hidden: false,
           visible: true,
         }, "离开投屏控制页后，底栏没有以可见文字持续提示投屏异常");
+        await captureVisualArtifact(harness.page, `mobile-${VIEWPORTS[0].width}x${VIEWPORTS[0].height}-cast-error-badge`);
       });
     });
 

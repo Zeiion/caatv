@@ -939,7 +939,11 @@ func (a *App) handleCastReceiverUpdate(w http.ResponseWriter, r *http.Request) {
 	if before.Active && strings.EqualFold(before.Mode, "page") {
 		status := before
 		if presentationUpdate {
-			status = a.updateCastPresentationFromReceiver(req)
+			if req.PresentationSuccess && a.castNativeRestorePendingFor(before.ID) {
+				status = a.openPageAfterNativeRestore(r.Context(), before)
+			} else {
+				status = a.updateCastPresentationFromReceiver(req)
+			}
 		}
 		a.castOpMu.Unlock()
 		writeJSON(w, http.StatusOK, status)
@@ -960,8 +964,10 @@ func (a *App) handleCastReceiverUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func castPresentationRequestMatches(status CastStatus, req castReceiverUpdateRequest) bool {
+	presentationStateMatches := status.PresentationStatus == "pending" ||
+		(req.PresentationError && status.PresentationStatus == "presented")
 	return status.Active &&
-		status.PresentationStatus == "pending" &&
+		presentationStateMatches &&
 		status.PresentationSeq == req.PresentationSeq &&
 		strings.TrimSpace(status.ReceiverDisplayID) == strings.TrimSpace(req.ReceiverDisplayID) &&
 		status.ReceiverDisplayX == req.ReceiverDisplayX &&
@@ -997,6 +1003,52 @@ func (a *App) updateCastPresentationFromReceiver(req castReceiverUpdateRequest) 
 		a.markCastPresentationSuccessLocked(time.Now())
 		a.castNativeRestorePending = false
 	}
+	return a.castStatusResponseLocked()
+}
+
+// openPageAfterNativeRestore completes a media-to-page transition in the only
+// safe z-order: first let Tauri restore the desktop shell, then open and verify
+// the dedicated page HWND. The caller holds castOpMu and has already validated
+// the presentation generation carried by the restore acknowledgement.
+func (a *App) openPageAfterNativeRestore(ctx context.Context, expected CastStatus) CastStatus {
+	a.castMu.Lock()
+	if !a.castSession.Active || a.castSession.ID != expected.ID ||
+		a.castSession.PresentationSeq != expected.PresentationSeq ||
+		!strings.EqualFold(a.castSession.Mode, "page") || !a.castNativeRestorePending {
+		status := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return status
+	}
+	a.castNativeRestorePending = false
+	a.castSession.CommandSeq++
+	a.castSession.Command = "open_external"
+	a.castSession.CommandValue = 0
+	a.castSession.Status = "loading"
+	a.castSession.UpdatedAt = time.Now()
+	status := a.castStatusResponseLocked()
+	a.castMu.Unlock()
+
+	openError := a.openExternalCastTarget(context.WithoutCancel(ctx), status)
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if !a.castSession.Active || a.castSession.ID != status.ID ||
+		a.castSession.PresentationSeq != status.PresentationSeq ||
+		!strings.EqualFold(a.castSession.Mode, "page") {
+		return a.castStatusResponseLocked()
+	}
+	now := time.Now()
+	if openError != nil {
+		a.markCastPresentationErrorLocked(fmt.Errorf("网页投屏窗口打开失败：%w", openError), now)
+		if control.IsCastWindowCleanupError(openError) {
+			a.castSession.CleanupPending = true
+			a.castPageCleanupPending = true
+		}
+	} else {
+		a.markCastPresentationSuccessLocked(now)
+		a.castSession.Status = "loaded"
+		a.castSession.Error = ""
+	}
+	a.castSession.UpdatedAt = now
 	return a.castStatusResponseLocked()
 }
 
@@ -1870,6 +1922,21 @@ func (a *App) activateCastTarget(ctx context.Context, before CastStatus, now tim
 	}
 
 	nativeRestoreRequired := a.castNativeRestorePendingFor(status.ID)
+	if nativeRestoreRequired {
+		// Opening the page before Tauri restores its pre-cast window lets the
+		// restored desktop shell steal focus and cover the page. Keep this
+		// generation pending; Tauri acknowledges the completed restore, and the
+		// receiver handler then opens and verifies the page as the final window.
+		a.castMu.Lock()
+		if a.castSession.Active && a.castSession.ID == status.ID {
+			a.castSession.Command = "restore_native"
+			a.castSession.Status = "loading"
+			a.markCastPresentationPendingLocked(time.Now())
+			status = a.castStatusResponseLocked()
+		}
+		a.castMu.Unlock()
+		return status
+	}
 	openError := a.openExternalCastTarget(context.WithoutCancel(ctx), status)
 	a.castMu.Lock()
 	if a.castSession.Active && a.castSession.ID == status.ID {
@@ -1884,10 +1951,6 @@ func (a *App) activateCastTarget(ctx context.Context, before CastStatus, now tim
 				a.castSession.CleanupPending = true
 				a.castPageCleanupPending = true
 			}
-		} else if nativeRestoreRequired {
-			a.markCastPresentationPendingLocked(time.Now())
-			a.castSession.Status = "loaded"
-			a.castSession.Error = ""
 		} else {
 			a.markCastPresentationSuccessLocked(time.Now())
 			a.castSession.Status = "loaded"
@@ -2108,10 +2171,69 @@ func (a *App) startCastReceiverWatchdog() {
 			case <-a.done:
 				return
 			case <-ticker.C:
+				a.maintainCastPresentationIfNeeded(context.Background())
 				a.recoverCastReceiverIfNeeded(context.Background(), time.Now())
 			}
 		}
 	}()
+}
+
+// maintainCastPresentationIfNeeded verifies the already-presented exact HWND
+// without changing a healthy window. If Win+D, minimize, a user move, or a
+// display-topology change invalidates the presentation, it performs one
+// bounded re-presentation and otherwise surfaces an explicit error.
+func (a *App) maintainCastPresentationIfNeeded(ctx context.Context) bool {
+	a.castOpMu.Lock()
+	defer a.castOpMu.Unlock()
+	select {
+	case <-a.done:
+		return false
+	default:
+	}
+	status := a.currentCastStatus()
+	if !status.Active || status.CleanupPending || status.PresentationStatus != "presented" ||
+		status.ReceiverDisplayID == "" || status.ReceiverDisplayWidth <= 0 || status.ReceiverDisplayHeight <= 0 {
+		return false
+	}
+
+	verifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	var verifyError error
+	var presentError error
+	if strings.EqualFold(status.Mode, "page") {
+		verifier, verifyOK := a.executor.(control.CastExternalPresentationVerifier)
+		presenter, presentOK := a.executor.(control.CastExternalPresenter)
+		if !verifyOK || !presentOK {
+			return false
+		}
+		verifyError = verifier.VerifyCastExternalPresentation(verifyCtx, status.ReceiverDisplayID)
+		if verifyError == nil {
+			return false
+		}
+		presentError = presenter.PresentCastExternal(verifyCtx, status.ReceiverDisplayID)
+	} else if strings.EqualFold(status.ReceiverKind, "browser") {
+		verifier, verifyOK := a.executor.(control.CastReceiverPresentationVerifier)
+		presenter, presentOK := a.executor.(control.CastReceiverPresenter)
+		if !verifyOK || !presentOK {
+			return false
+		}
+		verifyError = verifier.VerifyCastReceiverPresentation(verifyCtx, status.ReceiverDisplayID)
+		if verifyError == nil {
+			return false
+		}
+		presentError = presenter.PresentCastReceiver(verifyCtx, status.ReceiverDisplayID)
+	} else {
+		// Tauri owns and validates its HWND in the desktop-shell monitor.
+		return false
+	}
+
+	if presentError != nil {
+		a.markCastPresentationError(status.ID, fmt.Errorf("投屏窗口失去目标屏呈现（%v），自动恢复失败：%w", verifyError, presentError))
+		a.logger.Printf("cast presentation watchdog failed: verify=%v present=%v", verifyError, presentError)
+		return false
+	}
+	a.logEvent("投屏窗口偏离目标屏，已自动恢复：%s", status.Title)
+	return true
 }
 
 func (a *App) recoverCastReceiverIfNeeded(ctx context.Context, now time.Time) bool {
@@ -2871,20 +2993,32 @@ func (a *App) resolveCastStartDisplayTarget(ctx context.Context, requested strin
 		return display.ID, nil
 	}
 	inheritedID := sanitizeCastTargetID(inherited.ReceiverDisplayID)
-	if inheritedID == "" {
-		return "", nil
-	}
-	if display, err := a.describeCastDisplayTarget(ctx, inheritedID); err == nil {
-		return display.ID, nil
-	} else {
-		a.logger.Printf("inherited cast display is stale, falling back to primary: %v", err)
+	firstAutomaticTarget := inheritedID == ""
+	if inheritedID != "" {
+		if display, err := a.describeCastDisplayTarget(ctx, inheritedID); err == nil {
+			return display.ID, nil
+		} else {
+			a.logger.Printf("inherited cast display is stale, falling back to primary: %v", err)
+		}
 	}
 	displays, displayError := a.displaySnapshot(ctx)
 	if displayError != "" {
-		return "", fmt.Errorf("旧投屏显示器已失效，且无法读取当前显示器：%s", displayError)
+		if firstAutomaticTarget && !strings.EqualFold(a.executor.Name(), "windows") {
+			return "", nil
+		}
+		return "", fmt.Errorf("无法为自动投屏确定主显示器：%s", displayError)
 	}
 	if len(displays) == 0 {
-		return "", errors.New("旧投屏显示器已失效，当前没有可用显示器")
+		if firstAutomaticTarget && !strings.EqualFold(a.executor.Name(), "windows") {
+			return "", nil
+		}
+		return "", errors.New("自动投屏无法找到可用显示器")
+	}
+	if firstAutomaticTarget && !isWindowsDisplaySnapshot(displays, "") {
+		// Non-Windows executors historically allow the receiver itself to choose
+		// a display. Windows always exposes stable win-display-v1 IDs and must be
+		// resolved here so Tauri and Chromium cannot disagree on "自动".
+		return "", nil
 	}
 	fallback := displays[0]
 	for _, display := range displays {
@@ -2895,7 +3029,7 @@ func (a *App) resolveCastStartDisplayTarget(ctx context.Context, requested strin
 	}
 	fallbackID := castDisplayTargetFromInfo(fallback).ID
 	if fallbackID == "" {
-		return "", errors.New("旧投屏显示器已失效，当前主显示器缺少稳定标识")
+		return "", errors.New("自动投屏的主显示器缺少稳定标识")
 	}
 	return fallbackID, nil
 }

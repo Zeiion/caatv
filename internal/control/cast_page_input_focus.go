@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -20,8 +21,14 @@ const (
 	castPageWindowMissingExit     = 11
 	castPageProfileQueryExit      = 12
 	castPageProfilePIDMarker      = "CAATV_CAST_PAGE_PID="
+	castReceiverIdentityMarker    = "CAATV_CAST_RECEIVER_IDENTITY="
 	castPagePointerMargin         = int32(2)
 )
+
+type castReceiverWindowIdentity struct {
+	pid  uint32
+	hwnd uint64
+}
 
 type castPageProfileFailure struct {
 	state    castPageInputState
@@ -82,6 +89,27 @@ func parseCastPageProfilePID(output string) (uint32, error) {
 		return uint32(pid), nil
 	}
 	return 0, fmt.Errorf("网页投屏专用窗口没有返回进程标识")
+}
+
+func parseCastReceiverWindowIdentity(output string) (castReceiverWindowIdentity, error) {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	for idx := len(lines) - 1; idx >= 0; idx-- {
+		line := strings.TrimSpace(lines[idx])
+		if !strings.HasPrefix(line, castReceiverIdentityMarker) {
+			continue
+		}
+		parts := strings.Split(strings.TrimSpace(strings.TrimPrefix(line, castReceiverIdentityMarker)), ",")
+		if len(parts) != 2 {
+			return castReceiverWindowIdentity{}, fmt.Errorf("媒体投屏窗口返回了无效身份 %q", line)
+		}
+		pid, pidErr := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 32)
+		hwnd, hwndErr := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 64)
+		if pidErr != nil || hwndErr != nil || pid == 0 || hwnd == 0 {
+			return castReceiverWindowIdentity{}, fmt.Errorf("媒体投屏窗口返回了无效身份 %q", line)
+		}
+		return castReceiverWindowIdentity{pid: uint32(pid), hwnd: hwnd}, nil
+	}
+	return castReceiverWindowIdentity{}, errors.New("媒体投屏窗口没有返回进程与窗口身份")
 }
 
 func clampCastPagePointer(x, y float64, left, top, right, bottom int32) (int32, int32, error) {

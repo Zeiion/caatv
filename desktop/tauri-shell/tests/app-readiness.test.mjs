@@ -218,3 +218,25 @@ test("Windows native presentation verifies the exact HWND visibility and target 
     cursor = next;
   }
 });
+
+test("presented Tauri media is continuously revalidated and fails visibly", () => {
+  const source = fs.readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
+  const helperStart = source.indexOf("fn maintain_presented_cast_window_from_monitor(");
+  const helperEnd = source.indexOf("fn mark_cast_window_presented(", helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, "presented-window monitor helper must exist");
+  const helper = source.slice(helperStart, helperEnd);
+  assert.ok(helper.includes("verify_cast_window_presentation(&window, bounds)"));
+  assert.ok(helper.includes("present_cast_window_impl(&app_for_check, bounds)"));
+
+  const monitorStart = source.indexOf("fn setup_cast_monitor(");
+  const monitorEnd = source.indexOf("fn setup_tray(", monitorStart);
+  const monitor = source.slice(monitorStart, monitorEnd);
+  for (const contract of [
+    'status.presentation_status == "presented"',
+    "maintain_presented_cast_window_from_monitor(",
+    "local_cast_presentation_error(&status, &error)",
+    "restore_cast_window_from_monitor(&app)",
+  ]) {
+    assert.ok(monitor.includes(contract), `presented Tauri watchdog missing: ${contract}`);
+  }
+});

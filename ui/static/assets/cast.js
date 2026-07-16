@@ -31,12 +31,21 @@ let castGateActive = false;
 let castSoundBlocked = false;
 let castMediaStalled = false;
 let castMediaStalledAt = Number.NaN;
+let castMediaTimelineFrozen = false;
+let castTimelineWatchGeneration = -1;
+let castTimelineWatchID = "";
+let castTimelineWatchURL = "";
+let castTimelineWatchLastTime = Number.NaN;
+let castTimelineWatchLastProgressAt = 0;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 const CAST_MEDIA_MAX_RETRY = 3;
 const CAST_MEDIA_HEALTHY_PROGRESS_SECONDS = 1;
 const CAST_MEDIA_HEALTHY_PROGRESS_SAMPLES = 2;
 const CAST_SOUND_PROGRESS_GUARD_MS = 1800;
 const CAST_SOUND_PROGRESS_MIN_SECONDS = 0.15;
+const CAST_TIMELINE_WATCH_INTERVAL_MS = 5000;
+const CAST_TIMELINE_FREEZE_MS = 35 * 1000;
+const CAST_TIMELINE_MIN_PROGRESS_SECONDS = 0.05;
 const CAST_RECEIVER_KIND = new URL(window.location.href).searchParams.get("receiver") === "tauri" ? "tauri" : "browser";
 const CAST_LAUNCH_ID = new URL(window.location.href).searchParams.get("caatvCast") || "";
 const CAST_PRESENTATION_SEQ = Number.parseInt(new URL(window.location.href).searchParams.get("caatvPresentationSeq") || "0", 10) || 0;
@@ -82,6 +91,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.setInterval(refreshCastStatus, 900);
   window.setInterval(refreshCastEvents, 1200);
   window.setInterval(reportReceiverHeartbeat, CAST_RECEIVER_HEARTBEAT_MS);
+  window.setInterval(observeCastMediaTimeline, CAST_TIMELINE_WATCH_INTERVAL_MS);
   window.addEventListener("pagehide", reportReceiverClosing);
   window.addEventListener("beforeunload", reportReceiverClosing);
 });
@@ -170,14 +180,19 @@ function bindReceiverStateEvents() {
     castMediaStalledAt = Number.NaN;
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
     reportReceiverState(video.ended ? "ended" : "paused", true);
   });
-  video.addEventListener("ended", () => reportReceiverState("ended", true));
+  video.addEventListener("ended", () => {
+    resetCastMediaTimelineWatchdog();
+    reportReceiverState("ended", true);
+  });
   video.addEventListener("waiting", () => {
     castMediaStalled = true;
     castMediaStalledAt = Number(video.currentTime);
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
     reportReceiverState("loading", true);
   });
   video.addEventListener("stalled", () => {
@@ -185,11 +200,13 @@ function bindReceiverStateEvents() {
     castMediaStalledAt = Number(video.currentTime);
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
     reportReceiverState("loading", true);
   });
   video.addEventListener("seeking", () => {
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
   });
   video.addEventListener("timeupdate", () => {
     const currentTime = Number(video.currentTime);
@@ -199,6 +216,7 @@ function bindReceiverStateEvents() {
       castMediaStalledAt = Number.NaN;
     }
     observeCastMediaProgress();
+    observeCastMediaTimeline();
     reportReceiverState(currentReceiverStatus());
   });
   video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
@@ -697,6 +715,71 @@ function clearCastMediaProgressObservation() {
   castMediaProgressURL = "";
   castMediaHealthyGeneration = -1;
   resetCastMediaProgressWindow();
+  resetCastMediaTimelineWatchdog();
+}
+
+// A decoder/render pipeline can freeze without firing waiting, stalled, or
+// error while readyState remains high. This independent wall-clock watchdog
+// keeps checking currentTime after the one-time startup health gate has passed.
+// Paused, seeking, ended, and duration-less live streams are intentionally
+// excluded. Audio state is irrelevant so muted and volume=0 playback recover
+// exactly like audible playback.
+function observeCastMediaTimeline(now = Date.now()) {
+  const video = castUI.video;
+  const duration = Number(video?.duration);
+  if (!video || !castAdaptiveKind || !castStatus?.active || castStatus.mode !== "media" ||
+      !castReceiverOwns(castStatus) || video.paused || video.ended || video.seeking || video.error ||
+      video.readyState < 2 || !Number.isFinite(duration) || duration <= 0) {
+    resetCastMediaTimelineWatchdog();
+    return false;
+  }
+  const currentTime = Number(video.currentTime);
+  if (!Number.isFinite(currentTime)) {
+    resetCastMediaTimelineWatchdog();
+    return false;
+  }
+  const generationChanged = castTimelineWatchGeneration !== castAdaptiveGeneration ||
+    castTimelineWatchID !== castStatus.id || castTimelineWatchURL !== castStatus.url;
+  if (generationChanged || !Number.isFinite(castTimelineWatchLastTime) || castTimelineWatchLastProgressAt <= 0) {
+    castTimelineWatchGeneration = castAdaptiveGeneration;
+    castTimelineWatchID = castStatus.id;
+    castTimelineWatchURL = castStatus.url;
+    castTimelineWatchLastTime = currentTime;
+    castTimelineWatchLastProgressAt = now;
+    castMediaTimelineFrozen = false;
+    return false;
+  }
+
+  const delta = currentTime - castTimelineWatchLastTime;
+  if (Math.abs(delta) >= CAST_TIMELINE_MIN_PROGRESS_SECONDS) {
+    castTimelineWatchLastTime = currentTime;
+    castTimelineWatchLastProgressAt = now;
+    if (castMediaTimelineFrozen) {
+      castMediaTimelineFrozen = false;
+      castMediaStalled = false;
+      castMediaStalledAt = Number.NaN;
+    }
+    return false;
+  }
+  if (now - castTimelineWatchLastProgressAt < CAST_TIMELINE_FREEZE_MS) {
+    return false;
+  }
+  if (!castMediaTimelineFrozen) {
+    castMediaTimelineFrozen = true;
+    castMediaStalled = true;
+    castMediaStalledAt = currentTime;
+    reportReceiverState("error", true, "播放时间轴超过 35 秒未推进，正在自动恢复");
+  }
+  return true;
+}
+
+function resetCastMediaTimelineWatchdog() {
+  castTimelineWatchGeneration = -1;
+  castTimelineWatchID = "";
+  castTimelineWatchURL = "";
+  castTimelineWatchLastTime = Number.NaN;
+  castTimelineWatchLastProgressAt = 0;
+  castMediaTimelineFrozen = false;
 }
 
 // playCastVideo guarantees the receiver actually starts playing: it first tries
@@ -1158,6 +1241,9 @@ function currentReceiverStatus() {
   }
   if (video.ended) {
     return "ended";
+  }
+  if (castMediaTimelineFrozen) {
+    return "error";
   }
   if (castMediaStalled || video.readyState < 2) {
     return "loading";

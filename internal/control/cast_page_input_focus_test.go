@@ -93,6 +93,29 @@ func TestParseCastPageProfilePID(t *testing.T) {
 	}
 }
 
+func TestParseCastReceiverWindowIdentity(t *testing.T) {
+	t.Parallel()
+
+	identity, err := parseCastReceiverWindowIdentity("diagnostic\r\nCAATV_CAST_RECEIVER_IDENTITY=4242,998877\r\n")
+	if err != nil {
+		t.Fatalf("parse receiver identity: %v", err)
+	}
+	if identity.pid != 4242 || identity.hwnd != 998877 {
+		t.Fatalf("unexpected receiver identity: %+v", identity)
+	}
+	for _, output := range []string{
+		"",
+		"CAATV_CAST_RECEIVER_IDENTITY=0,12",
+		"CAATV_CAST_RECEIVER_IDENTITY=12,0",
+		"CAATV_CAST_RECEIVER_IDENTITY=12",
+		"CAATV_CAST_RECEIVER_IDENTITY=pid,hwnd",
+	} {
+		if _, err := parseCastReceiverWindowIdentity(output); err == nil {
+			t.Fatalf("parseCastReceiverWindowIdentity(%q) unexpectedly succeeded", output)
+		}
+	}
+}
+
 func TestClampCastPagePointer(t *testing.T) {
 	tests := []struct {
 		name       string

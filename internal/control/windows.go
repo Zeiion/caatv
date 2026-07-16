@@ -24,13 +24,16 @@ import (
 )
 
 type WindowsExecutor struct {
-	logger                 *log.Logger
-	castPageInputMu        sync.Mutex
-	castPageInputState     atomic.Int32
-	castPageProcessPID     atomic.Uint32
-	castPageProcessCreated atomic.Uint64
-	castPageWindowHWND     atomic.Uint64
-	castPageRebindRequired atomic.Bool
+	logger                     *log.Logger
+	castReceiverProcessPID     atomic.Uint32
+	castReceiverProcessCreated atomic.Uint64
+	castReceiverWindowHWND     atomic.Uint64
+	castPageInputMu            sync.Mutex
+	castPageInputState         atomic.Int32
+	castPageProcessPID         atomic.Uint32
+	castPageProcessCreated     atomic.Uint64
+	castPageWindowHWND         atomic.Uint64
+	castPageRebindRequired     atomic.Bool
 }
 
 type point struct {
@@ -70,6 +73,7 @@ var (
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procGetWindowLong       = user32.NewProc("GetWindowLongW")
 	procWindowFromPoint     = user32.NewProc("WindowFromPoint")
 	procGetAncestor         = user32.NewProc("GetAncestor")
 	procMoveWindow          = user32.NewProc("MoveWindow")
@@ -783,6 +787,7 @@ func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID str
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	w.clearCastReceiverPresentationIdentity()
 	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
 	if !ok {
 		return errors.New("找不到投屏接收显示器")
@@ -879,7 +884,10 @@ do {
     $windowCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]($rect.Right - $rect.Left) * [double]($rect.Bottom - $rect.Top))
     $visible = [CAATVCastWindow]::IsWindowVisible($h)
     $geometryPass = $moved -and $top -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90 -and $windowCoverage -ge 0.90
-    if ($geometryPass -and ($isForeground -or $topmost)) { exit 0 }
+    if ($geometryPass -and ($isForeground -or $topmost)) {
+      Write-Output ('CAATV_CAST_RECEIVER_IDENTITY=' + [string]$p.Id + ',' + [string]($h.ToInt64()))
+      exit 0
+    }
     if ($geometryPass -and ((-not $focusRequested) -or (-not ($isForeground -or $topmost)))) { $focusFailureObserved = $true }
     $result = 2
   }
@@ -903,7 +911,139 @@ exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Heig
 		}
 		return fmt.Errorf("present cast receiver: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
+	identity, err := parseCastReceiverWindowIdentity(string(output))
+	if err != nil {
+		return fmt.Errorf("present cast receiver: %w", err)
+	}
+	created, err := processCreationToken(identity.pid)
+	if err != nil {
+		return fmt.Errorf("present cast receiver: 无法绑定进程创建标识：%w", err)
+	}
+	w.castReceiverProcessPID.Store(identity.pid)
+	w.castReceiverProcessCreated.Store(created)
+	w.castReceiverWindowHWND.Store(identity.hwnd)
 	return nil
+}
+
+func (w *WindowsExecutor) clearCastReceiverPresentationIdentity() {
+	w.castReceiverProcessPID.Store(0)
+	w.castReceiverProcessCreated.Store(0)
+	w.castReceiverWindowHWND.Store(0)
+}
+
+// VerifyCastReceiverPresentation performs a read-only health check against the
+// exact PID creation token and HWND captured by PresentCastReceiver.
+func (w *WindowsExecutor) VerifyCastReceiverPresentation(ctx context.Context, displayID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pid := w.castReceiverProcessPID.Load()
+	created := w.castReceiverProcessCreated.Load()
+	hwnd := uintptr(w.castReceiverWindowHWND.Load())
+	if pid == 0 || created == 0 || hwnd == 0 {
+		return errors.New("媒体投屏窗口身份未绑定")
+	}
+	if err := verifyCastPresentationWindowIdentity(hwnd, pid, created, "媒体投屏"); err != nil {
+		return err
+	}
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		return errors.New("媒体投屏窗口已最小化")
+	}
+	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
+	if !ok {
+		return errors.New("媒体投屏目标显示器已失效")
+	}
+	rect, err := windowRect(hwnd)
+	if err != nil {
+		return fmt.Errorf("读取媒体投屏窗口边界：%w", err)
+	}
+	if !castPresentationRectCoversDisplay(rect, display) {
+		return errors.New("媒体投屏窗口已离开目标显示器或覆盖不足 90%")
+	}
+	foreground, _, _ := procGetForegroundWindow.Call()
+	topmost, _, _ := procGetWindowLong.Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE (-20)
+	if foreground != hwnd && int32(topmost)&0x00000008 == 0 {
+		return errors.New("媒体投屏窗口既非 Windows 前台也未保持置顶")
+	}
+	return nil
+}
+
+// VerifyCastExternalPresentation performs the equivalent read-only check for
+// the exact page HWND protected by the remote-input guard.
+func (w *WindowsExecutor) VerifyCastExternalPresentation(ctx context.Context, displayID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.castPageInputMu.Lock()
+	defer w.castPageInputMu.Unlock()
+	if castPageInputState(w.castPageInputState.Load()) != castPageInputActive || w.castPageRebindRequired.Load() {
+		return errors.New("网页投屏窗口身份未绑定或需要重新绑定")
+	}
+	pid := w.castPageProcessPID.Load()
+	created := w.castPageProcessCreated.Load()
+	hwnd := uintptr(w.castPageWindowHWND.Load())
+	if err := verifyCastPresentationWindowIdentity(hwnd, pid, created, "网页投屏"); err != nil {
+		return err
+	}
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		return errors.New("网页投屏窗口已最小化")
+	}
+	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
+	if !ok {
+		return errors.New("网页投屏目标显示器已失效")
+	}
+	rect, err := windowRect(hwnd)
+	if err != nil {
+		return fmt.Errorf("读取网页投屏窗口边界：%w", err)
+	}
+	if !castPresentationRectCoversDisplay(rect, display) {
+		return errors.New("网页投屏窗口已离开目标显示器或覆盖不足 90%")
+	}
+	foreground, _, _ := procGetForegroundWindow.Call()
+	if foreground != hwnd {
+		return errors.New("网页投屏窗口已失去 Windows 前台焦点")
+	}
+	return nil
+}
+
+func verifyCastPresentationWindowIdentity(hwnd uintptr, pid uint32, created uint64, label string) error {
+	if hwnd == 0 || pid == 0 || created == 0 {
+		return fmt.Errorf("%s窗口身份不完整", label)
+	}
+	if valid, _, _ := procIsWindow.Call(hwnd); valid == 0 {
+		return fmt.Errorf("%s窗口句柄已失效", label)
+	}
+	if visible, _, _ := procIsWindowVisible.Call(hwnd); visible == 0 {
+		return fmt.Errorf("%s窗口当前不可见", label)
+	}
+	root, _, _ := procGetAncestor.Call(hwnd, uintptr(getAncestorRoot))
+	if root != hwnd {
+		return fmt.Errorf("%s窗口不再是已绑定的顶层窗口", label)
+	}
+	var actualPID uint32
+	procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&actualPID)))
+	if actualPID != pid || !processCreationMatches(pid, created) {
+		return fmt.Errorf("%s窗口进程身份已变化", label)
+	}
+	return nil
+}
+
+func castPresentationRectCoversDisplay(rect monitorRect, display DisplayInfo) bool {
+	windowWidth := int(rect.Right - rect.Left)
+	windowHeight := int(rect.Bottom - rect.Top)
+	if windowWidth <= 0 || windowHeight <= 0 || display.Width <= 0 || display.Height <= 0 {
+		return false
+	}
+	centerX := int(rect.Left) + windowWidth/2
+	centerY := int(rect.Top) + windowHeight/2
+	if !pointInsideDisplay(centerX, centerY, display) {
+		return false
+	}
+	intersection := rectDisplayIntersectionArea(rect, display)
+	displayArea := int64(display.Width) * int64(display.Height)
+	windowArea := int64(windowWidth) * int64(windowHeight)
+	intersectionArea := int64(intersection)
+	return intersectionArea*100 >= displayArea*90 && intersectionArea*100 >= windowArea*90
 }
 
 // CloseCastReceiver closes only Chromium processes using CAATV's dedicated
@@ -915,6 +1055,7 @@ func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
 	}
 	browsers := findChromiumBrowsers()
 	if len(browsers) == 0 {
+		w.clearCastReceiverPresentationIdentity()
 		return nil
 	}
 	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
@@ -926,6 +1067,7 @@ func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("close cast receiver: %w", err)
 	}
+	w.clearCastReceiverPresentationIdentity()
 	return nil
 }
 
