@@ -77,6 +77,10 @@ type App struct {
 	castQueue                       []CastQueueItem
 	castBackStack                   []CastQueueItem
 	castReceiverRelaunchAt          time.Time
+	castReceiverUnhealthySince      time.Time
+	castReceiverUnhealthyStatus     string
+	castPageCleanupPending          bool
+	castReceiverCleanupPending      bool
 	castReceiverReservation         string
 	castNativeRestorePending        bool
 	castAcceptanceBrowserLeaseToken string
@@ -483,11 +487,24 @@ func New(opts Options) (*App, error) {
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
 	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
 	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
+	app.cleanupStaleCastProfilesOnStartup()
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.startDLNAResponder()
 	app.startMDNSResponder()
 	app.startCastReceiverWatchdog()
 	return app, nil
+}
+
+func (a *App) cleanupStaleCastProfilesOnStartup() {
+	cleaner, ok := a.executor.(control.CastStartupCleaner)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	if err := cleaner.CleanupStaleCastProfiles(ctx); err != nil {
+		a.logger.Printf("startup cast profile cleanup failed: %v", err)
+	}
 }
 
 func (a *App) Close() {

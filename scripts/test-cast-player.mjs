@@ -290,6 +290,8 @@ const instrumentedSource = `${castSource}\n;globalThis.__castTest = {
   probe(event) { return handleTauriContentProbe(event); },
   kind() { return castAdaptiveKind; },
   guardTimer() { return castSoundProgressGuardTimer; },
+  currentStatus() { return currentReceiverStatus(); },
+  soundBlocked() { return castSoundBlocked; },
   retry() { return castMediaRetry; },
   retryTimer() { return castMediaRetryTimer; }
 };`;
@@ -333,7 +335,8 @@ assert.deepEqual({
   engine: playbackEvidence.playbackEngine,
   muted: playbackEvidence.muted,
   volume: playbackEvidence.volume,
-}, { engine: "hls", muted: false, volume: 0.5 }, "HLS heartbeat must expose the exact engine and audio state");
+  soundBlocked: playbackEvidence.soundBlocked,
+}, { engine: "hls", muted: false, volume: 0.5, soundBlocked: false }, "HLS heartbeat must expose the exact engine and audio state");
 const stalledPlayCount = video.playCount;
 runTimeouts(1800);
 await Promise.resolve();
@@ -343,6 +346,8 @@ assert.equal(ui.gate.classList.contains("hidden"), false, "muted recovery must e
 context.__castTest.report("playing");
 playbackEvidence = receiverReports.at(-1).receiverMediaEvidence;
 assert.equal(playbackEvidence.muted, true, "muted recovery heartbeat must remain observable to the Host");
+assert.equal(playbackEvidence.soundBlocked, true, "policy-muted recovery must be distinguishable from a user mute");
+assert.equal(context.__castTest.soundBlocked(), true);
 runTimeouts(1800);
 assert.equal(video.playCount, stalledPlayCount + 1, "the stalled guard must not loop");
 
@@ -389,6 +394,12 @@ assert.ok(context.__castTest.guardTimer(), "buffering scenario must begin with a
 const bufferingPlayCount = video.playCount;
 video.dispatch("waiting");
 assert.equal(context.__castTest.guardTimer(), 0, "a real buffering event must cancel the sound-output guard");
+assert.equal(context.__castTest.currentStatus(), "loading", "buffering must remain unhealthy even when readyState is still high");
+video.dispatch("timeupdate");
+assert.equal(context.__castTest.currentStatus(), "loading", "a same-position timeupdate must not hide a stall");
+video.currentTime += 0.1;
+video.dispatch("timeupdate");
+assert.equal(context.__castTest.currentStatus(), "playing", "actual media progress must clear the stall state");
 runTimeouts(1800);
 assert.equal(video.muted, false, "ordinary buffering must not force muted playback");
 assert.equal(video.playCount, bufferingPlayCount, "ordinary buffering must not retry playback");

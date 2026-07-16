@@ -58,7 +58,9 @@ fn cast_window_restore_pending() -> bool {
 struct CastWindowState {
     visible: bool,
     minimized: bool,
+    maximized: bool,
     fullscreen: bool,
+    always_on_top: bool,
     position: tauri::PhysicalPosition<i32>,
     size: tauri::PhysicalSize<u32>,
 }
@@ -474,6 +476,31 @@ extern "system" {
     fn get_last_error() -> u32;
     #[link_name = "SetLastError"]
     fn set_last_error(error: u32);
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct WindowsRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    #[link_name = "GetForegroundWindow"]
+    fn get_foreground_window() -> *mut c_void;
+    #[link_name = "IsWindowVisible"]
+    fn is_window_visible(window: *mut c_void) -> i32;
+    #[link_name = "IsIconic"]
+    fn is_iconic(window: *mut c_void) -> i32;
+    #[link_name = "GetWindowRect"]
+    fn get_window_rect(window: *mut c_void, rect: *mut WindowsRect) -> i32;
+    #[link_name = "GetWindowLongW"]
+    fn get_window_long_w(window: *mut c_void, index: i32) -> i32;
 }
 
 fn main() {
@@ -1100,7 +1127,9 @@ fn present_cast_window_impl(
             *saved = Some(CastWindowState {
                 visible: window.is_visible().map_err(to_message)?,
                 minimized: window.is_minimized().map_err(to_message)?,
+                maximized: window.is_maximized().map_err(to_message)?,
                 fullscreen: window.is_fullscreen().map_err(to_message)?,
+                always_on_top: window.is_always_on_top().map_err(to_message)?,
                 position: window.outer_position().map_err(to_message)?,
                 size: window.outer_size().map_err(to_message)?,
             });
@@ -1108,8 +1137,10 @@ fn present_cast_window_impl(
     }
     window.show().map_err(to_message)?;
     window.unminimize().map_err(to_message)?;
-    if let Some(bounds) = bounds.filter(|value| value.width > 0 && value.height > 0) {
-        window.set_fullscreen(false).map_err(to_message)?;
+    window.set_fullscreen(false).map_err(to_message)?;
+    window.unmaximize().map_err(to_message)?;
+    let target_bounds = bounds.filter(|value| value.width > 0 && value.height > 0);
+    if let Some(bounds) = target_bounds {
         window
             .set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y))
             .map_err(to_message)?;
@@ -1117,8 +1148,103 @@ fn present_cast_window_impl(
             .set_size(tauri::PhysicalSize::new(bounds.width, bounds.height))
             .map_err(to_message)?;
     }
+    window.set_always_on_top(true).map_err(to_message)?;
     window.set_fullscreen(true).map_err(to_message)?;
     window.set_focus().map_err(to_message)?;
+    verify_cast_window_presentation(&window, target_bounds)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_cast_window_presentation(
+    window: &WebviewWindow,
+    bounds: Option<CastDisplayBounds>,
+) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(to_message)?.0;
+    if hwnd.is_null() {
+        return Err("投屏窗口缺少 Windows HWND".to_string());
+    }
+    let deadline = Instant::now() + Duration::from_millis(900);
+    loop {
+        let mut rect = WindowsRect::default();
+        let rect_ok = unsafe { get_window_rect(hwnd, &mut rect) } != 0;
+        let visible = unsafe { is_window_visible(hwnd) } != 0;
+        let minimized = unsafe { is_iconic(hwnd) } != 0;
+        let foreground = unsafe { get_foreground_window() } == hwnd;
+        let topmost = unsafe { get_window_long_w(hwnd, -20) } & 0x00000008 != 0;
+        let geometry = rect_ok && cast_window_rect_matches_bounds(rect, bounds);
+        if visible && !minimized && geometry && (foreground || topmost) {
+            return Ok(());
+        }
+        let detail = format!(
+            "visible={visible}, minimized={minimized}, foreground={foreground}, topmost={topmost}, geometry={geometry}, rect=({},{} {}x{})",
+            rect.left,
+            rect.top,
+            rect.right.saturating_sub(rect.left),
+            rect.bottom.saturating_sub(rect.top)
+        );
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "投屏窗口未真实占据目标屏且既非 Windows 前台也非置顶窗口：{detail}"
+            ));
+        }
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_focus();
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+#[cfg(windows)]
+fn cast_window_rect_matches_bounds(rect: WindowsRect, bounds: Option<CastDisplayBounds>) -> bool {
+    let width = rect.right.saturating_sub(rect.left);
+    let height = rect.bottom.saturating_sub(rect.top);
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    let Some(bounds) = bounds else {
+        return true;
+    };
+    let target_right = bounds
+        .x
+        .saturating_add(i32::try_from(bounds.width).unwrap_or(i32::MAX));
+    let target_bottom = bounds
+        .y
+        .saturating_add(i32::try_from(bounds.height).unwrap_or(i32::MAX));
+    let center_x = rect.left.saturating_add(width / 2);
+    let center_y = rect.top.saturating_add(height / 2);
+    if center_x < bounds.x
+        || center_x >= target_right
+        || center_y < bounds.y
+        || center_y >= target_bottom
+    {
+        return false;
+    }
+    let intersection_width = rect
+        .right
+        .min(target_right)
+        .saturating_sub(rect.left.max(bounds.x))
+        .max(0);
+    let intersection_height = rect
+        .bottom
+        .min(target_bottom)
+        .saturating_sub(rect.top.max(bounds.y))
+        .max(0);
+    let target_area = u64::from(bounds.width)
+        .saturating_mul(u64::from(bounds.height))
+        .max(1);
+    let window_area = (width as u64).saturating_mul(height as u64).max(1);
+    let intersection_area = (intersection_width as u64).saturating_mul(intersection_height as u64);
+    intersection_area.saturating_mul(100) >= target_area.saturating_mul(90)
+        && intersection_area.saturating_mul(100) >= window_area.saturating_mul(90)
+}
+
+#[cfg(not(windows))]
+fn verify_cast_window_presentation(
+    _window: &WebviewWindow,
+    _bounds: Option<CastDisplayBounds>,
+) -> Result<(), String> {
     Ok(())
 }
 
@@ -1134,10 +1260,17 @@ fn restore_cast_window_impl(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     };
     window.set_fullscreen(false).map_err(to_message)?;
+    window.set_always_on_top(false).map_err(to_message)?;
+    window.unmaximize().map_err(to_message)?;
     window.set_position(state.position).map_err(to_message)?;
     window.set_size(state.size).map_err(to_message)?;
+    if state.fullscreen {
+        window.set_fullscreen(true).map_err(to_message)?;
+    } else if state.maximized {
+        window.maximize().map_err(to_message)?;
+    }
     window
-        .set_fullscreen(state.fullscreen)
+        .set_always_on_top(state.always_on_top)
         .map_err(to_message)?;
     if !state.visible {
         window.hide().map_err(to_message)?;

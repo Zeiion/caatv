@@ -30,11 +30,16 @@ func TestPresentCastExternalRequiresDedicatedWindowForeground(t *testing.T) {
 	// focus-success contract visible to native tests as well as cross-compilation.
 	required := []string{
 		`public static extern IntPtr GetForegroundWindow();`,
-		`$focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h);`,
-		`$foreground = [CAATVCastPageWindow]::GetForegroundWindow();`,
+		`public static void UnlockForeground()`,
+		`$focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)`,
+		`[CAATVCastPageWindow]::UnlockForeground()`,
+		`$foreground = [CAATVCastPageWindow]::GetForegroundWindow()`,
 		`$isForeground = $foreground -eq $h`,
 		`$geometryPass =`,
-		`if ($geometryPass -and $isForeground) { Write-Output ('CAATV_CAST_PAGE_PID=' + [string]$p.Id); exit 0 }`,
+		`$windowCoverage =`,
+		`-and $windowCoverage -ge 0.90`,
+		`if ($geometryPass -and $isForeground)`,
+		`Write-Output ('CAATV_CAST_PAGE_PID=' + [string]$p.Id)`,
 		`$focusFailureObserved = $true`,
 		`if ($focusFailureObserved) { exit 5 }`,
 		`case 5:`,
@@ -47,6 +52,77 @@ func TestPresentCastExternalRequiresDedicatedWindowForeground(t *testing.T) {
 	}
 	if strings.Contains(body, `[CAATVCastPageWindow]::SetForegroundWindow($h) | Out-Null`) {
 		t.Error("PresentCastExternal discards SetForegroundWindow rejection")
+	}
+	firstFocus := strings.Index(body, `$focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)`)
+	unlock := strings.Index(body, `[CAATVCastPageWindow]::UnlockForeground()`)
+	secondFocus := -1
+	if unlock >= 0 {
+		if offset := strings.Index(body[unlock:], `$focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)`); offset >= 0 {
+			secondFocus = unlock + offset
+		}
+	}
+	if firstFocus < 0 || unlock <= firstFocus || secondFocus <= unlock {
+		t.Fatalf("PresentCastExternal must retry exact foreground after the bounded unlock pulse: first=%d unlock=%d second=%d", firstFocus, unlock, secondFocus)
+	}
+}
+
+func TestPresentCastReceiverRequiresOneExactVisibleWindowAndForegroundOrTopmost(t *testing.T) {
+	source := readWindowsExecutorSource(t)
+	body := windowsMethodSource(t, source, "PresentCastReceiver", "CloseCastReceiver")
+	for _, fragment := range []string{
+		`public static IntPtr[] VisibleCastWindows(int processId)`,
+		`$windowCandidates = @()`,
+		`if ($windowCandidates.Count -gt 1)`,
+		`$candidate = $windowCandidates[0]`,
+		`public static extern IntPtr GetForegroundWindow();`,
+		`EntryPoint = "GetWindowLongW"`,
+		`$focusRequested = [CAATVCastWindow]::SetForegroundWindow($h)`,
+		`$foreground = [CAATVCastWindow]::GetForegroundWindow()`,
+		`$isForeground = $foreground -eq $h`,
+		`$top = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-1)`,
+		`$topmost = (([CAATVCastWindow]::GetWindowLong($h, -20) -band 0x00000008) -ne 0)`,
+		`$windowCoverage =`,
+		`-and $windowCoverage -ge 0.90`,
+		`if ($geometryPass -and ($isForeground -or $topmost)) { exit 0 }`,
+		`if ($focusFailureObserved) { exit 5 }`,
+		`case castReceiverAmbiguousWindowExit:`,
+		`exact profile 存在多个可见投屏窗口，目标有歧义`,
+		`专用媒体投屏窗口既未取得 Windows 前台焦点也未保持置顶`,
+	} {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("PresentCastReceiver missing exact-window contract %q", fragment)
+		}
+	}
+	if strings.Contains(body, "Sort-Object StartTime -Descending") || strings.Contains(body, "Select-Object -First 1") {
+		t.Fatal("PresentCastReceiver still silently chooses one window from an ambiguous exact-profile set")
+	}
+	if strings.Contains(body, `SetWindowPos($h, [IntPtr](-2)`) {
+		t.Fatal("PresentCastReceiver removes topmost state before verifying remote media visibility")
+	}
+	countAt := strings.Index(body, "$windowCandidates.Count -gt 1")
+	selectAt := strings.Index(body, "$candidate = $windowCandidates[0]")
+	if countAt < 0 || selectAt <= countAt {
+		t.Fatalf("receiver window is selected before ambiguity is rejected: count=%d select=%d", countAt, selectAt)
+	}
+}
+
+func TestWindowsStartupCastCleanupSweepsBothExactProfiles(t *testing.T) {
+	source := readWindowsExecutorSource(t)
+	body := windowsMethodSource(t, source, "CleanupStaleCastProfiles", "OpenCastExternal")
+	for _, fragment := range []string{
+		"w.CloseCastReceiver(ctx)",
+		"w.CloseCastExternal(ctx)",
+		"w.clearCastPageInputIdentity(castPageInputInactive)",
+		"errors.Join(cleanupError",
+	} {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("startup exact-profile cleanup missing %q", fragment)
+		}
+	}
+	receiverAt := strings.Index(body, "w.CloseCastReceiver(ctx)")
+	pageAt := strings.Index(body, "w.CloseCastExternal(ctx)")
+	if receiverAt < 0 || pageAt <= receiverAt {
+		t.Fatalf("startup cleanup must demote the topmost receiver before page cleanup: receiver=%d page=%d", receiverAt, pageAt)
 	}
 }
 
@@ -146,6 +222,23 @@ func TestWindowsPageCastGlobalInputsUseForegroundGuard(t *testing.T) {
 		if !strings.Contains(pointerBody, fragment) {
 			t.Errorf("pointer target gate missing %q", fragment)
 		}
+	}
+
+	focusBody := windowsMethodSource(t, source, "focusCastPageInputWindow", "verifyCastPageInputWindow")
+	for _, fragment := range []string{
+		"procSetForegroundWindow.Call(hwnd)",
+		"tapVirtualKey(virtualKeyMenu)",
+		"w.verifyCastPageWindowIdentity(hwnd, pid, created)",
+		"w.verifyCastPageInputWindow(hwnd, pid, created)",
+	} {
+		if !strings.Contains(focusBody, fragment) {
+			t.Errorf("page focus retry missing %q", fragment)
+		}
+	}
+	firstSet := strings.Index(focusBody, "procSetForegroundWindow.Call(hwnd)")
+	unlockAt := strings.Index(focusBody, "tapVirtualKey(virtualKeyMenu)")
+	if firstSet < 0 || unlockAt <= firstSet {
+		t.Fatalf("page focus unlock pulse must follow an initial bounded foreground attempt: set=%d unlock=%d", firstSet, unlockAt)
 	}
 }
 

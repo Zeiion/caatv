@@ -147,14 +147,14 @@
                   <button id="dpadLeft" class="dpad-button dpad-left" type="button" aria-label="左">◀</button>
                   <button id="okButton" class="ok-button" type="button" aria-label="OK">
                     <strong>OK</strong>
-                    <span>轻点确认 / 按住拖动鼠标</span>
+                    <span>轻点确认 / 上下滑动页面</span>
                   </button>
                   <button id="dpadRight" class="dpad-button dpad-right" type="button" aria-label="右">▶</button>
                   <button id="dpadDown" class="dpad-button dpad-down" type="button" aria-label="下">▼</button>
                 </div>
 
-                <p class="mode-help">方向键导航；OK 轻点确认，按住移动可临时拖动鼠标。</p>
-                <div id="remoteHint" class="remote-hint">OK 轻点确认；按住会给反馈，真正拖动只在手指移动后开始。</div>
+                <p class="mode-help">方向键导航；OK 轻点确认，上下滑动可滚动当前页面。</p>
+                <div id="remoteHint" class="remote-hint">需要移动或拖拽鼠标时，请切换到触控板。</div>
               </section>
 
               <section id="modePanelTouch" class="mode-panel hidden">
@@ -1169,7 +1169,7 @@
 
       <nav id="bottomNav" class="bottom-nav" aria-label="主功能导航" role="tablist">
         <button class="bottom-nav-button is-active" data-primary="control" type="button" role="tab" aria-selected="true"><span class="bottom-nav-icon" aria-hidden="true">◉</span><span>控制</span></button>
-        <button class="bottom-nav-button" data-primary="cast" type="button" role="tab" aria-selected="false"><span class="bottom-nav-icon" aria-hidden="true">▣</span><span>投屏</span></button>
+        <button class="bottom-nav-button" data-primary="cast" type="button" role="tab" aria-selected="false"><span class="bottom-nav-icon" aria-hidden="true">▣</span><span>投屏</span><span id="bottomNavCastStatus" class="cast-nav-status hidden" aria-hidden="true"></span></button>
         <button class="bottom-nav-button" data-primary="launch" type="button" role="tab" aria-selected="false"><span class="bottom-nav-icon" aria-hidden="true">▦</span><span>启动</span></button>
         <button class="bottom-nav-button" data-primary="files" type="button" role="tab" aria-selected="false"><span class="bottom-nav-icon" aria-hidden="true">⇪</span><span>文件</span></button>
       </nav>

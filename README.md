@@ -176,9 +176,9 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - HLS / DASH：投屏状态、队列、最近投屏和收藏会保留规范化 `contentType`；`/cast` 随包加载固定版本的本地 hls.js 1.6.16 与 dash.js 5.2.0，切流、重试、错误、自然结束和 Stop 会销毁旧引擎，不依赖运行时 CDN。连续 fatal 最多重试三次，只有同一播放器代次出现稳定时间进展才恢复预算，`play` / `canplay` 不会制造无限重试
 - 有声 `play()` 成功但可播放画面持续 1.8 秒不前进时，接收页会对同一 generation 仅执行一次静音续播并显示“恢复声音”；暂停、缓冲、拖动、切流、Stop 和失去所有权都会取消守卫，避免黑屏卡住或循环重试
 - `/cast` 媒体接收时会定时上报播放状态、进度、cast ID、`presentationSeq` 和心跳。独立浏览器媒体接收页关闭时用 beacon 上报停止；Tauri iframe 不上报关闭，由桌面壳原生监测管理。窗口出现不等于播放成功，只有相同 ID / generation 的内容心跳到达后才标记 `presented`；Tauri 每次原生呈现 / 换屏以及浏览器新启动 / watchdog 重拉都会使用新身份，仅移动仍在运行的同一浏览器页面时保留当前身份
-- Windows 独立接收器使用脱离 HTTP 请求上下文的 Chromium app 进程，启动时带自动播放、目标屏位置 / 尺寸和全屏参数；窗口呈现按 `CAATV Cast` 标题定位并前台化，不再移动任意当前前台窗口。watchdog 先严格清理旧 profile，再拉起绑定新 generation 的接收页并等待真实心跳；清理失败会进入 `cleanupPending`，不会双开
-- Tauri 由 Rust 后台线程持续登记 presence 并读取投屏状态，不依赖隐藏 WebView 的定时器；新鲜 Tauri 接收器在线时不重复启动 Chromium。Windows 桌面壳使用单实例互斥，重复启动只唤醒现有窗口；watchdog 改由 Chromium 接管时会按 `receiverKind` 恢复旧 Tauri 窗口。媒体投屏开始时桌面壳从托盘 / 最小化恢复，移动到目标屏后原生全屏；iframe 还需完成固定 origin/source、nonce、同 ID / generation 与 Host heartbeat 的内容就绪握手，20 秒超时或 Stop / 换会话不会 claim 成功。停止后恢复原可见、位置、尺寸、最小化和全屏状态
-- 网页模式不再尝试 iframe：后端直接启动单实例专用 Chromium app 窗口，按目标屏坐标移动、最大化并前台化；停止或切换内容时关闭该专用窗口，避免只移动提示壳或留下全屏残窗
+- Windows 独立接收器使用脱离 HTTP 请求上下文的 Chromium app 进程，启动时带自动播放、目标屏位置 / 尺寸和全屏参数；窗口呈现按 exact profile 与 `CAATV Cast` 标题绑定唯一 HWND，优先前台化，Windows 拒绝手机触发的后台抢焦点时则保持经核验的置顶全屏，不再移动任意当前前台窗口。watchdog 先严格清理旧 profile，再拉起绑定新 generation 的接收页并等待真实心跳；清理失败会进入 `cleanupPending`，不会双开。Host 启动时还会 best-effort 清理崩溃遗留的两类专用 profile，避免旧置顶窗口覆盖新投屏
+- Tauri 由 Rust 后台线程持续登记 presence 并读取投屏状态，不依赖隐藏 WebView 的定时器；新鲜 Tauri 接收器在线时不重复启动 Chromium。Windows 桌面壳使用单实例互斥，重复启动只唤醒现有窗口；watchdog 改由 Chromium 接管时会按 `receiverKind` 恢复旧 Tauri 窗口。媒体投屏开始时桌面壳从托盘 / 最小化恢复，移动到目标屏后原生全屏并保持可感知置顶；iframe 还需完成固定 origin/source、nonce、同 ID / generation 与 Host heartbeat 的内容就绪握手，20 秒超时或 Stop / 换会话不会 claim 成功。停止后恢复原可见、位置、尺寸、最小化、最大化、全屏和置顶状态
+- 网页模式不再尝试 iframe：后端直接启动单实例专用 Chromium app 窗口，按目标屏坐标移动、最大化并前台化；Windows 首次拒绝后台聚焦时会做一次受控解锁重试，最终 exact HWND 仍未成为前台则拒绝手机输入。停止或切换内容时关闭该专用窗口，避免只移动提示壳或留下全屏残窗
 - 手机端把当前投屏和真实可用动作前置，显示“正在唤起电脑 / 正在加载内容 / 接收页已显示 / 播放中 / 投屏异常”等阶段；媒体保留精确播控，网页隐藏虚假播放器状态并引导触控板；错误只在明确恢复 loaded / playing 后清除
 - 手机端待播队列：刷新后读取 Host 队列，多个控制端看到同一批待播链接；每条待播可在排队后改投到自动 / 指定 E 屏；没有本机默认目标时，新加入的待播会继承当前投屏所在屏；接收页上报 `ended` 后会自动播放队首下一条
 - Host Console 的“投屏助手”会生成 `CAATV 投屏` 书签按钮、复制加载脚本和展示最近一次浏览器来源摘要；桌面本机打开时优先走 `127.0.0.1` 加载 `/assets/cast-helper.js`，减少 HTTPS 视频站拦截局域网 HTTP 脚本 / 上报的概率；从局域网远端打开时优先使用当前 Host 地址，避免复制出的 `127.0.0.1` 指向错误设备；加载器会保留其它 Host 地址作为备用，主地址脚本加载失败时自动尝试下一项，脚本加载成功后仍会把备用上报端点交给助手内部继续兜底
@@ -225,7 +225,7 @@ DLNA 搜不到时优先看分项计数：`DLNA 定向/ssdp:all/HTTP 外部 0/0/0
 - 网页投屏不使用 iframe；Windows 后端直接用单实例专用 Chromium app 打开目标网页、移动到目标 E 屏并全屏，停止时关闭该窗口。这让 B 站 / YouTube 等禁止嵌入的页面仍能进入大屏浏览器
 - 桌面浏览器脚本可把当前页面、可播放媒体候选和播放器摘要 POST 到 `/api/cast/browser-source`，手机端会出现“桌面浏览器”候选卡片，用于查看来源、投当前页、投媒体源或加入待播。该来源页不是专用 page 投屏窗口，哪怕 URL 相同也不会接收播控、改变投屏进度、触发自然结束或关闭专用窗口；网页播放操作统一走手机触控板，避免控制到错误标签页
 - Windows 媒体接收页只允许 Tauri 壳或带 CAATV 专用启动标识的 Chromium 窗口取得接收权；手动打开普通 `/cast` 页保持被动态，不会抢占投屏、自动播放或制造虚假在线状态
-- Windows 接收器按专用 profile 绑定进程和窗口，使用 per-monitor V2 DPI 坐标移动、最大化、前台化，并核对窗口可见性和目标屏覆盖率；显示器 API 使用由 Windows DeviceName / MonitorID 派生的稳定 ID，E 编号仅用于展示，旧 `display-N` 只有唯一可迁移时才接受；指定失效或歧义屏幕、找不到受支持的 Chromium、窗口呈现失败都会回写投屏错误，不再静默落到主屏或默认浏览器
+- Windows 接收器按专用 profile 绑定进程和唯一 HWND，使用 per-monitor V2 DPI 坐标移动、最大化、前台或置顶呈现，并同时核对目标屏覆盖率和窗口自身落屏率；显示器 API 使用由 Windows DeviceName / MonitorID 派生的稳定 ID，E 编号仅用于展示，旧 `display-N` 只有唯一可迁移时才接受；指定失效或歧义屏幕、找不到受支持的 Chromium、窗口呈现失败都会回写投屏错误，不再静默落到主屏或默认浏览器
 - 投屏启动、换屏、停止、自动续播和接收端切换按 Host 串行执行；停止、自然结束、媒体 / 网页跨模式、删除当前共享文件或退出应用都会清理对应专用窗口和 receiver lease，避免残窗、双播放和旧心跳覆盖新会话
 - 每次原生呈现都绑定独立 generation、会话 ID、显示器 ID 与完整矩形；旧屏迟到的成功 / 失败不会覆盖新屏。跨模式切换先处于 `preparing`，旧 profile 清理成功后才进入 `pending`；清理失败会锁住新投屏、换屏、播控和自动下一条，直到 Stop 重试清理成功
 - Tauri 只有在原生窗口成功呈现且同 generation 的 `/cast` 内容 / Host 心跳握手完成后才接管媒体播放；媒体切网页时必须先确认主窗口恢复，再把网页标为已呈现。短暂恢复失败保留同一 generation 重试，sidecar 连续失联会恢复投屏前窗口，服务恢复后同一会话会重新呈现；退出桌面壳时用本机随机令牌请求 sidecar 优雅停机，使浏览器窗口清理和状态落盘有机会完成
@@ -429,7 +429,7 @@ Windows 的 `-DistDir` 会拒绝盘符根、仓库 / 运行目录、经过 junct
 - 展示 sidecar 状态、PID、重启次数和诊断信息，并支持手动重启本地服务
 - 通过 Rust `service_ready` 命令做本机就绪检测，避免 WebView 跨域 fetch 卡住启动页
 - 点击窗口关闭会隐藏到托盘并保持 sidecar / 投屏接收能力；只有托盘“退出”或 Tauri 事件循环退出才停止 sidecar
-- Tauri 通过 Rust 后台线程读取投屏状态并保持空闲 presence；媒体投屏会 show / unminimize / 移到目标屏 / focus / 原生全屏，但只有同 ID / `presentationSeq` 的 iframe 内容、nonce 与 Host heartbeat 握手完成后才 claim `presented`，20 秒超时或 Stop / 换会话会恢复窗口并上报错误。停止后恢复原可见、位置、尺寸、最小化和全屏状态；网页投屏由专用 Chromium 内容窗口呈现，桌面壳不抢前台
+- Tauri 通过 Rust 后台线程读取投屏状态并保持空闲 presence；媒体投屏会 show / unminimize / 退出旧最大化 / 移到目标屏 / 置顶 / focus / 原生全屏，但只有 exact HWND 真正可感知且同 ID / `presentationSeq` 的 iframe 内容、nonce 与 Host heartbeat 握手完成后才 claim `presented`，20 秒超时或 Stop / 换会话会恢复窗口并上报错误。停止后恢复原可见、位置、尺寸、最小化、最大化、全屏和置顶状态；网页投屏由专用 Chromium 内容窗口呈现
 - Windows 开机自启：桌面壳通过 HKCU Run 注册表项提供开启 / 关闭开关
 - 非 Windows 平台会在桌面壳里直接标注暂不支持开机自启开关，并禁用按钮，避免误以为只是未开启
 

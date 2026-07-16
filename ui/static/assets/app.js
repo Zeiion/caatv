@@ -1099,6 +1099,7 @@ function cacheUI() {
   ui.castFavoritesClearButton = document.getElementById("castFavoritesClearButton");
   ui.castFavoritesList = document.getElementById("castFavoritesList");
   ui.castStatusAnnouncement = document.getElementById("castStatusAnnouncement");
+  ui.bottomNavCastStatus = document.getElementById("bottomNavCastStatus");
   ui.castStatusTitle = document.getElementById("castStatusTitle");
   ui.castStatusMeta = document.getElementById("castStatusMeta");
   ui.castAdvancedControlGrid = document.getElementById("castAdvancedControlGrid");
@@ -9621,6 +9622,7 @@ function renderRemoteCast(status) {
   if (!ui.castStatusTitle || !ui.castControlGrid) {
     return;
   }
+  renderBottomNavCastStatus(status);
   const active = Boolean(status?.active);
   const selectedCastGroup = getActiveGroup("cast");
   if (status && status.active === false && (selectedCastGroup.id === "all" || selectedCastGroup.id === "control")) {
@@ -9744,6 +9746,27 @@ function castReceiverStatusLabel(status) {
     default:
       return Date.parse(status.receiverUpdatedAt || "") > Date.UTC(2000, 0, 1) ? "正在加载内容" : "正在唤起电脑";
   }
+}
+
+function renderBottomNavCastStatus(status) {
+  if (!ui.bottomNavCastStatus) {
+    return;
+  }
+  const presentation = String(status?.presentationStatus || "").toLowerCase();
+  const playback = String(status?.status || "").toLowerCase();
+  const failed = Boolean(status?.error || status?.cleanupPending || presentation === "error" || playback === "error");
+  const active = Boolean(status?.active);
+  const visible = failed || active;
+  ui.bottomNavCastStatus.classList.toggle("hidden", !visible);
+  if (!visible) {
+    ui.bottomNavCastStatus.removeAttribute("data-state");
+    ui.bottomNavCastStatus.textContent = "";
+    return;
+  }
+  ui.bottomNavCastStatus.dataset.state = failed ? "error" : "active";
+  ui.bottomNavCastStatus.textContent = failed
+    ? "异常"
+    : (["pending", "preparing"].includes(presentation) || playback === "loading" ? "连接中" : "进行中");
 }
 
 function renderCastCompatibility() {
@@ -15800,6 +15823,9 @@ function cancelPointerInteractions(options = {}) {
 }
 
 function detectEdge(x, y, rect) {
+  if (window.matchMedia("(max-width: 760px), (pointer: coarse)").matches) {
+    return "";
+  }
   if (x - rect.left < 28) return "left";
   if (rect.right - x < 28) return "right";
   if (y - rect.top < 34) return "top";

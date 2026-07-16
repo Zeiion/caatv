@@ -148,3 +148,73 @@ test("Stop or presented state rejects a late ready response", () => {
   assert.equal(api.castContentReadyMessageMatchesTarget(event, null, probe, frameWindow), false);
   assert.equal(api.castContentReadyMessageMatchesTarget(event, presented, probe, frameWindow), false);
 });
+
+test("Windows native presentation verifies the exact HWND visibility and target coverage", () => {
+  const source = fs.readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
+  const start = source.indexOf("fn verify_cast_window_presentation(");
+  const end = source.indexOf("fn restore_cast_window(", start);
+  assert.ok(start >= 0 && end > start, "native presentation verifier must exist");
+  const body = source.slice(start, end);
+  for (const contract of [
+    "window.hwnd()",
+    "is_window_visible(hwnd)",
+    "is_iconic(hwnd)",
+    "get_window_rect(hwnd",
+    "get_window_long_w(hwnd, -20)",
+    "(foreground || topmost)",
+    "cast_window_rect_matches_bounds(rect, bounds)",
+    "intersection_area.saturating_mul(100) >= target_area.saturating_mul(90)",
+    "intersection_area.saturating_mul(100) >= window_area.saturating_mul(90)",
+  ]) {
+    assert.ok(body.includes(contract), `native presentation verifier missing: ${contract}`);
+  }
+  assert.match(
+    body,
+    /get_foreground_window\(\)\s*}\s*==\s*hwnd/,
+    "native presentation verifier must compare the actual foreground HWND",
+  );
+  const presentStart = source.indexOf("fn present_cast_window_impl(");
+  const presentEnd = source.indexOf("fn verify_cast_window_presentation(", presentStart);
+  const presentBody = source.slice(presentStart, presentEnd);
+  assert.ok(presentBody.includes("verify_cast_window_presentation(&window, target_bounds)?"));
+  const presentOrder = [
+    "is_maximized()",
+    "is_always_on_top()",
+    "set_fullscreen(false)",
+    "unmaximize()",
+    "set_position(",
+    "set_size(",
+    "set_always_on_top(true)",
+    "set_fullscreen(true)",
+    "set_focus()",
+    "verify_cast_window_presentation(&window, target_bounds)?",
+  ];
+  let cursor = -1;
+  for (const contract of presentOrder) {
+    const next = presentBody.indexOf(contract, cursor + 1);
+    assert.ok(next > cursor, `native presentation order missing or invalid: ${contract}`);
+    cursor = next;
+  }
+
+  const restoreStart = source.indexOf("fn restore_cast_window_impl(");
+  const restoreEnd = source.indexOf("fn show_main_window_impl(", restoreStart);
+  assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, "native window restore implementation must exist");
+  const restoreBody = source.slice(restoreStart, restoreEnd);
+  const restoreOrder = [
+    "set_fullscreen(false)",
+    "set_always_on_top(false)",
+    "unmaximize()",
+    "set_position(state.position)",
+    "set_size(state.size)",
+    "if state.fullscreen",
+    "else if state.maximized",
+    ".maximize()",
+    "set_always_on_top(state.always_on_top)",
+  ];
+  cursor = -1;
+  for (const contract of restoreOrder) {
+    const next = restoreBody.indexOf(contract, cursor + 1);
+    assert.ok(next > cursor, `native restore order missing or invalid: ${contract}`);
+    cursor = next;
+  }
+});

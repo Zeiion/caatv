@@ -44,8 +44,25 @@
 - [x] 收紧 Windows runtime / NSIS 来源证据：BaseUrl 必须 loopback，监听链路须双快照稳定并携带创建时间；注册表视图须为唯一 HKCU / HKLM64 / HKLM32 集合，卸载器必须位于 InstallLocation 内
 - [x] 收紧 Windows 矩阵聚合：逐格核对唯一完整浏览器证据、顶层 fallback / page binding / lease 详情、runtime 稳定性及 NSIS 精确集合，并用篡改负例锁定不可伪造边界
 - [x] 同步本轮 PRD / README，完成全仓回归并提交到 `main`
-- [x] 最终自动回归：手机 Chrome 20 / 20、Windows 矩阵 74 / 74、PowerShell probes 44 / 44、Go 全仓 / race / vet / Windows amd64+386 交叉编译、Cast Player、Tauri JS、Rust 11 / 11、AST、PSScriptAnalyzer 非排除项和 diff check 全部通过
+- [x] 最终自动回归：手机 Chrome 20 / 20、Windows 矩阵聚合器自测 74 / 74、PowerShell probes 44 / 44、Go 全仓 / race / vet / Windows amd64+386 交叉编译、Cast Player、Tauri JS、Rust 11 / 11、AST、PSScriptAnalyzer 非排除项和 diff check 全部通过
 - [ ] Windows 真机最终验收矩阵：NSIS 安装启动、托盘隐藏、Tauri / Chrome / Edge、MP4 / HLS / DASH 实际画面与声音、网页触控板操作、负坐标副屏、换屏和 Stop 无残窗，并保留交互式 JSON 报告
+
+## 2026-07-16 手机交互与 Windows 投屏补强（待终验）
+
+- [x] 确认本地开发分支已被 `main` 包含，本轮继续直接在 `main` 开发
+- [x] 手机 / 粗指针默认禁用左、右、上、下边缘快捷手势，避免从屏幕边缘正常拖动时误触浏览器后退、前进、桌面或快速指令
+- [x] 纠正遥控盘 OK 辅助文案：触摸只承诺轻点确认与上下滚动页面，鼠标拖动能力明确留在触控板，不再暗示触摸 OK 可拖动电脑鼠标
+- [x] 四项底栏的“投屏”入口新增持续可见状态徽标，在离开投屏页时仍能看到连接中、进行中或异常；Service Worker 缓存版本升级到 v23
+- [x] Windows Chromium 接收窗口按 exact-profile 枚举，要求恰好一个可见 `CAATV Cast` 顶层 HWND，并核对精确前台或经 Win32 验证的置顶状态、目标屏中心、目标屏覆盖率与窗口落屏率均至少 90%；歧义或不可感知均明确报错
+- [x] Windows Tauri 呈现改为核对桌面壳自身 exact HWND，要求可见、非最小化、精确前台或经 Win32 验证置顶、位于目标屏且双向覆盖率至少 90%，并保存 / 恢复原最大化与置顶状态，不再仅相信窗口 API 调用成功
+- [x] Windows 网页投屏在系统拒绝后台抢焦点时执行一次受控 Alt 解锁重试，初次呈现和每次手机输入仍必须严格核对 exact 前台 HWND，失败继续闭锁输入
+- [x] Tauri `presentationStatus=error`、同一代次持续 `loading` 超时或接收页明确 `soundBlocked` 时自动切换到精确的新 Chromium 接收代次；用户主动静音不触发声音降级
+- [x] 按投屏会话 owner 精确清理专用 profile：page 只清 page profile，browser media 只清 receiver profile，Tauri media 不触碰 Chromium；Stop / 文件删除清理失败只重试原失败目标，服务启动另做不写业务 blocker 的两类 exact-profile best-effort 清理
+- [x] 兼容升级前已运行的接收页：旧原子媒体证据缺少 `soundBlocked` 时安全解释为 `false`，仍拒绝矛盾的 `soundBlocked=true, muted=false`
+- [x] 补齐 exact HWND / 前台与覆盖校验、Tauri 错误 / 连续 loading / soundBlocked 降级、owner 精确清理、接收端声音与卡顿证据、手机边缘拖动 / OK 文案 / 底栏状态 / SW 缓存版本的自动回归用例
+- [x] 本轮自动终验通过：手机 Chrome 25 / 25、Cast Player、Tauri JS 5 / 5、Rust 11 / 11、Go 全仓 / race / vet、Windows Go amd64+386 与 Rust MSVC 交叉检查、Windows 矩阵聚合器自测 74 / 74、PowerShell 自测 / AST、嵌入 PowerShell 2 / 2 与 C# Add-Type 2 / 2、PSScriptAnalyzer、CSS / JS 和 diff check
+- [ ] 真实 iPhone / Android 触控终验：四边拖动不触发快捷动作、OK 滚动不误确认、离开投屏页仍可感知投屏异常
+- [ ] 真实 Win10 / Win11、多屏 / 负坐标 / HDMI 电视终验继续使用顶部唯一的 Windows 真机最终验收矩阵，不以源码测试、交叉编译或矩阵聚合器自测代替
 
 ## 2026-07-16 当前迭代
 

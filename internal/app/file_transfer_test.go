@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -579,7 +580,112 @@ func TestRemovingCurrentSharedPageCastClosesDedicatedWindow(t *testing.T) {
 	if status.Active || status.ReceiverKind != "" || status.ReceiverDisplayWidth != 0 {
 		t.Fatalf("shared-file removal left cast receiver state behind: %+v", status)
 	}
-	executor.assertCalls(t, []string{"open-page:", "close-page", "close-receiver"})
+	executor.assertCalls(t, []string{"open-page:", "close-page"})
+}
+
+func TestRemovingCurrentSharedTauriMediaDoesNotTouchChromiumProfiles(t *testing.T) {
+	t.Parallel()
+
+	executor := newCastLifecycleExecutor()
+	application := newMacroTestApp(t, executor)
+	fileID := "tauri-media-file"
+	mediaURL := application.primaryURL + "/api/files/media?id=" + fileID
+	startClaimedTauriMedia(t, application.Routes(), mediaURL)
+	summary, err := application.removeSharedFileCastReferences(fileID)
+	if err != nil {
+		t.Fatalf("remove shared-file Tauri cast references: %v", err)
+	}
+	if !summary.Current {
+		t.Fatalf("current Tauri shared-file cast was not removed: %+v", summary)
+	}
+	if status := application.currentCastStatus(); status.Active || status.CleanupPending {
+		t.Fatalf("Tauri shared-file removal left a cleanup blocker: %+v", status)
+	}
+	executor.assertCalls(t, nil)
+}
+
+func TestRemovingSharedPageKeepsFailedExactCleanupBlockedUntilRetry(t *testing.T) {
+	t.Parallel()
+
+	executor := newCastLifecycleExecutor()
+	application := newMacroTestApp(t, executor)
+	fileID := "page-cleanup-retry-file"
+	mediaURL := application.primaryURL + "/api/files/media?id=" + fileID
+	start := doCastTestRequest(t, application.Routes(), http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  mediaURL,
+		"mode": "page",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	executor.mu.Lock()
+	executor.failCalls = map[string]error{"close-page": errors.New("page profile still running")}
+	executor.mu.Unlock()
+	if stopped := application.stopCast("file-cleanup-test"); !stopped.CleanupPending {
+		t.Fatalf("initial page cleanup failure was not retained: %+v", stopped)
+	}
+
+	summary, err := application.removeSharedFileCastReferences(fileID)
+	if err != nil {
+		t.Fatalf("remove shared-file references: %v", err)
+	}
+	if !summary.Current {
+		t.Fatalf("stopped shared-file cast was not matched: %+v", summary)
+	}
+	if status := application.currentCastStatus(); !status.CleanupPending || status.PresentationStatus != "error" {
+		t.Fatalf("file removal bypassed failed page cleanup blocker: %+v", status)
+	}
+
+	executor.mu.Lock()
+	executor.failCalls = nil
+	executor.mu.Unlock()
+	if retried := application.stopCast("file-cleanup-retry"); retried.CleanupPending || retried.PresentationStatus != "stopped" {
+		t.Fatalf("exact page cleanup retry did not converge: %+v", retried)
+	}
+	executor.assertCalls(t, []string{"open-page:", "close-page", "close-page", "close-page"})
+}
+
+func TestRemovingSharedMediaAfterPageTransitionFailureRetriesOnlyPageProfile(t *testing.T) {
+	t.Parallel()
+
+	executor := newCastLifecycleExecutor()
+	application := newMacroTestApp(t, executor)
+	fileID := "page-to-media-cleanup-file"
+	mediaURL := application.primaryURL + "/api/files/media?id=" + fileID
+	page := doCastTestRequest(t, application.Routes(), http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  mediaURL,
+		"mode": "page",
+	})
+	if page.Code != http.StatusOK {
+		t.Fatalf("page start status=%d body=%s", page.Code, page.Body.String())
+	}
+	executor.mu.Lock()
+	executor.failCalls = map[string]error{"close-page": errors.New("old page profile still running")}
+	executor.mu.Unlock()
+	media := doCastTestRequest(t, application.Routes(), http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  mediaURL,
+		"mode": "media",
+	})
+	var failed CastStatus
+	decodeCastTestJSON(t, media.Body, &failed)
+	if media.Code != http.StatusOK || !failed.CleanupPending || failed.Mode != "media" {
+		t.Fatalf("page-to-media cleanup failure was not retained status=%d cast=%+v", media.Code, failed)
+	}
+
+	executor.mu.Lock()
+	executor.failCalls = nil
+	executor.mu.Unlock()
+	summary, err := application.removeSharedFileCastReferences(fileID)
+	if err != nil {
+		t.Fatalf("remove shared-file references: %v", err)
+	}
+	if !summary.Current {
+		t.Fatalf("failed media transition was not matched: %+v", summary)
+	}
+	if status := application.currentCastStatus(); status.Active || status.CleanupPending || status.PresentationStatus != "stopped" {
+		t.Fatalf("exact pending page cleanup did not converge after file removal: %+v", status)
+	}
+	executor.assertCalls(t, []string{"open-page:", "close-page", "close-page"})
 }
 
 func TestFileDeleteBatchRemovesSelectedFilesAndLocalMediaCastReferences(t *testing.T) {

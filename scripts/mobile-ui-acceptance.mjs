@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
 
 const require = createRequire(import.meta.url);
@@ -72,6 +72,8 @@ const VIEWPORTS = [
   { width: 345, height: 734 },
   { width: 390, height: 844 },
 ];
+const COARSE_POINTER_VIEWPORT = { width: 820, height: 900 };
+const SERVICE_WORKER_PATH = new URL("../ui/static/sw.js", import.meta.url);
 
 const QA_FILES = [
   {
@@ -144,6 +146,25 @@ async function fetchBootstrapTemplate() {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function assertServiceWorkerV23(source, label) {
+  assert.match(
+    source,
+    /const CACHE_NAME = ["']caatv-shell-v23["'];/,
+    `${label} 未使用 caatv-shell-v23`,
+  );
+  assert.doesNotMatch(source, /caatv-shell-v22/, `${label} 仍引用旧缓存 caatv-shell-v22`);
+}
+
+async function assertServiceWorkerCacheVersion() {
+  assertServiceWorkerV23(readFileSync(SERVICE_WORKER_PATH, "utf8"), "工作树 Service Worker");
+  const response = await fetch(`${BASE_URL}/sw.js`, {
+    cache: "no-store",
+    headers: { "Cache-Control": "no-cache" },
+  });
+  assert.equal(response.ok, true, `GET /sw.js 返回 HTTP ${response.status}`);
+  assertServiceWorkerV23(await response.text(), "服务端 Service Worker");
 }
 
 function clone(value) {
@@ -491,6 +512,81 @@ async function assertViewportAndTouchCopy(harness, viewport) {
   assert.deepEqual(report.overlaps, [], `${viewport.width}px 触控板文案相交：${report.overlaps.join(", ")}`);
 }
 
+async function assertTouchpadEdgesStayPointerMoves(harness, environmentLabel) {
+  await showControlMode(harness.page, "touch");
+  await harness.page.locator("#touchpad").scrollIntoViewIfNeeded();
+  await harness.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+  const environment = await harness.page.evaluate(() => ({
+    phone: window.matchMedia("(max-width: 760px)").matches,
+    coarse: window.matchMedia("(pointer: coarse)").matches,
+    edgeGesturesDisabled: window.matchMedia("(max-width: 760px), (pointer: coarse)").matches,
+  }));
+  assert.equal(environment.edgeGesturesDisabled, true, `${environmentLabel} 未命中手机/粗指针手势保护：${JSON.stringify(environment)}`);
+
+  const box = await harness.page.locator("#touchpad").boundingBox();
+  assert.ok(box, `${environmentLabel} 触控板不可见`);
+  const inset = 10;
+  const horizontalTravel = Math.min(100, Math.floor(box.width * 0.34));
+  const verticalTravel = Math.min(100, Math.floor(box.height * 0.46));
+  assert.ok(horizontalTravel > 72, `${environmentLabel} 触控板过窄，无法覆盖边缘横向触发阈值`);
+  assert.ok(verticalTravel > 84, `${environmentLabel} 触控板过矮，无法覆盖边缘纵向触发阈值`);
+
+  const gestures = [
+    {
+      edge: "左边",
+      start: { x: box.x + inset, y: box.y + box.height / 2 },
+      end: { x: box.x + inset + horizontalTravel, y: box.y + box.height / 2 },
+    },
+    {
+      edge: "右边",
+      start: { x: box.x + box.width - inset, y: box.y + box.height / 2 },
+      end: { x: box.x + box.width - inset - horizontalTravel, y: box.y + box.height / 2 },
+    },
+    {
+      edge: "上边",
+      start: { x: box.x + box.width / 2, y: box.y + inset },
+      end: { x: box.x + box.width / 2, y: box.y + inset + verticalTravel },
+    },
+    {
+      edge: "下边",
+      start: { x: box.x + box.width / 2, y: box.y + box.height - inset },
+      end: { x: box.x + box.width / 2, y: box.y + box.height - inset - verticalTravel },
+    },
+  ];
+
+  for (const gesture of gestures) {
+    await resetSignals(harness);
+    await touchStart(harness.cdp, gesture.start);
+    await delay(40);
+    assert.equal(
+      await harness.page.evaluate(() => state.touch.edge),
+      "",
+      `${environmentLabel} ${gesture.edge}起手仍进入边缘手势`,
+    );
+    await touchMove(harness.cdp, gesture.end);
+    await delay(100);
+    await touchEnd(harness.cdp);
+    await delay(180);
+
+    const frames = await sentFrames(harness);
+    const moves = pointerFrames(frames, "pointer.move");
+    const shortcuts = harness.actions.filter((action) => action?.type === "shortcut");
+    assert.ok(
+      moves.some((frame) => Math.abs(Number(frame.dx) || 0) + Math.abs(Number(frame.dy) || 0) > 0),
+      `${environmentLabel} ${gesture.edge}拖动没有保持为普通 pointer.move：${JSON.stringify(frames)}`,
+    );
+    assert.deepEqual(shortcuts, [], `${environmentLabel} ${gesture.edge}拖动误触 shortcut：${JSON.stringify(shortcuts)}`);
+    assert.equal(pointerFrames(frames, "pointer.click").length, 0, `${environmentLabel} ${gesture.edge}拖动误发 click`);
+    assert.equal(pointerFrames(frames, "pointer.double_click").length, 0, `${environmentLabel} ${gesture.edge}拖动误发 double click`);
+    assert.equal(
+      await harness.page.evaluate(() => document.getElementById("commandSearchPanel")?.classList.contains("hidden")),
+      true,
+      `${environmentLabel} ${gesture.edge}拖动误打开找功能`,
+    );
+  }
+}
+
 async function startOKDrag(harness) {
   await showControlMode(harness.page, "button");
   await resetSignals(harness);
@@ -541,6 +637,7 @@ async function navigateToCastControl(page) {
 }
 
 async function main() {
+  await runCase("Service Worker：缓存升级到 v23 且不再引用 v22", assertServiceWorkerCacheVersion);
   const bootstrapTemplate = await fetchBootstrapTemplate();
   const launchOptions = {
     headless: true,
@@ -580,6 +677,39 @@ async function main() {
         frames = await sentFrames(harness);
         const clicks = pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "left");
         assert.equal(clicks.length, 1, `触控板轻点应发一次左键，实际 ${clicks.length}`);
+      });
+    });
+
+    await runCase("手机触控板：四边拖动保持 pointer.move 且不触发 shortcut", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        assert.equal(
+          await harness.page.evaluate(() => window.matchMedia("(max-width: 760px)").matches),
+          true,
+          "手机边缘验收未处于窄屏环境",
+        );
+        await assertTouchpadEdgesStayPointerMoves(harness, "390px 手机");
+      });
+    });
+
+    await runCase("粗指针触控板：宽屏四边拖动保持 pointer.move 且不触发 shortcut", async () => {
+      await withHarness(browser, bootstrapTemplate, COARSE_POINTER_VIEWPORT, {}, async (harness) => {
+        const environment = await harness.page.evaluate(() => ({
+          phone: window.matchMedia("(max-width: 760px)").matches,
+          coarse: window.matchMedia("(pointer: coarse)").matches,
+        }));
+        assert.deepEqual(environment, { phone: false, coarse: true }, `粗指针边缘验收环境错误：${JSON.stringify(environment)}`);
+        await assertTouchpadEdgesStayPointerMoves(harness, "820px 粗指针");
+      });
+    });
+
+    await runCase("OK：按钮文案明确轻点确认与上下滑动页面", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        await showControlMode(harness.page, "button");
+        assert.equal(
+          (await harness.page.locator("#okButton > span").textContent()).trim(),
+          "轻点确认 / 上下滑动页面",
+          "OK 按钮文案仍暗示触摸拖动远端指针",
+        );
       });
     });
 
@@ -1440,6 +1570,63 @@ async function main() {
           text: "投屏状态：状态语义验收。Mobile UI Acceptance · 正在唤起电脑 · E1 客厅屏",
           mutations: 1,
         }, "投屏动态状态语义或去重行为错误");
+      });
+    });
+
+    await runCase("投屏异常：离开投屏页后底栏仍显示非纯颜色“异常”徽标", async () => {
+      const mediaCast = {
+        active: true,
+        id: "mobile-nav-error-cast",
+        url: "https://example.com/video.mp4",
+        title: "底栏异常验收",
+        source: "Mobile UI Acceptance",
+        mode: "media",
+        status: "playing",
+        presentationStatus: "presented",
+        receiverKind: "browser",
+      };
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], { cast: mediaCast }, async (harness) => {
+        await navigateToCastControl(harness.page);
+        await harness.page.locator('[data-primary="control"]').click();
+        await harness.page.waitForFunction(() => state.activeTab === "control");
+        const report = await harness.page.evaluate(() => {
+          state.cast = {
+            ...state.cast,
+            status: "error",
+            presentationStatus: "error",
+            error: "接收窗口不可见",
+          };
+          renderRemoteCast(state.cast);
+          const badge = document.getElementById("bottomNavCastStatus");
+          const castButton = badge?.closest('[data-primary="cast"]');
+          const style = badge ? getComputedStyle(badge) : null;
+          const rect = badge?.getBoundingClientRect();
+          return {
+            activeTab: state.activeTab,
+            castButtonActive: castButton?.classList.contains("is-active") || false,
+            text: badge?.textContent?.trim() || "",
+            dataState: badge?.dataset?.state || "",
+            hidden: badge?.classList.contains("hidden") ?? true,
+            visible: Boolean(
+              badge &&
+              style &&
+              style.display !== "none" &&
+              style.visibility !== "hidden" &&
+              Number(style.opacity || 1) > 0 &&
+              rect &&
+              rect.width > 0 &&
+              rect.height > 0
+            ),
+          };
+        });
+        assert.deepEqual(report, {
+          activeTab: "control",
+          castButtonActive: false,
+          text: "异常",
+          dataState: "error",
+          hidden: false,
+          visible: true,
+        }, "离开投屏控制页后，底栏没有以可见文字持续提示投屏异常");
       });
     });
 

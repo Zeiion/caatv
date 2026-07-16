@@ -89,6 +89,12 @@ type CastReceiverCloser interface {
 	CloseCastReceiver(ctx context.Context) error
 }
 
+// CastStartupCleaner removes CAATV-owned browser profiles left behind by a
+// prior service crash before a new receiver can claim the display.
+type CastStartupCleaner interface {
+	CleanupStaleCastProfiles(ctx context.Context) error
+}
+
 // CastExternalPresenter opens and repositions the real browser window used for
 // page-mode casts. It keeps the page content, rather than only the receiver
 // status window, on the display selected from the phone.

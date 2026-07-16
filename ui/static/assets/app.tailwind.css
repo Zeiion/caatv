@@ -670,7 +670,15 @@
   }
 
   .bottom-nav-button {
-    @apply grid cursor-pointer place-items-center gap-1 rounded-lg border border-transparent bg-transparent py-1.5 text-[0.72rem] font-bold text-caa-muted transition active:scale-95;
+    @apply relative grid cursor-pointer place-items-center gap-1 rounded-lg border border-transparent bg-transparent py-1.5 text-[0.72rem] font-bold text-caa-muted transition active:scale-95;
+  }
+
+  .cast-nav-status {
+    @apply absolute right-0.5 top-0.5 rounded-full border border-caa-lineStrong bg-caa-strong px-1.5 py-0.5 text-[0.58rem] font-black leading-none text-caa-text;
+  }
+
+  .cast-nav-status[data-state="error"] {
+    @apply border-red-400/70 bg-red-950 text-red-100;
   }
 
   .bottom-nav-button .bottom-nav-icon {

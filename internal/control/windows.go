@@ -97,6 +97,7 @@ const (
 	mouseEventWheel     = 0x0800
 
 	keyEventFKeyUp = 0x0002
+	virtualKeyMenu = 0x12
 
 	hwndBroadcast  = 0xffff
 	wmSysCommand   = 0x0112
@@ -112,6 +113,7 @@ const (
 	processQueryLimitedInformation      = 0x1000
 	getAncestorRoot                     = 2
 	castPageProfileAmbiguousProcessExit = 13
+	castReceiverAmbiguousWindowExit     = 14
 
 	vcpCodeBrightness  = 0x10
 	vcpCodeContrast    = 0x12
@@ -793,25 +795,113 @@ func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID str
 	profilePrelude := castChromiumProfilePowerShellPrelude(profileDir, browsers, 4)
 	script := fmt.Sprintf(`Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class CAATVCastWindow {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hWnd, int index);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+  public static IntPtr[] VisibleCastWindows(int processId) {
+    var windows = new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      uint owner;
+      GetWindowThreadProcessId(hWnd, out owner);
+      if (owner != (uint)processId || !IsWindowVisible(hWnd)) return true;
+      int length = GetWindowTextLength(hWnd);
+      if (length <= 0) return true;
+      var title = new StringBuilder(length + 1);
+      GetWindowText(hWnd, title, title.Capacity);
+      if (title.ToString().IndexOf("CAATV Cast", StringComparison.OrdinalIgnoreCase) >= 0) windows.Add(hWnd);
+      return true;
+    }, IntPtr.Zero);
+    return windows.ToArray();
+  }
 }
-'@; try { if ([CAATVCastWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 } } catch { exit 3 }; %s; $targetX = %d; $targetY = %d; $targetWidth = %d; $targetHeight = %d; $result = 1; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $p = @(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*CAATV Cast*' } | Sort-Object StartTime -Descending | Select-Object -First 1; if ($p) { $h = $p.MainWindowHandle; [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true); [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null; $top = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); $untop = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); [CAATVCastWindow]::BringWindowToTop($h) | Out-Null; [CAATVCastWindow]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 80; $rect = New-Object 'CAATVCastWindow+RECT'; $rectOK = [CAATVCastWindow]::GetWindowRect($h, [ref]$rect); $centerX = [int](($rect.Left + $rect.Right) / 2); $centerY = [int](($rect.Top + $rect.Bottom) / 2); $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight); $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX)); $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY)); $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight); $visible = [CAATVCastWindow]::IsWindowVisible($h); if ($moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90) { exit 0 }; $result = 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height)
+'@
+try {
+  if ([CAATVCastWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 }
+} catch { exit 3 }
+%s
+$targetX = %d
+$targetY = %d
+$targetWidth = %d
+$targetHeight = %d
+$result = 1
+$focusFailureObserved = $false
+$deadline = [DateTime]::UtcNow.AddSeconds(5)
+do {
+  $windowCandidates = @()
+  foreach ($process in @(@(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })) {
+    foreach ($handle in @([CAATVCastWindow]::VisibleCastWindows([int]$process.Id))) {
+      $windowCandidates += [PSCustomObject]@{ Process = $process; Handle = $handle }
+    }
+  }
+  if ($windowCandidates.Count -gt 1) {
+    Write-Output ('CAATV_CAST_RECEIVER_AMBIGUOUS_WINDOW_COUNT=' + [string]$windowCandidates.Count)
+    exit %d
+  }
+  if ($windowCandidates.Count -eq 1) {
+    $candidate = $windowCandidates[0]
+    $p = $candidate.Process
+    $h = [IntPtr]$candidate.Handle
+    [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null
+    $moved = [CAATVCastWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true)
+    [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null
+    $top = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
+    [CAATVCastWindow]::BringWindowToTop($h) | Out-Null
+    $focusRequested = [CAATVCastWindow]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 80
+    $foreground = [CAATVCastWindow]::GetForegroundWindow()
+    $isForeground = $foreground -eq $h
+    $topmost = (([CAATVCastWindow]::GetWindowLong($h, -20) -band 0x00000008) -ne 0)
+    $rect = New-Object 'CAATVCastWindow+RECT'
+    $rectOK = [CAATVCastWindow]::GetWindowRect($h, [ref]$rect)
+    $centerX = [int](($rect.Left + $rect.Right) / 2)
+    $centerY = [int](($rect.Top + $rect.Bottom) / 2)
+    $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight)
+    $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX))
+    $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY))
+    $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight)
+    $windowCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]($rect.Right - $rect.Left) * [double]($rect.Bottom - $rect.Top))
+    $visible = [CAATVCastWindow]::IsWindowVisible($h)
+    $geometryPass = $moved -and $top -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90 -and $windowCoverage -ge 0.90
+    if ($geometryPass -and ($isForeground -or $topmost)) { exit 0 }
+    if ($geometryPass -and ((-not $focusRequested) -or (-not ($isForeground -or $topmost)))) { $focusFailureObserved = $true }
+    $result = 2
+  }
+  Start-Sleep -Milliseconds 120
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($focusFailureObserved) { exit 5 }
+exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height, castReceiverAmbiguousWindowExit)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("present cast receiver: %w", err)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			switch exitErr.ExitCode() {
+			case castReceiverAmbiguousWindowExit:
+				return errors.New("present cast receiver: exact profile 存在多个可见投屏窗口，目标有歧义")
+			case 5:
+				return errors.New("present cast receiver: 专用媒体投屏窗口既未取得 Windows 前台焦点也未保持置顶")
+			}
+		}
+		return fmt.Errorf("present cast receiver: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -837,6 +927,26 @@ func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
 		return fmt.Errorf("close cast receiver: %w", err)
 	}
 	return nil
+}
+
+func (w *WindowsExecutor) CleanupStaleCastProfiles(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(findChromiumBrowsers()) == 0 {
+		w.castPageInputMu.Lock()
+		w.clearCastPageInputIdentity(castPageInputInactive)
+		w.castPageInputMu.Unlock()
+		return nil
+	}
+	var cleanupError error
+	if err := w.CloseCastReceiver(ctx); err != nil {
+		cleanupError = errors.Join(cleanupError, fmt.Errorf("startup receiver profile cleanup: %w", err))
+	}
+	if err := w.CloseCastExternal(ctx); err != nil {
+		cleanupError = errors.Join(cleanupError, fmt.Errorf("startup page profile cleanup: %w", err))
+	}
+	return cleanupError
 }
 
 func (w *WindowsExecutor) OpenCastExternal(ctx context.Context, targetURL, displayID string) error {
@@ -916,8 +1026,69 @@ public static class CAATVCastPageWindow {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
+  public static void UnlockForeground() {
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 0x0002, UIntPtr.Zero);
+  }
 }
-'@; try { if ([CAATVCastPageWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 } } catch { exit 3 }; %s; $targetX = %d; $targetY = %d; $targetWidth = %d; $targetHeight = %d; $result = 1; $focusFailureObserved = $false; $deadline = [DateTime]::UtcNow.AddSeconds(5); do { $windowProcesses = @(@(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and [CAATVCastPageWindow]::IsWindowVisible($_.MainWindowHandle) }); if ($windowProcesses.Count -gt 1) { Write-Output ('CAATV_CAST_PAGE_AMBIGUOUS_PROCESS_COUNT=' + [string]$windowProcesses.Count); exit %d }; if ($windowProcesses.Count -eq 1) { $p = $windowProcesses[0]; $h = $p.MainWindowHandle; [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null; $moved = [CAATVCastPageWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true); [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null; $top = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); $untop = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040); [CAATVCastPageWindow]::BringWindowToTop($h) | Out-Null; $focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h); Start-Sleep -Milliseconds 80; $foreground = [CAATVCastPageWindow]::GetForegroundWindow(); $isForeground = $foreground -eq $h; $rect = New-Object 'CAATVCastPageWindow+RECT'; $rectOK = [CAATVCastPageWindow]::GetWindowRect($h, [ref]$rect); $centerX = [int](($rect.Left + $rect.Right) / 2); $centerY = [int](($rect.Top + $rect.Bottom) / 2); $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight); $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX)); $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY)); $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight); $visible = [CAATVCastPageWindow]::IsWindowVisible($h); $geometryPass = $moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90; if ($geometryPass -and $isForeground) { Write-Output ('CAATV_CAST_PAGE_PID=' + [string]$p.Id); exit 0 }; if ($geometryPass -and ((-not $focusRequested) -or (-not $isForeground))) { $focusFailureObserved = $true }; $result = 2 }; Start-Sleep -Milliseconds 120 } while ([DateTime]::UtcNow -lt $deadline); if ($focusFailureObserved) { exit 5 }; exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height, castPageProfileAmbiguousProcessExit)
+'@
+try {
+  if ([CAATVCastPageWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 }
+} catch { exit 3 }
+%s
+$targetX = %d
+$targetY = %d
+$targetWidth = %d
+$targetHeight = %d
+$result = 1
+$focusFailureObserved = $false
+$deadline = [DateTime]::UtcNow.AddSeconds(5)
+do {
+  $windowProcesses = @(@(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and [CAATVCastPageWindow]::IsWindowVisible($_.MainWindowHandle) })
+  if ($windowProcesses.Count -gt 1) {
+    Write-Output ('CAATV_CAST_PAGE_AMBIGUOUS_PROCESS_COUNT=' + [string]$windowProcesses.Count)
+    exit %d
+  }
+  if ($windowProcesses.Count -eq 1) {
+    $p = $windowProcesses[0]
+    $h = $p.MainWindowHandle
+    [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null
+    $moved = [CAATVCastPageWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true)
+    [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null
+    $top = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
+    $untop = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
+    [CAATVCastPageWindow]::BringWindowToTop($h) | Out-Null
+    $focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)
+    if ((-not $focusRequested) -or ([CAATVCastPageWindow]::GetForegroundWindow() -ne $h)) {
+      [CAATVCastPageWindow]::UnlockForeground()
+      $focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)
+    }
+    Start-Sleep -Milliseconds 80
+    $foreground = [CAATVCastPageWindow]::GetForegroundWindow()
+    $isForeground = $foreground -eq $h
+    $rect = New-Object 'CAATVCastPageWindow+RECT'
+    $rectOK = [CAATVCastPageWindow]::GetWindowRect($h, [ref]$rect)
+    $centerX = [int](($rect.Left + $rect.Right) / 2)
+    $centerY = [int](($rect.Top + $rect.Bottom) / 2)
+    $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight)
+    $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX))
+    $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY))
+    $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight)
+    $windowCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]($rect.Right - $rect.Left) * [double]($rect.Bottom - $rect.Top))
+    $visible = [CAATVCastPageWindow]::IsWindowVisible($h)
+    $geometryPass = $moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90 -and $windowCoverage -ge 0.90
+    if ($geometryPass -and $isForeground) {
+      Write-Output ('CAATV_CAST_PAGE_PID=' + [string]$p.Id)
+      exit 0
+    }
+    if ($geometryPass -and ((-not $focusRequested) -or (-not $isForeground))) { $focusFailureObserved = $true }
+    $result = 2
+  }
+  Start-Sleep -Milliseconds 120
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($focusFailureObserved) { exit 5 }
+exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height, castPageProfileAmbiguousProcessExit)
 	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -1162,6 +1333,16 @@ func (w *WindowsExecutor) focusCastPageInputWindow(ctx context.Context, hwnd uin
 			if err := w.verifyCastPageInputWindow(hwnd, pid, created); err == nil {
 				return nil
 			}
+		}
+		if attempt == 0 {
+			if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
+				return w.requireCastPageRebind("已绑定的网页投屏窗口已失效", err)
+			}
+			// Windows may reject a foreground request that originates from a phone
+			// because the sidecar has no recent local input. Tao/WebView uses the same
+			// bounded Alt pulse before retrying; exact HWND verification below remains
+			// mandatory, so the pulse cannot redirect input to another application.
+			tapVirtualKey(virtualKeyMenu)
 		}
 	}
 	if !focusAccepted {

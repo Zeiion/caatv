@@ -28,6 +28,9 @@ let castMediaProgressSeconds = 0;
 let castMediaProgressSamples = 0;
 let castMediaHealthyGeneration = -1;
 let castGateActive = false;
+let castSoundBlocked = false;
+let castMediaStalled = false;
+let castMediaStalledAt = Number.NaN;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 const CAST_MEDIA_MAX_RETRY = 3;
 const CAST_MEDIA_HEALTHY_PROGRESS_SECONDS = 1;
@@ -153,37 +156,50 @@ function bindReceiverStateEvents() {
   const video = castUI.video;
   video.addEventListener("loadedmetadata", () => {
     applyCastResume();
-    reportReceiverState("loaded", true);
+    reportReceiverState(currentReceiverStatus(), true);
   });
-  video.addEventListener("durationchange", () => reportReceiverState("loaded", true));
+  video.addEventListener("durationchange", () => reportReceiverState(currentReceiverStatus(), true));
   video.addEventListener("canplay", () => {
-    reportReceiverState(video.paused ? "loaded" : "playing", true);
+    reportReceiverState(currentReceiverStatus(), true);
   });
   video.addEventListener("play", () => {
-    reportReceiverState("playing", true);
+    reportReceiverState(currentReceiverStatus(), true);
   });
   video.addEventListener("pause", () => {
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
     reportReceiverState(video.ended ? "ended" : "paused", true);
   });
   video.addEventListener("ended", () => reportReceiverState("ended", true));
   video.addEventListener("waiting", () => {
+    castMediaStalled = true;
+    castMediaStalledAt = Number(video.currentTime);
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
     reportReceiverState("loading", true);
   });
   video.addEventListener("stalled", () => {
+    castMediaStalled = true;
+    castMediaStalledAt = Number(video.currentTime);
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
+    reportReceiverState("loading", true);
   });
   video.addEventListener("seeking", () => {
     clearCastSoundProgressGuard();
     resetCastMediaProgressWindow();
   });
   video.addEventListener("timeupdate", () => {
+    const currentTime = Number(video.currentTime);
+    if (castMediaStalled && Number.isFinite(currentTime) &&
+        (!Number.isFinite(castMediaStalledAt) || currentTime - castMediaStalledAt > 0.05)) {
+      castMediaStalled = false;
+      castMediaStalledAt = Number.NaN;
+    }
     observeCastMediaProgress();
-    reportReceiverState(video.paused ? "paused" : "playing");
+    reportReceiverState(currentReceiverStatus());
   });
   video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
   video.addEventListener("error", handleCastMediaError);
@@ -371,6 +387,9 @@ function renderCastStatus(status) {
     window.clearTimeout(castMediaRetryTimer);
     castMediaRetry = 0;
     castResumeTarget = 0;
+    castSoundBlocked = false;
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
     hideCastGate();
     closeDedicatedReceiverWindow();
     return;
@@ -413,6 +432,9 @@ function loadCastTarget(status) {
     // Try sound-on for every new media so the computer auto-plays with audio
     // whenever the browser allows it (e.g. launched with the autoplay flag).
     destroyCastMediaEngine();
+    castSoundBlocked = false;
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
     castUI.video.muted = false;
     syncCastVideoVolumeState(castUI.video);
     reportReceiverState("loading", true);
@@ -698,11 +720,15 @@ function playCastVideo() {
   }
   promise
     .then(() => {
-      hideCastGate();
-      reportReceiverState("playing", true);
+      if (guardTarget.audible) {
+        castSoundBlocked = false;
+        hideCastGate();
+      }
+      reportReceiverState(currentReceiverStatus(), true);
       armCastSoundProgressGuard(guardTarget);
     })
     .catch(() => {
+      castSoundBlocked = true;
       video.muted = true;
       syncCastVideoVolumeState(video);
       const muted = video.play();
@@ -713,7 +739,7 @@ function playCastVideo() {
       muted
         .then(() => {
           showCastGate("unmute");
-          reportReceiverState("playing", true);
+          reportReceiverState(currentReceiverStatus(), true);
         })
         .catch((error) => {
           showCastGate("play");
@@ -747,17 +773,18 @@ function armCastSoundProgressGuard(target) {
       return;
     }
     video.muted = true;
+    castSoundBlocked = true;
     syncCastVideoVolumeState(video);
     const muted = video.play();
     if (!muted?.catch) {
       showCastGate("unmute");
-      reportReceiverState("playing", true);
+      reportReceiverState(currentReceiverStatus(), true);
       return;
     }
     muted
       .then(() => {
         showCastGate("unmute");
-        reportReceiverState("playing", true);
+        reportReceiverState(currentReceiverStatus(), true);
       })
       .catch(() => {
         video.muted = false;
@@ -817,9 +844,11 @@ function resumeCastSound() {
   video.muted = false;
   syncCastVideoVolumeState(video);
   video.play().then(() => {
+    castSoundBlocked = false;
     hideCastGate();
     reportReceiverState(video.paused ? "paused" : "playing", true);
   }).catch(() => {
+    castSoundBlocked = true;
     video.muted = true;
     syncCastVideoVolumeState(video);
     video.play().catch(() => {});
@@ -1003,12 +1032,19 @@ function setCastVideoVolume(video, delta, title) {
     video.muted = false;
   }
   syncCastVideoVolumeState(video);
+  if (next > 0 && castSoundBlocked) {
+    resumeCastSound();
+  }
   reportReceiverState(currentReceiverStatus(), true);
   showCastOsd(`投屏控制：${delta >= 0 ? "volume_up" : "volume_down"}`, "接收页", castVideoVolumeDescriptor(title));
 }
 
 function toggleCastVideoMute(video) {
   if (!isLocalCastVideoVisible(video)) {
+    return;
+  }
+  if (video.muted && castSoundBlocked) {
+    resumeCastSound();
     return;
   }
   video.muted = !video.muted;
@@ -1070,6 +1106,7 @@ function reportReceiverState(status, force = false, error = "") {
         playbackEngine: castAdaptiveKind,
         muted: Boolean(castUI.video.muted),
         volume: Math.min(1, Math.max(0, castUI.video.volume)),
+        soundBlocked: castSoundBlocked,
       };
     } else {
       payload.clearReceiverMediaEvidence = true;
@@ -1122,7 +1159,7 @@ function currentReceiverStatus() {
   if (video.ended) {
     return "ended";
   }
-  if (video.readyState < 2) {
+  if (castMediaStalled || video.readyState < 2) {
     return "loading";
   }
   return video.paused ? "paused" : "playing";
