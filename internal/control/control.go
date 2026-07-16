@@ -98,6 +98,27 @@ type CastExternalPresenter interface {
 	CloseCastExternal(ctx context.Context) error
 }
 
+// CastExternalInputBinding is an exact, point-in-time identity for the page
+// window protected by the Windows input guard. ProcessCreatedFileTime is the
+// native Windows process creation FILETIME token, not a wall-clock timestamp.
+type CastExternalInputBinding struct {
+	ProfilePath            string `json:"profilePath"`
+	ExecutablePath         string `json:"executablePath"`
+	ProcessID              uint32 `json:"processId"`
+	ProcessCreatedFileTime uint64 `json:"processCreatedFileTime"`
+	WindowHandle           uint64 `json:"windowHandle"`
+	WindowX                int    `json:"windowX"`
+	WindowY                int    `json:"windowY"`
+	WindowWidth            int    `json:"windowWidth"`
+	WindowHeight           int    `json:"windowHeight"`
+}
+
+// CastExternalInputBindingReporter verifies and reports the exact page window
+// currently protected by the input guard without injecting any user input.
+type CastExternalInputBindingReporter interface {
+	CurrentCastExternalInputBinding(ctx context.Context) (CastExternalInputBinding, error)
+}
+
 type ForegroundWindowInfo struct {
 	Title        string `json:"title"`
 	Process      string `json:"process,omitempty"`

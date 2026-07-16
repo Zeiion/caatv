@@ -118,7 +118,13 @@ async function handleTauriContentProbe(event) {
     const heartbeatResponse = await fetch("/api/cast/receiver", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ id: requestedID, status: "loading" }),
+      body: JSON.stringify({
+        id: requestedID,
+        receiverKind: "tauri",
+        presentationSeq: requestedSeq,
+        status: "loading",
+        contentReadyHeartbeat: true,
+      }),
     });
     if (!heartbeatResponse.ok) {
       return;
@@ -406,6 +412,7 @@ function loadCastTarget(status) {
     castResumeTarget = Number(status.positionSeconds) || 0;
     // Try sound-on for every new media so the computer auto-plays with audio
     // whenever the browser allows it (e.g. launched with the autoplay flag).
+    destroyCastMediaEngine();
     castUI.video.muted = false;
     syncCastVideoVolumeState(castUI.video);
     reportReceiverState("loading", true);
@@ -455,7 +462,6 @@ function castMediaEngineKind(status) {
 }
 
 function loadCastMediaSource(status) {
-  destroyCastMediaEngine();
   const video = castUI.video;
   const kind = castMediaEngineKind(status);
   const generation = castAdaptiveGeneration;
@@ -1059,6 +1065,15 @@ function reportReceiverState(status, force = false, error = "") {
     payload.error = error;
   }
   if (!castUI.video.classList.contains("hidden")) {
+    if (["native", "hls", "dash"].includes(castAdaptiveKind) && Number.isFinite(castUI.video.volume)) {
+      payload.receiverMediaEvidence = {
+        playbackEngine: castAdaptiveKind,
+        muted: Boolean(castUI.video.muted),
+        volume: Math.min(1, Math.max(0, castUI.video.volume)),
+      };
+    } else {
+      payload.clearReceiverMediaEvidence = true;
+    }
     if (Number.isFinite(castUI.video.currentTime)) {
       payload.positionSeconds = castUI.video.currentTime;
     }
@@ -1122,14 +1137,17 @@ function reportReceiverClosing() {
   if (!activeMediaOwner && !inactiveReceiver) {
     return;
   }
-  const payload = JSON.stringify({
+  const closing = {
     id: activeMediaOwner ? castStatus.id : "",
     receiverKind: CAST_RECEIVER_KIND,
     status: activeMediaOwner ? "stopped" : "offline",
     error: activeMediaOwner ? "投屏接收页已关闭" : "",
     presentationSeq: activeMediaOwner ? CAST_PRESENTATION_SEQ : 0,
-  });
-  navigator.sendBeacon("/api/cast/receiver", new Blob([payload], { type: "application/json" }));
+  };
+  if (activeMediaOwner) {
+    closing.clearReceiverMediaEvidence = true;
+  }
+  navigator.sendBeacon("/api/cast/receiver", new Blob([JSON.stringify(closing)], { type: "application/json" }));
 }
 
 function castReceiverOwns(status) {

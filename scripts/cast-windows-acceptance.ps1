@@ -12,24 +12,46 @@
 param(
   [string]$BaseUrl = "http://127.0.0.1:4545",
   [string]$Token = "",
-  [string]$MediaUrl = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+  [string]$MediaUrl = "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4",
   [string]$PageUrl = "",
   [string]$StartDisplay = "",
   [string]$HandoffDisplay = "",
   [ValidateSet("auto", "chrome", "msedge", "brave", "chromium")]
   [string]$ExpectedBrowser = "auto",
+  [ValidateSet("auto", "tauri", "browser")]
+  [string]$ExpectedMediaReceiver = "auto",
+  [ValidateSet("auto", "mp4", "hls", "dash")]
+  [string]$ExpectedMediaType = "auto",
   [ValidateRange(8, 120)]
   [int]$WaitSeconds = 25,
   [switch]$SkipMedia,
   [switch]$SkipPage,
   [switch]$NonInteractive,
   [switch]$RequireTauriHidden,
+  [switch]$RequireTauriTrayHidden,
   [switch]$RequireNegativeCoordinates,
-  [string]$ReportPath = ""
+  [string]$InstallerPath = "",
+  [switch]$RequireProvenance,
+  [switch]$RequireNsisInstall,
+  [switch]$UseLocalBrowserReceiverFallback,
+  [switch]$ExitCleanupOnly,
+  [ValidateRange(10, 300)]
+  [int]$ExitWaitSeconds = 45,
+  [string]$ReportPath = "",
+  [switch]$ProbeMediaTimelineGate,
+  [switch]$ProbeMediaContracts,
+  [switch]$ProbeWindowsContracts
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = "Stop"
+
+if ($RequireTauriTrayHidden) {
+  $RequireTauriHidden = $true
+}
+if ($RequireNsisInstall -or $UseLocalBrowserReceiverFallback) {
+  $RequireProvenance = $true
+}
 
 $BaseUrl = $BaseUrl.TrimEnd("/")
 if ([string]::IsNullOrWhiteSpace($PageUrl)) {
@@ -58,6 +80,14 @@ $script:AcceptanceScriptPath = [string]$PSCommandPath
 $script:ProvenanceStart = $null
 $script:ProvenanceEnd = $null
 $script:ProvenanceFinalized = $false
+$script:ResolvedMediaType = $null
+$script:MediaReceiverContract = $null
+$script:MediaPlaybackContract = $null
+$script:MediaAudioTelemetry = $null
+$script:RuntimeLinkEvidence = $null
+$script:NsisInstallEvidence = $null
+$script:BrowserReceiverFallback = $null
+$script:BrowserReceiverLeaseToken = ""
 
 function Write-Step {
   param([string]$Message)
@@ -176,6 +206,94 @@ function Invoke-CaatvJson {
     return Invoke-RestMethod @parameters
   } catch {
     throw (Format-RequestError $_)
+  }
+}
+
+function Invoke-CaatvRawJson {
+  param(
+    [ValidateSet("GET", "POST")]
+    [string]$Method,
+    [string]$Path,
+    [object]$Body = $null,
+    [int]$TimeoutSec = 12,
+    [switch]$WithoutToken
+  )
+  $headers = @{ Accept = "application/json" }
+  if (-not $WithoutToken -and -not [string]::IsNullOrWhiteSpace($Token)) {
+    $headers["X-CAATV-Token"] = $Token
+  }
+  $parameters = @{
+    Uri = "$BaseUrl$Path"
+    Method = $Method
+    Headers = $headers
+    TimeoutSec = $TimeoutSec
+    UseBasicParsing = $true
+  }
+  if ($null -ne $Body) {
+    $parameters["ContentType"] = "application/json; charset=utf-8"
+    $parameters["Body"] = ($Body | ConvertTo-Json -Depth 8 -Compress)
+  }
+  try {
+    $response = Invoke-WebRequest @parameters
+    return [pscustomobject][ordered]@{
+      statusCode = [int]$response.StatusCode
+      body = [string]$response.Content
+      rejected = $false
+      error = $null
+    }
+  } catch {
+    $response = Get-ObjectValue $_.Exception "Response"
+    $statusCode = 0
+    $bodyText = ""
+    if ($null -ne $response) {
+      try {
+        $statusCode = [int](Get-ObjectValue $response "StatusCode" 0)
+      } catch {
+        $statusCode = 0
+      }
+      try {
+        $stream = $response.GetResponseStream()
+        if ($null -ne $stream) {
+          $reader = New-Object IO.StreamReader($stream)
+          try {
+            $bodyText = $reader.ReadToEnd()
+          } finally {
+            $reader.Dispose()
+          }
+        }
+      } catch {
+        $bodyText = ""
+      }
+    }
+    return [pscustomobject][ordered]@{
+      statusCode = $statusCode
+      body = $bodyText
+      rejected = $statusCode -ge 400 -and $statusCode -lt 500
+      error = [string]$_.Exception.Message
+    }
+  }
+}
+
+function Invoke-NegativeAcceptance {
+  Write-Step "Verify invalid-session and invalid-pairing rejection"
+  $sessionProbe = Invoke-CaatvRawJson "POST" "/api/cast/control" @{
+    id = "caatv-acceptance-no-session"
+    action = "pause"
+  } 8
+  if ([bool](Get-ObjectValue $sessionProbe "rejected" $false)) {
+    Add-Result "negative.no-session" "PASS" "A cast control request without a current matching session was rejected" $sessionProbe
+  } else {
+    Add-Result "negative.no-session" "FAIL" "A cast control request without a current matching session was not rejected with HTTP 4xx" $sessionProbe
+  }
+
+  $pairProbe = Invoke-CaatvRawJson "POST" "/api/pair" @{
+    code = "caatv-intentionally-invalid-pin"
+    label = "CAATV acceptance negative probe"
+  } 8 -WithoutToken
+  if ([bool](Get-ObjectValue $pairProbe "rejected" $false)) {
+    Add-Result "negative.invalid-pin" "PASS" "An intentionally invalid pairing code was rejected" $pairProbe
+  } else {
+    Add-Result "negative.invalid-pin" "FAIL" "An intentionally invalid pairing code was not rejected with HTTP 4xx" $pairProbe
   }
 }
 
@@ -346,6 +464,8 @@ namespace CAATVAcceptance {
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
@@ -359,7 +479,16 @@ namespace CAATVAcceptance {
 	private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
 	[DllImport("user32.dll")]
 	private static extern uint GetDpiForWindow(IntPtr hWnd);
-
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int command);
+    [DllImport("user32.dll")]
+    private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
 	public static bool EnablePerMonitorV2() {
 	  try { return SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero; } catch (EntryPointNotFoundException) { return false; }
 	}
@@ -367,6 +496,29 @@ namespace CAATVAcceptance {
 	private static int ReadDpi(IntPtr hWnd) {
 	  try { return (int)GetDpiForWindow(hWnd); } catch (EntryPointNotFoundException) { return 0; }
 	}
+
+    public static long ForegroundHandle() {
+      return GetForegroundWindow().ToInt64();
+    }
+
+    public static int ProcessIdForWindow(long handle) {
+      uint processId;
+      GetWindowThreadProcessId(new IntPtr(handle), out processId);
+      return (int)processId;
+    }
+
+    public static bool PresentWindow(long handle, int x, int y, int width, int height) {
+      var hWnd = new IntPtr(handle);
+      ShowWindowAsync(hWnd, 9);
+      var moved = MoveWindow(hWnd, x, y, width, height, true);
+      ShowWindowAsync(hWnd, 3);
+      var top = SetWindowPos(hWnd, new IntPtr(-1), x, y, width, height, 0x0040);
+      var untop = SetWindowPos(hWnd, new IntPtr(-2), x, y, width, height, 0x0040);
+      BringWindowToTop(hWnd);
+      SetForegroundWindow(hWnd);
+      System.Threading.Thread.Sleep(80);
+      return moved && top && untop && GetForegroundWindow() == hWnd;
+    }
 
     public static WindowSnapshot[] ForProcess(int wantedProcessId) {
       var result = new List<WindowSnapshot>();
@@ -410,17 +562,406 @@ namespace CAATVAcceptance {
 	}
 }
 
+function Get-CanonicalPath {
+  param([AllowNull()][object]$Path)
+  $value = ([string]$Path).Trim().Trim('"')
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    return ""
+  }
+  try {
+    return [IO.Path]::GetFullPath($value).TrimEnd('\')
+  } catch {
+    return ""
+  }
+}
+
+function Get-StringSha256 {
+  param([AllowNull()][object]$Value)
+  $text = [string]$Value
+  if ([string]::IsNullOrWhiteSpace($text)) {
+    return ""
+  }
+  $algorithm = [Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+    return ([BitConverter]::ToString($algorithm.ComputeHash($bytes))).Replace("-", "")
+  } finally {
+    $algorithm.Dispose()
+  }
+}
+
+function Convert-CimCreationDateToFileTime {
+  param([AllowNull()][object]$CreationDate)
+  if ($null -eq $CreationDate) {
+    return 0L
+  }
+  try {
+    $date = $null
+    if ($CreationDate -is [DateTime]) {
+      $date = [DateTime]$CreationDate
+    } else {
+      $date = [Management.ManagementDateTimeConverter]::ToDateTime([string]$CreationDate)
+    }
+    return [long]$date.ToUniversalTime().ToFileTimeUtc()
+  } catch {
+    return 0L
+  }
+}
+
+function Get-ProcessCreationFileTime {
+  param(
+    [int]$ProcessId,
+    [AllowNull()][object]$CimCreationDate = $null
+  )
+  if ($ProcessId -gt 0) {
+    $native = $null
+    try {
+      $native = Get-Process -Id $ProcessId -ErrorAction Stop
+      return [long]$native.StartTime.ToUniversalTime().ToFileTimeUtc()
+    } catch {
+      $null = $_
+    } finally {
+      if ($null -ne $native) {
+        $native.Dispose()
+      }
+    }
+  }
+  return Convert-CimCreationDateToFileTime $CimCreationDate
+}
+
+function Initialize-WindowsCommandLineParser {
+  if ("CAATVAcceptance.WindowsCommandLine" -as [type]) {
+    return
+  }
+  Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace CAATVAcceptance {
+  public static class WindowsCommandLine {
+    [DllImport("shell32.dll", SetLastError = true)]
+    private static extern IntPtr CommandLineToArgvW(
+      [MarshalAs(UnmanagedType.LPWStr)] string commandLine,
+      out int argumentCount
+    );
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    private static bool IsSeparator(char value) {
+      return value == ' ' || value == '\t';
+    }
+
+    public static string[] ParseManaged(string commandLine) {
+      if (String.IsNullOrWhiteSpace(commandLine)) {
+        return new string[0];
+      }
+      List<string> arguments = new List<string>();
+      int index = 0;
+      while (index < commandLine.Length) {
+        while (index < commandLine.Length && IsSeparator(commandLine[index])) {
+          index++;
+        }
+        if (index >= commandLine.Length) {
+          break;
+        }
+        StringBuilder argument = new StringBuilder();
+        bool inQuotes = false;
+        while (index < commandLine.Length) {
+          char current = commandLine[index];
+          if (!inQuotes && IsSeparator(current)) {
+            break;
+          }
+          if (current == '\\') {
+            int slashStart = index;
+            while (index < commandLine.Length && commandLine[index] == '\\') {
+              index++;
+            }
+            int slashCount = index - slashStart;
+            if (index < commandLine.Length && commandLine[index] == '"') {
+              argument.Append('\\', slashCount / 2);
+              if ((slashCount % 2) == 1) {
+                argument.Append('"');
+                index++;
+              } else {
+                index++;
+                if (inQuotes && index < commandLine.Length && commandLine[index] == '"') {
+                  argument.Append('"');
+                  index++;
+                } else {
+                  inQuotes = !inQuotes;
+                }
+              }
+            } else {
+              argument.Append('\\', slashCount);
+            }
+            continue;
+          }
+          if (current == '"') {
+            index++;
+            if (inQuotes && index < commandLine.Length && commandLine[index] == '"') {
+              argument.Append('"');
+              index++;
+            } else {
+              inQuotes = !inQuotes;
+            }
+            continue;
+          }
+          argument.Append(current);
+          index++;
+        }
+        arguments.Add(argument.ToString());
+        while (index < commandLine.Length && IsSeparator(commandLine[index])) {
+          index++;
+        }
+      }
+      return arguments.ToArray();
+    }
+
+    private static string[] ParseNative(string commandLine) {
+      int argumentCount;
+      IntPtr argumentVector = CommandLineToArgvW(commandLine, out argumentCount);
+      if (argumentVector == IntPtr.Zero) {
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      }
+      try {
+        string[] arguments = new string[argumentCount];
+        for (int index = 0; index < argumentCount; index++) {
+          IntPtr argument = Marshal.ReadIntPtr(argumentVector, index * IntPtr.Size);
+          arguments[index] = Marshal.PtrToStringUni(argument) ?? String.Empty;
+        }
+        return arguments;
+      } finally {
+        LocalFree(argumentVector);
+      }
+    }
+
+    public static string[] ParseValidated(string commandLine) {
+      string[] managed = ParseManaged(commandLine);
+      if (Environment.OSVersion.Platform != PlatformID.Win32NT) {
+        return managed;
+      }
+      string[] native = ParseNative(commandLine);
+      if (managed.Length != native.Length) {
+        throw new InvalidOperationException("Managed Windows argv parser disagrees with CommandLineToArgvW");
+      }
+      for (int index = 0; index < managed.Length; index++) {
+        if (!StringComparer.Ordinal.Equals(managed[index], native[index])) {
+          throw new InvalidOperationException("Managed Windows argv parser disagrees with CommandLineToArgvW");
+        }
+      }
+      return managed;
+    }
+  }
+}
+"@
+}
+
+function Test-ExactUserDataDirArgument {
+  param(
+    [AllowNull()][object]$CommandLine,
+    [AllowNull()][object]$ProfilePath
+  )
+  $command = [string]$CommandLine
+  $canonicalProfile = Get-CanonicalPath $ProfilePath
+  if ([string]::IsNullOrWhiteSpace($command) -or [string]::IsNullOrWhiteSpace($canonicalProfile)) {
+    return $false
+  }
+  Initialize-WindowsCommandLineParser
+  try {
+    $arguments = @([CAATVAcceptance.WindowsCommandLine]::ParseValidated($command))
+  } catch {
+    return $false
+  }
+  $matchCount = 0
+  $matchedValue = ""
+  $prefix = "--user-data-dir="
+  for ($index = 1; $index -lt $arguments.Count; $index++) {
+    $argument = [string]$arguments[$index]
+    if ($argument.Equals("--", [StringComparison]::Ordinal)) {
+      break
+    }
+    if ($argument.Equals("--user-data-dir", [StringComparison]::Ordinal)) {
+      $matchCount++
+      $matchedValue = ""
+      continue
+    }
+    if ($argument.StartsWith($prefix, [StringComparison]::Ordinal)) {
+      $matchCount++
+      $matchedValue = $argument.Substring($prefix.Length)
+    }
+  }
+  return ($matchCount -eq 1) -and $matchedValue.Equals($canonicalProfile, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-InstalledBrowserByExecutablePath {
+  param([AllowNull()][object]$ExecutablePath)
+  $actualPath = Get-CanonicalPath $ExecutablePath
+  if ([string]::IsNullOrWhiteSpace($actualPath)) {
+    return @()
+  }
+  return @($script:InstalledBrowsers | Where-Object {
+    $candidatePath = Get-CanonicalPath (Get-ObjectValue $_ "path" "")
+    -not [string]::IsNullOrWhiteSpace($candidatePath) -and
+    $candidatePath.Equals($actualPath, [StringComparison]::OrdinalIgnoreCase)
+  })
+}
+
+function Convert-CimBrowserProcessEvidence {
+  param(
+    [object]$Process,
+    [string]$ProfilePath
+  )
+  $executablePath = Get-CanonicalPath (Get-ObjectValue $Process "ExecutablePath" "")
+  $installedMatches = @(Get-InstalledBrowserByExecutablePath $executablePath)
+  $processID = [int](Get-ObjectValue $Process "ProcessId" 0)
+  return [pscustomobject][ordered]@{
+    processId = $processID
+    parentProcessId = [int](Get-ObjectValue $Process "ParentProcessId" 0)
+    processCreationFileTime = Get-ProcessCreationFileTime $processID (Get-ObjectValue $Process "CreationDate")
+    name = [string](Get-ObjectValue $Process "Name" "")
+    browser = if ($installedMatches.Count -eq 1) { [string](Get-ObjectValue $installedMatches[0] "name" "") } else { "" }
+    executablePath = $executablePath
+    commandLine = [string](Get-ObjectValue $Process "CommandLine" "")
+    profilePath = Get-CanonicalPath $ProfilePath
+    installedBrowserMatchCount = $installedMatches.Count
+  }
+}
+
+function Test-ExactProfileProcessIdentity {
+  param(
+    [object]$Process,
+    [object]$Expected,
+    [string]$ProfilePath
+  )
+  $actual = Convert-CimBrowserProcessEvidence $Process $ProfilePath
+  $expectedProcessID = [int](Get-ObjectValue $Expected "processId" 0)
+  $expectedCreation = [long](Get-ObjectValue $Expected "processCreationFileTime" 0)
+  $expectedPath = Get-CanonicalPath (Get-ObjectValue $Expected "executablePath" "")
+  $expectedBrowser = [string](Get-ObjectValue $Expected "browser" "")
+  $commandMatches = Test-ExactUserDataDirArgument (Get-ObjectValue $Process "CommandLine" "") $ProfilePath
+  $pathMatches = (
+    -not [string]::IsNullOrWhiteSpace($expectedPath) -and
+    ([string](Get-ObjectValue $actual "executablePath" "")).Equals($expectedPath, [StringComparison]::OrdinalIgnoreCase)
+  )
+  $browserMatches = (
+    -not [string]::IsNullOrWhiteSpace($expectedBrowser) -and
+    [string](Get-ObjectValue $actual "browser" "") -eq $expectedBrowser -and
+    [int](Get-ObjectValue $actual "installedBrowserMatchCount" 0) -eq 1
+  )
+  $creationMatches = $expectedCreation -gt 0 -and [long](Get-ObjectValue $actual "processCreationFileTime" 0) -eq $expectedCreation
+  $pass = $expectedProcessID -gt 0 -and [int](Get-ObjectValue $actual "processId" 0) -eq $expectedProcessID -and $creationMatches -and $pathMatches -and $browserMatches -and $commandMatches
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    expected = $Expected
+    actual = $actual
+    commandMatches = $commandMatches
+    pathMatches = $pathMatches
+    browserMatches = $browserMatches
+    creationMatches = $creationMatches
+  }
+}
+
+function Stop-ExactProfileProcess {
+  param(
+    [object]$Expected,
+    [string]$ProfileLeaf
+  )
+  $processID = [int](Get-ObjectValue $Expected "processId" 0)
+  $profilePath = Get-CanonicalPath (Join-Path ([IO.Path]::GetTempPath()) $ProfileLeaf)
+  if ($processID -le 0) {
+    return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "invalid-process-id"; expected = $Expected }
+  }
+  $fresh = $null
+  try {
+    $fresh = @(Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $processID) -ErrorAction Stop | Select-Object -First 1)[0]
+  } catch {
+    return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "identity-query-failed"; expected = $Expected; error = [string]$_.Exception.Message }
+  }
+  if ($null -eq $fresh) {
+    return [pscustomobject][ordered]@{ pass = $true; killed = $false; alreadyGone = $true; reasonCode = "already-gone"; expected = $Expected }
+  }
+  $firstIdentity = Test-ExactProfileProcessIdentity $fresh $Expected $profilePath
+  if (-not [bool](Get-ObjectValue $firstIdentity "pass" $false)) {
+    return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "identity-mismatch"; identity = $firstIdentity }
+  }
+  $native = $null
+  try {
+    $native = Get-Process -Id $processID -ErrorAction Stop
+    $nativePath = Get-CanonicalPath (Get-ObjectValue $native "Path" "")
+    $nativeCreation = [long]$native.StartTime.ToUniversalTime().ToFileTimeUtc()
+    $expectedPath = Get-CanonicalPath (Get-ObjectValue $Expected "executablePath" "")
+    $expectedCreation = [long](Get-ObjectValue $Expected "processCreationFileTime" 0)
+    if (-not $nativePath.Equals($expectedPath, [StringComparison]::OrdinalIgnoreCase) -or $nativeCreation -ne $expectedCreation) {
+      return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "native-identity-mismatch"; identity = $firstIdentity; nativePath = $nativePath; nativeCreationFileTime = $nativeCreation }
+    }
+    $nativeHandle = $native.Handle
+    if ($nativeHandle -eq [IntPtr]::Zero) {
+      throw "Could not acquire a stable process handle"
+    }
+    $freshAgain = @(Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $processID) -ErrorAction Stop | Select-Object -First 1)[0]
+    if ($null -eq $freshAgain) {
+      return [pscustomobject][ordered]@{ pass = $true; killed = $false; alreadyGone = $true; reasonCode = "gone-before-kill"; identity = $firstIdentity }
+    }
+    $secondIdentity = Test-ExactProfileProcessIdentity $freshAgain $Expected $profilePath
+    if (-not [bool](Get-ObjectValue $secondIdentity "pass" $false)) {
+      return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "identity-changed-before-kill"; identity = $secondIdentity }
+    }
+    $native.Kill()
+    [void]$native.WaitForExit(5000)
+    return [pscustomobject][ordered]@{ pass = $true; killed = $true; alreadyGone = $false; reasonCode = "killed-exact-handle"; identity = $secondIdentity }
+  } catch {
+    return [pscustomobject][ordered]@{ pass = $false; killed = $false; alreadyGone = $false; reasonCode = "handle-kill-failed"; identity = $firstIdentity; error = [string]$_.Exception.Message }
+  } finally {
+    if ($null -ne $native) {
+      $native.Dispose()
+    }
+  }
+}
+
+function Clear-ExactProfileProcesses {
+  param([string]$ProfileLeaf)
+  $profilePath = Get-CanonicalPath (Join-Path ([IO.Path]::GetTempPath()) $ProfileLeaf)
+  $initial = Get-CimProcessesByProfile $ProfileLeaf
+  $identities = @((Get-ObjectValue $initial "processes" @()))
+  $results = @()
+  if ([bool](Get-ObjectValue $initial "querySucceeded" $false)) {
+    foreach ($identity in $identities) {
+      $results += Stop-ExactProfileProcess $identity $ProfileLeaf
+    }
+  }
+  $remaining = Wait-ProfileProcessesGone $ProfileLeaf 10
+  $failed = @($results | Where-Object { -not [bool](Get-ObjectValue $_ "pass" $false) })
+  $pass = (
+    [bool](Get-ObjectValue $initial "querySucceeded" $false) -and
+    $failed.Count -eq 0 -and
+    [bool](Get-ObjectValue $remaining "querySucceeded" $false) -and
+    @((Get-ObjectValue $remaining "processes" @())).Count -eq 0
+  )
+  return [pscustomobject][ordered]@{
+    profilePath = $profilePath
+    pass = $pass
+    identityCount = $identities.Count
+    results = $results
+    initial = $initial
+    remaining = $remaining
+  }
+}
+
 function Get-CimProcessesByProfile {
   param([string]$ProfileLeaf)
-  $profilePath = Join-Path ([IO.Path]::GetTempPath()) $ProfileLeaf
+  $profilePath = Get-CanonicalPath (Join-Path ([IO.Path]::GetTempPath()) $ProfileLeaf)
   try {
     $processes = @(
       Get-CimInstance Win32_Process -ErrorAction Stop |
         Where-Object {
           $_.Name -match "^(chrome|msedge|brave|chromium)\.exe$" -and
-          -not [string]::IsNullOrWhiteSpace($_.CommandLine) -and
-          $_.CommandLine.IndexOf($profilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        }
+          (Test-ExactUserDataDirArgument $_.CommandLine $profilePath)
+        } |
+        ForEach-Object { Convert-CimBrowserProcessEvidence $_ $profilePath }
     )
     return [pscustomobject][ordered]@{
       querySucceeded = $true
@@ -467,11 +1008,30 @@ function Get-CimProcessesByName {
   }
 }
 
+function Get-ForegroundWindowEvidence {
+  $handle = [long][CAATVAcceptance.NativeWindows]::ForegroundHandle()
+  $processID = 0
+  if ($handle -ne 0) {
+    $processID = [int][CAATVAcceptance.NativeWindows]::ProcessIdForWindow($handle)
+  }
+  return [pscustomobject][ordered]@{
+    handle = $handle
+    processId = $processID
+    capturedAt = (Get-Date).ToString("o")
+  }
+}
+
 function Get-ProcessWindows {
   param(
     [object[]]$Processes,
-    [string]$Kind
+    [string]$Kind,
+    [object]$Foreground = $null
   )
+  if ($null -eq $Foreground) {
+    $Foreground = Get-ForegroundWindowEvidence
+  }
+  $foregroundHandle = [long](Get-ObjectValue $Foreground "handle" 0)
+  $foregroundProcessID = [int](Get-ObjectValue $Foreground "processId" 0)
   $windows = @()
   foreach ($process in $Processes) {
     $pidValue = [int](Get-ObjectValue $process "ProcessId" 0)
@@ -488,8 +1048,15 @@ function Get-ProcessWindows {
       $windows += [pscustomobject][ordered]@{
         kind = $Kind
         processId = $pidValue
+        processCreationFileTime = [long](Get-ObjectValue $process "processCreationFileTime" 0)
         browser = $name
+        executablePath = Get-CanonicalPath (Get-ObjectValue $process "executablePath" "")
+        profilePath = Get-CanonicalPath (Get-ObjectValue $process "profilePath" "")
+        commandLine = [string](Get-ObjectValue $process "commandLine" "")
         handle = $window.Handle
+        isForeground = [long]$window.Handle -eq $foregroundHandle -and $pidValue -eq $foregroundProcessID
+        foregroundHandle = $foregroundHandle
+        foregroundProcessId = $foregroundProcessID
         title = $window.Title
         visible = $window.Visible
         minimized = $window.Minimized
@@ -501,6 +1068,12 @@ function Get-ProcessWindows {
         bottom = $window.Bottom
         width = $width
         height = $height
+        rect = [pscustomobject][ordered]@{
+          x = $window.Left
+          y = $window.Top
+          width = $width
+          height = $height
+        }
       }
     }
   }
@@ -510,35 +1083,9 @@ function Get-ProcessWindows {
 function Get-BrowserNameForProcess {
   param([object]$Process)
   $name = ([string](Get-ObjectValue $Process "Name" "unknown.exe")).ToLowerInvariant().Replace(".exe", "")
-  $path = ([string](Get-ObjectValue $Process "ExecutablePath" "")).ToLowerInvariant()
-  $commandLine = ([string](Get-ObjectValue $Process "CommandLine" "")).ToLowerInvariant()
-  $identity = "$path $commandLine"
-  foreach ($browser in $script:InstalledBrowsers) {
-    $candidatePath = ([string](Get-ObjectValue $browser "path" "")).ToLowerInvariant()
-    if (-not [string]::IsNullOrWhiteSpace($candidatePath) -and $identity.IndexOf($candidatePath, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-      return [string](Get-ObjectValue $browser "name" $name)
-    }
-  }
-  if ($identity -like "*\microsoft\edge\*") {
-    return "msedge"
-  }
-  if ($identity -like "*\bravesoftware\brave-browser\*") {
-    return "brave"
-  }
-  if ($identity -like "*\chromium\*") {
-    return "chromium"
-  }
-  if ($identity -like "*\google\chrome\*") {
-    return "chrome"
-  }
-  if ([string]::IsNullOrWhiteSpace($path)) {
-    $matchingCandidates = @($script:InstalledBrowsers | Where-Object {
-      $candidateLeaf = [IO.Path]::GetFileName([string](Get-ObjectValue $_ "path" ""))
-      -not [string]::IsNullOrWhiteSpace($candidateLeaf) -and $candidateLeaf.ToLowerInvariant().Replace(".exe", "") -eq $name
-    })
-    if ($matchingCandidates.Count -eq 1) {
-      return [string](Get-ObjectValue $matchingCandidates[0] "name" $name)
-    }
+  $pathMatches = @(Get-InstalledBrowserByExecutablePath (Get-ObjectValue $Process "ExecutablePath" ""))
+  if ($pathMatches.Count -eq 1) {
+    return [string](Get-ObjectValue $pathMatches[0] "name" $name)
   }
   return $name
 }
@@ -561,13 +1108,15 @@ function Get-CastWindows {
   }
   $processes = @((Get-ObjectValue $query "processes" @()))
   $windows = @()
+  $foreground = Get-ForegroundWindowEvidence
   if ([bool](Get-ObjectValue $query "querySucceeded" $false)) {
-    $windows = @(Get-ProcessWindows $processes $kind)
+    $windows = @(Get-ProcessWindows $processes $kind $foreground)
   }
   return [pscustomobject][ordered]@{
     querySucceeded = [bool](Get-ObjectValue $query "querySucceeded" $false)
     processes = $processes
     windows = $windows
+    foreground = $foreground
     error = Get-ObjectValue $query "error"
   }
 }
@@ -608,7 +1157,10 @@ function Test-WindowOnDisplay {
   $coverage = ([double]$intersectionWidth * [double]$intersectionHeight) / $windowArea
 	$displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / $displayArea
   return [pscustomobject][ordered]@{
-	pass = [bool](Get-ObjectValue $Window "visible" $false) -and -not [bool](Get-ObjectValue $Window "minimized" $false) -and $centerInside -and $coverage -ge 0.80 -and $displayCoverage -ge 0.90
+	pass = [bool](Get-ObjectValue $Window "visible" $false) -and -not [bool](Get-ObjectValue $Window "minimized" $false) -and [bool](Get-ObjectValue $Window "isForeground" $false) -and $centerInside -and $coverage -ge 0.80 -and $displayCoverage -ge 0.90
+    foreground = [bool](Get-ObjectValue $Window "isForeground" $false)
+    foregroundHandle = [long](Get-ObjectValue $Window "foregroundHandle" 0)
+    foregroundProcessId = [int](Get-ObjectValue $Window "foregroundProcessId" 0)
     centerInside = $centerInside
     coverage = [Math]::Round($coverage, 4)
 	displayCoverage = [Math]::Round($displayCoverage, 4)
@@ -770,6 +1322,7 @@ function Wait-WindowOnDisplay {
         assessment = $best
         windows = $lastWindows
         candidateWindows = $lastCandidates
+        foreground = Get-ObjectValue $lastQuery "foreground"
         queryError = $null
         statusBefore = $statusBefore
         statusAfter = $statusBefore
@@ -783,6 +1336,7 @@ function Wait-WindowOnDisplay {
         assessment = $best
         windows = $lastWindows
         candidateWindows = $lastCandidates
+        foreground = Get-ObjectValue $lastQuery "foreground"
         queryError = Get-ObjectValue $lastQuery "error"
         statusBefore = $statusBefore
         statusAfter = $statusBefore
@@ -817,6 +1371,7 @@ function Wait-WindowOnDisplay {
             assessment = $assessment
             windows = $lastWindows
             candidateWindows = $lastCandidates
+            foreground = Get-ObjectValue $lastQuery "foreground"
             queryError = $null
             statusBefore = $statusBefore
             statusAfter = $statusAfter
@@ -831,6 +1386,7 @@ function Wait-WindowOnDisplay {
             assessment = $assessment
             windows = $lastWindows
             candidateWindows = $lastCandidates
+            foreground = Get-ObjectValue $lastQuery "foreground"
             queryError = $null
             statusBefore = $statusBefore
             statusAfter = $statusAfter
@@ -848,6 +1404,7 @@ function Wait-WindowOnDisplay {
     assessment = $best
     windows = $lastWindows
     candidateWindows = $lastCandidates
+    foreground = Get-ObjectValue $lastQuery "foreground"
     queryError = Get-ObjectValue $lastQuery "error"
     statusBefore = $statusBefore
     statusAfter = $statusAfter
@@ -882,8 +1439,11 @@ function Wait-CastInactive {
 }
 
 function Wait-ProfileProcessesGone {
-  param([string]$ProfileLeaf)
-  $deadline = (Get-Date).AddSeconds(8)
+  param(
+    [string]$ProfileLeaf,
+    [int]$TimeoutSeconds = 8
+  )
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   $lastQuery = $null
   do {
     $lastQuery = Get-CimProcessesByProfile $ProfileLeaf
@@ -894,6 +1454,457 @@ function Wait-ProfileProcessesGone {
     Start-Sleep -Milliseconds 400
   } while ((Get-Date) -lt $deadline)
   return $lastQuery
+}
+
+function Test-LocalBrowserReceiverFallbackContract {
+  param(
+    [string]$URL,
+    [string]$ExpectedReceiver,
+    [string]$Browser,
+    [bool]$RequireTauri,
+    [bool]$MediaSkipped
+  )
+  $uri = $null
+  $local = $false
+  try {
+    $uri = New-Object Uri($URL)
+    $local = $uri.IsAbsoluteUri -and $uri.IsLoopback
+  } catch {
+    $local = $false
+  }
+  $receiverValid = $ExpectedReceiver.Trim().ToLowerInvariant() -eq "browser"
+  $browserValid = @("chrome", "msedge") -contains $Browser.Trim().ToLowerInvariant()
+  $pass = $local -and $receiverValid -and $browserValid -and -not $RequireTauri -and -not $MediaSkipped
+  $reasonCode = if (-not $local) {
+    "base-url-not-loopback"
+  } elseif (-not $receiverValid) {
+    "browser-receiver-not-required"
+  } elseif (-not $browserValid) {
+    "browser-selection-not-chrome-or-edge"
+  } elseif ($RequireTauri) {
+    "tauri-receiver-conflict"
+  } elseif ($MediaSkipped) {
+    "media-skipped"
+  } else {
+    "ready"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    baseUrl = $URL
+    loopback = $local
+    expectedReceiver = $ExpectedReceiver.Trim().ToLowerInvariant()
+    expectedBrowser = $Browser.Trim().ToLowerInvariant()
+    requireTauriHidden = $RequireTauri
+    skipMedia = $MediaSkipped
+  }
+}
+
+function Get-DesktopShellRuntimeIdentity {
+  param(
+    [int]$ProcessId,
+    [string]$ExpectedPath,
+    [string]$ExpectedSha256,
+    [long]$ExpectedStartTimeUtcTicks = 0,
+    [bool]$RequireResponding = $false
+  )
+  $process = $null
+  $actualPath = ""
+  $actualSha256 = ""
+  $startTimeUtcTicks = 0L
+  $responding = $false
+  $processName = ""
+  $errors = @()
+  try {
+    $process = Get-Process -Id $ProcessId -ErrorAction Stop
+    $processName = [string](Get-ObjectValue $process "ProcessName" "")
+    $actualPath = [string](Get-ObjectValue $process "Path" "")
+    $startTimeUtcTicks = [long]$process.StartTime.ToUniversalTime().Ticks
+    $responding = [bool](Get-ObjectValue $process "Responding" $false)
+  } catch {
+    $errors += [string]$_.Exception.Message
+  }
+  if (-not [string]::IsNullOrWhiteSpace($actualPath)) {
+    try {
+      $actualPath = [IO.Path]::GetFullPath($actualPath)
+      $actualSha256 = [string](Get-ObjectValue (Get-FileHash -LiteralPath $actualPath -Algorithm SHA256 -ErrorAction Stop) "Hash" "")
+    } catch {
+      $errors += [string]$_.Exception.Message
+    }
+  }
+  $normalizedExpectedPath = ""
+  try {
+    $normalizedExpectedPath = [IO.Path]::GetFullPath($ExpectedPath)
+  } catch {
+    $errors += [string]$_.Exception.Message
+  }
+  $pathMatches = (
+    -not [string]::IsNullOrWhiteSpace($normalizedExpectedPath) -and
+    -not [string]::IsNullOrWhiteSpace($actualPath) -and
+    $actualPath.Equals($normalizedExpectedPath, [StringComparison]::OrdinalIgnoreCase)
+  )
+  $hashMatches = (
+    -not [string]::IsNullOrWhiteSpace($ExpectedSha256) -and
+    -not [string]::IsNullOrWhiteSpace($actualSha256) -and
+    $actualSha256.Equals($ExpectedSha256, [StringComparison]::OrdinalIgnoreCase)
+  )
+  $startTimeMatches = $ExpectedStartTimeUtcTicks -le 0 -or $startTimeUtcTicks -eq $ExpectedStartTimeUtcTicks
+  $nameMatches = $processName.Equals("caatv-desktop-shell", [StringComparison]::OrdinalIgnoreCase)
+  $pass = (
+    $null -ne $process -and
+    $ProcessId -gt 0 -and
+    $nameMatches -and
+    $startTimeUtcTicks -gt 0 -and
+    $startTimeMatches -and
+    $pathMatches -and
+    $hashMatches -and
+    $errors.Count -eq 0 -and
+    (-not $RequireResponding -or $responding)
+  )
+  $reasonCode = if ($null -eq $process) {
+    "process-missing"
+  } elseif (-not $nameMatches) {
+    "process-name-mismatch"
+  } elseif (-not $startTimeMatches) {
+    "process-creation-mismatch"
+  } elseif (-not $pathMatches) {
+    "process-path-mismatch"
+  } elseif (-not $hashMatches) {
+    "process-hash-mismatch"
+  } elseif ($RequireResponding -and -not $responding) {
+    "process-not-responding"
+  } elseif ($errors.Count -gt 0) {
+    "identity-query-failed"
+  } else {
+    "ready"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    processId = $ProcessId
+    processName = $processName
+    startTimeUtcTicks = $startTimeUtcTicks
+    expectedStartTimeUtcTicks = $ExpectedStartTimeUtcTicks
+    executablePath = $actualPath
+    expectedExecutablePath = $normalizedExpectedPath
+    sha256 = $actualSha256
+    expectedSha256 = $ExpectedSha256
+    pathMatches = $pathMatches
+    hashMatches = $hashMatches
+    startTimeMatches = $startTimeMatches
+    responding = $responding
+    requireResponding = $RequireResponding
+    errors = $errors
+  }
+}
+
+function Enter-LocalBrowserReceiverFallback {
+  $contract = Test-LocalBrowserReceiverFallbackContract `
+    $BaseUrl `
+    $ExpectedMediaReceiver `
+    $ExpectedBrowser `
+    ([bool]$RequireTauriHidden) `
+    ([bool]$SkipMedia)
+  $script:BrowserReceiverFallback = [pscustomobject][ordered]@{
+    requested = $true
+    contract = $contract
+    selectedBrowser = $ExpectedBrowser
+    selectedBrowserPath = ""
+    launchedProcessId = 0
+    selectedWindow = $null
+    mediaCleanup = $null
+    pageSelectedBrowserPath = ""
+    pageLaunchedProcessId = 0
+    pageSelectedWindow = $null
+    pageRebindStatus = $null
+    pageInputBinding = $null
+    pageCleanup = $null
+    receiverLease = [pscustomobject][ordered]@{
+      acquired = $false
+      released = $false
+      acquire = $null
+      release = $null
+      error = ""
+    }
+  }
+  if (-not [bool](Get-ObjectValue $contract "pass" $false)) {
+    Add-Result "media.browser-fallback.precondition" "FAIL" "The local-only browser receiver fallback contract is invalid" $script:BrowserReceiverFallback
+    throw "Local browser receiver fallback precondition failed: $(Get-ObjectValue $contract 'reasonCode' '')"
+  }
+  $runtimeContract = Get-ObjectValue $script:RuntimeLinkEvidence "contract"
+  if (-not [bool](Get-ObjectValue $script:RuntimeLinkEvidence "pass" $false) -or -not [bool](Get-ObjectValue $runtimeContract "pass" $false)) {
+    Add-Result "media.browser-fallback.precondition" "FAIL" "The browser receiver fallback requires exact BaseUrl sidecar and desktop-shell provenance" $script:RuntimeLinkEvidence
+    throw "Local browser receiver fallback requires strict runtime provenance"
+  }
+  Add-Result "media.browser-fallback.precondition" "PASS" "The local-only browser receiver lease precondition and runtime provenance are complete" $script:BrowserReceiverFallback
+  try {
+    $acquire = Invoke-CaatvJson "POST" "/api/cast/acceptance/receiver" @{ action = "acquire"; receiverKind = "browser"; ttlSeconds = 900 } 8
+    $leaseToken = [string](Get-ObjectValue $acquire "token" "")
+    $receiverKind = ([string](Get-ObjectValue $acquire "receiverKind" "")).ToLowerInvariant()
+    $expiresAtText = [string](Get-ObjectValue $acquire "expiresAt" "")
+    $expiresAt = [DateTime]::MinValue
+    if (-not [DateTime]::TryParse($expiresAtText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$expiresAt)) {
+      throw "Receiver lease response has an invalid expiresAt value"
+    }
+    if ([string]::IsNullOrWhiteSpace($leaseToken) -or $receiverKind -ne "browser" -or $expiresAt.ToUniversalTime() -le (Get-Date).ToUniversalTime()) {
+      throw "Receiver lease acquire response is incomplete"
+    }
+    $script:BrowserReceiverLeaseToken = $leaseToken
+    $script:BrowserReceiverFallback.receiverLease.acquired = $true
+    $script:BrowserReceiverFallback.receiverLease.acquire = [pscustomobject][ordered]@{
+      receiverKind = $receiverKind
+      expiresAt = $expiresAt.ToUniversalTime().ToString("o")
+      tokenPresent = $true
+      tokenSha256 = Get-StringSha256 $leaseToken
+    }
+    Add-Result "media.browser-fallback.lease-acquire" "PASS" "A local acceptance receiver lease reserved the browser receiver without suspending the desktop shell" $script:BrowserReceiverFallback
+  } catch {
+    $script:BrowserReceiverFallback.receiverLease.error = [string]$_.Exception.Message
+    Add-Result "media.browser-fallback.lease-acquire" "FAIL" "The local acceptance browser receiver lease could not be acquired" $script:BrowserReceiverFallback
+    throw
+  }
+}
+
+function Select-LocalBrowserReceiver {
+  param([string]$CastId)
+  $browserMatches = @($script:InstalledBrowsers | Where-Object { [string](Get-ObjectValue $_ "name" "") -eq $ExpectedBrowser })
+  if ($browserMatches.Count -ne 1) {
+    Add-Result "media.browser-fallback.launch" "FAIL" "The requested browser selection is missing or ambiguous" @{ expectedBrowser = $ExpectedBrowser; matches = $browserMatches }
+    throw "Expected browser $ExpectedBrowser is missing or ambiguous"
+  }
+  $browserPath = Get-CanonicalPath (Get-ObjectValue $browserMatches[0] "path" "")
+  $cleanup = Clear-ExactProfileProcesses "caatv-cast-receiver"
+  $script:BrowserReceiverFallback.mediaCleanup = $cleanup
+  if (-not [bool](Get-ObjectValue $cleanup "pass" $false)) {
+    Add-Result "media.browser-fallback.launch" "FAIL" "The dedicated receiver profile could not be cleared with exact process identities before browser selection" $script:BrowserReceiverFallback
+    throw "Dedicated receiver cleanup failed before exact browser selection"
+  }
+
+  $display = $script:SelectedStartDisplay
+  $displayID = [Uri]::EscapeDataString([string](Get-ObjectValue $display "id" ""))
+  $receiverURL = "$BaseUrl/cast?caatvCast=$([Uri]::EscapeDataString($CastId))&caatvPresentationSeq=$([int](Get-ObjectValue (Invoke-CaatvJson 'GET' '/api/cast/status' $null 5) 'presentationSeq' 0))&caatvDisplay=$displayID"
+  $profileDir = Join-Path ([IO.Path]::GetTempPath()) "caatv-cast-receiver"
+  $arguments = @(
+    "--app=$receiverURL",
+    "--autoplay-policy=no-user-gesture-required",
+    "--user-data-dir=`"$profileDir`"",
+    "--start-fullscreen",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-session-crashed-bubble",
+    "--window-position=$([int](Get-ObjectValue $display 'x' 0)),$([int](Get-ObjectValue $display 'y' 0))",
+    "--window-size=$([int](Get-ObjectValue $display 'width' 0)),$([int](Get-ObjectValue $display 'height' 0))"
+  )
+  $launched = Start-Process -FilePath $browserPath -ArgumentList $arguments -PassThru -ErrorAction Stop
+  $script:BrowserReceiverFallback.selectedBrowserPath = $browserPath
+  $script:BrowserReceiverFallback.launchedProcessId = [int]$launched.Id
+
+  $deadline = (Get-Date).AddSeconds([Math]::Min($WaitSeconds, 20))
+  $selectedWindow = $null
+  $lastQuery = $null
+  do {
+    $lastQuery = Get-CastWindows "media" "browser"
+    $windowMatches = @((Get-ObjectValue $lastQuery "windows" @()) | Where-Object {
+      [string](Get-ObjectValue $_ "browser" "") -eq $ExpectedBrowser -and
+      [string]::Equals((Get-CanonicalPath (Get-ObjectValue $_ "executablePath" "")), $browserPath, [StringComparison]::OrdinalIgnoreCase) -and
+      [long](Get-ObjectValue $_ "processCreationFileTime" 0) -gt 0 -and
+      [bool](Get-ObjectValue $_ "visible" $false)
+    })
+    if ($windowMatches.Count -gt 0) {
+      $selectedWindow = Get-LargestWindow $windowMatches
+      $handle = [long](Get-ObjectValue $selectedWindow "handle" 0)
+      if ($handle -ne 0) {
+        [CAATVAcceptance.NativeWindows]::PresentWindow(
+          $handle,
+          [int](Get-ObjectValue $display "x" 0),
+          [int](Get-ObjectValue $display "y" 0),
+          [int](Get-ObjectValue $display "width" 0),
+          [int](Get-ObjectValue $display "height" 0)
+        ) | Out-Null
+        $lastQuery = Get-CastWindows "media" "browser"
+        $selectedWindow = Get-LargestWindow @((Get-ObjectValue $lastQuery "windows" @()) | Where-Object {
+          [string](Get-ObjectValue $_ "browser" "") -eq $ExpectedBrowser -and
+          [string]::Equals((Get-CanonicalPath (Get-ObjectValue $_ "executablePath" "")), $browserPath, [StringComparison]::OrdinalIgnoreCase) -and
+          [long](Get-ObjectValue $_ "processCreationFileTime" 0) -gt 0
+        })
+        $assessment = Test-WindowOnDisplay $selectedWindow $display
+        if ([bool](Get-ObjectValue $assessment "pass" $false)) {
+          break
+        }
+      }
+    }
+    $selectedWindow = $null
+    Start-Sleep -Milliseconds 300
+  } while ((Get-Date) -lt $deadline)
+  if ($null -eq $selectedWindow) {
+    Add-Result "media.browser-fallback.launch" "FAIL" "The selected browser receiver did not become the foreground target window" @{ expectedBrowser = $ExpectedBrowser; browserPath = $browserPath; receiverURL = $receiverURL; query = $lastQuery }
+    throw "Selected browser receiver did not become the foreground target window"
+  }
+  $script:BrowserReceiverFallback.selectedWindow = $selectedWindow
+  Add-Result "media.browser-fallback.launch" "PASS" "The exact local browser receiver process and foreground window were selected by path, profile, PID, and creation time" $script:BrowserReceiverFallback
+}
+
+function Select-LocalBrowserPage {
+  param([string]$CastId)
+  $browserMatches = @($script:InstalledBrowsers | Where-Object { [string](Get-ObjectValue $_ "name" "") -eq $ExpectedBrowser })
+  $precondition = [pscustomobject][ordered]@{
+    requested = [bool]$UseLocalBrowserReceiverFallback
+    baseUrl = $BaseUrl
+    loopback = $false
+    expectedBrowser = $ExpectedBrowser
+    browserMatches = $browserMatches
+  }
+  try {
+    $baseURI = New-Object Uri($BaseUrl)
+    $precondition.loopback = $baseURI.IsAbsoluteUri -and $baseURI.IsLoopback
+  } catch {
+    $precondition.loopback = $false
+  }
+  if (-not $precondition.loopback -or $browserMatches.Count -ne 1 -or -not (@("chrome", "msedge") -contains $ExpectedBrowser)) {
+    Add-Result "page.browser-fallback.precondition" "FAIL" "The local page browser selection precondition is incomplete or ambiguous" $precondition
+    throw "Exact local page browser selection precondition failed"
+  }
+  Add-Result "page.browser-fallback.precondition" "PASS" "The exact Chrome or Edge page browser is installed uniquely and BaseUrl is loopback-only" $precondition
+
+  $browserPath = Get-CanonicalPath (Get-ObjectValue $browserMatches[0] "path" "")
+  $cleanup = Clear-ExactProfileProcesses "caatv-cast-page"
+  $script:BrowserReceiverFallback.pageCleanup = $cleanup
+  if (-not [bool](Get-ObjectValue $cleanup "pass" $false)) {
+    Add-Result "page.browser-fallback.launch" "FAIL" "The dedicated page profile could not be cleared with exact process identities before browser selection" $script:BrowserReceiverFallback
+    throw "Dedicated page cleanup failed before exact browser selection"
+  }
+
+  $display = $script:SelectedStartDisplay
+  $profileDir = Join-Path ([IO.Path]::GetTempPath()) "caatv-cast-page"
+  $arguments = @(
+    "--app=$PageUrl",
+    "--new-window",
+    "--user-data-dir=`"$profileDir`"",
+    "--start-fullscreen",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-session-crashed-bubble",
+    "--window-position=$([int](Get-ObjectValue $display 'x' 0)),$([int](Get-ObjectValue $display 'y' 0))",
+    "--window-size=$([int](Get-ObjectValue $display 'width' 0)),$([int](Get-ObjectValue $display 'height' 0))"
+  )
+  $launched = Start-Process -FilePath $browserPath -ArgumentList $arguments -PassThru -ErrorAction Stop
+  $script:BrowserReceiverFallback.pageSelectedBrowserPath = $browserPath
+  $script:BrowserReceiverFallback.pageLaunchedProcessId = [int]$launched.Id
+
+  $deadline = (Get-Date).AddSeconds([Math]::Min($WaitSeconds, 20))
+  $selectedWindow = $null
+  $lastQuery = $null
+  $rebindStatus = $null
+  do {
+    $lastQuery = Get-CastWindows "page" "browser"
+    $windowMatches = @((Get-ObjectValue $lastQuery "windows" @()) | Where-Object {
+      [string](Get-ObjectValue $_ "browser" "") -eq $ExpectedBrowser -and
+      [string]::Equals((Get-CanonicalPath (Get-ObjectValue $_ "executablePath" "")), $browserPath, [StringComparison]::OrdinalIgnoreCase) -and
+      [long](Get-ObjectValue $_ "processCreationFileTime" 0) -gt 0 -and
+      [bool](Get-ObjectValue $_ "visible" $false)
+    })
+    if ($windowMatches.Count -gt 0) {
+      if ($null -eq $rebindStatus) {
+        try {
+          $rebindStatus = Invoke-CaatvJson "POST" "/api/cast/control" @{
+            id = $CastId
+            action = "rebind_page"
+          } 15
+          if (-not (Test-ActiveCastIdentity $rebindStatus $CastId)) {
+            throw "Page browser rebind response belongs to another cast"
+          }
+          if ([string](Get-ObjectValue $rebindStatus "command" "") -ne "rebind_page") {
+            throw "Page browser rebind response did not acknowledge rebind_page"
+          }
+          $pageInputBinding = Get-ObjectValue $rebindStatus "pageInputBinding"
+          if ($null -eq $pageInputBinding) {
+            throw "Page browser rebind response omitted pageInputBinding"
+          }
+          $script:BrowserReceiverFallback.pageRebindStatus = $rebindStatus
+          $script:BrowserReceiverFallback.pageInputBinding = $pageInputBinding
+        } catch {
+          Add-Result "page.browser-fallback.launch" "FAIL" "The selected page browser opened, but the backend could not rebind its PID, creation time, foreground HWND, and display" @{ expectedBrowser = $ExpectedBrowser; browserPath = $browserPath; query = $lastQuery; error = [string]$_.Exception.Message }
+          throw
+        }
+      }
+      $lastQuery = Get-CastWindows "page" "browser"
+      $selectedWindow = Get-LargestWindow @((Get-ObjectValue $lastQuery "windows" @()) | Where-Object {
+        [string](Get-ObjectValue $_ "browser" "") -eq $ExpectedBrowser -and
+        [string]::Equals((Get-CanonicalPath (Get-ObjectValue $_ "executablePath" "")), $browserPath, [StringComparison]::OrdinalIgnoreCase) -and
+        [long](Get-ObjectValue $_ "processCreationFileTime" 0) -gt 0
+      })
+      $assessment = Test-WindowOnDisplay $selectedWindow $display
+      $binding = Get-ObjectValue $script:BrowserReceiverFallback "pageInputBinding"
+      $bindingMatches = (
+        $null -ne $binding -and
+        [string](Get-ObjectValue $binding "castId" "") -eq $CastId -and
+        [int](Get-ObjectValue $binding "presentationSeq" 0) -gt 0 -and
+        [int](Get-ObjectValue $binding "presentationSeq" 0) -eq [int](Get-ObjectValue $rebindStatus "presentationSeq" 0) -and
+        [string]::Equals((Get-CanonicalPath (Get-ObjectValue $binding "profilePath" "")), (Get-CanonicalPath $profileDir), [StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals((Get-CanonicalPath (Get-ObjectValue $binding "executablePath" "")), $browserPath, [StringComparison]::OrdinalIgnoreCase) -and
+        [int](Get-ObjectValue $binding "processId" 0) -eq [int](Get-ObjectValue $selectedWindow "processId" 0) -and
+        [long](Get-ObjectValue $binding "processCreatedFileTime" 0) -eq [long](Get-ObjectValue $selectedWindow "processCreationFileTime" 0) -and
+        [long](Get-ObjectValue $binding "windowHandle" 0) -eq [long](Get-ObjectValue $selectedWindow "handle" 0) -and
+        [int](Get-ObjectValue $binding "windowX" 0) -eq [int](Get-ObjectValue $selectedWindow "left" 0) -and
+        [int](Get-ObjectValue $binding "windowY" 0) -eq [int](Get-ObjectValue $selectedWindow "top" 0) -and
+        [int](Get-ObjectValue $binding "windowWidth" 0) -eq [int](Get-ObjectValue $selectedWindow "width" 0) -and
+        [int](Get-ObjectValue $binding "windowHeight" 0) -eq [int](Get-ObjectValue $selectedWindow "height" 0) -and
+        [string](Get-ObjectValue $binding "displayId" "") -eq [string](Get-ObjectValue $display "id" "") -and
+        [int](Get-ObjectValue $binding "displayX" 0) -eq [int](Get-ObjectValue $display "x" 0) -and
+        [int](Get-ObjectValue $binding "displayY" 0) -eq [int](Get-ObjectValue $display "y" 0) -and
+        [int](Get-ObjectValue $binding "displayWidth" 0) -eq [int](Get-ObjectValue $display "width" 0) -and
+        [int](Get-ObjectValue $binding "displayHeight" 0) -eq [int](Get-ObjectValue $display "height" 0) -and
+        -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $binding "boundAt" ""))
+      )
+      if ([bool](Get-ObjectValue $assessment "pass" $false) -and $bindingMatches) {
+        break
+      }
+    }
+    $selectedWindow = $null
+    Start-Sleep -Milliseconds 300
+  } while ((Get-Date) -lt $deadline)
+  if ($null -eq $selectedWindow) {
+    Add-Result "page.browser-fallback.launch" "FAIL" "The exact selected page browser did not become the backend-bound foreground target window" @{ expectedBrowser = $ExpectedBrowser; browserPath = $browserPath; pageURL = $PageUrl; rebindStatus = $rebindStatus; query = $lastQuery }
+    throw "Selected page browser did not become the backend-bound foreground target window"
+  }
+  $script:BrowserReceiverFallback.pageSelectedWindow = $selectedWindow
+  Add-Result "page.browser-fallback.launch" "PASS" "The exact page browser foreground window matches the backend input binding by cast, presentation, profile, executable, PID, creation time, HWND, rectangle, and display" $script:BrowserReceiverFallback
+}
+
+function Exit-LocalBrowserReceiverFallback {
+  param(
+    [switch]$SuppressMissing,
+    [string]$ResultId = "media.browser-fallback.lease-release"
+  )
+  $lease = Get-ObjectValue $script:BrowserReceiverFallback "receiverLease"
+  $alreadyReleased = $null -ne $lease -and [bool](Get-ObjectValue $lease "released" $false)
+  if ([string]::IsNullOrWhiteSpace($script:BrowserReceiverLeaseToken)) {
+    if (-not $SuppressMissing -and $UseLocalBrowserReceiverFallback -and -not $alreadyReleased) {
+      Add-Result $ResultId "FAIL" "No acquired browser receiver lease token was available to release" $script:BrowserReceiverFallback
+    }
+    return
+  }
+  $token = $script:BrowserReceiverLeaseToken
+  try {
+    $release = Invoke-CaatvJson "POST" "/api/cast/acceptance/receiver" @{ action = "release"; token = $token } 8
+    $released = [bool](Get-ObjectValue $release "released" $false)
+    $receiverKind = ([string](Get-ObjectValue $release "receiverKind" "")).ToLowerInvariant()
+    if (-not $released -or $receiverKind -ne "browser") {
+      throw "Receiver lease release response is incomplete"
+    }
+    $script:BrowserReceiverFallback.receiverLease.release = [pscustomobject][ordered]@{
+      released = $true
+      receiverKind = $receiverKind
+      tokenSha256 = Get-StringSha256 $token
+    }
+    $script:BrowserReceiverFallback.receiverLease.released = $true
+    $script:BrowserReceiverFallback.receiverLease.error = ""
+    $script:BrowserReceiverLeaseToken = ""
+    Add-Result $ResultId "PASS" "The local acceptance browser receiver lease was released while the desktop shell remained responsive" $script:BrowserReceiverFallback
+  } catch {
+    $script:BrowserReceiverFallback.receiverLease.error = [string]$_.Exception.Message
+    Add-Result $ResultId "FAIL" "The local acceptance browser receiver lease could not be released; final cleanup will retry" $script:BrowserReceiverFallback
+  }
 }
 
 function Test-StatusDisplay {
@@ -1193,6 +2204,452 @@ function Get-PresentedMediaStatus {
   return $status
 }
 
+function Test-MediaTimelineCapacity {
+  param(
+    [AllowNull()]
+    [object]$DurationSeconds,
+    [AllowNull()]
+    [object]$PositionSeconds,
+    [ValidateRange(1, 86400)]
+    [double]$MinimumDurationSeconds = 60,
+    [ValidateRange(1, 86400)]
+    [double]$MinimumRemainingSeconds = 45
+  )
+
+  $duration = 0.0
+  $durationConverted = $true
+  try {
+    if ($null -eq $DurationSeconds) {
+      $durationConverted = $false
+    } else {
+      $duration = [Convert]::ToDouble($DurationSeconds, [Globalization.CultureInfo]::InvariantCulture)
+    }
+  } catch {
+    $durationConverted = $false
+  }
+
+  $position = 0.0
+  $positionConverted = $true
+  try {
+    if ($null -ne $PositionSeconds) {
+      $position = [Convert]::ToDouble($PositionSeconds, [Globalization.CultureInfo]::InvariantCulture)
+    }
+  } catch {
+    $positionConverted = $false
+  }
+
+  $pass = $false
+  $reasonCode = "duration-unavailable"
+  $message = "Media duration is unavailable; metadata may still be loading or the source may be live"
+  $remaining = $null
+
+  if (-not $durationConverted) {
+    $reasonCode = "duration-unavailable"
+    $message = "Media duration is unavailable; metadata may still be loading or the source may be live"
+  } elseif ([double]::IsNaN($duration) -or [double]::IsInfinity($duration)) {
+    $reasonCode = "duration-not-finite"
+    $message = "Media duration is not finite; live or indefinite media cannot prove the VOD acceptance flow"
+  } elseif ($duration -le 0) {
+    $reasonCode = "duration-unavailable"
+    $message = "Media duration is zero or unavailable; metadata may still be loading or the source may be live"
+  } elseif (-not $positionConverted) {
+    $reasonCode = "position-unavailable"
+    $message = "Media position is unavailable, so remaining playback time cannot be proven"
+  } elseif ([double]::IsNaN($position) -or [double]::IsInfinity($position)) {
+    $reasonCode = "position-not-finite"
+    $message = "Media position is not finite, so remaining playback time cannot be proven"
+  } elseif ($position -lt 0) {
+    $reasonCode = "position-negative"
+    $message = "Media position is negative, so remaining playback time cannot be proven"
+  } else {
+    $remaining = $duration - $position
+    if ($duration -lt $MinimumDurationSeconds) {
+      $reasonCode = "duration-too-short"
+      $message = "Media duration $duration seconds is below the required $MinimumDurationSeconds seconds"
+    } elseif ($remaining -lt $MinimumRemainingSeconds) {
+      $reasonCode = "remaining-too-short"
+      $message = "Media has only $remaining seconds remaining; at least $MinimumRemainingSeconds seconds is required"
+    } else {
+      $pass = $true
+      $reasonCode = "ready"
+      $message = "Media has finite duration and enough total and remaining playback time"
+    }
+  }
+
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    message = $message
+    durationSeconds = if ($durationConverted) { $duration } else { $null }
+    positionSeconds = if ($positionConverted) { $position } else { $null }
+    remainingSeconds = $remaining
+    minimumDurationSeconds = $MinimumDurationSeconds
+    minimumRemainingSeconds = $MinimumRemainingSeconds
+  }
+}
+
+function Get-NormalizedMediaContentType {
+  param([AllowNull()][object]$ContentType)
+  $value = ([string]$ContentType).Trim().ToLowerInvariant()
+  $separator = $value.IndexOf(";", [StringComparison]::Ordinal)
+  if ($separator -ge 0) {
+    $value = $value.Substring(0, $separator).Trim()
+  }
+  switch ($value) {
+    "application/x-mpegurl" { return "application/vnd.apple.mpegurl" }
+    "audio/mpegurl" { return "application/vnd.apple.mpegurl" }
+    "audio/x-mpegurl" { return "application/vnd.apple.mpegurl" }
+    "video/mpegurl" { return "application/vnd.apple.mpegurl" }
+    "video/x-mpegurl" { return "application/vnd.apple.mpegurl" }
+    "video/vnd.mpeg.dash.mpd" { return "application/dash+xml" }
+    default { return $value }
+  }
+}
+
+function Get-MediaTypeFromContentType {
+  param([AllowNull()][object]$ContentType)
+  $normalized = Get-NormalizedMediaContentType $ContentType
+  switch ($normalized) {
+    "video/mp4" { return "mp4" }
+    "application/vnd.apple.mpegurl" { return "hls" }
+    "application/dash+xml" { return "dash" }
+    default { return "" }
+  }
+}
+
+function Get-MediaTypeFromUrl {
+  param([AllowNull()][object]$Url)
+  $value = ([string]$Url).Trim()
+  $cutAt = $value.Length
+  foreach ($delimiter in @("?", "#")) {
+    $index = $value.IndexOf($delimiter, [StringComparison]::Ordinal)
+    if ($index -ge 0 -and $index -lt $cutAt) {
+      $cutAt = $index
+    }
+  }
+  if ($cutAt -lt $value.Length) {
+    $value = $value.Substring(0, $cutAt)
+  }
+  $value = $value.ToLowerInvariant()
+  if ($value.EndsWith(".m3u8", [StringComparison]::Ordinal)) {
+    return "hls"
+  }
+  if ($value.EndsWith(".mpd", [StringComparison]::Ordinal)) {
+    return "dash"
+  }
+  if ($value.EndsWith(".mp4", [StringComparison]::Ordinal) -or $value.EndsWith(".m4v", [StringComparison]::Ordinal)) {
+    return "mp4"
+  }
+  return ""
+}
+
+function Resolve-MediaTypeExpectation {
+  param(
+    [ValidateSet("auto", "mp4", "hls", "dash")]
+    [string]$ExpectedType,
+    [AllowNull()][object]$Url,
+    [AllowNull()][object]$ContentType
+  )
+  $requested = $ExpectedType.Trim().ToLowerInvariant()
+  $normalizedContentType = Get-NormalizedMediaContentType $ContentType
+  $contentTypeMediaType = Get-MediaTypeFromContentType $normalizedContentType
+  $urlMediaType = Get-MediaTypeFromUrl $Url
+  $resolved = $requested
+  $source = "parameter"
+  $pass = $true
+  $reasonCode = "explicit"
+  $message = "Expected media type is explicitly set to $requested"
+
+  if ($requested -eq "auto") {
+    if (
+      -not [string]::IsNullOrWhiteSpace($contentTypeMediaType) -and
+      -not [string]::IsNullOrWhiteSpace($urlMediaType) -and
+      $contentTypeMediaType -ne $urlMediaType
+    ) {
+      $pass = $false
+      $resolved = ""
+      $source = "conflict"
+      $reasonCode = "inference-conflict"
+      $message = "Media URL implies $urlMediaType but contentType implies $contentTypeMediaType"
+    } elseif (-not [string]::IsNullOrWhiteSpace($contentTypeMediaType)) {
+      $resolved = $contentTypeMediaType
+      $source = if ([string]::IsNullOrWhiteSpace($urlMediaType)) { "contentType" } else { "contentType+url" }
+      $reasonCode = "inferred"
+      $message = "Expected media type was inferred as $resolved from $source"
+    } elseif (-not [string]::IsNullOrWhiteSpace($urlMediaType)) {
+      $resolved = $urlMediaType
+      $source = "url"
+      $reasonCode = "inferred"
+      $message = "Expected media type was inferred as $resolved from the media URL"
+    } else {
+      $pass = $false
+      $resolved = ""
+      $source = "unresolved"
+      $reasonCode = "inference-unavailable"
+      $message = "Expected media type could not be inferred from the media URL or contentType"
+    }
+  }
+
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    message = $message
+    requestedType = $requested
+    resolvedType = $resolved
+    inferenceSource = $source
+    mediaUrl = [string]$Url
+    normalizedContentType = $normalizedContentType
+    contentTypeMediaType = $contentTypeMediaType
+    urlMediaType = $urlMediaType
+  }
+}
+
+function Test-MediaPlaybackContract {
+  param(
+    [AllowNull()][object]$ResolvedType,
+    [AllowNull()][object]$ContentType,
+    [AllowNull()][object]$ReceiverPlaybackEngine
+  )
+  $type = ([string]$ResolvedType).Trim().ToLowerInvariant()
+  $actualContentType = Get-NormalizedMediaContentType $ContentType
+  $actualEngine = ([string]$ReceiverPlaybackEngine).Trim().ToLowerInvariant()
+  $expectedContentType = ""
+  $expectedEngine = ""
+  switch ($type) {
+    "mp4" {
+      $expectedContentType = "video/mp4"
+      $expectedEngine = "native"
+    }
+    "hls" {
+      $expectedContentType = "application/vnd.apple.mpegurl"
+      $expectedEngine = "hls"
+    }
+    "dash" {
+      $expectedContentType = "application/dash+xml"
+      $expectedEngine = "dash"
+    }
+  }
+  $knownType = -not [string]::IsNullOrWhiteSpace($expectedContentType)
+  $contentTypeMatches = $knownType -and $actualContentType -eq $expectedContentType
+  $engineMatches = $knownType -and $actualEngine -eq $expectedEngine
+  $pass = $knownType -and $contentTypeMatches -and $engineMatches
+  $reasonCode = if (-not $knownType) {
+    "expected-type-unresolved"
+  } elseif (-not $contentTypeMatches) {
+    "content-type-mismatch"
+  } elseif (-not $engineMatches) {
+    "playback-engine-mismatch"
+  } else {
+    "ready"
+  }
+  $message = if ($pass) {
+    "$type uses $actualContentType with receiverPlaybackEngine=$actualEngine"
+  } elseif (-not $knownType) {
+    "Expected media type is unresolved"
+  } elseif (-not $contentTypeMatches) {
+    "$type requires contentType=$expectedContentType; actual contentType=$actualContentType"
+  } else {
+    "$type requires receiverPlaybackEngine=$expectedEngine; actual engine=$actualEngine"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    message = $message
+    mediaType = $type
+    expectedContentType = $expectedContentType
+    actualContentType = $actualContentType
+    contentTypeMatches = $contentTypeMatches
+    expectedPlaybackEngine = $expectedEngine
+    actualPlaybackEngine = $actualEngine
+    playbackEngineMatches = $engineMatches
+  }
+}
+
+function Test-MediaReceiverContract {
+  param(
+    [ValidateSet("auto", "tauri", "browser")]
+    [string]$ExpectedReceiver,
+    [AllowNull()][object]$ActualReceiver,
+    [ValidateSet("auto", "chrome", "msedge", "brave", "chromium")]
+    [string]$ExpectedBrowserName,
+    [AllowNull()][object]$ActualBrowserName,
+    [bool]$RequireTauri
+  )
+  $requestedReceiver = $ExpectedReceiver.Trim().ToLowerInvariant()
+  $actualReceiver = ([string]$ActualReceiver).Trim().ToLowerInvariant()
+  $expectedBrowser = $ExpectedBrowserName.Trim().ToLowerInvariant()
+  $actualBrowser = ([string]$ActualBrowserName).Trim().ToLowerInvariant()
+  $effectiveExpectedReceiver = $requestedReceiver
+  $configurationConflict = $RequireTauri -and $requestedReceiver -eq "browser"
+  if ($RequireTauri -and $requestedReceiver -eq "auto") {
+    $effectiveExpectedReceiver = "tauri"
+  }
+  $receiverKnown = @("tauri", "browser") -contains $actualReceiver
+  $receiverMatches = $receiverKnown -and (
+    $effectiveExpectedReceiver -eq "auto" -or
+    $actualReceiver -eq $effectiveExpectedReceiver
+  )
+  $browserIdentified = @("chrome", "msedge", "brave", "chromium") -contains $actualBrowser
+  $browserMatches = $true
+  if ($actualReceiver -eq "browser") {
+    $browserMatches = $browserIdentified -and (
+      $expectedBrowser -eq "auto" -or
+      $actualBrowser -eq $expectedBrowser
+    )
+  } elseif ($effectiveExpectedReceiver -eq "browser") {
+    $browserMatches = $false
+  }
+  $pass = -not $configurationConflict -and $receiverMatches -and $browserMatches
+  $reasonCode = if ($configurationConflict) {
+    "configuration-conflict"
+  } elseif (-not $receiverKnown) {
+    "receiver-unknown"
+  } elseif (-not $receiverMatches) {
+    "receiver-mismatch"
+  } elseif (-not $browserIdentified -and $actualReceiver -eq "browser") {
+    "browser-unidentified"
+  } elseif (-not $browserMatches) {
+    "browser-mismatch"
+  } else {
+    "ready"
+  }
+  $resolvedExpectedReceiver = if ($effectiveExpectedReceiver -eq "auto" -and $receiverKnown) { $actualReceiver } else { $effectiveExpectedReceiver }
+  $message = if ($pass -and $actualReceiver -eq "browser") {
+    "Media receiver is browser and the exact browser is $actualBrowser"
+  } elseif ($pass) {
+    "Media receiver is $actualReceiver"
+  } elseif ($configurationConflict) {
+    "ExpectedMediaReceiver=browser conflicts with RequireTauriHidden"
+  } elseif (-not $receiverMatches) {
+    "Media receiver is $actualReceiver; expected $resolvedExpectedReceiver"
+  } elseif (-not $browserIdentified) {
+    "Media receiver is browser but its executable identity was not established"
+  } else {
+    "Media receiver browser is $actualBrowser; expected $expectedBrowser"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    message = $message
+    requestedReceiver = $requestedReceiver
+    effectiveExpectedReceiver = $resolvedExpectedReceiver
+    actualReceiver = $actualReceiver
+    receiverMatches = $receiverMatches
+    requireTauriHidden = $RequireTauri
+    expectedBrowser = $expectedBrowser
+    actualBrowser = if ($actualReceiver -eq "browser") { $actualBrowser } else { "" }
+    browserIdentified = if ($actualReceiver -eq "browser") { $browserIdentified } else { $null }
+    browserMatches = $browserMatches
+  }
+}
+
+function Test-NumericMediaValue {
+  param([AllowNull()][object]$Value)
+  return (
+    $Value -is [byte] -or
+    $Value -is [sbyte] -or
+    $Value -is [int16] -or
+    $Value -is [uint16] -or
+    $Value -is [int32] -or
+    $Value -is [uint32] -or
+    $Value -is [int64] -or
+    $Value -is [uint64] -or
+    $Value -is [single] -or
+    $Value -is [double] -or
+    $Value -is [decimal]
+  )
+}
+
+function Test-MediaAudioTelemetry {
+  param([AllowNull()][object]$Status)
+  $mutedProperty = if ($null -eq $Status) { $null } else { $Status.PSObject.Properties["receiverMuted"] }
+  $volumeProperty = if ($null -eq $Status) { $null } else { $Status.PSObject.Properties["receiverVolume"] }
+  $mutedPresent = $null -ne $mutedProperty
+  $volumePresent = $null -ne $volumeProperty
+  $mutedValue = if ($mutedPresent) { $mutedProperty.Value } else { $null }
+  $volumeValue = if ($volumePresent) { $volumeProperty.Value } else { $null }
+  $mutedTypeValid = $mutedPresent -and $mutedValue -is [bool]
+  $volumeTypeValid = $volumePresent -and (Test-NumericMediaValue $volumeValue)
+  $volume = $null
+  $volumeFinite = $false
+  $volumeInRange = $false
+  if ($volumeTypeValid) {
+    $volume = [Convert]::ToDouble($volumeValue, [Globalization.CultureInfo]::InvariantCulture)
+    $volumeFinite = -not [double]::IsNaN($volume) -and -not [double]::IsInfinity($volume)
+    $volumeInRange = $volumeFinite -and $volume -ge 0.0 -and $volume -le 1.0
+  }
+  $pass = $mutedTypeValid -and $volumeTypeValid -and $volumeInRange
+  $reasonCode = if (-not $mutedPresent) {
+    "receiver-muted-missing"
+  } elseif (-not $mutedTypeValid) {
+    "receiver-muted-invalid"
+  } elseif (-not $volumePresent) {
+    "receiver-volume-missing"
+  } elseif (-not $volumeTypeValid -or -not $volumeFinite) {
+    "receiver-volume-invalid"
+  } elseif (-not $volumeInRange) {
+    "receiver-volume-out-of-range"
+  } else {
+    "ready"
+  }
+  $message = if ($pass) {
+    "Receiver audio telemetry is present: muted=$mutedValue volume=$volume"
+  } else {
+    "Receiver audio telemetry is incomplete or invalid: $reasonCode"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    message = $message
+    receiverMutedPresent = $mutedPresent
+    receiverMuted = if ($mutedTypeValid) { [bool]$mutedValue } else { $null }
+    receiverMutedTypeValid = $mutedTypeValid
+    receiverVolumePresent = $volumePresent
+    receiverVolume = $volume
+    receiverVolumeTypeValid = $volumeTypeValid
+    receiverVolumeFinite = $volumeFinite
+    receiverVolumeInRange = $volumeInRange
+  }
+}
+
+function Get-MediaAcceptanceContractEvidence {
+  param(
+    [object]$Status,
+    [object]$WindowResult,
+    [string]$ReceiverKind
+  )
+  $typeResolution = Resolve-MediaTypeExpectation $ExpectedMediaType $MediaUrl (Get-ObjectValue $Status "contentType" "")
+  $resolvedType = [string](Get-ObjectValue $typeResolution "resolvedType" "")
+  $playback = Test-MediaPlaybackContract `
+    $resolvedType `
+    (Get-ObjectValue $Status "contentType" "") `
+    (Get-ObjectValue $Status "receiverPlaybackEngine" "")
+  $assessment = Get-ObjectValue $WindowResult "assessment"
+  $window = Get-ObjectValue $assessment "window"
+  $actualBrowser = [string](Get-ObjectValue $window "browser" "")
+  $receiver = Test-MediaReceiverContract `
+    $ExpectedMediaReceiver `
+    $ReceiverKind `
+    $ExpectedBrowser `
+    $actualBrowser `
+    ([bool]$RequireTauriHidden)
+  $audio = Test-MediaAudioTelemetry $Status
+  return [pscustomobject][ordered]@{
+    pass = (
+      [bool](Get-ObjectValue $typeResolution "pass" $false) -and
+      [bool](Get-ObjectValue $playback "pass" $false) -and
+      [bool](Get-ObjectValue $receiver "pass" $false) -and
+      [bool](Get-ObjectValue $audio "pass" $false)
+    )
+    status = $Status
+    actualBrowser = $actualBrowser
+    typeResolution = $typeResolution
+    playback = $playback
+    receiver = $receiver
+    audio = $audio
+  }
+}
+
 function Invoke-ExactCastControl {
   param(
     [string]$CastId,
@@ -1246,6 +2703,470 @@ function Get-ReceiverHeartbeatEvidence {
     utc = $utc.ToString("o")
     utcTicks = $utc.Ticks
   }
+}
+
+function Wait-MediaTimelineCapacity {
+  param(
+    [string]$CastId,
+    [object]$BaselineStatus,
+    [ValidateRange(1, 86400)]
+    [double]$MinimumDurationSeconds = 60,
+    [ValidateRange(1, 86400)]
+    [double]$MinimumRemainingSeconds = 45,
+    [int]$TimeoutSeconds = 10
+  )
+
+  $baselineHeartbeat = Get-ReceiverHeartbeatEvidence $BaselineStatus
+  $baselineTicks = [long](Get-ObjectValue $baselineHeartbeat "utcTicks" 0)
+  if ($baselineTicks -le 0) {
+    throw "Media timeline gate has no valid receiver heartbeat baseline"
+  }
+
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $lastStatus = $null
+  $lastHeartbeat = $null
+  $lastAssessment = $null
+  $lastState = ""
+  $lastFresh = $false
+  do {
+    $lastStatus = Get-PresentedMediaStatus $CastId
+    $lastHeartbeat = Get-ReceiverHeartbeatEvidence $lastStatus
+    $lastState = ([string](Get-ObjectValue $lastStatus "status" "")).ToLowerInvariant()
+    $lastFresh = [long](Get-ObjectValue $lastHeartbeat "utcTicks" 0) -gt $baselineTicks
+    $lastAssessment = Test-MediaTimelineCapacity `
+      (Get-ObjectValue $lastStatus "durationSeconds") `
+      (Get-ObjectValue $lastStatus "positionSeconds" 0) `
+      $MinimumDurationSeconds `
+      $MinimumRemainingSeconds
+
+    if ($lastFresh -and $lastState -eq "playing" -and [bool](Get-ObjectValue $lastAssessment "pass" $false)) {
+      return [pscustomobject][ordered]@{
+        pass = $true
+        reasonCode = "ready"
+        message = [string](Get-ObjectValue $lastAssessment "message" "")
+        baselineHeartbeat = $baselineHeartbeat
+        status = $lastStatus
+        heartbeat = $lastHeartbeat
+        assessment = $lastAssessment
+        fresh = $true
+        state = $lastState
+      }
+    }
+
+    if ($lastFresh -and $lastState -eq "ended") {
+      return [pscustomobject][ordered]@{
+        pass = $false
+        reasonCode = "playback-ended"
+        message = "Media ended before the acceptance control and handoff flow could start"
+        baselineHeartbeat = $baselineHeartbeat
+        status = $lastStatus
+        heartbeat = $lastHeartbeat
+        assessment = $lastAssessment
+        fresh = $true
+        state = $lastState
+      }
+    }
+    Start-Sleep -Milliseconds 350
+  } while ((Get-Date) -lt $deadline)
+
+  $timeoutReason = [string](Get-ObjectValue $lastAssessment "reasonCode" "duration-unavailable")
+  $timeoutMessage = [string](Get-ObjectValue $lastAssessment "message" "Media duration remained unavailable")
+  if (-not $lastFresh) {
+    $timeoutReason = "heartbeat-not-fresh"
+    $timeoutMessage = "No fresh receiver heartbeat was observed while waiting for media duration"
+  } elseif ($lastState -ne "playing") {
+    $timeoutReason = "playback-not-playing"
+    $timeoutMessage = "Media did not remain in the playing state while waiting for duration"
+  } elseif ($timeoutReason -eq "duration-unavailable") {
+    $timeoutMessage = "Media duration remained unavailable; the source may be live or indefinite"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $false
+    reasonCode = $timeoutReason
+    message = $timeoutMessage
+    baselineHeartbeat = $baselineHeartbeat
+    status = $lastStatus
+    heartbeat = $lastHeartbeat
+    assessment = $lastAssessment
+    fresh = $lastFresh
+    state = $lastState
+  }
+}
+
+function Invoke-MediaTimelineGateProbe {
+  $cases = @(
+    [pscustomobject]@{ name = "blender-vod"; duration = 596.201333; position = 5.0; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "adaptive-vod"; duration = 180.5; position = 20.0; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "exact-boundary"; duration = 60.0; position = 15.0; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "missing-duration"; duration = $null; position = 0.0; expectedPass = $false; expectedReason = "duration-unavailable" },
+    [pscustomobject]@{ name = "zero-duration"; duration = 0.0; position = 0.0; expectedPass = $false; expectedReason = "duration-unavailable" },
+    [pscustomobject]@{ name = "live"; duration = [double]::PositiveInfinity; position = 0.0; expectedPass = $false; expectedReason = "duration-not-finite" },
+    [pscustomobject]@{ name = "too-short"; duration = 59.999; position = 0.0; expectedPass = $false; expectedReason = "duration-too-short" },
+    [pscustomobject]@{ name = "remaining-short"; duration = 120.0; position = 75.001; expectedPass = $false; expectedReason = "remaining-too-short" },
+    [pscustomobject]@{ name = "bad-position"; duration = 120.0; position = [double]::NaN; expectedPass = $false; expectedReason = "position-not-finite" }
+  )
+  $failures = 0
+  foreach ($case in $cases) {
+    $result = Test-MediaTimelineCapacity $case.duration $case.position 60 45
+    $actualPass = [bool](Get-ObjectValue $result "pass" $false)
+    $actualReason = [string](Get-ObjectValue $result "reasonCode" "")
+    if ($actualPass -eq [bool]$case.expectedPass -and $actualReason -eq [string]$case.expectedReason) {
+      Write-Host "PASS media timeline probe: $($case.name)"
+    } else {
+      Write-Host "FAIL media timeline probe: $($case.name) expected pass=$($case.expectedPass) reason=$($case.expectedReason), actual pass=$actualPass reason=$actualReason" -ForegroundColor Red
+      $failures++
+    }
+  }
+  if ($failures -gt 0) {
+    return 1
+  }
+  return 0
+}
+
+function Invoke-MediaContractProbe {
+  $failures = 0
+  $receiverCases = @(
+    [pscustomobject]@{ name = "auto-tauri"; expectedReceiver = "auto"; actualReceiver = "tauri"; expectedBrowser = "auto"; actualBrowser = ""; requireTauri = $false; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "required-tauri"; expectedReceiver = "tauri"; actualReceiver = "tauri"; expectedBrowser = "chrome"; actualBrowser = ""; requireTauri = $true; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "browser-chrome"; expectedReceiver = "browser"; actualReceiver = "browser"; expectedBrowser = "chrome"; actualBrowser = "chrome"; requireTauri = $false; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "browser-kind-mismatch"; expectedReceiver = "browser"; actualReceiver = "tauri"; expectedBrowser = "chrome"; actualBrowser = ""; requireTauri = $false; expectedPass = $false; expectedReason = "receiver-mismatch" },
+    [pscustomobject]@{ name = "browser-name-mismatch"; expectedReceiver = "browser"; actualReceiver = "browser"; expectedBrowser = "chrome"; actualBrowser = "msedge"; requireTauri = $false; expectedPass = $false; expectedReason = "browser-mismatch" },
+    [pscustomobject]@{ name = "browser-unidentified"; expectedReceiver = "browser"; actualReceiver = "browser"; expectedBrowser = "auto"; actualBrowser = ""; requireTauri = $false; expectedPass = $false; expectedReason = "browser-unidentified" },
+    [pscustomobject]@{ name = "tauri-browser-conflict"; expectedReceiver = "browser"; actualReceiver = "browser"; expectedBrowser = "chrome"; actualBrowser = "chrome"; requireTauri = $true; expectedPass = $false; expectedReason = "configuration-conflict" }
+  )
+  foreach ($case in $receiverCases) {
+    $result = Test-MediaReceiverContract $case.expectedReceiver $case.actualReceiver $case.expectedBrowser $case.actualBrowser ([bool]$case.requireTauri)
+    $actualPass = [bool](Get-ObjectValue $result "pass" $false)
+    $actualReason = [string](Get-ObjectValue $result "reasonCode" "")
+    if ($actualPass -eq [bool]$case.expectedPass -and $actualReason -eq [string]$case.expectedReason) {
+      Write-Host "PASS media receiver contract probe: $($case.name)"
+    } else {
+      Write-Host "FAIL media receiver contract probe: $($case.name) expected pass=$($case.expectedPass) reason=$($case.expectedReason), actual pass=$actualPass reason=$actualReason" -ForegroundColor Red
+      $failures++
+    }
+  }
+
+  $typeResolutionCases = @(
+    [pscustomobject]@{ name = "auto-mp4"; requested = "auto"; url = "https://example.test/movie.mp4?token=1"; contentType = "video/mp4"; expectedPass = $true; expectedType = "mp4"; expectedReason = "inferred" },
+    [pscustomobject]@{ name = "auto-hls-alias"; requested = "auto"; url = "https://example.test/master.m3u8"; contentType = "application/x-mpegURL; charset=utf-8"; expectedPass = $true; expectedType = "hls"; expectedReason = "inferred" },
+    [pscustomobject]@{ name = "auto-dash"; requested = "auto"; url = "https://example.test/manifest.mpd#stream"; contentType = "application/dash+xml"; expectedPass = $true; expectedType = "dash"; expectedReason = "inferred" },
+    [pscustomobject]@{ name = "auto-url-only"; requested = "auto"; url = "https://example.test/movie.mp4"; contentType = ""; expectedPass = $true; expectedType = "mp4"; expectedReason = "inferred" },
+    [pscustomobject]@{ name = "auto-conflict"; requested = "auto"; url = "https://example.test/movie.mp4"; contentType = "application/dash+xml"; expectedPass = $false; expectedType = ""; expectedReason = "inference-conflict" },
+    [pscustomobject]@{ name = "auto-unresolved"; requested = "auto"; url = "https://example.test/media"; contentType = "application/octet-stream"; expectedPass = $false; expectedType = ""; expectedReason = "inference-unavailable" },
+    [pscustomobject]@{ name = "explicit-hls"; requested = "hls"; url = "https://example.test/media"; contentType = "application/vnd.apple.mpegurl"; expectedPass = $true; expectedType = "hls"; expectedReason = "explicit" }
+  )
+  foreach ($case in $typeResolutionCases) {
+    $result = Resolve-MediaTypeExpectation $case.requested $case.url $case.contentType
+    $actualPass = [bool](Get-ObjectValue $result "pass" $false)
+    $actualType = [string](Get-ObjectValue $result "resolvedType" "")
+    $actualReason = [string](Get-ObjectValue $result "reasonCode" "")
+    if (
+      $actualPass -eq [bool]$case.expectedPass -and
+      $actualType -eq [string]$case.expectedType -and
+      $actualReason -eq [string]$case.expectedReason
+    ) {
+      Write-Host "PASS media type inference probe: $($case.name)"
+    } else {
+      Write-Host "FAIL media type inference probe: $($case.name) expected pass=$($case.expectedPass) type=$($case.expectedType) reason=$($case.expectedReason), actual pass=$actualPass type=$actualType reason=$actualReason" -ForegroundColor Red
+      $failures++
+    }
+  }
+
+  $playbackCases = @(
+    [pscustomobject]@{ name = "mp4-native"; mediaType = "mp4"; contentType = "video/mp4"; engine = "native"; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "hls-engine"; mediaType = "hls"; contentType = "application/vnd.apple.mpegurl"; engine = "hls"; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "dash-engine"; mediaType = "dash"; contentType = "application/dash+xml"; engine = "dash"; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "mp4-wrong-engine"; mediaType = "mp4"; contentType = "video/mp4"; engine = "hls"; expectedPass = $false; expectedReason = "playback-engine-mismatch" },
+    [pscustomobject]@{ name = "dash-wrong-content"; mediaType = "dash"; contentType = "video/mp4"; engine = "dash"; expectedPass = $false; expectedReason = "content-type-mismatch" },
+    [pscustomobject]@{ name = "unresolved-playback"; mediaType = ""; contentType = "video/mp4"; engine = "native"; expectedPass = $false; expectedReason = "expected-type-unresolved" }
+  )
+  foreach ($case in $playbackCases) {
+    $result = Test-MediaPlaybackContract $case.mediaType $case.contentType $case.engine
+    $actualPass = [bool](Get-ObjectValue $result "pass" $false)
+    $actualReason = [string](Get-ObjectValue $result "reasonCode" "")
+    if ($actualPass -eq [bool]$case.expectedPass -and $actualReason -eq [string]$case.expectedReason) {
+      Write-Host "PASS media playback mapping probe: $($case.name)"
+    } else {
+      Write-Host "FAIL media playback mapping probe: $($case.name) expected pass=$($case.expectedPass) reason=$($case.expectedReason), actual pass=$actualPass reason=$actualReason" -ForegroundColor Red
+      $failures++
+    }
+  }
+
+  $audioCases = @(
+    [pscustomobject]@{ name = "muted-zero"; status = [pscustomobject]@{ receiverMuted = $true; receiverVolume = 0.0 }; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "audible-full"; status = [pscustomobject]@{ receiverMuted = $false; receiverVolume = 1.0 }; expectedPass = $true; expectedReason = "ready" },
+    [pscustomobject]@{ name = "muted-missing"; status = [pscustomobject]@{ receiverVolume = 0.5 }; expectedPass = $false; expectedReason = "receiver-muted-missing" },
+    [pscustomobject]@{ name = "volume-missing"; status = [pscustomobject]@{ receiverMuted = $false }; expectedPass = $false; expectedReason = "receiver-volume-missing" },
+    [pscustomobject]@{ name = "volume-range"; status = [pscustomobject]@{ receiverMuted = $false; receiverVolume = 1.01 }; expectedPass = $false; expectedReason = "receiver-volume-out-of-range" },
+    [pscustomobject]@{ name = "muted-string"; status = [pscustomobject]@{ receiverMuted = "false"; receiverVolume = 0.5 }; expectedPass = $false; expectedReason = "receiver-muted-invalid" }
+  )
+  foreach ($case in $audioCases) {
+    $result = Test-MediaAudioTelemetry $case.status
+    $actualPass = [bool](Get-ObjectValue $result "pass" $false)
+    $actualReason = [string](Get-ObjectValue $result "reasonCode" "")
+    if ($actualPass -eq [bool]$case.expectedPass -and $actualReason -eq [string]$case.expectedReason) {
+      Write-Host "PASS media audio telemetry probe: $($case.name)"
+    } else {
+      Write-Host "FAIL media audio telemetry probe: $($case.name) expected pass=$($case.expectedPass) reason=$($case.expectedReason), actual pass=$actualPass reason=$actualReason" -ForegroundColor Red
+      $failures++
+    }
+  }
+
+  if ($failures -gt 0) {
+    return 1
+  }
+  return 0
+}
+
+function Invoke-WindowsAcceptanceContractProbe {
+  $failures = 0
+  $display = [pscustomobject]@{ id = "display-1"; x = 0; y = 0; width = 1920; height = 1080 }
+  $foregroundWindow = [pscustomobject]@{
+    visible = $true; minimized = $false; isForeground = $true
+    foregroundHandle = 101; foregroundProcessId = 10
+    handle = 101; processId = 10
+    left = 0; top = 0; right = 1920; bottom = 1080
+  }
+  $backgroundWindow = $foregroundWindow.PSObject.Copy()
+  $backgroundWindow.isForeground = $false
+  $backgroundWindow.foregroundHandle = 202
+  $backgroundWindow.foregroundProcessId = 20
+  $foregroundResult = Test-WindowOnDisplay $foregroundWindow $display
+  $backgroundResult = Test-WindowOnDisplay $backgroundWindow $display
+  if ([bool](Get-ObjectValue $foregroundResult "pass" $false) -and -not [bool](Get-ObjectValue $backgroundResult "pass" $false)) {
+    Write-Host "PASS Windows contract probe: foreground HWND gate"
+  } else {
+    Write-Host "FAIL Windows contract probe: foreground HWND gate" -ForegroundColor Red
+    $failures++
+  }
+
+  $sidecarBinary = [pscustomobject]@{ found = $true; path = "C:\runtime\caatv-server-a.exe"; version = "sha256:sidecar"; sha256 = "AA"; error = "" }
+  $shellBinary = [pscustomobject]@{ found = $true; path = "C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe"; version = "1.0.0"; sha256 = "BB"; error = "" }
+  $listener = [pscustomobject]@{
+    querySucceeded = $true; baseUrlLoopback = $true; addressContractPass = $true; owningProcessIds = @(200)
+    matchedListeners = @([pscustomobject]@{ localAddress = "127.0.0.1"; localPort = 4545; owningProcess = 200; owningProcessCreationFileTime = 2000L })
+  }
+  $sidecar = [pscustomobject]@{
+    querySucceeded = $true; processCount = 1
+    processes = @([pscustomobject]@{ processId = 200; parentProcessId = 100; processCreationFileTime = 2000L })
+    binaries = @($sidecarBinary)
+  }
+  $shell = [pscustomobject]@{
+    querySucceeded = $true; processCount = 1
+    processes = @([pscustomobject]@{ processId = 100; parentProcessId = 50; processCreationFileTime = 1000L })
+    binaries = @($shellBinary)
+  }
+  $runtimeReady = Test-RuntimeLinkContract $listener $sidecar $shell
+  $parentMismatchSidecar = [pscustomobject]@{
+    querySucceeded = $true; processCount = 1
+    processes = @([pscustomobject]@{ processId = 200; parentProcessId = 999; processCreationFileTime = 2000L })
+    binaries = @($sidecarBinary)
+  }
+  $runtimeParentMismatch = Test-RuntimeLinkContract $listener $parentMismatchSidecar $shell
+  $duplicateSidecar = [pscustomobject]@{
+    querySucceeded = $true; processCount = 2
+    processes = @(
+      [pscustomobject]@{ processId = 200; parentProcessId = 100; processCreationFileTime = 2000L },
+      [pscustomobject]@{ processId = 201; parentProcessId = 100; processCreationFileTime = 2010L }
+    )
+    binaries = @($sidecarBinary, [pscustomobject]@{ found = $true; path = "C:\runtime\caatv-server-b.exe"; version = "sha256:other"; sha256 = "CC"; error = "" })
+  }
+  $runtimeAmbiguous = Test-RuntimeLinkContract $listener $duplicateSidecar $shell
+  $remoteListener = $listener.PSObject.Copy()
+  $remoteListener.baseUrlLoopback = $false
+  $runtimeRemote = Test-RuntimeLinkContract $remoteListener $sidecar $shell
+  if (
+    [bool](Get-ObjectValue $runtimeReady "pass" $false) -and
+    -not [bool](Get-ObjectValue $runtimeParentMismatch "pass" $false) -and
+    [string](Get-ObjectValue $runtimeParentMismatch "reasonCode" "") -eq "shell-parent-mismatch" -and
+    -not [bool](Get-ObjectValue $runtimeAmbiguous "pass" $false) -and
+    [string](Get-ObjectValue $runtimeAmbiguous "reasonCode" "") -eq "sidecar-role-ambiguous" -and
+    -not [bool](Get-ObjectValue $runtimeRemote "pass" $false) -and
+    [string](Get-ObjectValue $runtimeRemote "reasonCode" "") -eq "base-url-not-loopback"
+  ) {
+    Write-Host "PASS Windows contract probe: listener PID and shell parent binding"
+  } else {
+    Write-Host "FAIL Windows contract probe: listener PID and shell parent binding" -ForegroundColor Red
+    $failures++
+  }
+
+  $runtimeSnapshotA = [pscustomobject]@{ listener = $listener; sidecar = $sidecar; desktopShell = $shell; contract = $runtimeReady }
+  $runtimeSnapshotB = [pscustomobject]@{ listener = $listener; sidecar = $sidecar; desktopShell = $shell; contract = $runtimeReady }
+  $runtimeStable = Test-RuntimeLinkStability $runtimeSnapshotA $runtimeSnapshotB
+  $changedContract = $runtimeReady.PSObject.Copy()
+  $changedContract.sidecarProcessCreationFileTime = 9999L
+  $runtimeChanged = Test-RuntimeLinkStability $runtimeSnapshotA ([pscustomobject]@{ listener = $listener; sidecar = $sidecar; desktopShell = $shell; contract = $changedContract })
+  if (
+    [bool](Get-ObjectValue $runtimeStable "pass" $false) -and
+    -not [bool](Get-ObjectValue $runtimeChanged "pass" $false) -and
+    [string](Get-ObjectValue $runtimeChanged "reasonCode" "") -eq "process-identity-changed"
+  ) {
+    Write-Host "PASS Windows contract probe: stable double-snapshot creation identities"
+  } else {
+    Write-Host "FAIL Windows contract probe: stable double-snapshot creation identities" -ForegroundColor Red
+    $failures++
+  }
+
+  if (
+    (Test-LoopbackOrWildcardListenerAddress "127.0.0.1") -and
+    (Test-LoopbackOrWildcardListenerAddress "[::]") -and
+    -not (Test-LoopbackOrWildcardListenerAddress "192.168.1.8")
+  ) {
+    Write-Host "PASS Windows contract probe: loopback or wildcard listener address contract"
+  } else {
+    Write-Host "FAIL Windows contract probe: loopback or wildcard listener address contract" -ForegroundColor Red
+    $failures++
+  }
+
+  $profileProbePath = Join-Path ([IO.Path]::GetTempPath()) "caatv cast page"
+  $profilePrefixPath = "${profileProbePath}-prefix"
+  $profileQuotedValue = Test-ExactUserDataDirArgument ("chrome.exe --user-data-dir=`"$profileProbePath`" --app=http://127.0.0.1") $profileProbePath
+  $profileWholeArgumentQuoted = Test-ExactUserDataDirArgument ("chrome.exe `"--user-data-dir=$profileProbePath`" --app=http://127.0.0.1") $profileProbePath
+  $profileSeparateArgument = Test-ExactUserDataDirArgument ("chrome.exe --user-data-dir `"$profileProbePath`" --app=http://127.0.0.1") $profileProbePath
+  $profileAfterTerminator = Test-ExactUserDataDirArgument ("chrome.exe -- `"--user-data-dir=$profileProbePath`"") $profileProbePath
+  $profileFirstWrongLaterExact = Test-ExactUserDataDirArgument ("chrome.exe `"--user-data-dir=$profilePrefixPath`" `"--user-data-dir=$profileProbePath`"") $profileProbePath
+  $profileFirstExactLaterWrong = Test-ExactUserDataDirArgument ("chrome.exe `"--user-data-dir=$profileProbePath`" `"--user-data-dir=$profilePrefixPath`"") $profileProbePath
+  $profileEmptyThenExact = Test-ExactUserDataDirArgument ("chrome.exe --user-data-dir `"--user-data-dir=$profileProbePath`"") $profileProbePath
+  $profileUppercaseSwitch = Test-ExactUserDataDirArgument ("chrome.exe `"--USER-DATA-DIR=$profileProbePath`"") $profileProbePath
+  $profilePrefixLikeThenExact = Test-ExactUserDataDirArgument ("chrome.exe --user-data-directory=ignored `"--user-data-dir=$profileProbePath`"") $profileProbePath
+  $profileWholeArgumentQuotedSuffix = Test-ExactUserDataDirArgument ("chrome.exe `"--user-data-dir=$profileProbePath evil`" --app=http://127.0.0.1") $profileProbePath
+  $profilePrefix = Test-ExactUserDataDirArgument ("chrome.exe --user-data-dir=`"$profilePrefixPath`" --app=http://127.0.0.1") $profileProbePath
+  $profileUnquotedSpaced = Test-ExactUserDataDirArgument ("chrome.exe --user-data-dir=$profileProbePath --app=http://127.0.0.1") $profileProbePath
+  $profileUrlFakeFlag = Test-ExactUserDataDirArgument ("chrome.exe `"--app=http://127.0.0.1/?next=--user-data-dir=$profileProbePath`"") $profileProbePath
+  $profileOtherQuotedFakeFlag = Test-ExactUserDataDirArgument ("chrome.exe `"--note=prefix --user-data-dir=$profileProbePath suffix`"") $profileProbePath
+  if (
+    $profileQuotedValue -and
+    $profileWholeArgumentQuoted -and
+    $profilePrefixLikeThenExact -and
+    -not $profileSeparateArgument -and
+    -not $profileAfterTerminator -and
+    -not $profileFirstWrongLaterExact -and
+    -not $profileFirstExactLaterWrong -and
+    -not $profileEmptyThenExact -and
+    -not $profileUppercaseSwitch -and
+    -not $profileWholeArgumentQuotedSuffix -and
+    -not $profilePrefix -and
+    -not $profileUnquotedSpaced -and
+    -not $profileUrlFakeFlag -and
+    -not $profileOtherQuotedFakeFlag
+  ) {
+    Write-Host "PASS Windows contract probe: argv-only exact user-data-dir argument"
+  } else {
+    Write-Host "FAIL Windows contract probe: argv-only exact user-data-dir argument" -ForegroundColor Red
+    $failures++
+  }
+
+  $savedBrowsers = $script:InstalledBrowsers
+  $probeBrowserPath = Join-Path ([IO.Path]::GetTempPath()) "chrome.exe"
+  $script:InstalledBrowsers = @([pscustomobject]@{ name = "chrome"; path = $probeBrowserPath })
+  $probeCreation = (Get-Date).ToUniversalTime()
+  $probeProcess = [pscustomobject]@{
+    ProcessId = 987654; ParentProcessId = 1; CreationDate = $probeCreation
+    Name = "chrome.exe"; ExecutablePath = $probeBrowserPath
+    CommandLine = "chrome.exe --user-data-dir=`"$profileProbePath`" --app=http://127.0.0.1"
+  }
+  $probeExpected = Convert-CimBrowserProcessEvidence $probeProcess $profileProbePath
+  $exactIdentity = Test-ExactProfileProcessIdentity $probeProcess $probeExpected $profileProbePath
+  $wrongPathExpected = $probeExpected.PSObject.Copy()
+  $wrongPathExpected.executablePath = Join-Path ([IO.Path]::GetTempPath()) "msedge.exe"
+  $wrongPathIdentity = Test-ExactProfileProcessIdentity $probeProcess $wrongPathExpected $profileProbePath
+  $script:InstalledBrowsers = $savedBrowsers
+  if ([bool](Get-ObjectValue $exactIdentity "pass" $false) -and -not [bool](Get-ObjectValue $wrongPathIdentity "pass" $false)) {
+    Write-Host "PASS Windows contract probe: exact browser executable and creation identity"
+  } else {
+    Write-Host "FAIL Windows contract probe: exact browser executable and creation identity" -ForegroundColor Red
+    $failures++
+  }
+
+  $buildReady = Test-WindowsBuildContract ([pscustomobject]@{
+    productName = "Windows 11 Pro"; productVersion = "10.0.26100.1234"; editionId = "Professional"; displayVersion = "24H2"
+    currentBuild = "26100"; updateBuildRevision = 1234; registryError = ""
+  })
+  $buildMissing = Test-WindowsBuildContract ([pscustomobject]@{
+    productName = "Windows 11 Pro"; productVersion = ""; editionId = ""; displayVersion = ""
+    currentBuild = "26100"; updateBuildRevision = $null; registryError = ""
+  })
+  if ([bool](Get-ObjectValue $buildReady "pass" $false) -and -not [bool](Get-ObjectValue $buildMissing "pass" $false)) {
+    Write-Host "PASS Windows contract probe: product version, edition, display version, build, and UBR"
+  } else {
+    Write-Host "FAIL Windows contract probe: product version, edition, display version, build, and UBR" -ForegroundColor Red
+    $failures++
+  }
+
+  $nsisQueries = @(
+    [pscustomobject]@{ name = "HKCU-current-user"; path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $true; matchCount = 1 },
+    [pscustomobject]@{ name = "HKLM-64"; path = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $true; matchCount = 0 },
+    [pscustomobject]@{ name = "HKLM-32"; path = "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $true; matchCount = 0 }
+  )
+  $nsisMatch = [pscustomobject]@{
+    registryViewName = "HKCU-current-user"
+    registryViewPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+  }
+  $nsisReadyEvidence = [pscustomobject]@{
+    registryQueries = $nsisQueries; matches = @($nsisMatch)
+    matchCount = 1; displayNameMatches = $true; installLocationFound = $true
+    shellInsideInstallLocation = $true; uninstallExecutableFound = $true
+    uninstallInsideInstallLocation = $true; uninstallNameMatches = $true
+  }
+  $nsisReady = Test-NsisInstallContract $nsisReadyEvidence
+  $nsisOutsideEvidence = $nsisReadyEvidence.PSObject.Copy()
+  $nsisOutsideEvidence.shellInsideInstallLocation = $false
+  $nsisOutside = Test-NsisInstallContract $nsisOutsideEvidence
+  $nsisFailedQueries = @(
+    [pscustomobject]@{ name = "HKCU-current-user"; path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $true; matchCount = 1 },
+    [pscustomobject]@{ name = "HKLM-64"; path = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $false; matchCount = 0 },
+    [pscustomobject]@{ name = "HKLM-32"; path = "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"; querySucceeded = $true; matchCount = 0 }
+  )
+  $nsisQueryFailedEvidence = $nsisReadyEvidence.PSObject.Copy()
+  $nsisQueryFailedEvidence.registryQueries = $nsisFailedQueries
+  $nsisQueryFailed = Test-NsisInstallContract $nsisQueryFailedEvidence
+  $nsisDuplicateEvidence = $nsisReadyEvidence.PSObject.Copy()
+  $nsisDuplicateEvidence.registryQueries = @($nsisQueries[0], $nsisQueries[0], $nsisQueries[2])
+  $nsisDuplicateView = Test-NsisInstallContract $nsisDuplicateEvidence
+  $nsisOutsideUninstallerEvidence = $nsisReadyEvidence.PSObject.Copy()
+  $nsisOutsideUninstallerEvidence.uninstallInsideInstallLocation = $false
+  $nsisOutsideUninstaller = Test-NsisInstallContract $nsisOutsideUninstallerEvidence
+  $nsisWrongNameEvidence = $nsisReadyEvidence.PSObject.Copy()
+  $nsisWrongNameEvidence.uninstallNameMatches = $false
+  $nsisWrongName = Test-NsisInstallContract $nsisWrongNameEvidence
+  if (
+    [bool](Get-ObjectValue $nsisReady "pass" $false) -and
+    -not [bool](Get-ObjectValue $nsisOutside "pass" $false) -and
+    -not [bool](Get-ObjectValue $nsisQueryFailed "pass" $false) -and
+    [string](Get-ObjectValue $nsisQueryFailed "reasonCode" "") -eq "registry-query-failed" -and
+    -not [bool](Get-ObjectValue $nsisDuplicateView "pass" $false) -and
+    [string](Get-ObjectValue $nsisDuplicateView "reasonCode" "") -eq "registry-query-set-mismatch" -and
+    -not [bool](Get-ObjectValue $nsisOutsideUninstaller "pass" $false) -and
+    [string](Get-ObjectValue $nsisOutsideUninstaller "reasonCode" "") -eq "uninstaller-outside-install-location" -and
+    -not [bool](Get-ObjectValue $nsisWrongName "pass" $false) -and
+    [string](Get-ObjectValue $nsisWrongName "reasonCode" "") -eq "uninstaller-name-mismatch"
+  ) {
+    Write-Host "PASS Windows contract probe: exact NSIS views, installed shell path, and in-location uninstaller"
+  } else {
+    Write-Host "FAIL Windows contract probe: exact NSIS views, installed shell path, and in-location uninstaller" -ForegroundColor Red
+    $failures++
+  }
+
+  $fallbackReady = Test-LocalBrowserReceiverFallbackContract "http://127.0.0.1:4545" "browser" "chrome" $false $false
+  $fallbackRemote = Test-LocalBrowserReceiverFallbackContract "http://192.168.1.8:4545" "browser" "chrome" $false $false
+  $fallbackTauri = Test-LocalBrowserReceiverFallbackContract "http://127.0.0.1:4545" "browser" "msedge" $true $false
+  if (
+    [bool](Get-ObjectValue $fallbackReady "pass" $false) -and
+    -not [bool](Get-ObjectValue $fallbackRemote "pass" $false) -and
+    [string](Get-ObjectValue $fallbackRemote "reasonCode" "") -eq "base-url-not-loopback" -and
+    -not [bool](Get-ObjectValue $fallbackTauri "pass" $false) -and
+    [string](Get-ObjectValue $fallbackTauri "reasonCode" "") -eq "tauri-receiver-conflict"
+  ) {
+    Write-Host "PASS Windows contract probe: local-only Chrome/Edge receiver fallback"
+  } else {
+    Write-Host "FAIL Windows contract probe: local-only Chrome/Edge receiver fallback" -ForegroundColor Red
+    $failures++
+  }
+
+  if ($failures -gt 0) {
+    return 1
+  }
+  return 0
 }
 
 function Wait-FreshMediaHeartbeat {
@@ -1315,7 +3236,7 @@ function Invoke-MediaPlaybackControlCheck {
   } catch {
     Add-Result "media.control.pause" "FAIL" "Exact pause was not confirmed by fresh receiver heartbeats and stable progress" ([string]$_.Exception.Message)
     Restore-MediaPlaybackBestEffort $CastId
-    return
+    return $false
   }
 
   $currentPosition = [double](Get-ObjectValue $pausedSecond "positionSeconds" 0)
@@ -1353,7 +3274,7 @@ function Invoke-MediaPlaybackControlCheck {
   } catch {
     Add-Result "media.control.seek" "FAIL" "Exact seek was not confirmed by a fresh receiver heartbeat at the requested position" ([string]$_.Exception.Message)
     Restore-MediaPlaybackBestEffort $CastId
-    return
+    return $false
   }
 
   try {
@@ -1378,7 +3299,9 @@ function Invoke-MediaPlaybackControlCheck {
   } catch {
     Add-Result "media.control.resume" "FAIL" "Exact resume was not confirmed by fresh receiver heartbeats and subsequent progress" ([string]$_.Exception.Message)
     Restore-MediaPlaybackBestEffort $CastId
+    return $false
   }
+  return $true
 }
 
 function Invoke-HandoffCheck {
@@ -1447,14 +3370,23 @@ function Invoke-HandoffCheck {
     Add-Result "$Mode.handoff.status" "FAIL" "$Mode handoff did not reach an exact presented state with the required presentation sequence rule" @{ expectedCastId = $CastId; responseCastId = Get-ObjectValue $responseStatus "id" ""; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; sequence = $sequenceEvidence; presentationReady = $presentationReady; display = $statusDisplay; response = $responseStatus; verifiedStatus = $verifiedStatus }
   }
   if ($sameCast -and $presentationReady -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
-    Add-Result "$Mode.handoff.window" "PASS" "$Mode has exactly one visible large cast window and it moved to $(Get-DisplayLabel $Display)" $windowResult
+    Add-Result "$Mode.handoff.window" "PASS" "$Mode has exactly one visible large cast window, it is the Windows foreground HWND, and it moved to $(Get-DisplayLabel $Display)" $windowResult
   } else {
-    Add-Result "$Mode.handoff.window" "FAIL" "$Mode did not have exactly one presented cast window on $(Get-DisplayLabel $Display)" @{ expectedCastId = $CastId; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; window = $windowResult }
+    Add-Result "$Mode.handoff.window" "FAIL" "$Mode did not have exactly one presented foreground cast HWND on $(Get-DisplayLabel $Display)" @{ expectedCastId = $CastId; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; window = $windowResult }
   }
-  if ($responseMatches -and $sameCast -and $presentationReady -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
+  $handoffReady = (
+    $responseMatches -and
+    $sameCast -and
+    $presentationReady -and
+    [bool](Get-ObjectValue $statusDisplay "pass" $false) -and
+    [bool](Get-ObjectValue $windowResult "pass" $false)
+  )
+  if ($handoffReady) {
     Register-NegativeCoordinateCoverage $Mode "handoff" $CastId $Display $verifiedStatus $windowResult
   }
-  if ($Mode -eq "page") {
+  if (-not $handoffReady) {
+    Add-Result "$Mode.handoff.visible" "SKIP" "$Mode handoff manual confirmation was skipped because exact target-screen evidence failed"
+  } elseif ($Mode -eq "page") {
     Confirm-ManualCheck "$Mode.handoff.visible" "After handoff, is the real page visible on $(Get-DisplayLabel $Display), and can the phone touchpad click, scroll, and type in that dedicated page window?"
   } else {
     Confirm-ManualCheck "$Mode.handoff.visible" "Is the $Mode content visible on $(Get-DisplayLabel $Display), with no unrelated foreground window moved?"
@@ -1483,7 +3415,15 @@ function Invoke-MediaAcceptance {
     }
   } elseif ($null -ne $script:PreTauriWindow) {
     $tauriHidden = -not [bool](Get-ObjectValue $script:PreTauriWindow "visible" $false) -or [bool](Get-ObjectValue $script:PreTauriWindow "minimized" $false)
-    if ($tauriHidden) {
+    $tauriTrayHidden = -not [bool](Get-ObjectValue $script:PreTauriWindow "visible" $false)
+    if ($UseLocalBrowserReceiverFallback) {
+      Add-Result "media.tauri.precondition" "PASS" "The desktop shell is running and remains responsive while a local acceptance lease selects the browser receiver" $script:PreTauriWindow
+    } elseif ($RequireTauriTrayHidden -and $tauriTrayHidden) {
+      Add-Result "media.tauri.precondition" "PASS" "Tauri is not visible and therefore satisfies the strict tray-hidden precondition" $script:PreTauriWindow
+      Confirm-ManualCheck "media.tauri.hidden-duration" "Was Tauri hidden from the desktop through its tray behavior for at least two minutes before this run?"
+    } elseif ($RequireTauriTrayHidden) {
+      Add-Result "media.tauri.precondition" "FAIL" "Tauri is still visible or only minimized; use the tray hide action before a -RequireTauriTrayHidden run" $script:PreTauriWindow
+    } elseif ($tauriHidden) {
       Add-Result "media.tauri.precondition" "PASS" "Tauri is hidden or minimized before media start" $script:PreTauriWindow
       Confirm-ManualCheck "media.tauri.hidden-duration" "Was Tauri hidden or minimized for at least two minutes before this run?"
     } elseif ($RequireTauriHidden) {
@@ -1495,6 +3435,9 @@ function Invoke-MediaAcceptance {
     Add-Result "media.tauri.precondition" "FAIL" "No Tauri process/window was detected for the required hidden-shell recovery case"
   } else {
     Add-Result "media.tauri.precondition" "PASS" "No Tauri window was detected; this run covers the standalone browser receiver path"
+  }
+  if ($UseLocalBrowserReceiverFallback) {
+    Enter-LocalBrowserReceiverFallback
   }
   $body = @{
     url = $MediaUrl
@@ -1510,6 +3453,9 @@ function Invoke-MediaAcceptance {
     Add-Result "media.start" "FAIL" "Media start response has no cast id" $started
     Stop-CastSafely | Out-Null
     return
+  }
+  if ($UseLocalBrowserReceiverFallback) {
+    Select-LocalBrowserReceiver $castID
   }
   $ready = Wait-CastReady $castID "media"
   $status = Get-ObjectValue $ready "status"
@@ -1544,9 +3490,9 @@ function Invoke-MediaAcceptance {
     Add-Result "media.display.status" "FAIL" "Media status no longer belongs to this cast or its display metadata is incorrect" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; display = $statusDisplay; status = $verifiedStatus }
   }
   if ($verifiedSameCast -and $verifiedPresentationReady -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
-    Add-Result "media.display.window" "PASS" "Exactly one visible large media window is presented on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
+    Add-Result "media.display.window" "PASS" "Exactly one visible large media window is the Windows foreground HWND on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   } else {
-    Add-Result "media.display.window" "FAIL" "Media did not have exactly one presented large window on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
+    Add-Result "media.display.window" "FAIL" "Media did not have exactly one presented foreground HWND on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   }
   if ($verifiedSameCast -and $verifiedReceiverKind -ne $receiverKind) {
     Add-Result "media.owner.stable" "FAIL" "Media receiver ownership changed while collecting window evidence" @{ expectedReceiverKind = $receiverKind; actualReceiverKind = $verifiedReceiverKind; status = $verifiedStatus }
@@ -1567,13 +3513,84 @@ function Invoke-MediaAcceptance {
   }
   $verifiedState = ([string](Get-ObjectValue $verifiedStatus "status" "")).ToLowerInvariant()
   if ($verifiedSameCast -and $verifiedPresentationReady -and [bool](Get-ObjectValue $windowResult "pass" $false) -and $verifiedState -eq "playing") {
-    Invoke-MediaPlaybackControlCheck $castID
-  } else {
-    Add-Result "media.controls" "FAIL" "Pause, seek, and resume checks were not started because exact presented playback with one unique receiver window was not established" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; state = $verifiedState; presentationReady = $verifiedPresentationReady; window = $windowResult }
-  }
-  Confirm-ManualCheck "media.visible" "Is the sample visibly playing on $(Get-DisplayLabel $script:SelectedStartDisplay), with usable picture and sound?"
+    $timelineResult = $null
+    try {
+      Write-Step "Verify finite media duration and acceptance time budget"
+      $timelineResult = Wait-MediaTimelineCapacity $castID $verifiedStatus 60 45 ([Math]::Min($WaitSeconds, 12))
+    } catch {
+      $timelineResult = [pscustomobject][ordered]@{
+        pass = $false
+        reasonCode = "timeline-probe-error"
+        message = [string]$_.Exception.Message
+        status = $verifiedStatus
+      }
+    }
+    $timelinePassed = [bool](Get-ObjectValue $timelineResult "pass" $false)
+    $contractStatus = Get-ObjectValue $timelineResult "status" $verifiedStatus
+    $contractEvidence = Get-MediaAcceptanceContractEvidence $contractStatus $windowResult $verifiedReceiverKind
+    $script:ResolvedMediaType = Get-ObjectValue $contractEvidence "typeResolution"
+    $script:MediaReceiverContract = Get-ObjectValue $contractEvidence "receiver"
+    $typeResolution = Get-ObjectValue $contractEvidence "typeResolution"
+    $playbackContract = Get-ObjectValue $contractEvidence "playback"
+    $receiverContract = Get-ObjectValue $contractEvidence "receiver"
+    $audioTelemetry = Get-ObjectValue $contractEvidence "audio"
+    $script:MediaPlaybackContract = $playbackContract
+    $script:MediaAudioTelemetry = $audioTelemetry
 
-  Invoke-HandoffCheck "media" $castID $receiverKind $script:SelectedHandoffDisplay
+    if ([bool](Get-ObjectValue $typeResolution "pass" $false)) {
+      Add-Result "media.type.resolve" "PASS" ([string](Get-ObjectValue $typeResolution "message" "Media type resolved")) $typeResolution
+    } else {
+      Add-Result "media.type.resolve" "FAIL" ([string](Get-ObjectValue $typeResolution "message" "Media type could not be resolved")) $typeResolution
+    }
+    if ([bool](Get-ObjectValue $playbackContract "pass" $false)) {
+      Add-Result "media.playback.contract" "PASS" ([string](Get-ObjectValue $playbackContract "message" "Media playback contract matched")) $playbackContract
+    } else {
+      Add-Result "media.playback.contract" "FAIL" ([string](Get-ObjectValue $playbackContract "message" "Media playback contract did not match")) $playbackContract
+    }
+    if ([bool](Get-ObjectValue $receiverContract "pass" $false)) {
+      Add-Result "media.receiver.contract" "PASS" ([string](Get-ObjectValue $receiverContract "message" "Media receiver contract matched")) $receiverContract
+    } else {
+      Add-Result "media.receiver.contract" "FAIL" ([string](Get-ObjectValue $receiverContract "message" "Media receiver contract did not match")) $receiverContract
+    }
+    if ([bool](Get-ObjectValue $audioTelemetry "pass" $false)) {
+      Add-Result "media.audio.telemetry" "PASS" ([string](Get-ObjectValue $audioTelemetry "message" "Receiver audio telemetry is valid")) $audioTelemetry
+    } else {
+      Add-Result "media.audio.telemetry" "FAIL" ([string](Get-ObjectValue $audioTelemetry "message" "Receiver audio telemetry is invalid")) $audioTelemetry
+    }
+
+    if ($timelinePassed) {
+      Add-Result "media.timeline" "PASS" "Receiver reported a finite VOD duration with at least 60 seconds total and 45 seconds remaining" $timelineResult
+    } else {
+      $timelineMessage = [string](Get-ObjectValue $timelineResult "message" "Media duration and remaining time could not be proven")
+      Add-Result "media.timeline" "FAIL" "Media duration gate failed: $timelineMessage" $timelineResult
+    }
+
+    if ($timelinePassed -and [bool](Get-ObjectValue $contractEvidence "pass" $false)) {
+      $controlsPassed = [bool](Invoke-MediaPlaybackControlCheck $castID)
+      if ($controlsPassed) {
+        Add-Result "media.controls" "PASS" "Pause, seek, and resume were all confirmed by fresh receiver heartbeats"
+        Confirm-ManualCheck "media.visible" "Without clicking, typing, or changing volume on the PC, is the sample visibly playing on $(Get-DisplayLabel $script:SelectedStartDisplay) with usable picture and sound? If sound needs recovery or adjustment, use only the phone controls before answering."
+        Invoke-HandoffCheck "media" $castID $verifiedReceiverKind $script:SelectedHandoffDisplay
+      } else {
+        Add-Result "media.controls" "FAIL" "The exact pause, seek, and resume chain did not complete"
+        Add-Result "media.visible" "SKIP" "Manual playback confirmation was skipped because the exact control chain failed"
+        Add-Result "media.handoff" "SKIP" "Media handoff was skipped because the exact control chain failed"
+      }
+    } else {
+      Add-Result "media.controls" "SKIP" "Pause, seek, and resume were skipped because the timeline or media receiver contract gate failed" $contractEvidence
+      Add-Result "media.visible" "SKIP" "Manual playback confirmation was skipped because the timeline or media receiver contract gate failed" $contractEvidence
+      Add-Result "media.handoff" "SKIP" "Media handoff was skipped because the timeline or media receiver contract gate failed" $contractEvidence
+    }
+  } else {
+    Add-Result "media.timeline" "SKIP" "Media timeline was not evaluated because exact presented playback with one unique receiver window was not established"
+    Add-Result "media.type.resolve" "SKIP" "Media type was not accepted because exact presented playback was not established"
+    Add-Result "media.playback.contract" "SKIP" "Playback engine was not accepted because exact presented playback was not established"
+    Add-Result "media.receiver.contract" "SKIP" "Media receiver ownership was not accepted because exact presented playback was not established"
+    Add-Result "media.audio.telemetry" "SKIP" "Audio telemetry was not accepted because exact presented playback was not established"
+    Add-Result "media.controls" "FAIL" "Pause, seek, and resume checks were not started because exact presented playback with one unique receiver window was not established" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; state = $verifiedState; presentationReady = $verifiedPresentationReady; window = $windowResult }
+    Add-Result "media.visible" "SKIP" "Manual playback confirmation was skipped because exact presented playback was not established"
+    Add-Result "media.handoff" "SKIP" "Media handoff was skipped because exact presented playback was not established"
+  }
 
   Write-Step "Stop media cast"
   $stopResult = Stop-CastSafely $castID "media"
@@ -1634,6 +3651,9 @@ function Invoke-PageAcceptance {
     Stop-CastSafely | Out-Null
     return
   }
+  if ($UseLocalBrowserReceiverFallback) {
+    Select-LocalBrowserPage $castID
+  }
   $ready = Wait-CastReady $castID "page"
   $status = Get-ObjectValue $ready "status"
   $sameCast = [bool](Get-ObjectValue $ready "matched" $false) -and [string](Get-ObjectValue $status "id" "") -eq $castID
@@ -1656,9 +3676,9 @@ function Invoke-PageAcceptance {
     Add-Result "page.display.status" "FAIL" "Page status no longer belongs to this cast or its display metadata is incorrect" @{ expectedCastId = $castID; actualCastId = Get-ObjectValue $verifiedStatus "id" ""; display = $statusDisplay; status = $verifiedStatus }
   }
   if ($verifiedSameCast -and $verifiedPresentationReady -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
-    Add-Result "page.display.window" "PASS" "Exactly one visible large page window is presented on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
+    Add-Result "page.display.window" "PASS" "Exactly one visible large page window is the Windows foreground HWND on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   } else {
-    Add-Result "page.display.window" "FAIL" "Page did not have exactly one presented large window on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
+    Add-Result "page.display.window" "FAIL" "Page did not have exactly one presented foreground HWND on $(Get-DisplayLabel $script:SelectedStartDisplay)" $windowResult
   }
   if ($verifiedSameCast) {
     Assert-BrowserExpectation "page.browser" $windowResult "Page cast"
@@ -1668,9 +3688,13 @@ function Invoke-PageAcceptance {
   if ($verifiedSameCast -and $verifiedPresentationReady -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
     Register-NegativeCoordinateCoverage "page" "start" $castID $script:SelectedStartDisplay $verifiedStatus $windowResult
   }
-  Confirm-ManualCheck "page.visible" "Is the real page content full-screen on $(Get-DisplayLabel $script:SelectedStartDisplay), and can the phone touchpad click, scroll, and type in that dedicated page window?"
-
-  Invoke-HandoffCheck "page" $castID "browser" $script:SelectedHandoffDisplay
+  if ($verifiedSameCast -and $verifiedPresentationReady -and [bool](Get-ObjectValue $statusDisplay "pass" $false) -and [bool](Get-ObjectValue $windowResult "pass" $false)) {
+    Confirm-ManualCheck "page.visible" "Is the real page content full-screen on $(Get-DisplayLabel $script:SelectedStartDisplay), and can the phone touchpad click, scroll, and type in that dedicated page window?"
+    Invoke-HandoffCheck "page" $castID "browser" $script:SelectedHandoffDisplay
+  } else {
+    Add-Result "page.visible" "SKIP" "Manual page confirmation was skipped because exact presented page evidence was not established"
+    Add-Result "page.handoff" "SKIP" "Page handoff was skipped because exact presented page evidence was not established"
+  }
 
   Write-Step "Stop page cast"
   $stopResult = Stop-CastSafely $castID "page"
@@ -1732,6 +3756,120 @@ function Invoke-FinalCleanupChecks {
   }
 }
 
+function Wait-ProcessPatternGone {
+  param(
+    [string]$NamePattern,
+    [int]$TimeoutSeconds
+  )
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $last = $null
+  do {
+    $last = Get-CimProcessesByName $NamePattern
+    $processes = @((Get-ObjectValue $last "processes" @()))
+    if ([bool](Get-ObjectValue $last "querySucceeded" $false) -and $processes.Count -eq 0) {
+      return $last
+    }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
+  return $last
+}
+
+function Wait-CaatvAPIUnavailable {
+  param([int]$TimeoutSeconds)
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $lastError = ""
+  do {
+    try {
+      Invoke-CaatvJson "GET" "/api/cast/status" $null 2 | Out-Null
+    } catch {
+      $lastError = [string]$_.Exception.Message
+      return [pscustomobject][ordered]@{ unavailable = $true; error = $lastError }
+    }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
+  return [pscustomobject][ordered]@{ unavailable = $false; error = $lastError }
+}
+
+function Add-ExitProcessResult {
+  param(
+    [string]$Id,
+    [string]$Label,
+    [object]$Query
+  )
+  $querySucceeded = [bool](Get-ObjectValue $Query "querySucceeded" $false)
+  $processes = @((Get-ObjectValue $Query "processes" @()))
+  if (-not $querySucceeded) {
+    Add-Result $Id "FAIL" "$Label cleanup could not be verified because Win32_Process query failed" $Query
+  } elseif ($processes.Count -eq 0) {
+    Add-Result $Id "PASS" "$Label processes are gone after desktop exit" $Query
+  } else {
+    Add-Result $Id "FAIL" "$Label processes remain after desktop exit" @{ processIds = @($processes | ForEach-Object { $_.ProcessId }); query = $Query }
+  }
+}
+
+function Invoke-ExitCleanupAcceptance {
+  if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    throw "Exit cleanup acceptance must run on a real Windows desktop"
+  }
+  $exitBaseURI = New-Object Uri($BaseUrl)
+  if (-not $exitBaseURI.IsAbsoluteUri -or -not $exitBaseURI.IsLoopback -or $exitBaseURI.Port -le 0) {
+    throw "BaseUrl must be an absolute loopback URL with an explicit TCP port"
+  }
+  if ($NonInteractive) {
+    throw "ExitCleanupOnly requires an interactive operator to exit CAATV Desktop from the tray"
+  }
+  $script:InstalledBrowsers = @(Find-InstalledChromiumBrowsers)
+  $script:Bootstrap = Invoke-CaatvJson "GET" "/api/bootstrap" $null 10
+  $platform = ([string](Get-ObjectValue $script:Bootstrap "platform" "")).ToLowerInvariant()
+  $executor = ([string](Get-ObjectValue $script:Bootstrap "executor" "")).ToLowerInvariant()
+  if ($platform -ne "windows" -or $executor -ne "windows") {
+    throw "CAATV must report platform=windows and executor=windows before exit cleanup acceptance"
+  }
+  Add-Result "host.windows" "PASS" "CAATV is running with the Windows executor before exit cleanup" @{ platform = $platform; executor = $executor }
+  $preStatus = Invoke-CaatvJson "GET" "/api/cast/status" $null 5
+  $active = [bool](Get-ObjectValue $preStatus "active" $false)
+  $presented = ([string](Get-ObjectValue $preStatus "presentationStatus" "")).ToLowerInvariant() -eq "presented"
+  $castID = [string](Get-ObjectValue $preStatus "id" "")
+  if (-not $active -or -not $presented -or [string]::IsNullOrWhiteSpace($castID)) {
+    Add-Result "exit.precondition" "FAIL" "Start a real presented media or page cast before running -ExitCleanupOnly" $preStatus
+    return
+  }
+  Add-Result "exit.precondition" "PASS" "A real presented cast is active before the desktop exit" $preStatus
+
+  $script:Displays = @((Get-ObjectValue $script:Bootstrap "displays" @()))
+  $script:NegativeDisplays = @($script:Displays | Where-Object {
+    [int](Get-ObjectValue $_ "x" 0) -lt 0 -or [int](Get-ObjectValue $_ "y" 0) -lt 0
+  })
+  $script:InstalledBrowsers = @(Find-InstalledChromiumBrowsers)
+  Initialize-AcceptanceProvenance
+
+  Write-Host ""
+  Write-Host "Exit CAATV Desktop from its tray menu now. Do not stop the cast from the phone first." -ForegroundColor Yellow
+  $answer = ""
+  try {
+    $answer = (Read-Host "After choosing Exit, type EXIT here").Trim().ToLowerInvariant()
+  } catch {
+    $answer = ""
+  }
+  if ($answer -ne "exit") {
+    Add-Result "exit.operator" "FAIL" "The operator did not confirm that the tray Exit action was used"
+    return
+  }
+  Add-Result "exit.operator" "PASS" "The operator confirmed the tray Exit action while cast $castID was active"
+
+  $api = Wait-CaatvAPIUnavailable $ExitWaitSeconds
+  if ([bool](Get-ObjectValue $api "unavailable" $false)) {
+    Add-Result "exit.status" "PASS" "The packaged sidecar API stopped after desktop exit" @{ castId = $castID; preStatus = $preStatus; observation = $api }
+  } else {
+    Add-Result "exit.status" "FAIL" "The CAATV API remained reachable after desktop exit" @{ castId = $castID; preStatus = $preStatus; observation = $api }
+  }
+
+  Add-ExitProcessResult "exit.desktop-shell" "Desktop shell" (Wait-ProcessPatternGone "^caatv-desktop-shell\.exe$" $ExitWaitSeconds)
+  Add-ExitProcessResult "exit.sidecar" "Sidecar" (Wait-ProcessPatternGone "^caatv-server(?:-[^.]+)?\.exe$" $ExitWaitSeconds)
+  Add-ExitProcessResult "exit.receiver-process" "Dedicated receiver profile" (Wait-ProfileProcessesGone "caatv-cast-receiver" $ExitWaitSeconds)
+  Add-ExitProcessResult "exit.page-process" "Dedicated page profile" (Wait-ProfileProcessesGone "caatv-cast-page" $ExitWaitSeconds)
+}
+
 function Get-WindowsBuildEvidence {
   $registry = $null
   $registryError = $null
@@ -1740,15 +3878,44 @@ function Get-WindowsBuildEvidence {
   } catch {
     $registryError = [string]$_.Exception.Message
   }
+  $currentBuild = [string](Get-ObjectValue $registry "CurrentBuildNumber" "")
+  $ubr = Get-ObjectValue $registry "UBR"
   return [pscustomobject][ordered]@{
     versionString = [Environment]::OSVersion.VersionString
+    productVersion = [Environment]::OSVersion.Version.ToString()
     productName = [string](Get-ObjectValue $registry "ProductName" "")
     editionId = [string](Get-ObjectValue $registry "EditionID" "")
     displayVersion = [string](Get-ObjectValue $registry "DisplayVersion" "")
     releaseId = [string](Get-ObjectValue $registry "ReleaseId" "")
-    currentBuild = [string](Get-ObjectValue $registry "CurrentBuildNumber" "")
-    updateBuildRevision = Get-ObjectValue $registry "UBR"
+    currentBuild = $currentBuild
+    updateBuildRevision = $ubr
+    fullBuild = if (-not [string]::IsNullOrWhiteSpace($currentBuild) -and $null -ne $ubr) { "$currentBuild.$ubr" } else { "" }
     registryError = $registryError
+  }
+}
+
+function Test-WindowsBuildContract {
+  param([object]$Evidence)
+  $ubr = Get-ObjectValue $Evidence "updateBuildRevision"
+  $ubrValid = $false
+  try {
+    $ubrValid = $null -ne $ubr -and [Convert]::ToInt64($ubr, [Globalization.CultureInfo]::InvariantCulture) -ge 0
+  } catch {
+    $ubrValid = $false
+  }
+  $pass = (
+    [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "registryError" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "productName" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "productVersion" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "editionId" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "displayVersion" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "currentBuild" "")) -and
+    $ubrValid
+  )
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = if ($pass) { "ready" } else { "windows-build-incomplete" }
+    ubrValid = $ubrValid
   }
 }
 
@@ -1772,12 +3939,799 @@ function Get-AcceptanceScriptEvidence {
   }
 }
 
+function Get-ExecutableFileEvidence {
+  param(
+    [string]$Role,
+    [AllowNull()][object]$Path,
+    [AllowNull()][object]$ProcessId = $null,
+    [string]$ProcessName = ""
+  )
+  $resolvedPath = ([string]$Path).Trim()
+  $found = $false
+  $sha256 = ""
+  $fileVersion = ""
+  $productVersion = ""
+  $versionValue = ""
+  $versionSource = ""
+  $errors = @()
+  try {
+    if ([string]::IsNullOrWhiteSpace($resolvedPath)) {
+      throw "Executable path is unavailable"
+    }
+    $resolvedPath = (Resolve-Path -LiteralPath $resolvedPath -ErrorAction Stop).Path
+    if (-not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
+      throw "Executable path is not a file"
+    }
+    $found = $true
+  } catch {
+    $errors += [string]$_.Exception.Message
+  }
+  if ($found) {
+    try {
+      $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($resolvedPath)
+      $fileVersion = [string]$versionInfo.FileVersion
+      $productVersion = [string]$versionInfo.ProductVersion
+      $versionValue = if (-not [string]::IsNullOrWhiteSpace($productVersion)) { $productVersion } else { $fileVersion }
+      if (-not [string]::IsNullOrWhiteSpace($versionValue)) {
+        $versionSource = if (-not [string]::IsNullOrWhiteSpace($productVersion)) { "product-version" } else { "file-version" }
+      }
+    } catch {
+      $errors += [string]$_.Exception.Message
+    }
+    try {
+      $sha256 = [string](Get-ObjectValue (Get-FileHash -LiteralPath $resolvedPath -Algorithm SHA256 -ErrorAction Stop) "Hash" "")
+      if ([string]::IsNullOrWhiteSpace($sha256)) {
+        throw "Executable SHA256 is empty"
+      }
+    } catch {
+      $errors += [string]$_.Exception.Message
+    }
+    if ([string]::IsNullOrWhiteSpace($versionValue) -and -not [string]::IsNullOrWhiteSpace($sha256)) {
+      $versionValue = "sha256:$($sha256.Substring(0, [Math]::Min(12, $sha256.Length)).ToLowerInvariant())"
+      $versionSource = "sha256-content-id"
+    }
+  }
+  return [pscustomobject][ordered]@{
+    role = $Role
+    processId = $ProcessId
+    processName = $ProcessName
+    executable = if ([string]::IsNullOrWhiteSpace($resolvedPath)) { "" } else { [IO.Path]::GetFileName($resolvedPath) }
+    path = $resolvedPath
+    found = $found
+    version = $versionValue
+    versionSource = $versionSource
+    fileVersion = $fileVersion
+    productVersion = $productVersion
+    sha256 = $sha256
+    error = ($errors -join "; ")
+  }
+}
+
+function Get-ProcessExecutableEvidence {
+  param(
+    [string]$Role,
+    [string]$NamePattern
+  )
+  $query = Get-CimProcessesByName $NamePattern
+  $processes = @((Get-ObjectValue $query "processes" @()))
+  $summaries = @()
+  $binaries = @()
+  $seenPaths = @{}
+  foreach ($process in $processes) {
+    $processID = [int](Get-ObjectValue $process "ProcessId" 0)
+    $processName = [string](Get-ObjectValue $process "Name" "")
+    $path = [string](Get-ObjectValue $process "ExecutablePath" "")
+    $pathError = ""
+    if ([string]::IsNullOrWhiteSpace($path) -and $processID -gt 0) {
+      try {
+        $nativeProcess = Get-Process -Id $processID -ErrorAction Stop
+        $path = [string](Get-ObjectValue $nativeProcess "Path" "")
+      } catch {
+        $pathError = [string]$_.Exception.Message
+      }
+    }
+    $summaries += [pscustomobject][ordered]@{
+      processId = $processID
+      parentProcessId = [int](Get-ObjectValue $process "ParentProcessId" 0)
+      processCreationFileTime = Get-ProcessCreationFileTime $processID (Get-ObjectValue $process "CreationDate")
+      name = $processName
+      executablePath = $path
+      commandLine = [string](Get-ObjectValue $process "CommandLine" "")
+      pathError = $pathError
+    }
+    $pathKey = $path.Trim().ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($pathKey)) {
+      $missingEvidence = Get-ExecutableFileEvidence $Role "" $processID $processName
+      if (-not [string]::IsNullOrWhiteSpace($pathError)) {
+        $missingEvidence.error = "$($missingEvidence.error); $pathError".Trim("; ")
+      }
+      $binaries += $missingEvidence
+    } elseif (-not $seenPaths.ContainsKey($pathKey)) {
+      $seenPaths[$pathKey] = $true
+      $binaries += Get-ExecutableFileEvidence $Role $path $processID $processName
+    }
+  }
+  return [pscustomobject][ordered]@{
+    role = $Role
+    querySucceeded = [bool](Get-ObjectValue $query "querySucceeded" $false)
+    processCount = $processes.Count
+    processes = $summaries
+    binaries = $binaries
+    error = Get-ObjectValue $query "error"
+  }
+}
+
+function Test-ExecutableEvidenceComplete {
+  param([object]$Evidence)
+  return (
+    $null -ne $Evidence -and
+    [bool](Get-ObjectValue $Evidence "found" $false) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "path" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "version" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "sha256" "")) -and
+    [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $Evidence "error" ""))
+  )
+}
+
+function Test-LoopbackOrWildcardListenerAddress {
+  param([AllowNull()][object]$Address)
+  $value = ([string]$Address).Trim()
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    return $false
+  }
+  if ($value -match '^\[([^\]]+)\](?::\d+)?$') {
+    $value = [string]$Matches[1]
+  } elseif ($value -match '^([^:]+):\d+$') {
+    $value = [string]$Matches[1]
+  }
+  $value = $value.Trim('[', ']')
+  if (@("*", "0.0.0.0", "::") -contains $value) {
+    return $true
+  }
+  $addressValue = $null
+  if (-not [Net.IPAddress]::TryParse($value, [ref]$addressValue)) {
+    return $false
+  }
+  return [Net.IPAddress]::IsLoopback($addressValue)
+}
+
+function Get-ListenerProcessCreationFileTime {
+  param([int]$ProcessId)
+  if ($ProcessId -le 0) {
+    return 0L
+  }
+  try {
+    $process = @(Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $ProcessId) -ErrorAction Stop | Select-Object -First 1)[0]
+    if ($null -eq $process) {
+      return 0L
+    }
+    return Get-ProcessCreationFileTime $ProcessId (Get-ObjectValue $process "CreationDate")
+  } catch {
+    return 0L
+  }
+}
+
+function Get-BaseUrlListenerEvidence {
+  $uri = $null
+  try {
+    $uri = New-Object Uri($BaseUrl)
+    if (-not $uri.IsAbsoluteUri -or $uri.Port -le 0) {
+      throw "BaseUrl must be an absolute URL with a TCP port"
+    }
+  } catch {
+    return [pscustomobject][ordered]@{
+      querySucceeded = $false
+      baseUrl = $BaseUrl
+      baseUrlLoopback = $false
+      addressContractPass = $false
+      port = 0
+      method = "uri"
+      listeners = @()
+      matchedListeners = @()
+      owningProcessIds = @()
+      error = [string]$_.Exception.Message
+    }
+  }
+
+  $port = [int]$uri.Port
+  $listeners = @()
+  $queryMethod = "Get-NetTCPConnection"
+  $queryError = ""
+  try {
+    if ($null -eq (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) {
+      throw "Get-NetTCPConnection is unavailable"
+    }
+    $listeners = @(
+      Get-NetTCPConnection -LocalPort $port -ErrorAction Stop |
+        Where-Object { ([string](Get-ObjectValue $_ "State" "")).ToLowerInvariant() -eq "listen" } |
+        ForEach-Object {
+          [pscustomobject][ordered]@{
+            localAddress = [string](Get-ObjectValue $_ "LocalAddress" "")
+            localPort = [int](Get-ObjectValue $_ "LocalPort" 0)
+            owningProcess = [int](Get-ObjectValue $_ "OwningProcess" 0)
+          }
+        }
+    )
+  } catch {
+    $queryError = [string]$_.Exception.Message
+    $queryMethod = "netstat"
+    try {
+      $escapedPort = [Regex]::Escape([string]$port)
+      $listeners = @(
+        & netstat.exe -ano -p TCP 2>$null |
+          Where-Object { $_ -match "^\s*TCP\s+\S+:$escapedPort\s+\S+\s+LISTENING\s+(\d+)\s*$" } |
+          ForEach-Object {
+            $line = [string]$_
+            $processID = 0
+            if ($line -match "^\s*TCP\s+(\S+:$escapedPort)\s+\S+\s+LISTENING\s+(\d+)\s*$") {
+              $processID = [int]$Matches[2]
+              [pscustomobject][ordered]@{
+                localAddress = ([string]$Matches[1] -replace ":$escapedPort$", "")
+                localPort = $port
+                owningProcess = $processID
+              }
+            }
+          }
+      )
+      if ($listeners.Count -eq 0) {
+        throw "No listening TCP socket was found for BaseUrl port $port"
+      }
+      $queryError = ""
+    } catch {
+      $fallbackError = [string]$_.Exception.Message
+      if (-not [string]::IsNullOrWhiteSpace($queryError)) {
+        $queryError = "$queryError; $fallbackError"
+      } else {
+        $queryError = $fallbackError
+      }
+    }
+  }
+  $listeners = @($listeners | ForEach-Object {
+    $processID = [int](Get-ObjectValue $_ "owningProcess" 0)
+    [pscustomobject][ordered]@{
+      localAddress = [string](Get-ObjectValue $_ "localAddress" "")
+      localPort = [int](Get-ObjectValue $_ "localPort" 0)
+      owningProcess = $processID
+      owningProcessCreationFileTime = Get-ListenerProcessCreationFileTime $processID
+      addressAllowed = Test-LoopbackOrWildcardListenerAddress (Get-ObjectValue $_ "localAddress" "")
+    }
+  })
+  $allowedListeners = @($listeners | Where-Object { [bool](Get-ObjectValue $_ "addressAllowed" $false) })
+  $matchedListeners = @($allowedListeners | Group-Object {
+    "$(Get-ObjectValue $_ 'owningProcess' 0)|$(Get-ObjectValue $_ 'owningProcessCreationFileTime' 0)"
+  } | ForEach-Object { @($_.Group)[0] })
+  $rejectedListeners = @($listeners | Where-Object { -not [bool](Get-ObjectValue $_ "addressAllowed" $false) })
+  $baseUrlLoopback = $uri.IsLoopback
+  $addressContractPass = $baseUrlLoopback -and $listeners.Count -gt 0 -and $rejectedListeners.Count -eq 0
+  $owningProcessIDs = @(
+    $matchedListeners |
+      ForEach-Object { [int](Get-ObjectValue $_ "owningProcess" 0) } |
+      Where-Object { $_ -gt 0 } |
+      Sort-Object -Unique
+  )
+  return [pscustomobject][ordered]@{
+    querySucceeded = $addressContractPass -and [string]::IsNullOrWhiteSpace($queryError)
+    baseUrl = $BaseUrl
+    host = [string]$uri.Host
+    baseUrlLoopback = $baseUrlLoopback
+    addressContractPass = $addressContractPass
+    port = $port
+    method = $queryMethod
+    listeners = $listeners
+    allowedListeners = $allowedListeners
+    matchedListeners = $matchedListeners
+    owningProcessIds = $owningProcessIDs
+    error = $queryError
+  }
+}
+
+function Test-RuntimeLinkContract {
+  param(
+    [object]$Listener,
+    [object]$Sidecar,
+    [object]$DesktopShell
+  )
+  $listenerPIDs = @((Get-ObjectValue $Listener "owningProcessIds" @()))
+  $sidecarProcesses = @((Get-ObjectValue $Sidecar "processes" @()))
+  $sidecarBinaries = @((Get-ObjectValue $Sidecar "binaries" @()))
+  $shellProcesses = @((Get-ObjectValue $DesktopShell "processes" @()))
+  $shellBinaries = @((Get-ObjectValue $DesktopShell "binaries" @()))
+  $listenerPID = if ($listenerPIDs.Count -eq 1) { [int]$listenerPIDs[0] } else { 0 }
+  $listenerCreationValues = @(
+    @((Get-ObjectValue $Listener "matchedListeners" @())) |
+      Where-Object { [int](Get-ObjectValue $_ "owningProcess" 0) -eq $listenerPID } |
+      ForEach-Object { [long](Get-ObjectValue $_ "owningProcessCreationFileTime" 0) } |
+      Where-Object { $_ -gt 0 } |
+      Sort-Object -Unique
+  )
+  $listenerCreation = if ($listenerCreationValues.Count -eq 1) { [long]$listenerCreationValues[0] } else { 0L }
+  $linkedSidecars = @($sidecarProcesses | Where-Object { [int](Get-ObjectValue $_ "processId" 0) -eq $listenerPID })
+  $linkedSidecar = if ($linkedSidecars.Count -eq 1) { $linkedSidecars[0] } else { $null }
+  $sidecarCreation = [long](Get-ObjectValue $linkedSidecar "processCreationFileTime" 0)
+  $parentPID = [int](Get-ObjectValue $linkedSidecar "parentProcessId" 0)
+  $linkedShells = @($shellProcesses | Where-Object { [int](Get-ObjectValue $_ "processId" 0) -eq $parentPID })
+  $linkedShell = if ($linkedShells.Count -eq 1) { $linkedShells[0] } else { $null }
+  $shellCreation = [long](Get-ObjectValue $linkedShell "processCreationFileTime" 0)
+  $sidecarBinaryComplete = $sidecarBinaries.Count -eq 1 -and (Test-ExecutableEvidenceComplete $sidecarBinaries[0])
+  $shellBinaryComplete = $shellBinaries.Count -eq 1 -and (Test-ExecutableEvidenceComplete $shellBinaries[0])
+  $pass = (
+    [bool](Get-ObjectValue $Listener "querySucceeded" $false) -and
+    [bool](Get-ObjectValue $Listener "baseUrlLoopback" $false) -and
+    [bool](Get-ObjectValue $Listener "addressContractPass" $false) -and
+    $listenerPIDs.Count -eq 1 -and
+    $listenerCreation -gt 0 -and
+    [bool](Get-ObjectValue $Sidecar "querySucceeded" $false) -and
+    $sidecarProcesses.Count -eq 1 -and
+    $linkedSidecars.Count -eq 1 -and
+    $sidecarCreation -eq $listenerCreation -and
+    $sidecarBinaryComplete -and
+    [bool](Get-ObjectValue $DesktopShell "querySucceeded" $false) -and
+    $shellProcesses.Count -eq 1 -and
+    $linkedShells.Count -eq 1 -and
+    $shellCreation -gt 0 -and
+    $shellBinaryComplete
+  )
+  $reasonCode = if (-not [bool](Get-ObjectValue $Listener "baseUrlLoopback" $false)) {
+    "base-url-not-loopback"
+  } elseif (-not [bool](Get-ObjectValue $Listener "addressContractPass" $false)) {
+    "listener-address-contract-failed"
+  } elseif (-not [bool](Get-ObjectValue $Listener "querySucceeded" $false)) {
+    "listener-query-failed"
+  } elseif ($listenerPIDs.Count -ne 1) {
+    "listener-owner-ambiguous"
+  } elseif ($listenerCreation -le 0) {
+    "listener-creation-missing"
+  } elseif ($sidecarProcesses.Count -ne 1 -or $linkedSidecars.Count -ne 1) {
+    "sidecar-role-ambiguous"
+  } elseif ($sidecarCreation -ne $listenerCreation) {
+    "listener-sidecar-creation-mismatch"
+  } elseif (-not $sidecarBinaryComplete) {
+    "sidecar-binary-incomplete"
+  } elseif ($shellProcesses.Count -ne 1 -or $linkedShells.Count -ne 1) {
+    "shell-parent-mismatch"
+  } elseif ($shellCreation -le 0) {
+    "shell-creation-missing"
+  } elseif (-not $shellBinaryComplete) {
+    "shell-binary-incomplete"
+  } else {
+    "ready"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    listenerProcessId = $listenerPID
+    listenerProcessCreationFileTime = $listenerCreation
+    sidecarProcessId = [int](Get-ObjectValue $linkedSidecar "processId" 0)
+    sidecarProcessCreationFileTime = $sidecarCreation
+    sidecarParentProcessId = $parentPID
+    shellProcessId = [int](Get-ObjectValue $linkedShell "processId" 0)
+    shellProcessCreationFileTime = $shellCreation
+    listenerOwnerCount = $listenerPIDs.Count
+    sidecarProcessCount = $sidecarProcesses.Count
+    sidecarBinaryCount = $sidecarBinaries.Count
+    shellProcessCount = $shellProcesses.Count
+    shellBinaryCount = $shellBinaries.Count
+    sidecarBinaryComplete = $sidecarBinaryComplete
+    shellBinaryComplete = $shellBinaryComplete
+  }
+}
+
+function Get-CaatvRuntimeLinkSnapshot {
+  $listener = Get-BaseUrlListenerEvidence
+  $sidecar = Get-ProcessExecutableEvidence "sidecar" "^caatv-server(?:-[^.]+)?\.exe$"
+  $desktopShell = Get-ProcessExecutableEvidence "desktop-shell" "^caatv-desktop-shell\.exe$"
+  $contract = Test-RuntimeLinkContract $listener $sidecar $desktopShell
+  return [pscustomobject][ordered]@{
+    capturedAt = (Get-Date).ToUniversalTime().ToString("o")
+    listener = $listener
+    sidecar = $sidecar
+    desktopShell = $desktopShell
+    contract = $contract
+  }
+}
+
+function Test-RuntimeLinkStability {
+  param(
+    [object]$First,
+    [object]$Second
+  )
+  $firstContract = Get-ObjectValue $First "contract"
+  $secondContract = Get-ObjectValue $Second "contract"
+  $firstSidecarBinary = @((Get-ObjectValue (Get-ObjectValue $First "sidecar") "binaries" @()))
+  $secondSidecarBinary = @((Get-ObjectValue (Get-ObjectValue $Second "sidecar") "binaries" @()))
+  $firstShellBinary = @((Get-ObjectValue (Get-ObjectValue $First "desktopShell") "binaries" @()))
+  $secondShellBinary = @((Get-ObjectValue (Get-ObjectValue $Second "desktopShell") "binaries" @()))
+  $listenerPID = [int](Get-ObjectValue $firstContract "listenerProcessId" 0)
+  $listenerCreation = [long](Get-ObjectValue $firstContract "listenerProcessCreationFileTime" 0)
+  $sidecarPID = [int](Get-ObjectValue $firstContract "sidecarProcessId" 0)
+  $sidecarCreation = [long](Get-ObjectValue $firstContract "sidecarProcessCreationFileTime" 0)
+  $shellPID = [int](Get-ObjectValue $firstContract "shellProcessId" 0)
+  $shellCreation = [long](Get-ObjectValue $firstContract "shellProcessCreationFileTime" 0)
+  $processesStable = (
+    $listenerPID -gt 0 -and $listenerCreation -gt 0 -and
+    $listenerPID -eq [int](Get-ObjectValue $secondContract "listenerProcessId" 0) -and
+    $listenerCreation -eq [long](Get-ObjectValue $secondContract "listenerProcessCreationFileTime" 0) -and
+    $sidecarPID -gt 0 -and $sidecarCreation -gt 0 -and
+    $sidecarPID -eq [int](Get-ObjectValue $secondContract "sidecarProcessId" 0) -and
+    $sidecarCreation -eq [long](Get-ObjectValue $secondContract "sidecarProcessCreationFileTime" 0) -and
+    $shellPID -gt 0 -and $shellCreation -gt 0 -and
+    $shellPID -eq [int](Get-ObjectValue $secondContract "shellProcessId" 0) -and
+    $shellCreation -eq [long](Get-ObjectValue $secondContract "shellProcessCreationFileTime" 0)
+  )
+  $binaryIdentityStable = (
+    $firstSidecarBinary.Count -eq 1 -and $secondSidecarBinary.Count -eq 1 -and
+    $firstShellBinary.Count -eq 1 -and $secondShellBinary.Count -eq 1 -and
+    [string]::Equals((Get-CanonicalPath (Get-ObjectValue $firstSidecarBinary[0] "path" "")), (Get-CanonicalPath (Get-ObjectValue $secondSidecarBinary[0] "path" "")), [StringComparison]::OrdinalIgnoreCase) -and
+    [string](Get-ObjectValue $firstSidecarBinary[0] "sha256" "") -eq [string](Get-ObjectValue $secondSidecarBinary[0] "sha256" "") -and
+    [string]::Equals((Get-CanonicalPath (Get-ObjectValue $firstShellBinary[0] "path" "")), (Get-CanonicalPath (Get-ObjectValue $secondShellBinary[0] "path" "")), [StringComparison]::OrdinalIgnoreCase) -and
+    [string](Get-ObjectValue $firstShellBinary[0] "sha256" "") -eq [string](Get-ObjectValue $secondShellBinary[0] "sha256" "")
+  )
+  $pass = [bool](Get-ObjectValue $firstContract "pass" $false) -and [bool](Get-ObjectValue $secondContract "pass" $false) -and $processesStable -and $binaryIdentityStable
+  $reasonCode = if (-not [bool](Get-ObjectValue $firstContract "pass" $false)) {
+    "first-snapshot-invalid"
+  } elseif (-not [bool](Get-ObjectValue $secondContract "pass" $false)) {
+    "second-snapshot-invalid"
+  } elseif (-not $processesStable) {
+    "process-identity-changed"
+  } elseif (-not $binaryIdentityStable) {
+    "binary-identity-changed"
+  } else {
+    "ready"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    listenerProcessId = $listenerPID
+    listenerProcessCreationFileTime = $listenerCreation
+    sidecarProcessId = $sidecarPID
+    sidecarProcessCreationFileTime = $sidecarCreation
+    shellProcessId = $shellPID
+    shellProcessCreationFileTime = $shellCreation
+    processesStable = $processesStable
+    binaryIdentityStable = $binaryIdentityStable
+  }
+}
+
+function Get-CaatvRuntimeLinkEvidence {
+  $first = Get-CaatvRuntimeLinkSnapshot
+  Start-Sleep -Milliseconds 150
+  $second = Get-CaatvRuntimeLinkSnapshot
+  $stability = Test-RuntimeLinkStability $first $second
+  $contract = Get-ObjectValue $second "contract"
+  $pass = [bool](Get-ObjectValue $contract "pass" $false) -and [bool](Get-ObjectValue $stability "pass" $false)
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    stable = [bool](Get-ObjectValue $stability "pass" $false)
+    reasonCode = if ($pass) { "ready" } elseif (-not [bool](Get-ObjectValue $contract "pass" $false)) { [string](Get-ObjectValue $contract "reasonCode" "") } else { [string](Get-ObjectValue $stability "reasonCode" "") }
+    listener = Get-ObjectValue $second "listener"
+    sidecar = Get-ObjectValue $second "sidecar"
+    desktopShell = Get-ObjectValue $second "desktopShell"
+    contract = $contract
+    snapshots = @($first, $second)
+    stability = $stability
+  }
+}
+
+function Get-InstallerEvidence {
+  if ([string]::IsNullOrWhiteSpace($InstallerPath)) {
+    return [pscustomobject][ordered]@{
+      provided = $false
+      pathArgument = ""
+      isExe = $false
+      binary = $null
+    }
+  }
+  $binary = Get-ExecutableFileEvidence "installer" $InstallerPath
+  $resolvedPath = [string](Get-ObjectValue $binary "path" $InstallerPath)
+  return [pscustomobject][ordered]@{
+    provided = $true
+    pathArgument = $InstallerPath
+    isExe = [IO.Path]::GetExtension($resolvedPath).Equals(".exe", [StringComparison]::OrdinalIgnoreCase)
+    binary = $binary
+  }
+}
+
+function Get-UninstallExecutablePath {
+  param([AllowNull()][object]$Command)
+  $text = ([string]$Command).Trim()
+  if ([string]::IsNullOrWhiteSpace($text)) {
+    return ""
+  }
+  $match = [Regex]::Match($text, '^\s*"([^"]+\.exe)"|^\s*(.+?\.exe)(?:\s|$)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if (-not $match.Success) {
+    return ""
+  }
+  if ($match.Groups[1].Success) {
+    return [string]$match.Groups[1].Value
+  }
+  return ([string]$match.Groups[2].Value).Trim()
+}
+
+function Test-PathInsideDirectory {
+  param(
+    [AllowNull()][object]$Path,
+    [AllowNull()][object]$Directory
+  )
+  $pathValue = ([string]$Path).Trim()
+  $directoryValue = ([string]$Directory).Trim()
+  if ([string]::IsNullOrWhiteSpace($pathValue) -or [string]::IsNullOrWhiteSpace($directoryValue)) {
+    return $false
+  }
+  try {
+    $resolvedPath = (Resolve-Path -LiteralPath $pathValue -ErrorAction Stop).Path.TrimEnd('\')
+    $resolvedDirectory = (Resolve-Path -LiteralPath $directoryValue -ErrorAction Stop).Path.TrimEnd('\') + '\'
+    return $resolvedPath.StartsWith($resolvedDirectory, [StringComparison]::OrdinalIgnoreCase)
+  } catch {
+    return $false
+  }
+}
+
+function Test-NsisInstallContract {
+  param([object]$Evidence)
+  $registryQueries = @((Get-ObjectValue $Evidence "registryQueries" @()))
+  $expectedRegistryQueries = @(
+    [pscustomobject]@{ name = "HKCU-current-user"; path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" },
+    [pscustomobject]@{ name = "HKLM-64"; path = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall" },
+    [pscustomobject]@{ name = "HKLM-32"; path = "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" }
+  )
+  $failedRegistryQueries = @($registryQueries | Where-Object { -not [bool](Get-ObjectValue $_ "querySucceeded" $false) })
+  $querySetMatches = $true
+  foreach ($expectedQuery in $expectedRegistryQueries) {
+    $queryMatches = @($registryQueries | Where-Object {
+      [string](Get-ObjectValue $_ "name" "") -eq [string](Get-ObjectValue $expectedQuery "name" "") -and
+      [string]::Equals(([string](Get-ObjectValue $_ "path" "")).TrimEnd('\'), ([string](Get-ObjectValue $expectedQuery "path" "")).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($queryMatches.Count -ne 1) {
+      $querySetMatches = $false
+    }
+  }
+  $uniqueQueryKeys = @($registryQueries | ForEach-Object {
+    (([string](Get-ObjectValue $_ "name" "")).ToLowerInvariant() + "|" + ([string](Get-ObjectValue $_ "path" "")).TrimEnd('\').ToLowerInvariant())
+  } | Sort-Object -Unique)
+  $registryQuerySetExact = $registryQueries.Count -eq 3 -and $uniqueQueryKeys.Count -eq 3 -and $querySetMatches
+  $registryQueriesComplete = $registryQuerySetExact -and $failedRegistryQueries.Count -eq 0
+  $queryMatchTotal = [int](($registryQueries | Measure-Object -Property matchCount -Sum).Sum)
+  $evidenceMatches = @((Get-ObjectValue $Evidence "matches" @()))
+  $matchedQueries = @($registryQueries | Where-Object { [int](Get-ObjectValue $_ "matchCount" 0) -gt 0 })
+  $matchViewBindingExact = (
+    $evidenceMatches.Count -eq 1 -and
+    $matchedQueries.Count -eq 1 -and
+    [string](Get-ObjectValue $evidenceMatches[0] "registryViewName" "") -eq [string](Get-ObjectValue $matchedQueries[0] "name" "") -and
+    [string]::Equals(([string](Get-ObjectValue $evidenceMatches[0] "registryViewPath" "")).TrimEnd('\'), ([string](Get-ObjectValue $matchedQueries[0] "path" "")).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+  )
+  $pass = (
+    $registryQueriesComplete -and
+    [int](Get-ObjectValue $Evidence "matchCount" 0) -eq 1 -and
+    $queryMatchTotal -eq 1 -and
+    $matchViewBindingExact -and
+    [bool](Get-ObjectValue $Evidence "displayNameMatches" $false) -and
+    [bool](Get-ObjectValue $Evidence "installLocationFound" $false) -and
+    [bool](Get-ObjectValue $Evidence "shellInsideInstallLocation" $false) -and
+    [bool](Get-ObjectValue $Evidence "uninstallExecutableFound" $false) -and
+    [bool](Get-ObjectValue $Evidence "uninstallInsideInstallLocation" $false) -and
+    [bool](Get-ObjectValue $Evidence "uninstallNameMatches" $false)
+  )
+  $reasonCode = if (-not $registryQuerySetExact) {
+    "registry-query-set-mismatch"
+  } elseif ($failedRegistryQueries.Count -gt 0) {
+    "registry-query-failed"
+  } elseif ([int](Get-ObjectValue $Evidence "matchCount" 0) -ne 1 -or $queryMatchTotal -ne 1) {
+    "uninstall-registration-ambiguous"
+  } elseif (-not $matchViewBindingExact) {
+    "uninstall-registration-view-mismatch"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "displayNameMatches" $false)) {
+    "display-name-mismatch"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "installLocationFound" $false)) {
+    "install-location-missing"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "shellInsideInstallLocation" $false)) {
+    "shell-outside-install-location"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "uninstallExecutableFound" $false)) {
+    "uninstaller-missing"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "uninstallInsideInstallLocation" $false)) {
+    "uninstaller-outside-install-location"
+  } elseif (-not [bool](Get-ObjectValue $Evidence "uninstallNameMatches" $false)) {
+    "uninstaller-name-mismatch"
+  } else {
+    "ready"
+  }
+  return [pscustomobject][ordered]@{
+    pass = $pass
+    reasonCode = $reasonCode
+    registryQueriesComplete = $registryQueriesComplete
+    registryQuerySetExact = $registryQuerySetExact
+    registryQueriesUnique = $uniqueQueryKeys.Count -eq $registryQueries.Count
+    queryMatchTotal = $queryMatchTotal
+    matchViewBindingExact = $matchViewBindingExact
+    failedRegistryQueryCount = $failedRegistryQueries.Count
+    uninstallInsideInstallLocation = [bool](Get-ObjectValue $Evidence "uninstallInsideInstallLocation" $false)
+    uninstallNameMatches = [bool](Get-ObjectValue $Evidence "uninstallNameMatches" $false)
+  }
+}
+
+function Get-NsisInstallEvidence {
+  param([object]$RuntimeLink)
+  $contract = Get-ObjectValue $RuntimeLink "contract"
+  $shellProcessID = [int](Get-ObjectValue $contract "shellProcessId" 0)
+  $desktopShell = Get-ObjectValue $RuntimeLink "desktopShell"
+  $shellBinaries = @((Get-ObjectValue $desktopShell "binaries" @()))
+  $shellBinary = if ($shellBinaries.Count -eq 1) { $shellBinaries[0] } else { $null }
+  $shellPath = [string](Get-ObjectValue $shellBinary "path" "")
+  $registryViews = @(
+    [pscustomobject][ordered]@{ name = "HKCU-current-user"; path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" },
+    [pscustomobject][ordered]@{ name = "HKLM-64"; path = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall" },
+    [pscustomobject][ordered]@{ name = "HKLM-32"; path = "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" }
+  )
+  $entries = @()
+  $registryQueries = @()
+  foreach ($registryView in $registryViews) {
+    $registryPath = [string](Get-ObjectValue $registryView "path" "")
+    $viewEntries = @()
+    $pathExists = $false
+    $querySucceeded = $false
+    $queryError = ""
+    try {
+      $pathExists = Test-Path -LiteralPath $registryPath -PathType Container -ErrorAction Stop
+      if ($pathExists) {
+        $viewEntries = @(
+          Get-ItemProperty -Path (Join-Path $registryPath "*") -ErrorAction Stop |
+          Where-Object { ([string](Get-ObjectValue $_ "DisplayName" "")).Trim() -eq "CAATV Desktop" } |
+          ForEach-Object {
+            [pscustomobject][ordered]@{
+              registryViewName = [string](Get-ObjectValue $registryView "name" "")
+              registryViewPath = $registryPath
+              registryPath = [string](Get-ObjectValue $_ "PSPath" "")
+              displayName = [string](Get-ObjectValue $_ "DisplayName" "")
+              displayVersion = [string](Get-ObjectValue $_ "DisplayVersion" "")
+              publisher = [string](Get-ObjectValue $_ "Publisher" "")
+              installLocation = [string](Get-ObjectValue $_ "InstallLocation" "")
+              displayIcon = [string](Get-ObjectValue $_ "DisplayIcon" "")
+              uninstallString = [string](Get-ObjectValue $_ "UninstallString" "")
+              quietUninstallString = [string](Get-ObjectValue $_ "QuietUninstallString" "")
+            }
+          }
+        )
+      }
+      $querySucceeded = $true
+    } catch {
+      $queryError = [string]$_.Exception.Message
+    }
+    $entries += $viewEntries
+    $registryQueries += [pscustomobject][ordered]@{
+      name = [string](Get-ObjectValue $registryView "name" "")
+      path = $registryPath
+      pathExists = $pathExists
+      querySucceeded = $querySucceeded
+      matchCount = $viewEntries.Count
+      error = $queryError
+    }
+  }
+  $entry = if ($entries.Count -eq 1) { $entries[0] } else { $null }
+  $installLocation = [string](Get-ObjectValue $entry "installLocation" "")
+  $uninstallCommand = [string](Get-ObjectValue $entry "uninstallString" "")
+  if ([string]::IsNullOrWhiteSpace($uninstallCommand)) {
+    $uninstallCommand = [string](Get-ObjectValue $entry "quietUninstallString" "")
+  }
+  $uninstallPath = Get-UninstallExecutablePath $uninstallCommand
+  $installLocationFound = -not [string]::IsNullOrWhiteSpace($installLocation) -and (Test-Path -LiteralPath $installLocation -PathType Container)
+  $uninstallFound = -not [string]::IsNullOrWhiteSpace($uninstallPath) -and (Test-Path -LiteralPath $uninstallPath -PathType Leaf)
+  $shellInside = $shellProcessID -gt 0 -and (Test-PathInsideDirectory $shellPath $installLocation)
+  $uninstallInside = $uninstallFound -and (Test-PathInsideDirectory $uninstallPath $installLocation)
+  $uninstallNameMatches = $uninstallFound -and [IO.Path]::GetFileName($uninstallPath).Equals("uninstall.exe", [StringComparison]::OrdinalIgnoreCase)
+  $evidence = [pscustomobject][ordered]@{
+    expectedDisplayName = "CAATV Desktop"
+    shellProcessId = $shellProcessID
+    shellPath = $shellPath
+    registryPaths = @($registryViews | ForEach-Object { [string](Get-ObjectValue $_ "path" "") })
+    registryQueries = $registryQueries
+    matchCount = $entries.Count
+    matches = $entries
+    displayNameMatches = ([string](Get-ObjectValue $entry "displayName" "")) -eq "CAATV Desktop"
+    installLocation = $installLocation
+    installLocationFound = $installLocationFound
+    shellInsideInstallLocation = $shellInside
+    uninstallExecutable = $uninstallPath
+    uninstallExecutableFound = $uninstallFound
+    uninstallInsideInstallLocation = $uninstallInside
+    uninstallNameMatches = $uninstallNameMatches
+  }
+  $assessment = Test-NsisInstallContract $evidence
+  return [pscustomobject][ordered]@{
+    pass = [bool](Get-ObjectValue $assessment "pass" $false)
+    reasonCode = [string](Get-ObjectValue $assessment "reasonCode" "")
+    evidence = $evidence
+    assessment = $assessment
+  }
+}
+
+function Add-ProcessProvenanceResult {
+  param(
+    [string]$Id,
+    [string]$Label,
+    [object]$Evidence,
+    [bool]$Required
+  )
+  $querySucceeded = [bool](Get-ObjectValue $Evidence "querySucceeded" $false)
+  $processCount = [int](Get-ObjectValue $Evidence "processCount" 0)
+  $binaries = @((Get-ObjectValue $Evidence "binaries" @()))
+  $complete = @($binaries | Where-Object {
+    [bool](Get-ObjectValue $_ "found" $false) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "version" "")) -and
+    -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "sha256" ""))
+  })
+  $incomplete = @($binaries | Where-Object {
+    -not [bool](Get-ObjectValue $_ "found" $false) -or
+    [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "version" "")) -or
+    [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "sha256" ""))
+  })
+  if (-not $querySucceeded) {
+    $status = if ($Required) { "FAIL" } else { "SKIP" }
+    Add-Result $Id $status "$Label process provenance could not be queried" $Evidence
+  } elseif ($binaries.Count -eq 0) {
+    $status = if ($Required) { "FAIL" } else { "SKIP" }
+    Add-Result $Id $status "$Label process was not found; executable, version, and SHA256 provenance are unavailable" $Evidence
+  } elseif ($processCount -ne 1 -or $binaries.Count -ne 1) {
+    Add-Result $Id "FAIL" "$Label role is ambiguous; strict provenance requires exactly one process and one executable identity" $Evidence
+  } elseif ($complete.Count -eq 0) {
+    $status = if ($Required) { "FAIL" } else { "WARN" }
+    Add-Result $Id $status "$Label executable provenance is incomplete; path, version, and SHA256 are all required for a complete record" $Evidence
+  } elseif ($incomplete.Count -gt 0) {
+    $status = if ($Required) { "FAIL" } else { "WARN" }
+    Add-Result $Id $status "Some $Label executable provenance entries are incomplete" $Evidence
+  } else {
+    Add-Result $Id "PASS" "Captured $Label executable path, version, and SHA256" $Evidence
+  }
+}
+
+function Add-RuntimeLinkProvenanceResult {
+  param([object]$Evidence)
+  $contract = Get-ObjectValue $Evidence "contract"
+  if ([bool](Get-ObjectValue $Evidence "pass" $false) -and [bool](Get-ObjectValue $contract "pass" $false) -and [bool](Get-ObjectValue $Evidence "stable" $false)) {
+    Add-Result "provenance.runtime-link" "PASS" "Two stable loopback listener snapshots bind the same creation-time sidecar identity to the same desktop shell parent" $Evidence
+    return
+  }
+  $strict = [bool]$RequireProvenance -or [bool]$RequireNsisInstall -or [bool]$UseLocalBrowserReceiverFallback
+  $status = if ($strict) { "FAIL" } else { "WARN" }
+  Add-Result "provenance.runtime-link" $status "BaseUrl listener, sidecar, and desktop shell parent-child provenance is incomplete or ambiguous" $Evidence
+}
+
+function Add-NsisInstallProvenanceResult {
+  param([object]$Evidence)
+  if ([bool](Get-ObjectValue $Evidence "pass" $false)) {
+    Add-Result "provenance.nsis-install" "PASS" "The running desktop shell is inside the uniquely registered NSIS install and has a real uninstaller" $Evidence
+    return
+  }
+  $status = if ($RequireNsisInstall) { "FAIL" } else { "SKIP" }
+  Add-Result "provenance.nsis-install" $status "A unique real NSIS installation, installed shell path, and uninstall registration were not proven" $Evidence
+}
+
+function Add-InstallerProvenanceResult {
+  param([object]$Evidence)
+  $provided = [bool](Get-ObjectValue $Evidence "provided" $false)
+  $binary = Get-ObjectValue $Evidence "binary"
+  $found = [bool](Get-ObjectValue $binary "found" $false)
+  $sha256 = [string](Get-ObjectValue $binary "sha256" "")
+  $isExe = [bool](Get-ObjectValue $Evidence "isExe" $false)
+  if (-not $provided) {
+    $status = if ($RequireNsisInstall) { "FAIL" } else { "SKIP" }
+    Add-Result "provenance.installer" $status "InstallerPath was not supplied; NSIS installer SHA256 provenance was not captured" $Evidence
+  } elseif (-not $found -or [string]::IsNullOrWhiteSpace($sha256)) {
+    $status = if ($RequireNsisInstall) { "FAIL" } else { "SKIP" }
+    Add-Result "provenance.installer" $status "InstallerPath could not provide a readable installer SHA256" $Evidence
+  } elseif (-not $isExe) {
+    $status = if ($RequireNsisInstall) { "FAIL" } else { "WARN" }
+    Add-Result "provenance.installer" $status "InstallerPath is hashed but is not an .exe NSIS installer candidate" $Evidence
+  } else {
+    Add-Result "provenance.installer" "PASS" "Captured the installer executable and SHA256" $Evidence
+  }
+}
+
 function Get-BrowserBinaryEvidence {
   $evidence = @()
   foreach ($browser in $script:InstalledBrowsers) {
     $path = [string](Get-ObjectValue $browser "path" "")
     $fileVersion = ""
     $productVersion = ""
+    $sha256 = ""
     $errorMessage = $null
     try {
       if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -1789,6 +4743,10 @@ function Get-BrowserBinaryEvidence {
       if ([string]::IsNullOrWhiteSpace($fileVersion) -and [string]::IsNullOrWhiteSpace($productVersion)) {
         throw "Browser executable has no readable file or product version"
       }
+      $sha256 = [string](Get-ObjectValue (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop) "Hash" "")
+      if ($sha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "Browser executable has no valid SHA256"
+      }
     } catch {
       $errorMessage = [string]$_.Exception.Message
     }
@@ -1797,6 +4755,7 @@ function Get-BrowserBinaryEvidence {
       path = $path
       fileVersion = $fileVersion
       productVersion = $productVersion
+      sha256 = $sha256
       error = $errorMessage
     }
   }
@@ -1810,19 +4769,31 @@ function Initialize-AcceptanceProvenance {
   $windowsBuild = Get-WindowsBuildEvidence
   $acceptanceScript = Get-AcceptanceScriptEvidence
   $browserBinaries = @(Get-BrowserBinaryEvidence)
+  $runtimeLink = Get-CaatvRuntimeLinkEvidence
+  $desktopShell = Get-ObjectValue $runtimeLink "desktopShell"
+  $sidecar = Get-ObjectValue $runtimeLink "sidecar"
+  $installer = Get-InstallerEvidence
+  $nsisInstall = Get-NsisInstallEvidence $runtimeLink
+  $script:RuntimeLinkEvidence = $runtimeLink
+  $script:NsisInstallEvidence = $nsisInstall
   $script:ProvenanceStart = [pscustomobject][ordered]@{
     capturedAt = (Get-Date).ToString("o")
     windowsBuild = $windowsBuild
     acceptanceScript = $acceptanceScript
     browserBinaries = $browserBinaries
+    desktopShell = $desktopShell
+    sidecar = $sidecar
+    runtimeLink = $runtimeLink
+    installer = $installer
+    nsisInstall = $nsisInstall
   }
 
-  $buildNumber = [string](Get-ObjectValue $windowsBuild "currentBuild" "")
-  $buildError = [string](Get-ObjectValue $windowsBuild "registryError" "")
-  if (-not [string]::IsNullOrWhiteSpace($buildNumber) -and [string]::IsNullOrWhiteSpace($buildError)) {
-    Add-Result "provenance.windows" "PASS" "Captured the Windows build before acceptance actions" $windowsBuild
+  $windowsBuildContract = Test-WindowsBuildContract $windowsBuild
+  if ([bool](Get-ObjectValue $windowsBuildContract "pass" $false)) {
+    Add-Result "provenance.windows" "PASS" "Captured Windows product, edition, display version, build, and UBR before acceptance actions" @{ evidence = $windowsBuild; contract = $windowsBuildContract }
   } else {
-    Add-Result "provenance.windows" "WARN" "Windows build provenance is incomplete" $windowsBuild
+    $status = if ($RequireProvenance -or $RequireNsisInstall) { "FAIL" } else { "WARN" }
+    Add-Result "provenance.windows" $status "Windows build provenance is missing product, edition, display version, build, or UBR" @{ evidence = $windowsBuild; contract = $windowsBuildContract }
   }
 
   $startHash = [string](Get-ObjectValue $acceptanceScript "sha256" "")
@@ -1833,9 +4804,16 @@ function Initialize-AcceptanceProvenance {
     Add-Result "provenance.script-start" "FAIL" "The acceptance script SHA256 could not be captured before acceptance actions" $acceptanceScript
   }
 
+  Add-ProcessProvenanceResult "provenance.desktop-shell" "Desktop shell" $desktopShell ([bool]$RequireProvenance)
+  Add-ProcessProvenanceResult "provenance.sidecar" "Sidecar" $sidecar ([bool]$RequireProvenance)
+  Add-RuntimeLinkProvenanceResult $runtimeLink
+  Add-InstallerProvenanceResult $installer
+  Add-NsisInstallProvenanceResult $nsisInstall
+
   $invalidBrowserEvidence = @($browserBinaries | Where-Object {
     -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "error" "")) -or
     [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "path" "")) -or
+    [string](Get-ObjectValue $_ "sha256" "") -notmatch '^[A-Fa-f0-9]{64}$' -or
     (
       [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "fileVersion" "")) -and
       [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "productVersion" ""))
@@ -1844,6 +4822,7 @@ function Initialize-AcceptanceProvenance {
   $usableBrowserEvidence = @($browserBinaries | Where-Object {
     [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "error" "")) -and
     -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "path" "")) -and
+    [string](Get-ObjectValue $_ "sha256" "") -match '^[A-Fa-f0-9]{64}$' -and
     (
       -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "fileVersion" "")) -or
       -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $_ "productVersion" ""))
@@ -1854,24 +4833,25 @@ function Initialize-AcceptanceProvenance {
   } else {
     @($usableBrowserEvidence | Where-Object { [string](Get-ObjectValue $_ "name" "") -eq $ExpectedBrowser })
   }
-  $browserStrictlyRequired = -not $SkipPage
-  $browserMayBeRequired = -not ($SkipPage -and $RequireTauriHidden)
+  $browserStrictlyRequired = -not $SkipPage -or (-not $SkipMedia -and $ExpectedMediaReceiver -eq "browser")
+  $browserMayBeRequired = $browserStrictlyRequired -or (-not $SkipMedia -and $ExpectedMediaReceiver -eq "auto" -and -not $RequireTauriHidden)
+  $specificBrowserRequired = $ExpectedBrowser -ne "auto" -and $browserStrictlyRequired
   if ($browserBinaries.Count -eq 0) {
-    if ($browserStrictlyRequired -or $ExpectedBrowser -ne "auto") {
-      Add-Result "provenance.browser" "FAIL" "No required browser binary was available for path and version provenance"
+    if ($browserStrictlyRequired -or $specificBrowserRequired) {
+      Add-Result "provenance.browser" "FAIL" "No required browser binary was available for path, version, and SHA256 provenance"
     } elseif ($browserMayBeRequired) {
-      Add-Result "provenance.browser" "WARN" "No browser binary provenance is available; this media-only run must use Tauri to be complete"
+      Add-Result "provenance.browser" "WARN" "No browser binary path, version, and SHA256 provenance is available; this media-only run must use Tauri to be complete"
     } else {
       Add-Result "provenance.browser" "PASS" "Browser binary provenance is not required for this strict Tauri-only run"
     }
-  } elseif ($ExpectedBrowser -ne "auto" -and $expectedEvidence.Count -eq 0) {
-    Add-Result "provenance.browser" "FAIL" "The expected browser does not have complete path and version provenance" @{ expectedBrowser = $ExpectedBrowser; evidence = $browserBinaries }
+  } elseif ($specificBrowserRequired -and $expectedEvidence.Count -eq 0) {
+    Add-Result "provenance.browser" "FAIL" "The expected browser does not have complete path, version, and SHA256 provenance" @{ expectedBrowser = $ExpectedBrowser; evidence = $browserBinaries }
   } elseif ($usableBrowserEvidence.Count -eq 0 -and $browserMayBeRequired) {
-    Add-Result "provenance.browser" "FAIL" "No potentially required browser has complete path and version provenance" $browserBinaries
+    Add-Result "provenance.browser" "FAIL" "No potentially required browser has complete path, version, and SHA256 provenance" $browserBinaries
   } elseif ($invalidBrowserEvidence.Count -gt 0) {
-    Add-Result "provenance.browser" "WARN" "Some detected browser binaries have incomplete path or version provenance" @{ usable = $usableBrowserEvidence; invalid = $invalidBrowserEvidence }
+    Add-Result "provenance.browser" "WARN" "Some detected browser binaries have incomplete path, version, or SHA256 provenance" @{ usable = $usableBrowserEvidence; invalid = $invalidBrowserEvidence }
   } else {
-    Add-Result "provenance.browser" "PASS" "Captured browser binary paths and versions before acceptance actions" $browserBinaries
+    Add-Result "provenance.browser" "PASS" "Captured browser binary paths, versions, and SHA256 values before acceptance actions" $browserBinaries
   }
 }
 
@@ -1907,6 +4887,8 @@ function Write-Report {
   $warnCount = @($script:Results | Where-Object { $_.status -eq "WARN" }).Count
   $incompleteCount = @($script:Results | Where-Object { $_.status -in @("WARN", "MANUAL", "SKIP") }).Count
   $report = [pscustomobject][ordered]@{
+    kind = "caatv-windows-cast-acceptance-v2"
+    schemaVersion = 2
     generatedAt = (Get-Date).ToString("o")
     computer = [Environment]::MachineName
     powershell = [string]$PSVersionTable.PSVersion
@@ -1920,8 +4902,20 @@ function Write-Report {
     mediaUrl = $MediaUrl
     pageUrl = $PageUrl
     expectedBrowser = $ExpectedBrowser
+    expectedMediaReceiver = $ExpectedMediaReceiver
+    expectedMediaType = $ExpectedMediaType
+    resolvedMediaType = $script:ResolvedMediaType
+    mediaReceiverContract = $script:MediaReceiverContract
+    mediaPlaybackContract = $script:MediaPlaybackContract
+    mediaAudioTelemetry = $script:MediaAudioTelemetry
     installedBrowsers = $script:InstalledBrowsers
     browserBinaries = Get-ObjectValue $script:ProvenanceStart "browserBinaries" @()
+    desktopShell = Get-ObjectValue $script:ProvenanceStart "desktopShell"
+    sidecar = Get-ObjectValue $script:ProvenanceStart "sidecar"
+    runtimeLink = Get-ObjectValue $script:ProvenanceStart "runtimeLink"
+    installer = Get-ObjectValue $script:ProvenanceStart "installer"
+    nsisInstall = Get-ObjectValue $script:ProvenanceStart "nsisInstall"
+    installerPath = $InstallerPath
     displays = $script:Displays
     selectedStartDisplay = $script:SelectedStartDisplay
     selectedHandoffDisplay = $script:SelectedHandoffDisplay
@@ -1929,7 +4923,13 @@ function Write-Report {
     skipMedia = [bool]$SkipMedia
     skipPage = [bool]$SkipPage
     requireTauriHidden = [bool]$RequireTauriHidden
+    requireTauriTrayHidden = [bool]$RequireTauriTrayHidden
     requireNegativeCoordinates = [bool]$RequireNegativeCoordinates
+    requireProvenance = [bool]$RequireProvenance
+    requireNsisInstall = [bool]$RequireNsisInstall
+    useLocalBrowserReceiverFallback = [bool]$UseLocalBrowserReceiverFallback
+    browserReceiverFallback = $script:BrowserReceiverFallback
+    exitCleanupOnly = [bool]$ExitCleanupOnly
     summary = [pscustomobject]@{
       pass = $passCount
       fail = $failCount
@@ -1959,15 +4959,64 @@ function Write-Report {
   return 0
 }
 
+if ($ProbeMediaTimelineGate -or $ProbeMediaContracts -or $ProbeWindowsContracts) {
+  $probeExitCode = 0
+  if ($ProbeMediaTimelineGate) {
+    $probeExitCode = [Math]::Max($probeExitCode, (Invoke-MediaTimelineGateProbe))
+  }
+  if ($ProbeMediaContracts) {
+    $probeExitCode = [Math]::Max($probeExitCode, (Invoke-MediaContractProbe))
+  }
+  if ($ProbeWindowsContracts) {
+    $probeExitCode = [Math]::Max($probeExitCode, (Invoke-WindowsAcceptanceContractProbe))
+  }
+  exit $probeExitCode
+}
+
+if ($ExitCleanupOnly) {
+  $SkipMedia = $true
+  $SkipPage = $true
+  try {
+    Invoke-ExitCleanupAcceptance
+  } catch {
+    $script:FatalError = [string]$_.Exception.Message
+    Add-Result "fatal" "FAIL" "Exit cleanup acceptance aborted: $($script:FatalError)"
+  } finally {
+    try {
+      Complete-AcceptanceProvenance
+    } catch {
+      Add-Result "provenance.script-integrity" "FAIL" "Script integrity verification aborted unexpectedly" ([string]$_.Exception.Message)
+    }
+  }
+  exit (Write-Report)
+}
+
 try {
   if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw "This acceptance script must run on a real Windows desktop"
   }
-  $script:InstalledBrowsers = @(Find-InstalledChromiumBrowsers)
-  Initialize-AcceptanceProvenance
+  $baseURI = New-Object Uri($BaseUrl)
+  if (-not $baseURI.IsAbsoluteUri -or -not $baseURI.IsLoopback -or $baseURI.Port -le 0) {
+    throw "BaseUrl must be an absolute loopback URL with an explicit TCP port"
+  }
   if ($SkipMedia -and $SkipPage) {
     throw "SkipMedia and SkipPage cannot both be set"
   }
+  if ($RequireTauriHidden -and $ExpectedMediaReceiver -eq "browser") {
+    throw "ExpectedMediaReceiver=browser conflicts with RequireTauriHidden"
+  }
+  if ($UseLocalBrowserReceiverFallback) {
+    $fallbackContract = Test-LocalBrowserReceiverFallbackContract `
+      $BaseUrl `
+      $ExpectedMediaReceiver `
+      $ExpectedBrowser `
+      ([bool]$RequireTauriHidden) `
+      ([bool]$SkipMedia)
+    if (-not [bool](Get-ObjectValue $fallbackContract "pass" $false)) {
+      throw "UseLocalBrowserReceiverFallback is invalid: $(Get-ObjectValue $fallbackContract 'reasonCode' '')"
+    }
+  }
+  $script:InstalledBrowsers = @(Find-InstalledChromiumBrowsers)
 
   Initialize-WindowInspector
   Write-Step "Read CAATV bootstrap from $BaseUrl"
@@ -1978,6 +5027,7 @@ try {
     throw "CAATV must report platform=windows and executor=windows; got platform=$platform executor=$executor"
   }
   Add-Result "host.windows" "PASS" "CAATV is running with the Windows executor" @{ platform = $platform; executor = $executor }
+  Initialize-AcceptanceProvenance
 
   $script:Displays = @((Get-ObjectValue $script:Bootstrap "displays" @()))
   Select-Displays $script:Displays
@@ -2018,30 +5068,40 @@ try {
   }
 
   if ($script:InstalledBrowsers.Count -eq 0) {
-    if (-not $SkipPage) {
-      throw "No supported Chromium browser was found in the standard Chrome/Edge/Brave/Chromium install paths required by page acceptance"
+    $mediaBrowserRequired = -not $SkipMedia -and $ExpectedMediaReceiver -eq "browser"
+    if (-not $SkipPage -or $mediaBrowserRequired) {
+      throw "No supported Chromium browser was found in the standard Chrome/Edge/Brave/Chromium install paths required by this acceptance run"
     }
-    if ($RequireTauriHidden) {
-      Add-Result "browser.requirement" "PASS" "Chromium is not required because this run skips page acceptance and strictly requires the Tauri media receiver"
+    if ($RequireTauriHidden -or $ExpectedMediaReceiver -eq "tauri") {
+      Add-Result "browser.requirement" "PASS" "Chromium is not required because this run skips page acceptance and requires the Tauri media receiver"
     } else {
       Add-Result "browser.installed" "WARN" "No supported Chromium browser was found; this media-only run can continue only if Tauri becomes the receiver owner"
     }
   } else {
     Add-Result "browser.installed" "PASS" "Detected supported browser(s): $((@($script:InstalledBrowsers | ForEach-Object { $_.name })) -join ', ')" $script:InstalledBrowsers
   }
-  if (-not $SkipPage -and $ExpectedBrowser -ne "auto" -and -not @($script:InstalledBrowsers | Where-Object { $_.name -eq $ExpectedBrowser })) {
+  $specificBrowserRequired = $ExpectedBrowser -ne "auto" -and (
+    -not $SkipPage -or
+    (-not $SkipMedia -and $ExpectedMediaReceiver -eq "browser")
+  )
+  if ($specificBrowserRequired -and -not @($script:InstalledBrowsers | Where-Object { $_.name -eq $ExpectedBrowser })) {
     Add-Result "browser.expected-installed" "FAIL" "Expected browser $ExpectedBrowser was not found in a standard install path" $script:InstalledBrowsers
   }
 
   Write-Step "Reset any active cast before the acceptance run"
   Stop-CastSafely | Out-Null
   Wait-CastInactive | Out-Null
+  Invoke-NegativeAcceptance
 
   try {
     Invoke-MediaAcceptance
   } catch {
     Add-Result "media.unhandled" "FAIL" "Media acceptance phase aborted" ([string]$_.Exception.Message)
     Stop-CastSafely | Out-Null
+  } finally {
+    if ($UseLocalBrowserReceiverFallback) {
+      Exit-LocalBrowserReceiverFallback
+    }
   }
   try {
     Invoke-PageAcceptance
@@ -2055,6 +5115,9 @@ try {
   Add-Result "fatal" "FAIL" "Acceptance run aborted: $($script:FatalError)"
 } finally {
   try {
+    if (-not [string]::IsNullOrWhiteSpace($script:BrowserReceiverLeaseToken)) {
+      Exit-LocalBrowserReceiverFallback -SuppressMissing -ResultId "final.browser-fallback.lease-release"
+    }
     if ($null -ne $script:Bootstrap) {
       Complete-NegativeCoordinateAssessment
     }

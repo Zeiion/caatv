@@ -71,18 +71,20 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castOpMu                 sync.Mutex
-	castMu                   sync.RWMutex
-	castSession              CastStatus
-	castQueue                []CastQueueItem
-	castBackStack            []CastQueueItem
-	castReceiverRelaunchAt   time.Time
-	castReceiverReservation  string
-	castNativeRestorePending bool
-	browserMu                sync.RWMutex
-	browserSource            BrowserSource
-	dlnaUUID                 string
-	dialUUID                 string
+	castOpMu                        sync.Mutex
+	castMu                          sync.RWMutex
+	castSession                     CastStatus
+	castQueue                       []CastQueueItem
+	castBackStack                   []CastQueueItem
+	castReceiverRelaunchAt          time.Time
+	castReceiverReservation         string
+	castNativeRestorePending        bool
+	castAcceptanceBrowserLeaseToken string
+	castAcceptanceBrowserLeaseUntil time.Time
+	browserMu                       sync.RWMutex
+	browserSource                   BrowserSource
+	dlnaUUID                        string
+	dialUUID                        string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -604,6 +606,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/favorites/clear", a.handleCastFavoriteClear)
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
+	mux.HandleFunc("/api/cast/acceptance/receiver", a.handleCastAcceptanceReceiverLease)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
 	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)

@@ -81,7 +81,7 @@
         </div>
 
         <div class="status-strip-side">
-          <span id="controllerState" class="mini-pill">主控未就绪</span>
+          <span id="controllerState" class="mini-pill" role="status" aria-live="polite" aria-atomic="true">主控未就绪</span>
           <div class="topbar-actions">
             <button id="headerSearchButton" class="topbar-icon-button" type="button" aria-label="搜索功能">⌕</button>
             <button id="headerAdvancedButton" class="topbar-icon-button" type="button" aria-label="更多设置" aria-pressed="false">⚙</button>
@@ -90,6 +90,7 @@
       </section>
 
       <div id="lockBanner" class="banner hidden"></div>
+      <p id="castStatusAnnouncement" class="sr-only" role="status" aria-live="polite" aria-atomic="true">投屏状态：未投屏。等待链接</p>
 
       <div id="commandSearchPanel" class="command-search-panel hidden" role="dialog" aria-modal="true" aria-label="搜索功能" aria-hidden="true">
         <div class="command-search">

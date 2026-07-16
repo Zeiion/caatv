@@ -124,7 +124,7 @@ caatv_requirements_for_codex.md
 - 三指拖动：左键按住拖动
 - 双击按住：临时按住左键拖动，松手释放
 - 轻点左键：短触不超过 360ms，且净位移 `< 7px`、累计轨迹 `< 11px` 才按轻点处理；达到任一位移阈值后锁定为移动意图，抬手不再补发左键。双指移动也使用独立位移门槛抑制误右键；左键 / 右键轻点有本地反馈，WebSocket 短暂未就绪时点击类动作走 HTTP 备用通道
-- 手机导航：底栏只保留控制、投屏、启动、文件；键盘 / 浏览器 / 视频归入控制页，“设置 / 系统 / 自定”从顶部“更多”进入。快捷场景、睡前、投屏队列 / 收藏 / 历史和兼容诊断按需展开
+- 手机导航：底栏只保留控制、投屏、启动、文件；键盘 / 浏览器 / 视频归入控制页，“设置 / 系统 / 自定”从顶部“更多”进入。快捷场景、睡前、投屏队列 / 收藏 / 历史和兼容诊断按需展开；固定底栏不再随主容器做位移动画，从首帧起保持稳定命中
 - 遥控盘模式：D-pad + OK，OK 可按住拖动鼠标
 - 空鼠模式：手机动作传感器控制指针，支持校准、暂停和点击
 - 语音短指令：在设置页手动开启单句监听，可切面板、切遥控模式或执行高频播控动作
@@ -242,9 +242,9 @@ CAATV_BASE_URL=http://127.0.0.1:4545 npm run test:mobile-ui
 go test ./...
 ```
 
-`test:mobile-ui` 使用 Playwright 控制本机 Chrome / Edge / Chromium，覆盖 345×734、390×844 横向溢出、触控板拖动误点、方向键与动作按钮切页停止连发、临时按键释放、键盘焦点、文件页渐进披露、网页 `pending` / `preparing` 操作门禁、旧宏守卫及未处理运行时异常；如未自动找到浏览器，可用 `CAATV_CHROME_PATH` 指定可执行文件。`test:cast-player` 覆盖 HLS / DASH 引擎切换、销毁、有限错误恢复和有声播放卡顿的单次静音续播守卫；`test:tauri-shell` 覆盖桌面壳对 iframe 来源、origin、会话 ID、呈现代次、探针和 Stop 迟到结果的握手约束。真实 Windows 窗口、声音与目标屏仍需执行下一节的真机验收。
+`test:mobile-ui` 使用 Playwright 控制本机 Chrome / Edge / Chromium，覆盖 345×734、390×844 横向溢出、触控板拖动误点、从 OK 起手的页面滚动零远端动作、方向键与动作按钮滚动 / 多指 / 切页停止连发、临时按键释放、高风险确认越界 / 丢失捕获 / 窗口失焦 / 键盘换焦取消、键盘焦点、原子 live status、文件页渐进披露、网页 `pending` / `preparing` 操作门禁、旧宏守卫及未处理运行时异常；如未自动找到浏览器，可用 `CAATV_CHROME_PATH` 指定可执行文件。`test:cast-player` 覆盖 MP4 / HLS / DASH 实际引擎上报、引擎切换、销毁、有限错误恢复、播放证据按 cast ID / 接收器 / 呈现代次原子替换或清空，以及有声播放卡顿的单次静音续播守卫；`test:tauri-shell` 覆盖桌面壳对 iframe 来源、origin、会话 ID、呈现代次、探针和 Stop 迟到结果的握手约束。真实 Windows 窗口、声音与目标屏仍需执行下一节的真机验收。
 
-新增移动端用例还会验证停顿后再滚动仍不误发方向键、高风险确认在后台化 / pagehide / 导航切换时取消，以及全屏搜索层的模态语义、焦点循环、关闭后焦点恢复和 44px 触控目标。当前自动验收共 15 项。
+新增移动端用例还会验证停顿后再滚动仍不误发方向键、普通连发按钮只接受一个 pointer、同构状态刷新不会打断按住连发而真实按钮替换会清理旧计时器、高风险确认在后台化 / pagehide / 导航切换 / 次级触点 / 非主指针 / 非左键 / capture 丢失时取消，以及全屏搜索层的模态语义、焦点循环、关闭后焦点恢复和 44px 触控目标。主控轮询会直接计算最终“等待 / 已配对 / 被谁占用”文本并只写入一次，避免 live region 先播报旧文案再被覆盖。当前自动验收共 20 项。
 
 ### Windows 投屏真机验收
 
@@ -254,31 +254,73 @@ go test ./...
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1
 ```
 
-脚本会读取 `/api/bootstrap` 的真实 E 屏坐标，默认从主屏开始并优先把换屏目标选为负坐标副屏；随后分别执行媒体 `start -> handoff -> stop` 和网页 `start -> handoff -> stop`。除检查 `/api/cast/status` 外，它还会尝试启用 per-monitor DPI-aware Win32 坐标，并用顶层窗口矩形核对 Tauri、`caatv-cast-receiver` 和 `caatv-cast-page` 专用 profile 的实际屏幕位置、可见性与全屏覆盖率，记录实际使用的 Chrome / Edge / Brave / Chromium 进程，并在 Stop 后等待并核对网页与媒体接收器 profile 均已清空。每次窗口证据采集前后都会重新读取状态，只有状态仍为 active 且投屏 ID 与本次 start 返回 ID 完全相同才允许通过；handoff 和 Stop 同样执行会话前置与结束校验，检测到会话替换时只做安全收口，不会把被替换会话的窗口或停止结果记为通过。CIM 查询失败会让依赖它的窗口 / 进程清理项失败，不会把“无法查询”误判成“没有残留”。浏览器进程没有 `ExecutablePath` 时，脚本会用 `CommandLine` 和已安装浏览器路径交叉识别。无法启用 DPI 上下文会明确记为 WARN 并返回退出码 `2`，不会伪装成完整通过。完整 JSON 报告以兼容 Windows PowerShell 5.1 的无 BOM UTF-8 写到 `%TEMP%\caatv-cast-acceptance-<时间>.json`，并记录四个严格 / 跳过开关，便于核验报告来源。
+脚本会读取 `/api/bootstrap` 的真实 E 屏坐标，默认从主屏开始并优先把换屏目标选为负坐标副屏；随后分别执行媒体 `start -> handoff -> stop` 和网页 `start -> handoff -> stop`。除检查 `/api/cast/status` 外，它还会尝试启用 per-monitor DPI-aware Win32 坐标，并用顶层窗口矩形核对 Tauri、`caatv-cast-receiver` 和 `caatv-cast-page` 专用 profile 的实际屏幕位置、可见性、前台 HWND / PID 与全屏覆盖率，记录实际使用的 Chrome / Edge / Brave / Chromium 进程，并在 Stop 后等待并核对网页与媒体接收器 profile 均已清空。每次窗口证据采集前后都会重新读取状态，只有状态仍为 active 且投屏 ID 与本次 start 返回 ID 完全相同才允许通过；handoff 和 Stop 同样执行会话前置与结束校验，检测到会话替换时只做安全收口，不会把被替换会话的窗口或停止结果记为通过。脚本还会验证“无匹配会话播控”和“错误配对码”均被 HTTP 4xx 拒绝。浏览器进程必须同时匹配完整 `--user-data-dir` 参数边界、已安装浏览器完整路径、PID 与创建 FILETIME；CIM 查询失败或身份缺失会让依赖项失败，不会把“无法查询”误判成“没有残留”。清理前会在同一进程对象 / handle 上再次核对创建时间和路径，不会拿旧 PID 快照直接强杀。无法启用 DPI 上下文会明确记为 WARN 并返回退出码 `2`，不会伪装成完整通过。完整 JSON 报告以兼容 Windows PowerShell 5.1 的无 BOM UTF-8 写到 `%TEMP%\caatv-cast-acceptance-<时间>.json`，并记录接收器、格式、浏览器、provenance 与严格 / 跳过开关，便于核验报告来源。
 
-在上述 start / handoff / stop 边界之间，脚本还会自动执行精确 pause、暂停进度稳定、seek 到目标附近与 resume 后继续推进。start 和 handoff 必须保持同一 cast、目标屏、无错误 / 清理锁并到达 `presented`；Tauri 换屏还要求 `presentationSeq` 递增。同一接收 profile 只允许一个可见大窗口，旧屏或离屏残留大窗会判失败。网页人工项会要求手机触控板确实能点击、滚动和输入。JSON 报告同时记录 Windows build、验收脚本 SHA-256、Host 身份以及浏览器路径 / 版本。
+在上述 start / handoff / stop 边界之间，脚本会先从新鲜接收端心跳确认媒体是有限 VOD、总时长至少 60 秒且剩余至少 45 秒，再执行精确 pause、暂停进度稳定、seek 到目标附近与 resume 后继续推进；未知时长、直播、过短或临近结束会提前失败并跳过人工确认 / handoff，避免短样片制造歧义结果。start 和 handoff 必须保持同一 cast、目标屏、无错误 / 清理锁并到达 `presented`；Tauri 换屏还要求 `presentationSeq` 递增。同一接收 profile 只允许一个可见大窗口，旧屏或离屏残留大窗会判失败；网页专用窗口还必须取得真实 Windows 前台 HWND，不能只靠矩形看似在目标屏。网页呈现或显式 `rebind_page` 时，后端只在同一 PID 恰好一个可见顶层窗口时持久绑定 HWND、进程创建时间与 profile；后续每次鼠标、滚轮、键盘或文本注入都只复核并聚焦这一个 HWND，不会改选同 PID 的新窗口。鼠标移动按目标 HWND 客户区夹紧，点击、按下和滚轮注入要求 `WindowFromPoint` 命中的根窗口精确等于该 HWND，并再次核对 PID、创建时间和前台窗口；同 PID 新开的其它顶层窗口不会取代原绑定，原 HWND 消失、PID 复用、光标落在其它应用或焦点被抢走时拒绝本次输入。只有显式 `rebind_page` 才能换绑，且重新绑定时存在多个可见顶层窗口会因歧义失败；抬起操作仍保留防卡键的安全释放。网页人工项会要求手机触控板确实能点击、滚动和输入。
+
+媒体报告会严格记录并可按参数约束 `receiverKind`、MP4 / HLS / DASH 内容类型、接收页实际使用的 `native` / `hls` / `dash` 引擎、静音状态与 0..1 音量。声音人工确认期间不得在电脑上本地点击或调音；需要恢复 / 调节声音时只能从手机端操作。JSON 报告同时记录 Windows 产品名、产品版本、VersionString、Edition、DisplayVersion、build 与 UBR，验收脚本 SHA-256、Host 身份，以及浏览器、桌面壳、sidecar 和可选 NSIS 安装包的可执行路径、版本与 SHA-256。严格 provenance 要求 `BaseUrl` 为 loopback，监听地址为对应 loopback 或通配绑定，并用前后双快照证明唯一监听 PID、sidecar、桌面壳父进程的 PID、创建 FILETIME、路径与父子关系均稳定，远端 URL 或本机同端口不能拼接成通过证据。`-RequireNsisInstall` 要求查询集合精确且唯一包含 HKCU、HKLM 64 位、HKLM 32 位三个预期卸载视图，系统只有一条 `CAATV Desktop` 注册，运行桌面壳位于其 `InstallLocation`，真实 NSIS 卸载程序必须精确命名为 `uninstall.exe` 且规范化后仍在该目录内。Go sidecar 没有 Windows 文件版本资源时使用 SHA-256 前缀作为内容版本 ID。
 
 画面是否真的播放、声音是否可用、网页是否为真实内容而不是提示壳，不能只靠 API 或窗口矩形可靠判断；交互模式会逐项要求操作者输入 `Y / N / S`。退出码 `0` 表示自动检查和人工确认均通过，`1` 表示存在失败，`2` 表示没有已知失败但仍有告警、人工确认或硬件场景未覆盖。无人值守采集可加 `-NonInteractive`，但因此得到的只能是自动检查报告，不能作为完整真机通过结论。
 
-默认媒体使用公开 MP4；无法访问外网时必须明确传入电脑可访问的直连 HTTP(S) 媒体。验证桌面壳后台恢复时，先把 Tauri 隐藏到托盘或最小化至少两分钟，再加 `-RequireTauriHidden`；该严格模式除核对投屏前状态外，还会在 Stop 前重新读取同一会话，要求最终的 `receiverKind=tauri`，浏览器接管不能通过。脚本会记录投屏前后的可见性、最小化状态和窗口矩形，但无法从 Windows API 准确推断窗口已经隐藏了多久，因此仍会要求人工确认。只运行 `-SkipPage -RequireTauriHidden` 的 Tauri 媒体路径不要求安装 Chromium；网页验收或浏览器媒体接管仍需要受支持浏览器。`-RequireNegativeCoordinates` 只有在同一会话的状态边界与实际窗口都成功覆盖负坐标屏后才通过；连接或预选负坐标屏只会记录为候选，不作为实际覆盖证据。显示器选择支持 `E2`、`display-2`、数字序号、设备名或备注，例如：
+默认媒体使用公开的 Big Buck Bunny 长 MP4；无法访问外网时必须明确传入电脑可访问、总时长和剩余时长满足门槛的直连 HTTP(S) 媒体。`-ExpectedMediaReceiver tauri|browser` 与 `-ExpectedMediaType mp4|hls|dash` 可阻止“网页由指定浏览器打开、媒体却由另一接收器播放”或格式 / 引擎不符的报告假通过。验证桌面壳后台恢复时，兼容检查可先把 Tauri 隐藏或最小化至少两分钟并加 `-RequireTauriHidden`；最终 Tauri 矩阵必须从托盘隐藏并使用 `-RequireTauriTrayHidden`，它会拒绝仍可见或仅最小化的窗口，并自动包含前者的同会话 `receiverKind=tauri` 约束，浏览器接管不能通过。脚本无法从 Windows API 准确推断窗口已经隐藏了多久，因此仍会要求人工确认。只运行 `-SkipPage -RequireTauriTrayHidden` 的 Tauri 媒体路径不要求安装 Chromium；网页验收或浏览器媒体接管仍需要受支持浏览器。`-RequireNegativeCoordinates` 只有在同一会话的状态边界与实际窗口都成功覆盖负坐标屏后才通过；连接或预选负坐标屏只会记录为候选，不作为实际覆盖证据。`-RequireProvenance` 会把缺失或歧义的桌面壳 / sidecar 运行链路判为失败；`-InstallerPath` 记录安装包哈希，`-RequireNsisInstall` 还要求系统只有一条 `CAATV Desktop` 卸载注册、运行中的桌面壳位于其 `InstallLocation` 内且真实卸载程序存在。显示器选择支持 `E2`、`display-2`、数字序号、设备名或备注，例如：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 `
   -MediaUrl "http://192.168.1.8/sample.mp4" `
   -StartDisplay E1 -HandoffDisplay E2 `
-  -RequireTauriHidden -RequireNegativeCoordinates
+  -ExpectedMediaReceiver tauri -ExpectedMediaType mp4 `
+  -RequireTauriTrayHidden -RequireNegativeCoordinates -RequireProvenance `
+  -InstallerPath ".\dist\CAATV Desktop_0.1.0_x64-setup.exe" -RequireNsisInstall
 ```
 
 Windows 自适应流仍需分别运行并保留独立报告，不能用 MP4 结果代替。可使用电脑可访问的 HLS / DASH 地址；以下公开流仅作联网环境示例：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\cast-windows-acceptance.ps1 -SkipPage `
-  -MediaUrl "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\cast-windows-acceptance.ps1 -SkipPage `
-  -MediaUrl "https://dash.akamaized.net/envivio/EnvivioDash3/manifest.mpd"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 -SkipPage `
+  -MediaUrl "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" `
+  -ExpectedMediaReceiver tauri -ExpectedMediaType hls
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 -SkipPage `
+  -MediaUrl "https://dash.akamaized.net/envivio/EnvivioDash3/manifest.mpd" `
+  -ExpectedMediaReceiver tauri -ExpectedMediaType dash
 ```
 
-后端按 Chrome -> Edge -> Brave -> Chromium 的已安装顺序选择浏览器；脚本的 `-ExpectedBrowser msedge` 只验证实际选择，不能把一台同时安装 Chrome 的电脑强制改用 Edge。Chrome 与 Edge 都要覆盖时，应分别在实际会被后端选中的环境运行，并保留两份报告。单屏机器无法证明 handoff，未连接负坐标屏也无法证明负坐标路径；脚本会明确记为未完成，不会把它们伪装成通过。
+以上是流媒体连通性示例；要计入最终矩阵，还需像 MP4 严格命令一样补齐 `-StartDisplay` / `-HandoffDisplay`、`-RequireTauriTrayHidden` 或明确 browser、`-RequireNegativeCoordinates`、`-RequireProvenance`、`-InstallerPath`、`-RequireNsisInstall` 与独立 `-ReportPath`。
+
+Chrome / Edge 媒体与网页矩阵必须显式使用本机浏览器 fallback。它只接受 loopback `BaseUrl`、`-ExpectedMediaReceiver browser` 和明确的 `-ExpectedBrowser chrome|msedge`。媒体阶段通过本机 `/api/cast/acceptance/receiver` 获取带不可猜测 token 与过期时间的临时 browser receiver 租约；桌面壳和 sidecar 全程继续运行响应，只在租约期阻止 Tauri 心跳抢占当前验收代次，不再暂停、恢复或结束桌面壳。媒体停止后脚本会释放同一个 token，并把获取、代次绑定和释放证据写入报告。网页阶段则清理后端先选中的 `caatv-cast-page` profile，用同一 `ExpectedBrowser` 重开真实页面，再调用显式 `rebind_page`；该动作即使目标仍是同一显示器也会强制重新呈现，并返回与当前 cast / `presentationSeq` 绑定的 profile、浏览器路径、PID、创建 FILETIME、前台 HWND、窗口矩形与显示器矩形。脚本会把这份 `pageInputBinding` 与现场前台窗口逐字段交叉核对。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 -SkipPage `
+  -MediaUrl "http://192.168.1.8/sample.mp4" `
+  -StartDisplay E1 -HandoffDisplay E2 `
+  -ExpectedMediaReceiver browser -ExpectedMediaType mp4 -ExpectedBrowser chrome `
+  -UseLocalBrowserReceiverFallback -RequireNegativeCoordinates -RequireProvenance `
+  -InstallerPath ".\dist\CAATV Desktop_0.1.0_x64-setup.exe" -RequireNsisInstall `
+  -ReportPath ".\reports\chrome-mp4.json"
+```
+
+Edge 单元把 `chrome` 改为 `msedge`，HLS / DASH 单元同时替换媒体 URL 与 `-ExpectedMediaType`。最终 Chrome 与 Edge 网页路径各至少有一份报告不能加 `-SkipPage`，并继续保留 `-UseLocalBrowserReceiverFallback`，否则聚合器会拒绝该网页单元。单屏机器无法证明 handoff，未连接负坐标屏也无法证明负坐标路径；脚本会明确记为未完成，不会把它们伪装成通过。
+
+最终矩阵还要求一次“投屏过程中从托盘退出桌面壳”的独立报告。先从手机启动一条已经真实 `presented` 的媒体或网页投屏，再运行下列命令；脚本会提示操作者从托盘选择退出，随后核对桌面壳、sidecar、媒体 / 网页专用 profile 和本地 API 均已退出：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cast-windows-acceptance.ps1 `
+  -ExitCleanupOnly -RequireProvenance -RequireNsisInstall `
+  -InstallerPath ".\dist\CAATV Desktop_0.1.0_x64-setup.exe" `
+  -ReportPath ".\reports\exit-cleanup.json"
+```
+
+收集报告后使用严格聚合器核对完整矩阵：
+
+```powershell
+npm run verify:cast-windows-matrix -- `
+  --max-age-hours 168 `
+  --json-output .\reports\matrix-summary.json `
+  .\reports
+```
+
+聚合器要求同一 Windows 电脑、Host、验收脚本、完整 Windows 产品 / 版本 / build 身份、桌面壳、sidecar 和 NSIS 哈希；`provenance.runtime-link` 与 `provenance.nsis-install` 既要有唯一 PASS 结果，也要与顶层完整契约逐字段一致。每个 Chrome / Edge 单元还必须恰有一条完整且与预期路径 / 版本一致的浏览器二进制证据，并让顶层 `browserReceiverFallback`、PASS 结果详情、receiver 租约或 `pageInputBinding` 互相一致。聚合器逐格核对 Tauri / Chrome / Edge × MP4 / HLS / DASH 的呈现、实际引擎、声音遥测、精确播控、人工画面 / 声音、换屏与 Stop 清理，其中 Tauri 单元必须使用严格托盘隐藏开关，Chrome / Edge 媒体和网页单元必须使用显式本机 fallback；同时核对 Tauri 上下文、Chrome、Edge 三条网页路径、负坐标屏、两项负例及独立退出清理。这里的“Tauri 网页上下文”是同一严格报告先证明 Tauri 媒体接收，再证明外部 Chromium 网页窗口，不代表网页由 Tauri iframe 接收。聚合器只采用每个单元最新且唯一的报告；缺格、过期、非交互、远端 BaseUrl、runtime 双快照变化、浏览器 / fallback 证据缺失或篡改、NSIS 视图重复、安装目录外卸载器、身份冲突、并列最新，或任何非白名单 `WARN` / `MANUAL` / `SKIP` / `FAIL` 都会返回非零退出码，旧失败不会覆盖更新后的成功重试。`npm run test:cast-windows-matrix` 可先运行聚合器自测。
+
+专用 Chromium profile 的进程识别不会直接在原始命令行上搜索文本：生产路径按 Windows `CommandLineToArgvW` 规则拆分 argv，验收脚本在 Windows 上用原生解析结果交叉校验托管解析器，矩阵聚合器使用同语义解析。CAATV 只扫描独立 `--` 终止符之前的参数，并且只在恰好出现一个大小写精确的 `--user-data-dir=<profile>` 时授权呈现、输入绑定与清理；profile 路径值按 Windows 规则忽略大小写。分离值、裸 switch、重复 switch、大小写错误的 switch，以及 URL、标题或其它带引号参数里的伪 flag 一律 fail-closed。
 
 最小浏览器助手加载示例，适合先做书签脚本或扩展原型：
 

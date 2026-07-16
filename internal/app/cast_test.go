@@ -67,13 +67,26 @@ func TestCastReceiverProgressAndDLNAPosition(t *testing.T) {
 
 	update := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
 		"id":              status.ID,
+		"receiverKind":    status.ReceiverKind,
+		"presentationSeq": status.PresentationSeq,
 		"status":          "playing",
 		"positionSeconds": 42,
 		"durationSeconds": 120,
 		"playbackRate":    1.5,
+		"receiverMediaEvidence": map[string]any{
+			"playbackEngine": "native",
+			"muted":          false,
+			"volume":         0.65,
+		},
 	})
 	if update.Code != http.StatusOK {
 		t.Fatalf("receiver update status=%d body=%s", update.Code, update.Body.String())
+	}
+	var reported CastStatus
+	decodeCastTestJSON(t, update.Body, &reported)
+	if reported.ReceiverPlaybackEngine != "native" || reported.ReceiverMuted == nil || *reported.ReceiverMuted ||
+		reported.ReceiverVolume == nil || *reported.ReceiverVolume != 0.65 {
+		t.Fatalf("receiver playback evidence was not retained: %+v", reported)
 	}
 
 	seek := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
@@ -113,6 +126,158 @@ func TestCastReceiverProgressAndDLNAPosition(t *testing.T) {
 	current = application.currentCastStatus()
 	if current.Command != "seek" || current.PositionSeconds != 18.5 {
 		t.Fatalf("DLNA npt seek did not update cast status: %+v", current)
+	}
+
+	stop := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/stop", map[string]any{"id": status.ID})
+	if stop.Code != http.StatusOK {
+		t.Fatalf("stop status=%d body=%s", stop.Code, stop.Body.String())
+	}
+	var stopped CastStatus
+	decodeCastTestJSON(t, stop.Body, &stopped)
+	if stopped.ReceiverPlaybackEngine != "" || stopped.ReceiverMuted != nil || stopped.ReceiverVolume != nil {
+		t.Fatalf("stopped cast retained stale receiver playback evidence: %+v", stopped)
+	}
+}
+
+func TestCastReceiverEvidenceRequiresExactOwnerGenerationAndAtomicSnapshot(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  "https://example.com/evidence.mp4",
+		"mode": "media",
+	})
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	if start.Code != http.StatusOK || status.ReceiverKind != "browser" || status.PresentationSeq <= 0 {
+		t.Fatalf("start evidence cast status=%d cast=%+v", start.Code, status)
+	}
+
+	exact := map[string]any{
+		"id":              status.ID,
+		"receiverKind":    status.ReceiverKind,
+		"presentationSeq": status.PresentationSeq,
+		"status":          "playing",
+		"receiverMediaEvidence": map[string]any{
+			"playbackEngine": "native",
+			"muted":          false,
+			"volume":         0.6,
+		},
+	}
+	accepted := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", exact)
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("exact evidence status=%d body=%s", accepted.Code, accepted.Body.String())
+	}
+
+	stale := cloneCastTestPayload(t, exact)
+	stale["presentationSeq"] = status.PresentationSeq - 1
+	stale["receiverMediaEvidence"] = map[string]any{"playbackEngine": "dash", "muted": true, "volume": 0.1}
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", stale); response.Code != http.StatusConflict {
+		t.Fatalf("stale evidence status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	missingOwner := cloneCastTestPayload(t, exact)
+	delete(missingOwner, "receiverKind")
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", missingOwner); response.Code != http.StatusBadRequest {
+		t.Fatalf("ownerless evidence status=%d body=%s", response.Code, response.Body.String())
+	}
+	wrongOwner := cloneCastTestPayload(t, exact)
+	wrongOwner["receiverKind"] = "tauri"
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", wrongOwner); response.Code != http.StatusConflict {
+		t.Fatalf("wrong-owner evidence status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	legacy := map[string]any{
+		"id":                     status.ID,
+		"receiverKind":           status.ReceiverKind,
+		"presentationSeq":        status.PresentationSeq,
+		"status":                 "playing",
+		"receiverPlaybackEngine": "hls",
+		"receiverMuted":          true,
+		"receiverVolume":         0.2,
+	}
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", legacy); response.Code != http.StatusBadRequest {
+		t.Fatalf("legacy partial evidence status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	current := application.currentCastStatus()
+	if current.ReceiverPlaybackEngine != "native" || current.ReceiverMuted == nil || *current.ReceiverMuted ||
+		current.ReceiverVolume == nil || *current.ReceiverVolume != 0.6 {
+		t.Fatalf("rejected updates changed atomic evidence: %+v", current)
+	}
+
+	application.castMu.Lock()
+	application.castSession.ReceiverUpdatedAt = time.Now().Add(-castReceiverStaleAfter - time.Second)
+	application.castMu.Unlock()
+	staleStatus := application.currentCastStatus()
+	if staleStatus.ReceiverPlaybackEngine != "" || staleStatus.ReceiverMuted != nil || staleStatus.ReceiverVolume != nil {
+		t.Fatalf("stale status exposed playback evidence: %+v", staleStatus)
+	}
+
+	clear := map[string]any{
+		"id":                         status.ID,
+		"receiverKind":               status.ReceiverKind,
+		"presentationSeq":            status.PresentationSeq,
+		"status":                     "loading",
+		"clearReceiverMediaEvidence": true,
+	}
+	cleared := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", clear)
+	var clearedStatus CastStatus
+	decodeCastTestJSON(t, cleared.Body, &clearedStatus)
+	if cleared.Code != http.StatusOK || clearedStatus.ReceiverPlaybackEngine != "" || clearedStatus.ReceiverMuted != nil || clearedStatus.ReceiverVolume != nil {
+		t.Fatalf("explicit clear status=%d cast=%+v", cleared.Code, clearedStatus)
+	}
+}
+
+func TestTauriContentReadyHeartbeatIsIdentityBoundAndCannotWriteEvidence(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	if presence := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"receiverKind": "tauri",
+		"status":       "idle",
+	}); presence.Code != http.StatusOK {
+		t.Fatalf("Tauri presence status=%d body=%s", presence.Code, presence.Body.String())
+	}
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":  "https://example.com/content-ready.mp4",
+		"mode": "media",
+	})
+	var pending CastStatus
+	decodeCastTestJSON(t, start.Body, &pending)
+	if start.Code != http.StatusOK || pending.PresentationStatus != "pending" || pending.ReceiverKind != "" {
+		t.Fatalf("pending Tauri cast status=%d cast=%+v", start.Code, pending)
+	}
+
+	heartbeat := map[string]any{
+		"id":                    pending.ID,
+		"receiverKind":          "tauri",
+		"presentationSeq":       pending.PresentationSeq,
+		"status":                "loading",
+		"contentReadyHeartbeat": true,
+	}
+	accepted := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", heartbeat)
+	var unchanged CastStatus
+	decodeCastTestJSON(t, accepted.Body, &unchanged)
+	if accepted.Code != http.StatusOK || unchanged.PresentationStatus != "pending" || unchanged.ReceiverKind != "" ||
+		!unchanged.ReceiverUpdatedAt.Equal(pending.ReceiverUpdatedAt) {
+		t.Fatalf("content-ready heartbeat mutated ownership status=%d cast=%+v", accepted.Code, unchanged)
+	}
+
+	stale := cloneCastTestPayload(t, heartbeat)
+	stale["presentationSeq"] = pending.PresentationSeq - 1
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", stale); response.Code != http.StatusConflict {
+		t.Fatalf("stale content heartbeat status=%d body=%s", response.Code, response.Body.String())
+	}
+	withEvidence := cloneCastTestPayload(t, heartbeat)
+	withEvidence["receiverMediaEvidence"] = map[string]any{"playbackEngine": "native", "muted": false, "volume": 1}
+	if response := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", withEvidence); response.Code != http.StatusConflict {
+		t.Fatalf("content heartbeat with evidence status=%d body=%s", response.Code, response.Body.String())
+	}
+	if current := application.currentCastStatus(); current.ReceiverPlaybackEngine != "" || current.ReceiverMuted != nil || current.ReceiverVolume != nil {
+		t.Fatalf("content-ready probe wrote media evidence: %+v", current)
 	}
 }
 
@@ -2772,19 +2937,21 @@ func TestCastReceiverWatchdogWaitsForExactBrowserHeartbeatAfterTauriLoss(t *test
 		t.Fatalf("watchdog published success before the browser content heartbeat: before=%+v after=%+v", claimed, recovered)
 	}
 	stale := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              recovered.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": claimed.PresentationSeq,
-		"status":          "loaded",
+		"id":                         recovered.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            claimed.PresentationSeq,
+		"status":                     "loaded",
+		"clearReceiverMediaEvidence": true,
 	})
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale browser heartbeat status=%d body=%s", stale.Code, stale.Body.String())
 	}
 	heartbeat := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              recovered.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": recovered.PresentationSeq,
-		"status":          "loaded",
+		"id":                         recovered.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            recovered.PresentationSeq,
+		"status":                     "loaded",
+		"clearReceiverMediaEvidence": true,
 	})
 	var presented CastStatus
 	decodeCastTestJSON(t, heartbeat.Body, &presented)
@@ -2971,7 +3138,8 @@ func TestIdleBrowserDoesNotClaimReceiverLease(t *testing.T) {
 
 type castLifecycleExecutor struct {
 	*recordingExecutor
-	displays []control.DisplayInfo
+	displays    []control.DisplayInfo
+	pageBinding control.CastExternalInputBinding
 }
 
 func newCastLifecycleExecutor() *castLifecycleExecutor {
@@ -3009,10 +3177,336 @@ func (e *castLifecycleExecutor) PresentCastExternal(_ context.Context, displayID
 	return e.errFor(call)
 }
 
+func (e *castLifecycleExecutor) CurrentCastExternalInputBinding(context.Context) (control.CastExternalInputBinding, error) {
+	const call = "report-page-binding"
+	e.record(call)
+	if err := e.errFor(call); err != nil {
+		return control.CastExternalInputBinding{}, err
+	}
+	if e.pageBinding.ProcessID != 0 {
+		return e.pageBinding, nil
+	}
+	display := control.DisplayInfo{Width: 1920, Height: 1080}
+	if len(e.displays) > 0 {
+		display = e.displays[0]
+	}
+	return control.CastExternalInputBinding{
+		ProfilePath:            `C:\Temp\caatv-cast-page`,
+		ExecutablePath:         `C:\Program Files\Google\Chrome\Application\chrome.exe`,
+		ProcessID:              4120,
+		ProcessCreatedFileTime: 133801234567890000,
+		WindowHandle:           88001,
+		WindowX:                display.X,
+		WindowY:                display.Y,
+		WindowWidth:            display.Width,
+		WindowHeight:           display.Height,
+	}, nil
+}
+
 func (e *castLifecycleExecutor) CloseCastExternal(context.Context) error {
 	const call = "close-page"
 	e.record(call)
 	return e.errFor(call)
+}
+
+type castExternalWithoutBindingExecutor struct {
+	*recordingExecutor
+}
+
+func (e *castExternalWithoutBindingExecutor) OpenCastExternal(_ context.Context, _ string, displayID string) error {
+	call := "open-page:" + displayID
+	e.record(call)
+	return e.errFor(call)
+}
+
+func (e *castExternalWithoutBindingExecutor) PresentCastExternal(_ context.Context, displayID string) error {
+	call := "present-page:" + displayID
+	e.record(call)
+	return e.errFor(call)
+}
+
+func (e *castExternalWithoutBindingExecutor) CloseCastExternal(context.Context) error {
+	const call = "close-page"
+	e.record(call)
+	return e.errFor(call)
+}
+
+func TestPageCastExplicitRebindForcesSameDisplayAndReportsExactBinding(t *testing.T) {
+	t.Parallel()
+
+	display := control.DisplayInfo{
+		ID:         "display-2",
+		Index:      2,
+		DeviceName: `\\.\DISPLAY2`,
+		Name:       "Projector",
+		MonitorID:  `MONITOR\PROJECTOR`,
+		X:          1920,
+		Y:          0,
+		Width:      2560,
+		Height:     1440,
+	}
+	executor := newCastLifecycleExecutor()
+	executor.displays = []control.DisplayInfo{display}
+	executor.pageBinding = control.CastExternalInputBinding{
+		ProfilePath:            `C:\Temp\caatv-cast-page`,
+		ExecutablePath:         `C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
+		ProcessID:              7304,
+		ProcessCreatedFileTime: 133801234567890123,
+		WindowHandle:           998877,
+		WindowX:                display.X,
+		WindowY:                display.Y,
+		WindowWidth:            display.Width,
+		WindowHeight:           display.Height,
+	}
+	application := newMacroTestApp(t, executor)
+	t.Cleanup(application.Close)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":               "https://example.com/presentation",
+		"mode":              "page",
+		"receiverDisplayId": display.ID,
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var started CastStatus
+	decodeCastTestJSON(t, start.Body, &started)
+
+	// A normal handoff to the already-presented display remains a no-op.
+	sameDisplay := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action":   "handoff_display",
+		"targetId": display.ID,
+	})
+	if sameDisplay.Code != http.StatusOK {
+		t.Fatalf("same-display handoff status=%d body=%s", sameDisplay.Code, sameDisplay.Body.String())
+	}
+	executor.assertCalls(t, []string{"open-page:" + display.ID})
+
+	rebind := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{
+		"action": "rebind_page",
+	})
+	if rebind.Code != http.StatusOK {
+		t.Fatalf("rebind status=%d body=%s", rebind.Code, rebind.Body.String())
+	}
+	var rebound CastStatus
+	decodeCastTestJSON(t, rebind.Body, &rebound)
+	executor.assertCalls(t, []string{
+		"open-page:" + display.ID,
+		"present-page:" + display.ID,
+		"report-page-binding",
+	})
+	if rebound.Command != "rebind_page" || rebound.PresentationSeq != started.PresentationSeq || rebound.PresentationStatus != "presented" {
+		t.Fatalf("explicit rebind must preserve the cast generation and prove presentation: before=%+v after=%+v", started, rebound)
+	}
+	binding := rebound.PageInputBinding
+	if binding == nil || binding.CastID != rebound.ID || binding.PresentationSeq != rebound.PresentationSeq ||
+		binding.ProfilePath != executor.pageBinding.ProfilePath || binding.ExecutablePath != executor.pageBinding.ExecutablePath ||
+		binding.ProcessID != executor.pageBinding.ProcessID || binding.ProcessCreatedFileTime != executor.pageBinding.ProcessCreatedFileTime ||
+		binding.WindowHandle != executor.pageBinding.WindowHandle || binding.DisplayID != display.ID ||
+		binding.DisplayX != display.X || binding.DisplayY != display.Y || binding.DisplayWidth != display.Width || binding.DisplayHeight != display.Height ||
+		binding.BoundAt.IsZero() {
+		t.Fatalf("rebind returned incomplete or mismatched input evidence: %+v", binding)
+	}
+
+	statusResponse := doCastTestRequest(t, handler, http.MethodGet, "/api/cast/status", nil)
+	var current CastStatus
+	decodeCastTestJSON(t, statusResponse.Body, &current)
+	if current.PageInputBinding != nil {
+		t.Fatalf("point-in-time page binding must not be persisted in ordinary status: %+v", current.PageInputBinding)
+	}
+}
+
+func TestPageCastExplicitRebindRejectsMissingOrInvalidBindingReporter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing reporter", func(t *testing.T) {
+		executor := &castExternalWithoutBindingExecutor{recordingExecutor: &recordingExecutor{}}
+		application := newMacroTestApp(t, executor)
+		t.Cleanup(application.Close)
+		handler := application.Routes()
+		start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+			"url":               "https://example.com/page",
+			"mode":              "page",
+			"receiverDisplayId": "display-1",
+		})
+		if start.Code != http.StatusOK {
+			t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+		}
+		rebind := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "rebind_page"})
+		if rebind.Code != http.StatusBadRequest || !strings.Contains(rebind.Body.String(), "核对") {
+			t.Fatalf("missing reporter rebind status=%d body=%s", rebind.Code, rebind.Body.String())
+		}
+		executor.assertCalls(t, []string{"open-page:display-1"})
+	})
+
+	t.Run("insufficient display coverage", func(t *testing.T) {
+		executor := newCastLifecycleExecutor()
+		executor.pageBinding = control.CastExternalInputBinding{
+			ProfilePath:            `C:\Temp\caatv-cast-page`,
+			ExecutablePath:         `C:\Program Files\Google\Chrome\Application\chrome.exe`,
+			ProcessID:              4400,
+			ProcessCreatedFileTime: 133801234567890999,
+			WindowHandle:           10002,
+			WindowWidth:            320,
+			WindowHeight:           180,
+		}
+		application := newMacroTestApp(t, executor)
+		t.Cleanup(application.Close)
+		handler := application.Routes()
+		start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+			"url":               "https://example.com/page",
+			"mode":              "page",
+			"receiverDisplayId": "display-1",
+		})
+		if start.Code != http.StatusOK {
+			t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+		}
+		rebind := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "rebind_page"})
+		if rebind.Code != http.StatusBadRequest || !strings.Contains(rebind.Body.String(), "低于 90%") {
+			t.Fatalf("invalid coverage rebind status=%d body=%s", rebind.Code, rebind.Body.String())
+		}
+	})
+}
+
+func TestAcceptanceBrowserReceiverLeaseKeepsTauriResponsiveWithoutOwnership(t *testing.T) {
+	t.Parallel()
+
+	executor := newCastLifecycleExecutor()
+	application := newMacroTestApp(t, executor)
+	t.Cleanup(application.Close)
+	handler := application.Routes()
+
+	idle := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"receiverKind":          "tauri",
+		"status":                "idle",
+		"nativeRestoreComplete": true,
+	})
+	if idle.Code != http.StatusOK {
+		t.Fatalf("initial Tauri heartbeat status=%d body=%s", idle.Code, idle.Body.String())
+	}
+
+	acquire := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/acceptance/receiver", map[string]any{
+		"action":       "acquire",
+		"receiverKind": "browser",
+		"ttlSeconds":   120,
+	})
+	if acquire.Code != http.StatusOK {
+		t.Fatalf("acquire status=%d body=%s", acquire.Code, acquire.Body.String())
+	}
+	var lease castAcceptanceReceiverLeaseResponse
+	decodeCastTestJSON(t, acquire.Body, &lease)
+	if lease.Token == "" || lease.ReceiverKind != "browser" || !lease.ExpiresAt.After(time.Now()) {
+		t.Fatalf("invalid lease response: %+v", lease)
+	}
+
+	ignoredTauri := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"receiverKind":          "tauri",
+		"status":                "idle",
+		"nativeRestoreComplete": true,
+	})
+	if ignoredTauri.Code != http.StatusOK {
+		t.Fatalf("leased Tauri heartbeat should stay responsive: status=%d body=%s", ignoredTauri.Code, ignoredTauri.Body.String())
+	}
+	var ignoredStatus CastStatus
+	decodeCastTestJSON(t, ignoredTauri.Body, &ignoredStatus)
+	if ignoredStatus.ReceiverKind != "" || !ignoredStatus.ReceiverUpdatedAt.IsZero() {
+		t.Fatalf("leased Tauri heartbeat must not take receiver ownership: %+v", ignoredStatus)
+	}
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url":               "https://example.com/leased.mp4",
+		"mode":              "media",
+		"receiverDisplayId": "display-1",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("leased media start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var started CastStatus
+	decodeCastTestJSON(t, start.Body, &started)
+	if started.ReceiverKind != "browser" || started.PresentationStatus != "pending" {
+		t.Fatalf("lease did not force a browser receiver generation: %+v", started)
+	}
+	executor.assertCalls(t, []string{"launch:cast-receiver", "present-receiver:display-1"})
+
+	tauriClaim := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id":                         started.ID,
+		"receiverKind":               "tauri",
+		"presentationSeq":            started.PresentationSeq,
+		"status":                     "playing",
+		"clearReceiverMediaEvidence": true,
+	})
+	if tauriClaim.Code != http.StatusConflict {
+		t.Fatalf("Tauri must not take a leased browser generation: status=%d body=%s", tauriClaim.Code, tauriClaim.Body.String())
+	}
+
+	stop := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/stop", nil)
+	if stop.Code != http.StatusOK {
+		t.Fatalf("stop status=%d body=%s", stop.Code, stop.Body.String())
+	}
+	wrongRelease := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/acceptance/receiver", map[string]any{
+		"action": "release",
+		"token":  "wrong-token",
+	})
+	if wrongRelease.Code != http.StatusConflict {
+		t.Fatalf("wrong-token release status=%d body=%s", wrongRelease.Code, wrongRelease.Body.String())
+	}
+	release := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/acceptance/receiver", map[string]any{
+		"action": "release",
+		"token":  lease.Token,
+	})
+	if release.Code != http.StatusOK || !strings.Contains(release.Body.String(), `"released":true`) {
+		t.Fatalf("release status=%d body=%s", release.Code, release.Body.String())
+	}
+
+	restoredTauri := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"receiverKind":          "tauri",
+		"status":                "idle",
+		"nativeRestoreComplete": true,
+	})
+	var restored CastStatus
+	decodeCastTestJSON(t, restoredTauri.Body, &restored)
+	if restoredTauri.Code != http.StatusOK || restored.ReceiverKind != "tauri" {
+		t.Fatalf("Tauri did not regain idle ownership after release: status=%d cast=%+v", restoredTauri.Code, restored)
+	}
+}
+
+func TestAcceptanceBrowserReceiverLeaseRejectsRemoteCallerAndExpires(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	payload := `{"action":"acquire","receiverKind":"browser","ttlSeconds":120}`
+	remote := httptest.NewRequest(http.MethodPost, "/api/cast/acceptance/receiver", strings.NewReader(payload))
+	remote.RemoteAddr = "192.0.2.10:50000"
+	remote.Header.Set("Content-Type", "application/json")
+	remoteResponse := httptest.NewRecorder()
+	handler.ServeHTTP(remoteResponse, remote)
+	if remoteResponse.Code != http.StatusForbidden {
+		t.Fatalf("remote lease status=%d body=%s", remoteResponse.Code, remoteResponse.Body.String())
+	}
+
+	acquire := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/acceptance/receiver", map[string]any{
+		"action":       "acquire",
+		"receiverKind": "browser",
+		"ttlSeconds":   15,
+	})
+	if acquire.Code != http.StatusOK {
+		t.Fatalf("acquire status=%d body=%s", acquire.Code, acquire.Body.String())
+	}
+	application.castMu.Lock()
+	application.castAcceptanceBrowserLeaseUntil = time.Now().Add(-time.Second)
+	application.castMu.Unlock()
+	idle := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"receiverKind":          "tauri",
+		"status":                "idle",
+		"nativeRestoreComplete": true,
+	})
+	var status CastStatus
+	decodeCastTestJSON(t, idle.Body, &status)
+	if idle.Code != http.StatusOK || status.ReceiverKind != "tauri" {
+		t.Fatalf("expired lease did not self-recover: status=%d cast=%+v", idle.Code, status)
+	}
 }
 
 func TestBrowserReceiverClosesOnStopAndClearsLease(t *testing.T) {
@@ -3155,10 +3649,11 @@ func TestTauriClaimRequiresPendingNativePresentation(t *testing.T) {
 	var status CastStatus
 	decodeCastTestJSON(t, start.Body, &status)
 	browserHeartbeat := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              status.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": status.PresentationSeq,
-		"status":          "loaded",
+		"id":                         status.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            status.PresentationSeq,
+		"status":                     "loaded",
+		"clearReceiverMediaEvidence": true,
 	})
 	decodeCastTestJSON(t, browserHeartbeat.Body, &status)
 	if browserHeartbeat.Code != http.StatusOK || status.PresentationStatus != "presented" {
@@ -3533,10 +4028,11 @@ func TestRapidMediaRestartRebindsBrowserReceiverToNewSession(t *testing.T) {
 		t.Fatalf("rapid restart published success before the new receiver heartbeat: %+v", status)
 	}
 	heartbeat := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              status.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": status.PresentationSeq,
-		"status":          "loaded",
+		"id":                         status.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            status.PresentationSeq,
+		"status":                     "loaded",
+		"clearReceiverMediaEvidence": true,
 	})
 	decodeCastTestJSON(t, heartbeat.Body, &status)
 	if heartbeat.Code != http.StatusOK || status.PresentationStatus != "presented" {
@@ -3584,10 +4080,11 @@ func TestBrowserReceiverHandoffKeepsPresentationGeneration(t *testing.T) {
 		t.Fatalf("pending browser handoff invalidated receiver generation: before=%+v after=%+v", pending, movedPending)
 	}
 	heartbeat := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              movedPending.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": movedPending.PresentationSeq,
-		"status":          "loaded",
+		"id":                         movedPending.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            movedPending.PresentationSeq,
+		"status":                     "loaded",
+		"clearReceiverMediaEvidence": true,
 	})
 	var presented CastStatus
 	decodeCastTestJSON(t, heartbeat.Body, &presented)
@@ -3609,10 +4106,11 @@ func TestBrowserReceiverHandoffKeepsPresentationGeneration(t *testing.T) {
 	}
 
 	afterMove := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              moved.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": presented.PresentationSeq,
-		"status":          "playing",
+		"id":                         moved.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            presented.PresentationSeq,
+		"status":                     "playing",
+		"clearReceiverMediaEvidence": true,
 	})
 	if afterMove.Code != http.StatusOK {
 		t.Fatalf("existing browser receiver heartbeat after handoff status=%d body=%s", afterMove.Code, afterMove.Body.String())
@@ -3635,10 +4133,11 @@ func TestNewBrowserMediaSessionResetsStaleReceiverHeartbeatGrace(t *testing.T) {
 		t.Fatalf("first start status=%d body=%s", first.Code, first.Body.String())
 	}
 	heartbeat := doRawCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
-		"id":              firstStatus.ID,
-		"receiverKind":    "browser",
-		"presentationSeq": firstStatus.PresentationSeq,
-		"status":          "playing",
+		"id":                         firstStatus.ID,
+		"receiverKind":               "browser",
+		"presentationSeq":            firstStatus.PresentationSeq,
+		"status":                     "playing",
+		"clearReceiverMediaEvidence": true,
 	})
 	if heartbeat.Code != http.StatusOK {
 		t.Fatalf("first heartbeat status=%d body=%s", heartbeat.Code, heartbeat.Body.String())
@@ -4007,8 +4506,10 @@ func TestPageToMediaCleanupFailureNeverPublishesNativePending(t *testing.T) {
 		"id":     status.ID,
 		"status": "ended",
 	})
-	var afterEnded CastStatus
-	decodeCastTestJSON(t, ended.Body, &afterEnded)
+	if ended.Code != http.StatusBadRequest {
+		t.Fatalf("ownerless ended heartbeat status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	afterEnded := application.currentCastStatus()
 	if afterEnded.ID != status.ID || !afterEnded.CleanupPending || afterEnded.PresentationStatus != "error" || len(application.currentCastQueue().Items) != 1 {
 		t.Fatalf("ended heartbeat bypassed cleanup blocker: before=%+v after=%+v queue=%+v", status, afterEnded, application.currentCastQueue())
 	}
@@ -4704,11 +5205,21 @@ func doCastTestRequest(t *testing.T, handler http.Handler, method, path string, 
 			if _, supplied := payload["id"]; !supplied {
 				payload["id"] = status.ID
 			}
-		} else if (strings.EqualFold(fmt.Sprint(payload["receiverKind"]), "browser") ||
-			(fmt.Sprint(payload["receiverKind"]) == "<nil>" && status.ReceiverKind == "browser")) &&
-			fmt.Sprint(payload["id"]) == status.ID {
+		} else if status.Active && !strings.EqualFold(status.Mode, "page") && fmt.Sprint(payload["id"]) == status.ID {
+			if _, supplied := payload["receiverKind"]; !supplied && status.ReceiverKind != "" {
+				payload["receiverKind"] = status.ReceiverKind
+			}
 			if _, supplied := payload["presentationSeq"]; !supplied {
 				payload["presentationSeq"] = status.PresentationSeq
+			}
+			_, hasEvidence := payload["receiverMediaEvidence"]
+			_, hasClear := payload["clearReceiverMediaEvidence"]
+			_, hasLegacyEngine := payload["receiverPlaybackEngine"]
+			_, hasLegacyMuted := payload["receiverMuted"]
+			_, hasLegacyVolume := payload["receiverVolume"]
+			presentationUpdate := payload["presentationError"] == true || payload["presentationSuccess"] == true || payload["presentationRetryable"] == true
+			if !presentationUpdate && payload["contentReadyHeartbeat"] != true && !hasEvidence && !hasClear && !hasLegacyEngine && !hasLegacyMuted && !hasLegacyVolume {
+				payload["clearReceiverMediaEvidence"] = true
 			}
 		}
 		body = payload
@@ -4816,6 +5327,19 @@ func decodeCastTestJSON(t *testing.T, reader io.Reader, target any) {
 	if err := json.NewDecoder(reader).Decode(target); err != nil {
 		t.Fatalf("decode json: %v", err)
 	}
+}
+
+func cloneCastTestPayload(t *testing.T, source map[string]any) map[string]any {
+	t.Helper()
+	encoded, err := json.Marshal(source)
+	if err != nil {
+		t.Fatalf("clone cast payload marshal: %v", err)
+	}
+	cloned := map[string]any{}
+	if err := json.Unmarshal(encoded, &cloned); err != nil {
+		t.Fatalf("clone cast payload unmarshal: %v", err)
+	}
+	return cloned
 }
 
 func castPresentationTestPayload(status CastStatus) map[string]any {

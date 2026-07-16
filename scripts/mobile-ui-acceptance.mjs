@@ -384,6 +384,20 @@ async function touchMove(cdp, point, id = 1) {
   });
 }
 
+async function touchStartMany(cdp, points) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: points,
+  });
+}
+
+async function touchMoveMany(cdp, points) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: points,
+  });
+}
+
 async function touchEnd(cdp) {
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchEnd",
@@ -481,9 +495,10 @@ async function startOKDrag(harness) {
   await showControlMode(harness.page, "button");
   await resetSignals(harness);
   const center = await elementCenter(harness.page, "#okButton");
-  await touchStart(harness.cdp, center);
+  await harness.page.mouse.move(center.x, center.y);
+  await harness.page.mouse.down();
   await delay(35);
-  await touchMove(harness.cdp, { x: center.x + 18, y: center.y });
+  await harness.page.mouse.move(center.x + 18, center.y, { steps: 2 });
   await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.down").length === 1, "OK 拖动没有发出 pointer.down");
   return center;
 }
@@ -568,6 +583,48 @@ async function main() {
       });
     });
 
+    await runCase("OK：触摸纵向滚动页面零远端动作，轻点仍恰好一次", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        await showControlMode(harness.page, "button");
+        await harness.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await delay(80);
+        let point = await elementCenter(harness.page, "#okButton");
+        const beforeScroll = await harness.page.evaluate(() => window.scrollY);
+
+        await resetSignals(harness);
+        await touchStart(harness.cdp, point);
+        await delay(60);
+        await touchMove(harness.cdp, { x: point.x, y: point.y - 36 });
+        await delay(45);
+        await touchMove(harness.cdp, { x: point.x, y: point.y - 112 });
+        await delay(120);
+        await touchEnd(harness.cdp);
+        await waitForCondition(
+          async () => await harness.page.evaluate((startY) => window.scrollY > startY + 20, beforeScroll),
+          "从 OK 起手纵向滑动没有滚动手机页面",
+        );
+        let frames = await sentFrames(harness);
+        assert.deepEqual(
+          frames.filter((frame) => String(frame?.type || "").startsWith("pointer.")),
+          [],
+          "从 OK 起手滚动误发了远端 pointer 动作",
+        );
+
+        await harness.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await delay(80);
+        point = await elementCenter(harness.page, "#okButton");
+        await resetSignals(harness);
+        await tap(harness.cdp, point);
+        await delay(180);
+        frames = await sentFrames(harness);
+        assert.equal(
+          pointerFrames(frames, "pointer.click").filter((frame) => frame.button === "left").length,
+          1,
+          "OK 触摸轻点没有恰好发送一次确认",
+        );
+      });
+    });
+
     await runCase("方向键：滚动手势不执行、轻点一次、长按连发", async () => {
       await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
         await showControlMode(harness.page, "button");
@@ -635,6 +692,38 @@ async function main() {
       });
     });
 
+    await runCase("普通连发按钮：次级触点不能覆盖主 pointer 或恢复计时器", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        await harness.page.evaluate(() => {
+          setActiveTab("media", { silent: true });
+          setActiveSubcategory("media", "volume", true);
+        });
+        const volumeUp = '#mediaGrid button[data-action-type="media"][data-action="volume_up"]';
+        await harness.page.waitForSelector(volumeUp);
+        await harness.page.locator(volumeUp).scrollIntoViewIfNeeded();
+        const point = await elementCenter(harness.page, volumeUp);
+        const first = touchPoint(point.x, point.y, 1);
+        const second = touchPoint(point.x + 3, point.y + 3, 2);
+
+        await resetSignals(harness);
+        await touchStartMany(harness.cdp, [first]);
+        await delay(30);
+        await touchStartMany(harness.cdp, [first, second]);
+        await delay(80);
+        await touchMoveMany(harness.cdp, [touchPoint(point.x + 12, point.y, 1), second]);
+        await delay(650);
+        const volumeActions = harness.actions.filter((action) => action?.type === "media" && action.action === "volume_up");
+        assert.equal(volumeActions.length, 0, "次级触点覆盖后，主触点移动仍误执行了音量增加");
+        await touchEnd(harness.cdp);
+        await delay(180);
+        assert.equal(
+          harness.actions.filter((action) => action?.type === "media" && action.action === "volume_up").length,
+          0,
+          "多触点全部松开后又补发了音量增加",
+        );
+      });
+    });
+
     await runCase("长按连发：切页会停止方向键与动作按钮计时器", async () => {
       await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
         await showControlMode(harness.page, "button");
@@ -665,12 +754,110 @@ async function main() {
       });
     });
 
+    await runCase("投屏连发：同构响应保留按住，真实重绘清理旧计时器", async () => {
+      const mediaCast = {
+        active: true,
+        id: "mobile-repeat-cast",
+        url: "https://example.com/video.mp4",
+        title: "投屏连发验收",
+        source: "Mobile UI Acceptance",
+        mode: "media",
+        status: "playing",
+        presentationStatus: "presented",
+        receiverKind: "browser",
+        positionSeconds: 30,
+        durationSeconds: 300,
+      };
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], { cast: mediaCast }, async (harness) => {
+        await navigateToCastControl(harness.page);
+        const selector = '#castControlGrid button[data-action="volume_up"]';
+        await harness.page.waitForSelector(selector);
+        await harness.page.evaluate((buttonSelector) => {
+          document.querySelector(buttonSelector)?.scrollIntoView({ block: "center", inline: "nearest" });
+        }, selector);
+        await harness.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const point = await elementCenter(harness.page, selector);
+        assert.equal(
+          await harness.page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest?.("button")?.dataset?.action || "", point),
+          "volume_up",
+          "投屏连发验收目标被固定底栏遮挡",
+        );
+        harness.castRequests.length = 0;
+
+        await touchStart(harness.cdp, point);
+        await delay(1120);
+        const duringHold = await harness.page.evaluate(({ buttonSelector, x, y }) => {
+          const hit = document.elementFromPoint(x, y);
+          const button = document.querySelector(buttonSelector);
+          return {
+            activeTab: state.activeTab,
+            hitAction: hit?.closest?.("button")?.dataset?.action || "",
+            hitPrimary: hit?.closest?.("button")?.dataset?.primary || "",
+            buttonConnected: Boolean(button?.isConnected),
+          };
+        }, { buttonSelector: selector, x: point.x, y: point.y });
+        assert.equal(duringHold.activeTab, "cast", `投屏长按尚未抬手已离开投屏页：${JSON.stringify(duringHold)}`);
+        assert.equal(duringHold.hitAction, "volume_up", `同构投屏响应让长按目标离开手指：${JSON.stringify(duringHold)}`);
+        await touchEnd(harness.cdp);
+        const repeatedCount = harness.castRequests.length;
+        assert.ok(repeatedCount >= 3, `同构投屏响应破坏了长按连发，实际 ${repeatedCount} 次`);
+        await delay(280);
+        assert.equal(harness.castRequests.length, repeatedCount, "投屏按钮松手后仍继续连发");
+
+        const beforeReplacement = await harness.page.evaluate((buttonSelector) => {
+          const button = document.querySelector(buttonSelector);
+          const card = document.getElementById("castControlCard");
+          const grid = document.getElementById("castControlGrid");
+          const rect = button?.getBoundingClientRect();
+          const centerHit = rect ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
+          const navRect = document.getElementById("bottomNav")?.getBoundingClientRect();
+          return {
+            activeTab: state.activeTab,
+            activeGroup: getActiveGroup("cast").id,
+            cast: state.cast,
+            cardHidden: card?.classList.contains("hidden"),
+            gridHidden: grid?.classList.contains("hidden"),
+            actions: Array.from(grid?.querySelectorAll("button") || []).map((item) => item.dataset.action),
+            buttonDisplay: button ? getComputedStyle(button).display : "missing",
+            buttonRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+            centerHitAction: centerHit?.closest?.("button")?.dataset?.action || "",
+            centerHitPrimary: centerHit?.closest?.("button")?.dataset?.primary || "",
+            navRect: navRect ? { x: navRect.x, y: navRect.y, width: navRect.width, height: navRect.height } : null,
+          };
+        }, selector);
+        assert.ok(beforeReplacement.buttonRect?.width > 0 && beforeReplacement.buttonRect?.height > 0 && beforeReplacement.centerHitAction === "volume_up",
+          `同构响应后投屏按钮不可用：${JSON.stringify(beforeReplacement)}`);
+        const replacementPoint = await elementCenter(harness.page, selector);
+        harness.castRequests.length = 0;
+        await touchStart(harness.cdp, replacementPoint);
+        await delay(700);
+        const secondHoldState = await harness.page.evaluate(({ buttonSelector, x, y }) => {
+          const button = document.querySelector(buttonSelector);
+          const hit = document.elementFromPoint(x, y);
+          return {
+            activeTab: state.activeTab,
+            activeCancels: state.activeInteractionCancels.size,
+            pressed: button?.classList.contains("is-pressed"),
+            hitAction: hit?.closest?.("button")?.dataset?.action || "",
+            hitPrimary: hit?.closest?.("button")?.dataset?.primary || "",
+          };
+        }, { buttonSelector: selector, x: replacementPoint.x, y: replacementPoint.y });
+        assert.ok(harness.castRequests.length >= 1, `真实重绘前投屏长按没有发出请求：${JSON.stringify(secondHoldState)}`);
+        await harness.page.evaluate(() => renderActionGrid(document.getElementById("castControlGrid"), []));
+        const countAtReplacement = harness.castRequests.length;
+        await delay(700);
+        assert.equal(harness.castRequests.length, countAtReplacement, "投屏按钮真实替换后旧计时器仍继续连发");
+        assert.equal(await harness.page.evaluate(() => state.activeInteractionCancels.size), 0, "投屏按钮真实替换后仍保留活跃交互取消器");
+        await touchEnd(harness.cdp);
+      });
+    });
+
     await runCase("临时 pointer.down：切模式恰好释放一次", async () => {
       await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
         await startOKDrag(harness);
         await harness.page.evaluate(() => document.getElementById("touchModeButton")?.click());
         await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.up").length === 1, "切模式没有释放临时 pointer.down");
-        await touchEnd(harness.cdp);
+        await harness.page.mouse.up();
         await assertSingleDownUp(harness, "切模式");
       });
     });
@@ -680,7 +867,7 @@ async function main() {
         await startOKDrag(harness);
         await harness.page.evaluate(() => document.querySelector('[data-primary="files"]')?.click());
         await waitForCondition(async () => pointerFrames(await sentFrames(harness), "pointer.up").length === 1, "切页没有释放临时 pointer.down");
-        await touchEnd(harness.cdp);
+        await harness.page.mouse.up();
         await assertSingleDownUp(harness, "切页");
       });
     });
@@ -723,7 +910,7 @@ async function main() {
           hidden: "false",
           underlyingInert: true,
         }, "搜索层的模态语义或底层 inert 状态错误");
-        assert.ok(searchState.closeWidth >= 44 && searchState.closeHeight >= 44, `搜索关闭按钮小于 44px：${searchState.closeWidth}x${searchState.closeHeight}`);
+        assert.ok(searchState.closeWidth + 0.01 >= 44 && searchState.closeHeight + 0.01 >= 44, `搜索关闭按钮小于 44px：${searchState.closeWidth}x${searchState.closeHeight}`);
 
         await harness.page.keyboard.press("Shift+Tab");
         assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "commandSearchCloseButton", "Shift+Tab 未从首项循环到末项");
@@ -763,6 +950,29 @@ async function main() {
         await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
         assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "headerSearchButton", "Escape 后未恢复触发点焦点");
         assert.equal(harness.actions.length, 0, "Escape 取消仍执行了系统动作");
+
+        await openConfirmation(harness.page, "#headerAdvancedButton");
+        await harness.page.keyboard.press("Tab");
+        assert.equal(await harness.page.evaluate(() => document.activeElement?.id), "confirmHoldButton", "换焦取消测试前焦点不在确认按钮");
+        await harness.page.keyboard.down("Space");
+        await delay(260);
+        await harness.page.keyboard.press("Tab");
+        await harness.page.keyboard.up("Space");
+        await delay(860);
+        assert.deepEqual(await harness.page.evaluate(() => ({
+          focus: document.activeElement?.id,
+          hidden: document.getElementById("confirmSheet").classList.contains("hidden"),
+          holdTimer: state.confirmHoldTimer,
+          progressTimer: state.confirmProgressTimer,
+        })), {
+          focus: "confirmCancel",
+          hidden: false,
+          holdTimer: 0,
+          progressTimer: 0,
+        }, "键盘按住期间 Tab 换焦后未取消确认");
+        assert.equal(harness.actions.length, 0, "键盘按住期间换焦仍执行了高风险动作");
+        await harness.page.keyboard.press("Escape");
+        await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
 
         await openConfirmation(harness.page, "#headerAdvancedButton");
         await harness.page.keyboard.press("Tab");
@@ -815,6 +1025,115 @@ async function main() {
         await beginHold("#headerSearchButton");
         await harness.page.evaluate(() => setActiveTab("files", { silent: true }));
         await finishInterruptedHold("导航切换");
+      });
+    });
+
+    await runCase("确认框：移出、次级触点、lost capture 与失焦均取消执行", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[1], {}, async (harness) => {
+        const beginPointerHold = async (triggerSelector) => {
+          await resetSignals(harness);
+          await openConfirmation(harness.page, triggerSelector);
+          const point = await elementCenter(harness.page, "#confirmHoldButton");
+          await touchStart(harness.cdp, point);
+          await delay(250);
+          return point;
+        };
+        const assertCanceled = async (label) => {
+          await delay(880);
+          const snapshot = await harness.page.evaluate(() => ({
+            hidden: document.getElementById("confirmSheet").classList.contains("hidden"),
+            holdTimer: state.confirmHoldTimer,
+            progressTimer: state.confirmProgressTimer,
+            pointerId: state.confirmPointerId,
+          }));
+          assert.deepEqual(snapshot, {
+            hidden: false,
+            holdTimer: 0,
+            progressTimer: 0,
+            pointerId: null,
+          }, `${label} 后确认框或 pointer 状态错误`);
+          assert.equal(harness.actions.length, 0, `${label} 后仍执行了高风险动作`);
+        };
+        const endAndClose = async () => {
+          await touchEnd(harness.cdp);
+          if (!await harness.page.locator("#confirmSheet").evaluate((element) => element.classList.contains("hidden"))) {
+            await harness.page.keyboard.press("Escape");
+          }
+          await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+        };
+
+        await resetSignals(harness);
+        await openConfirmation(harness.page, "#headerSearchButton");
+        let point = await elementCenter(harness.page, "#confirmHoldButton");
+        await harness.page.mouse.move(point.x, point.y);
+        await harness.page.mouse.down({ button: "right" });
+        await delay(1080);
+        await harness.page.mouse.up({ button: "right" });
+        assert.deepEqual(await harness.page.evaluate(() => ({
+          holdTimer: state.confirmHoldTimer,
+          progressTimer: state.confirmProgressTimer,
+        })), { holdTimer: 0, progressTimer: 0 }, "右键启动了高风险确认计时器");
+        assert.equal(harness.actions.length, 0, "右键长按执行了高风险动作");
+        await harness.page.keyboard.press("Escape");
+        await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+
+        await resetSignals(harness);
+        await openConfirmation(harness.page, "#headerAdvancedButton");
+        await harness.page.evaluate(() => {
+          const button = document.getElementById("confirmHoldButton");
+          const rect = button.getBoundingClientRect();
+          button.dispatchEvent(new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 77,
+            pointerType: "touch",
+            isPrimary: false,
+            button: 0,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+          }));
+        });
+        await delay(1080);
+        assert.deepEqual(await harness.page.evaluate(() => ({
+          holdTimer: state.confirmHoldTimer,
+          progressTimer: state.confirmProgressTimer,
+          pointerId: state.confirmPointerId,
+        })), { holdTimer: 0, progressTimer: 0, pointerId: null }, "非 primary 触点启动了高风险确认计时器");
+        assert.equal(harness.actions.length, 0, "非 primary 触点执行了高风险动作");
+        await harness.page.keyboard.press("Escape");
+        await harness.page.waitForSelector("#confirmSheet", { state: "hidden" });
+
+        point = await beginPointerHold("#headerSearchButton");
+        await touchMove(harness.cdp, { x: 10, y: Math.max(12, point.y - 180) });
+        await assertCanceled("手指移出确认按钮");
+        await endAndClose();
+
+        point = await beginPointerHold("#headerAdvancedButton");
+        await touchStartMany(harness.cdp, [
+          touchPoint(point.x, point.y, 1),
+          touchPoint(12, 120, 2),
+        ]);
+        await assertCanceled("加入次级触点");
+        await endAndClose();
+
+        await beginPointerHold("#headerSearchButton");
+        const captureState = await harness.page.evaluate(() => {
+          const pointerId = state.confirmPointerId;
+          const button = document.getElementById("confirmHoldButton");
+          const held = Number.isFinite(pointerId) && button.hasPointerCapture(pointerId);
+          if (held) {
+            button.releasePointerCapture(pointerId);
+          }
+          return { pointerId, held };
+        });
+        assert.ok(Number.isFinite(captureState.pointerId) && captureState.held, "确认按钮没有建立可验证的 pointer capture");
+        await assertCanceled("丢失 pointer capture");
+        await endAndClose();
+
+        await beginPointerHold("#headerAdvancedButton");
+        await harness.page.evaluate(() => window.dispatchEvent(new Event("blur")));
+        await assertCanceled("窗口失焦");
+        await endAndClose();
       });
     });
 
@@ -1023,6 +1342,104 @@ async function main() {
           };
         });
         assert.deepEqual(mediaState, { progressVisible: true, playVisible: true }, "媒体投屏精确播控回归失败");
+      });
+    });
+
+    await runCase("动态状态：连接与投屏使用原子 live status 且相同状态不重复播报", async () => {
+      await withHarness(browser, bootstrapTemplate, VIEWPORTS[0], {}, async (harness) => {
+        const report = await harness.page.evaluate(async () => {
+          const controller = document.getElementById("controllerState");
+          const castAnnouncement = document.getElementById("castStatusAnnouncement");
+          let controllerMutations = 0;
+          let castMutations = 0;
+          const controllerObserver = new MutationObserver((records) => {
+            controllerMutations += records.length;
+          });
+          const castObserver = new MutationObserver((records) => {
+            castMutations += records.length;
+          });
+          controllerObserver.observe(controller, { childList: true, characterData: true, subtree: true });
+          castObserver.observe(castAnnouncement, { childList: true, characterData: true, subtree: true });
+
+          state.wsReady = false;
+          const pendingBootstrap = {
+            ...state.bootstrap,
+            paired: true,
+            canControl: true,
+            deviceLabel: "语义验收手机",
+          };
+          renderBootstrap(pendingBootstrap);
+          renderBootstrap({ ...pendingBootstrap });
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+          const pendingController = {
+            text: controller.textContent,
+            mutations: controllerMutations,
+          };
+          controllerMutations = 0;
+
+          const occupiedBootstrap = {
+            ...pendingBootstrap,
+            canControl: false,
+            controllerLabel: "家庭平板",
+          };
+          renderBootstrap(occupiedBootstrap);
+          renderBootstrap({ ...occupiedBootstrap });
+          const castStatus = {
+            active: true,
+            id: "live-status-cast",
+            mode: "media",
+            status: "loading",
+            title: "状态语义验收",
+            source: "Mobile UI Acceptance",
+            receiverDisplayName: "E1 客厅屏",
+          };
+          state.cast = castStatus;
+          renderRemoteCast(castStatus);
+          renderRemoteCast({ ...castStatus });
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+          const occupiedController = {
+            text: controller.textContent,
+            mutations: controllerMutations,
+          };
+          controllerObserver.disconnect();
+          castObserver.disconnect();
+          return {
+            controller: {
+              role: controller.getAttribute("role"),
+              live: controller.getAttribute("aria-live"),
+              atomic: controller.getAttribute("aria-atomic"),
+              pending: pendingController,
+              occupied: occupiedController,
+            },
+            cast: {
+              role: castAnnouncement.getAttribute("role"),
+              live: castAnnouncement.getAttribute("aria-live"),
+              atomic: castAnnouncement.getAttribute("aria-atomic"),
+              text: castAnnouncement.textContent,
+              mutations: castMutations,
+            },
+          };
+        });
+        assert.deepEqual(report.controller, {
+          role: "status",
+          live: "polite",
+          atomic: "true",
+          pending: {
+            text: "等待主控连接",
+            mutations: 1,
+          },
+          occupied: {
+            text: "主控被 家庭平板 占用",
+            mutations: 1,
+          },
+        }, "主控动态状态语义或去重行为错误");
+        assert.deepEqual(report.cast, {
+          role: "status",
+          live: "polite",
+          atomic: "true",
+          text: "投屏状态：状态语义验收。Mobile UI Acceptance · 正在唤起电脑 · E1 客厅屏",
+          mutations: 1,
+        }, "投屏动态状态语义或去重行为错误");
       });
     });
 

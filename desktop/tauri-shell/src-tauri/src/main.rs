@@ -1194,6 +1194,7 @@ fn local_cast_presence() -> Result<(), String> {
 fn cast_presentation_target(status: &LocalCastStatus) -> serde_json::Value {
     serde_json::json!({
         "id": status.id,
+        "receiverKind": "tauri",
         "presentationSeq": status.presentation_seq,
         "receiverDisplayId": status.receiver_display_id,
         "receiverDisplayX": status.receiver_display_x,

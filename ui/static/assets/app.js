@@ -67,6 +67,8 @@ const TOUCH_TWO_FINGER_SWIPE_PX = 68;
 const TOUCH_TWO_FINGER_VERTICAL_PX = 86;
 const TOUCH_TWO_FINGER_AXIS_RATIO = 1.35;
 const TOUCH_EDGE_HOLD_MS = 520;
+const CONFIRM_HOLD_POINTER_SLOP_PX = 18;
+const CONFIRM_HOLD_BOUNDARY_SLOP_PX = 6;
 const AIR_MOUSE_DEADZONE = 0.08;
 const AIR_MOUSE_SCALE = 7.2;
 const AIR_MOUSE_MAX_STEP = 42;
@@ -86,6 +88,8 @@ const ACTION_REPEAT_SHORTCUTS = new Set([
   "browser_zoom_out",
 ]);
 const ACTION_REPEAT_CAST = new Set(["seek_back", "seek_forward", "volume_down", "volume_up"]);
+const ACTION_BUTTON_INTERACTION_CANCELS = new WeakMap();
+const ACTION_GRID_SIGNATURES = new WeakMap();
 const MACRO_DEFAULT_DELAY_MS = 160;
 const MACRO_MAX_DELAY_MS = 3000;
 const MACRO_CATEGORY_OPTIONS = [
@@ -260,6 +264,10 @@ const state = {
   confirmProgressTimer: 0,
   confirmHoldStartedAt: 0,
   confirmReturnFocus: null,
+  confirmPointerId: null,
+  confirmPointerStartX: 0,
+  confirmPointerStartY: 0,
+  confirmPointerCaptured: false,
   autoPairCode: "",
   autoTrustPairing: false,
   dragLocked: false,
@@ -274,6 +282,8 @@ const state = {
     startY: 0,
     dragging: false,
     longPress: false,
+    pointerType: "",
+    moved: false,
     holdTimer: 0,
   },
   touch: {
@@ -1088,6 +1098,7 @@ function cacheUI() {
   ui.castFavoritesCount = document.getElementById("castFavoritesCount");
   ui.castFavoritesClearButton = document.getElementById("castFavoritesClearButton");
   ui.castFavoritesList = document.getElementById("castFavoritesList");
+  ui.castStatusAnnouncement = document.getElementById("castStatusAnnouncement");
   ui.castStatusTitle = document.getElementById("castStatusTitle");
   ui.castStatusMeta = document.getElementById("castStatusMeta");
   ui.castAdvancedControlGrid = document.getElementById("castAdvancedControlGrid");
@@ -2396,7 +2407,15 @@ function renderActionGrid(container, actions) {
   if (!container) {
     return;
   }
+  const signature = JSON.stringify(actions);
+  if (ACTION_GRID_SIGNATURES.get(container) === signature && container.childElementCount === actions.length) {
+    return;
+  }
+  container.querySelectorAll("button.is-repeatable").forEach((button) => {
+    ACTION_BUTTON_INTERACTION_CANCELS.get(button)?.();
+  });
   container.replaceChildren(...actions.map(createActionButton));
+  ACTION_GRID_SIGNATURES.set(container, signature);
 }
 
 function createActionButton(config) {
@@ -2459,6 +2478,7 @@ function bindActionButton(button, config) {
   let repeatTimer = 0;
   let ignoreClickUntil = 0;
   let running = false;
+  let activePointerID = null;
   let touchPointerID = null;
   let touchStartX = 0;
   let touchStartY = 0;
@@ -2489,17 +2509,27 @@ function bindActionButton(button, config) {
     touchActivated = false;
   };
 
-  const cancelInteraction = () => {
+  const cancelInteraction = (event) => {
+    if (event && activePointerID !== null && event.pointerId !== activePointerID) {
+      return;
+    }
     ignoreClickUntil = Date.now() + 520;
     clearTimers();
     resetTouchPointer();
+    activePointerID = null;
     state.activeInteractionCancels.delete(cancelInteraction);
   };
+  ACTION_BUTTON_INTERACTION_CANCELS.set(button, cancelInteraction);
 
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button !== 0) {
       return;
     }
+    if (activePointerID !== null) {
+      event.preventDefault();
+      return;
+    }
+    activePointerID = event.pointerId;
     ignoreClickUntil = Date.now() + 520;
     if (event.pointerType === "touch") {
       touchPointerID = event.pointerId;
@@ -2540,16 +2570,20 @@ function bindActionButton(button, config) {
     }
   });
   button.addEventListener("pointerup", (event) => {
+    if (event.pointerId !== activePointerID) {
+      return;
+    }
+    event.preventDefault();
     ignoreClickUntil = Date.now() + 320;
     if (event.pointerId === touchPointerID) {
       const shouldRun = !touchMoved && !touchActivated;
-      cancelInteraction();
+      cancelInteraction(event);
       if (shouldRun) {
         run();
       }
       return;
     }
-    cancelInteraction();
+    cancelInteraction(event);
   });
   button.addEventListener("pointercancel", cancelInteraction);
   button.addEventListener("lostpointercapture", cancelInteraction);
@@ -2557,7 +2591,7 @@ function bindActionButton(button, config) {
     if (event.pointerId === touchPointerID) {
       touchMoved = true;
     }
-    cancelInteraction();
+    cancelInteraction(event);
   });
   button.addEventListener("click", (event) => {
     if (Date.now() < ignoreClickUntil) {
@@ -6163,15 +6197,29 @@ function wait(ms) {
 
 function bindConfirmSheet() {
   ui.confirmCancel.addEventListener("click", () => resolveConfirm(false));
+  ui.confirmSheet.addEventListener("pointerdown", (event) => {
+    if (!state.confirmResolve || !state.confirmHoldTimer) {
+      return;
+    }
+    const secondaryPointer = state.confirmPointerId === null || event.pointerId !== state.confirmPointerId;
+    if (!secondaryPointer) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    cancelConfirmHold();
+  }, true);
   ui.confirmSheet.addEventListener("pointerup", (event) => {
     if (event.target?.dataset?.confirmCancel !== undefined) {
       resolveConfirm(false);
     }
   });
   ui.confirmHoldButton.addEventListener("pointerdown", startConfirmHold);
-  ui.confirmHoldButton.addEventListener("pointerup", cancelConfirmHold);
-  ui.confirmHoldButton.addEventListener("pointerleave", cancelConfirmHold);
-  ui.confirmHoldButton.addEventListener("pointercancel", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointermove", handleConfirmPointerMove);
+  ui.confirmHoldButton.addEventListener("pointerup", finishConfirmPointer);
+  ui.confirmHoldButton.addEventListener("pointerleave", finishConfirmPointer);
+  ui.confirmHoldButton.addEventListener("pointercancel", finishConfirmPointer);
+  ui.confirmHoldButton.addEventListener("lostpointercapture", finishConfirmPointer);
   ui.confirmHoldButton.addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
       startConfirmHold(event);
@@ -6183,6 +6231,7 @@ function bindConfirmSheet() {
       cancelConfirmHold();
     }
   });
+  ui.confirmHoldButton.addEventListener("blur", cancelConfirmHold);
   document.addEventListener("keydown", (event) => {
     if (state.confirmResolve) {
       if (event.key === "Escape") {
@@ -6200,6 +6249,7 @@ function bindConfirmSheet() {
       closeQuickCommandSearch();
     }
   });
+  window.addEventListener("blur", cancelConfirmHold);
 }
 
 function confirmWithHold(title, message) {
@@ -6220,17 +6270,43 @@ function startConfirmHold(event) {
   if (!state.confirmResolve) {
     return;
   }
+  const pointerId = Number.isFinite(event.pointerId) ? event.pointerId : null;
+  if (pointerId !== null && ((event.button !== undefined && event.button !== 0) || event.isPrimary === false)) {
+    event.preventDefault();
+    cancelConfirmHold();
+    return;
+  }
   event.preventDefault();
   if (state.confirmHoldTimer) {
+    return;
+  }
+  if (pointerId !== null) {
+    if (state.confirmPointerId !== null) {
+      cancelConfirmHold();
+      return;
+    }
+    state.confirmPointerId = pointerId;
+    state.confirmPointerStartX = event.clientX;
+    state.confirmPointerStartY = event.clientY;
+  } else if (state.confirmPointerId !== null) {
     return;
   }
   const holdMs = 1000;
   state.confirmHoldStartedAt = performance.now();
   ui.confirmHoldButton.classList.add("is-holding");
-  if (Number.isFinite(event.pointerId)) {
-    ui.confirmHoldButton.setPointerCapture?.(event.pointerId);
+  if (pointerId !== null) {
+    try {
+      ui.confirmHoldButton.setPointerCapture?.(pointerId);
+      state.confirmPointerCaptured = Boolean(ui.confirmHoldButton.hasPointerCapture?.(pointerId));
+    } catch {
+      state.confirmPointerCaptured = false;
+    }
   }
   const tick = () => {
+    if (state.confirmPointerCaptured && state.confirmPointerId !== null && !ui.confirmHoldButton.hasPointerCapture?.(state.confirmPointerId)) {
+      cancelConfirmHold();
+      return;
+    }
     const progress = Math.min(1, (performance.now() - state.confirmHoldStartedAt) / holdMs);
     ui.confirmHoldFill.style.transform = `scaleX(${progress})`;
   };
@@ -6241,6 +6317,31 @@ function startConfirmHold(event) {
   }, holdMs);
 }
 
+function handleConfirmPointerMove(event) {
+  if (state.confirmPointerId === null || event.pointerId !== state.confirmPointerId) {
+    return;
+  }
+  const rect = ui.confirmHoldButton.getBoundingClientRect();
+  const outside = event.clientX < rect.left - CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
+    event.clientX > rect.right + CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
+    event.clientY < rect.top - CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
+    event.clientY > rect.bottom + CONFIRM_HOLD_BOUNDARY_SLOP_PX;
+  const moved = Math.hypot(
+    event.clientX - state.confirmPointerStartX,
+    event.clientY - state.confirmPointerStartY,
+  ) > CONFIRM_HOLD_POINTER_SLOP_PX;
+  if (outside || moved) {
+    cancelConfirmHold();
+  }
+}
+
+function finishConfirmPointer(event) {
+  if (state.confirmPointerId === null || event.pointerId !== state.confirmPointerId) {
+    return;
+  }
+  cancelConfirmHold();
+}
+
 function cancelConfirmHold() {
   window.clearTimeout(state.confirmHoldTimer);
   window.clearInterval(state.confirmProgressTimer);
@@ -6249,6 +6350,18 @@ function cancelConfirmHold() {
   ui.confirmHoldButton?.classList.remove("is-holding");
   if (ui.confirmHoldFill) {
     ui.confirmHoldFill.style.transform = "scaleX(0)";
+  }
+  const pointerId = state.confirmPointerId;
+  state.confirmPointerId = null;
+  state.confirmPointerStartX = 0;
+  state.confirmPointerStartY = 0;
+  state.confirmPointerCaptured = false;
+  if (Number.isFinite(pointerId) && ui.confirmHoldButton?.hasPointerCapture?.(pointerId)) {
+    try {
+      ui.confirmHoldButton.releasePointerCapture(pointerId);
+    } catch {
+      // Pointer capture can disappear when the page loses focus.
+    }
   }
 }
 
@@ -6394,10 +6507,11 @@ function renderBootstrap(data) {
     ui.pairScreen.classList.add("hidden");
     ui.remoteScreen.classList.remove("hidden");
     document.body.classList.add("is-remote-active");
-    ui.controllerState.textContent = data.canControl ? `已配对：${data.deviceLabel || state.deviceLabel}` : `主控被 ${data.controllerLabel || "其他设备"} 占用`;
     if (data.canControl) {
       state.takeoverRequesting = false;
-      setConnectionState(state.wsReady ? "主控已连接" : "等待主控连接", state.wsReady ? "status-ok" : "status-pending");
+      const connectionLabel = state.wsReady ? "主控已连接" : "等待主控连接";
+      const controllerLabel = state.wsReady ? `已配对：${data.deviceLabel || state.deviceLabel || "本机"}` : connectionLabel;
+      setConnectionState(connectionLabel, state.wsReady ? "status-ok" : "status-pending", controllerLabel);
       ui.lockBanner.classList.add("hidden");
       ui.lockBanner.replaceChildren();
       renderSceneSuggestion(data);
@@ -6405,7 +6519,7 @@ function renderBootstrap(data) {
       if (state.takeoverRequesting && !isOwnTakeoverPending(data)) {
         state.takeoverRequesting = false;
       }
-      setConnectionState("主控被占用", "status-danger");
+      setConnectionState("主控被占用", "status-danger", `主控被 ${data.controllerLabel || "其他设备"} 占用`);
       renderControlLockBanner(data);
       renderSceneSuggestion(null);
     }
@@ -9518,13 +9632,16 @@ function renderRemoteCast(status) {
     }
   }
   const pageMode = active && String(status?.mode || "").toLowerCase() === "page";
-  ui.castStatusTitle.textContent = active ? (status.title || "未命名投屏") : "未投屏";
-  ui.castStatusMeta.textContent = active
+  const statusTitle = active ? (status.title || "未命名投屏") : "未投屏";
+  const statusMeta = active
     ? (pageMode
       ? [status.source || "CAATV Cast", castPagePresentationLabel(status), status.receiverDisplayName || ""]
       : [status.source || "CAATV Cast", castReceiverStatusLabel(status), formatBrowserPlaybackRate(status.playbackRate), status.receiverDisplayName || ""]
     ).filter(Boolean).join(" · ")
     : "等待链接";
+  setTextIfChanged(ui.castStatusTitle, statusTitle);
+  setTextIfChanged(ui.castStatusMeta, statusMeta);
+  setTextIfChanged(ui.castStatusAnnouncement, `投屏状态：${statusTitle}。${statusMeta}`);
   renderCastProgress(status);
   ui.castProgressPanel?.classList.toggle("hidden", pageMode);
   ui.castPageControlGuide?.classList.toggle("hidden", !pageMode || Boolean(status?.cleanupPending));
@@ -13867,8 +13984,7 @@ function ensureSocket() {
 
   socket.addEventListener("open", () => {
     state.wsReady = true;
-    setConnectionState("主控已连接", "status-ok");
-    ui.controllerState.textContent = `已配对：${state.bootstrap?.deviceLabel || state.deviceLabel || "本机"}`;
+    setConnectionState("主控已连接", "status-ok", `已配对：${state.bootstrap?.deviceLabel || state.deviceLabel || "本机"}`);
     startWSHeartbeat();
     if (state.dragLocked) {
       sendPointer({ type: "pointer.down", button: "left" }, true);
@@ -13988,17 +14104,27 @@ function scheduleReconnect() {
   }, 1600);
 }
 
-function setConnectionState(label, className) {
-  ui.connectionBadge.textContent = label;
+function setConnectionState(label, className, controllerLabel = label) {
+  setTextIfChanged(ui.connectionBadge, label);
   ui.connectionBadge.classList.remove("status-ok", "status-danger", "status-pending");
   ui.connectionBadge.classList.add(className);
   if (ui.controllerState) {
     ui.controllerState.classList.remove("status-ok", "status-danger", "status-pending");
     ui.controllerState.classList.add(className);
-    if (className !== "status-ok") {
-      ui.controllerState.textContent = label;
-    }
+    setTextIfChanged(ui.controllerState, controllerLabel);
   }
+}
+
+function setTextIfChanged(element, value) {
+  if (!element) {
+    return false;
+  }
+  const next = String(value ?? "");
+  if (element.textContent === next) {
+    return false;
+  }
+  element.textContent = next;
+  return true;
 }
 
 function handleSensitivityChange(event) {
@@ -14890,18 +15016,28 @@ function bindRemoteButton(button, handler, repeat = false) {
 
 function bindOKButton() {
   ui.okButton.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
+    if (event.button !== undefined && event.button !== 0) {
+      return;
+    }
     if (state.okGesture.active) {
       return;
     }
     state.okGesture.active = true;
     state.okGesture.pointerId = event.pointerId;
+    state.okGesture.pointerType = event.pointerType || "mouse";
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
+    state.okGesture.moved = false;
     state.okGesture.startX = event.clientX;
     state.okGesture.startY = event.clientY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
+    if (state.okGesture.pointerType === "touch") {
+      ui.okButton.classList.add("is-confirming");
+      setRemoteHint("轻点发送 OK；纵向滑动用于滚动页面，不会拖动电脑鼠标。");
+      return;
+    }
+    event.preventDefault();
     ui.okButton.setPointerCapture?.(event.pointerId);
     ui.okButton.classList.add("is-confirming");
     setRemoteHint("按住中：松手确认；移动手指才会开始拖动鼠标。");
@@ -14922,6 +15058,14 @@ function bindOKButton() {
     const dy = event.clientY - state.okGesture.lastY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
+    if (state.okGesture.pointerType === "touch") {
+      if (Math.hypot(event.clientX - state.okGesture.startX, event.clientY - state.okGesture.startY) >= TOUCH_POINTER_ACTIVATION_PX) {
+        state.okGesture.moved = true;
+        ui.okButton.classList.remove("is-confirming");
+        setRemoteHint("正在滚动手机页面，OK 不会发送到电脑。");
+      }
+      return;
+    }
     if (!state.okGesture.dragging && (Math.abs(event.clientX - state.okGesture.startX) > 10 || Math.abs(event.clientY - state.okGesture.startY) > 10)) {
       startOKDrag();
     }
@@ -14936,7 +15080,14 @@ function bindOKButton() {
     }
     window.clearTimeout(state.okGesture.holdTimer);
     state.okGesture.holdTimer = 0;
-    if (state.okGesture.dragging) {
+    if (state.okGesture.pointerType === "touch") {
+      if (shouldConfirm && !state.okGesture.moved) {
+        sendPointer({ type: "pointer.click", button: "left" });
+        setRemoteHint("OK 确认已发送。");
+      } else {
+        setRemoteHint("OK 已取消，没有发送确认。");
+      }
+    } else if (state.okGesture.dragging) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
       setRemoteHint("拖动完成。OK 已松开鼠标左键。");
     } else if (shouldConfirm) {
@@ -14953,6 +15104,8 @@ function bindOKButton() {
     state.okGesture.pointerId = null;
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
+    state.okGesture.pointerType = "";
+    state.okGesture.moved = false;
     ui.okButton.classList.remove("is-holding", "is-confirming");
   };
 
@@ -15622,6 +15775,8 @@ function cancelPointerInteractions(options = {}) {
   state.okGesture.pointerId = null;
   state.okGesture.dragging = false;
   state.okGesture.longPress = false;
+  state.okGesture.pointerType = "";
+  state.okGesture.moved = false;
   ui.okButton?.classList.remove("is-holding", "is-confirming");
 
   state.touch.mouseActive = false;

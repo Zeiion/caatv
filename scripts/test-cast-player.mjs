@@ -271,7 +271,7 @@ const context = vm.createContext({
     if (url === "/api/cast/receiver" && options.body) {
       const report = JSON.parse(options.body);
       receiverReports.push(report);
-      if (report.id && report.status === "loading" && !report.receiverKind) {
+      if (report.id && report.status === "loading" && report.contentReadyHeartbeat) {
         if (probeHeartbeatFails) {
           throw new Error("heartbeat unavailable");
         }
@@ -286,6 +286,7 @@ const instrumentedSource = `${castSource}\n;globalThis.__castTest = {
   configure(ui) { Object.assign(castUI, ui); },
   bindEvents() { bindReceiverStateEvents(); },
   render(status) { renderCastStatus(status); },
+  report(status, force = true) { reportReceiverState(status, force); },
   probe(event) { return handleTauriContentProbe(event); },
   kind() { return castAdaptiveKind; },
   guardTimer() { return castSoundProgressGuardTimer; },
@@ -326,18 +327,30 @@ assert.equal(context.__castTest.kind(), "hls");
 assert.equal(hlsInstances.length, 1);
 assert.equal(hlsInstances[0].url, "https://media.example.test/live?id=1");
 assert.ok(context.__castTest.guardTimer(), "sound-on play resolution must arm the progress guard");
+context.__castTest.report("playing");
+let playbackEvidence = receiverReports.at(-1).receiverMediaEvidence;
+assert.deepEqual({
+  engine: playbackEvidence.playbackEngine,
+  muted: playbackEvidence.muted,
+  volume: playbackEvidence.volume,
+}, { engine: "hls", muted: false, volume: 0.5 }, "HLS heartbeat must expose the exact engine and audio state");
 const stalledPlayCount = video.playCount;
 runTimeouts(1800);
 await Promise.resolve();
 assert.equal(video.muted, true, "resolved sound-on playback without progress must retry muted");
 assert.equal(video.playCount, stalledPlayCount + 1, "the stalled guard must retry playback exactly once");
 assert.equal(ui.gate.classList.contains("hidden"), false, "muted recovery must expose the restore-sound gate");
+context.__castTest.report("playing");
+playbackEvidence = receiverReports.at(-1).receiverMediaEvidence;
+assert.equal(playbackEvidence.muted, true, "muted recovery heartbeat must remain observable to the Host");
 runTimeouts(1800);
 assert.equal(video.playCount, stalledPlayCount + 1, "the stalled guard must not loop");
 
 hlsInstances[0].handlers.get(FakeHls.Events.ERROR)?.("error", { fatal: true, details: "fatal test" });
 assert.equal(hlsInstances[0].destroyed, true, "fatal playback failure must destroy the HLS engine");
 assert.equal(context.__castTest.kind(), "");
+assert.equal(receiverReports.at(-1).clearReceiverMediaEvidence, true, "fatal teardown must explicitly clear Host playback evidence");
+assert.equal(receiverReports.at(-1).receiverMediaEvidence, undefined, "fatal teardown must not retain a prior engine snapshot");
 
 context.__castTest.render({
   active: true,
@@ -398,6 +411,9 @@ assert.equal(dashInstances.length, 1);
 assert.equal(dashInstances[0].url, "https://media.example.test/manifest?id=2");
 assert.equal(dashInstances[0].autoplay, false);
 assert.ok(context.__castTest.guardTimer(), "each new player generation may arm one guard");
+context.__castTest.report("playing");
+playbackEvidence = receiverReports.at(-1).receiverMediaEvidence;
+assert.equal(playbackEvidence.playbackEngine, "dash", "DASH heartbeat must expose the dash engine");
 
 const stoppedPlayCount = video.playCount;
 context.__castTest.render({ active: false });
@@ -521,6 +537,24 @@ context.__castTest.render({
 });
 assert.ok(receiverReports.some((report) => report.id === "cast-3" && report.status === "error" && report.error.includes("不支持 HLS")));
 
+context.__castTest.render({
+  active: true,
+  id: "cast-native",
+  url: "https://media.example.test/movie.mp4",
+  title: "Native MP4",
+  mode: "media",
+  contentType: "video/mp4",
+  receiverKind: "tauri",
+  commandSeq: 9,
+  command: "load",
+});
+await Promise.resolve();
+assert.equal(context.__castTest.kind(), "native");
+context.__castTest.report("playing");
+playbackEvidence = receiverReports.at(-1).receiverMediaEvidence;
+assert.equal(playbackEvidence.playbackEngine, "native", "MP4 heartbeat must expose the native engine");
+context.__castTest.render({ active: false });
+
 const probeEvent = (data) => ({ source: parentWindow, origin: "tauri://localhost", data });
 const exactProbe = {
   type: "caatv:cast-content-probe:v1",
@@ -573,8 +607,14 @@ assert.deepEqual(JSON.parse(JSON.stringify(parentMessages)), [{
   },
   origin: "tauri://localhost",
 }]);
-const contentReadyHeartbeats = receiverReports.filter((report) => report.id === "cast-1" && report.status === "loading" && !report.receiverKind);
+const contentReadyHeartbeats = receiverReports.filter((report) => report.id === "cast-1" && report.status === "loading" && report.contentReadyHeartbeat);
 assert.ok(contentReadyHeartbeats.length >= 1, "content readiness must be preceded by a host heartbeat");
-assert.deepEqual(JSON.parse(JSON.stringify(contentReadyHeartbeats.at(-1))), { id: "cast-1", status: "loading" }, "content-ready heartbeat must not claim presentation ownership");
+assert.deepEqual(JSON.parse(JSON.stringify(contentReadyHeartbeats.at(-1))), {
+  id: "cast-1",
+  receiverKind: "tauri",
+  presentationSeq: 7,
+  status: "loading",
+  contentReadyHeartbeat: true,
+}, "content-ready heartbeat must bind identity without carrying playback evidence");
 
 console.log("cast adaptive player lifecycle: ok");

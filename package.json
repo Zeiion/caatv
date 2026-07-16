@@ -14,6 +14,8 @@
     "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
     "build:cast-vendor": "node ./scripts/vendor-cast-players.mjs",
     "test:cast-player": "node ./scripts/test-cast-player.mjs",
+    "test:cast-windows-matrix": "node ./scripts/verify-cast-windows-matrix.mjs --self-test",
+    "verify:cast-windows-matrix": "node ./scripts/verify-cast-windows-matrix.mjs",
     "test:tauri-shell": "node ./desktop/tauri-shell/tests/app-readiness.test.mjs",
     "test:mobile-ui": "node ./scripts/mobile-ui-acceptance.mjs",
     "watch:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --watch"

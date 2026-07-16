@@ -250,7 +250,7 @@
   }
 
   .remote-screen {
-    @apply gap-2 pb-[86px] animate-rise;
+    @apply gap-2 pb-[86px];
   }
 
   .rotate-note {
@@ -1314,7 +1314,7 @@
   }
 
   .ok-button {
-    @apply col-start-2 row-start-2 mx-auto grid h-full w-full select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:none];
+    @apply col-start-2 row-start-2 mx-auto grid h-full w-full select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:pan-y];
   }
 
   .ok-button strong {

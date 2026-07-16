@@ -25,6 +25,26 @@
 - [x] 重跑 Go、HLS / DASH 播放器、Tauri JS / Rust 与移动端 15 / 15 自动验收
 - [x] 加固 Windows 真机验收脚本：呈现握手、接收端新鲜心跳、精确播控、严格代次、唯一大窗和网页触控板人工验证不得假通过
 - [x] 修复移动端后台按住确认、搜索层焦点闭环和 500ms 级慢启动滚动误触，并扩充方向键 / 动作按钮自动验收
+- [x] 修复触摸从 OK 键起手滚动时的误确认：触摸仅保留安全轻点，纵向滑动只滚手机页面；鼠标拖动继续保留
+- [x] 收紧普通连发按钮与高风险按住确认的单 pointer 契约，次级触点、越界、超阈值移动、capture 丢失、窗口失焦和键盘按住期间 Tab 换焦均立即取消
+- [x] 为主控连接与投屏异步状态补齐原子 live status，消除 bootstrap 轮询中间播报，并将移动端真实浏览器验收扩充到 20 / 20
+- [x] 移除包裹固定底栏的遥控主容器位移动画，避免首屏 `transform` 临时改写 fixed 定位参照系并让长按松手落到底栏；投屏连发验收先确认目标真实可命中
+- [x] 修复 Windows 默认 MP4 只有约 5 秒导致控制 / 换屏链不可验：改用长 VOD，并在 controls / 人工确认 / handoff 前强制校验有限总时长与剩余时长
+- [x] Windows 专用网页投屏只有窗口几何与前台 HWND 同时成立才算呈现成功，焦点失败明确报错而非继续把触控输入发给其它窗口
+- [x] 接收端心跳新增实际播放引擎、静音与音量证据，Stop、换接收器与恢复边界清除旧证据
+- [x] Windows 验收报告严格绑定媒体接收器、MP4 / HLS / DASH 实际引擎、声音状态及桌面壳 / sidecar / 安装包 provenance
+- [x] 新增 Windows 报告聚合器，强制核对 Tauri / Chrome / Edge × MP4 / HLS / DASH 九格及网页、负例和清理证据
+- [x] 新增投屏中托盘退出专项验收模式，核对桌面壳、sidecar、本地 API 和两类专用 profile 均无残留
+- [x] 将接收端播放证据收紧为 cast ID、接收器和 `presentationSeq` 精确绑定的原子快照，拒绝匿名 / 旧代次 / 部分字段更新并在失效时清空或隐藏
+- [x] Windows 网页投屏呈现 / `rebind_page` 时持久绑定唯一可见 HWND、专用 profile PID 与进程创建时间；每次鼠标、滚轮、键盘和文本输入只复核该 HWND，限制光标在目标窗内并以 WindowFromPoint 命中复核，同 PID 新窗口不得自动取代绑定，失焦、越窗或 PID 复用时拒绝全局输入
+- [x] Windows 验收报告精确证明 BaseUrl 监听 PID → 唯一 sidecar → 唯一桌面壳父进程，并核对浏览器 SHA-256、产品版本、完整 build 与三个注册表视图均查询成功的真实 NSIS 安装 / 精确 `uninstall.exe`
+- [x] 将 Chrome / Edge fallback 改为仅限 loopback 的临时 browser receiver 租约：桌面壳始终保持运行响应，Tauri 心跳在租约期不得抢占当前验收代次
+- [x] 网页 fallback 使用显式 `rebind_page` 强制同屏重新呈现，并回传 / 核对 cast、代次、profile、浏览器路径、PID、创建时间、HWND、窗口与显示器矩形
+- [x] 浏览器 profile 发现与清理先按 Windows argv 规则拆参，再按 Chromium 语义只接受 `--` 前唯一、大小写精确且同 argv 带等号的 `--user-data-dir=<profile>`；同时核对已安装浏览器完整路径和同一进程 handle 上的创建时间，拒绝分离值、重复参数与其它带引号参数内的伪 flag，禁止旧 PID 快照直接强杀
+- [x] 收紧 Windows runtime / NSIS 来源证据：BaseUrl 必须 loopback，监听链路须双快照稳定并携带创建时间；注册表视图须为唯一 HKCU / HKLM64 / HKLM32 集合，卸载器必须位于 InstallLocation 内
+- [x] 收紧 Windows 矩阵聚合：逐格核对唯一完整浏览器证据、顶层 fallback / page binding / lease 详情、runtime 稳定性及 NSIS 精确集合，并用篡改负例锁定不可伪造边界
+- [x] 同步本轮 PRD / README，完成全仓回归并提交到 `main`
+- [x] 最终自动回归：手机 Chrome 20 / 20、Windows 矩阵 74 / 74、PowerShell probes 44 / 44、Go 全仓 / race / vet / Windows amd64+386 交叉编译、Cast Player、Tauri JS、Rust 11 / 11、AST、PSScriptAnalyzer 非排除项和 diff check 全部通过
 - [ ] Windows 真机最终验收矩阵：NSIS 安装启动、托盘隐藏、Tauri / Chrome / Edge、MP4 / HLS / DASH 实际画面与声音、网页触控板操作、负坐标副屏、换屏和 Stop 无残窗，并保留交互式 JSON 报告
 
 ## 2026-07-16 当前迭代
