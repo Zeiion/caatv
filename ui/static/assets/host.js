@@ -61,6 +61,7 @@ function cacheHostUI() {
   hostUI.mediaGroupActions = document.getElementById("hostMediaGroupActions");
   hostUI.mediaPauseAllButton = document.getElementById("hostMediaPauseAllButton");
   hostUI.mediaResumeButton = document.getElementById("hostMediaResumeButton");
+  hostUI.mediaAudioRestoreButton = document.getElementById("hostMediaAudioRestoreButton");
   hostUI.audioRoutingPanel = document.getElementById("hostAudioRoutingPanel");
   hostUI.audioRoutingStatus = document.getElementById("hostAudioRoutingStatus");
   hostUI.audioRoutingList = document.getElementById("hostAudioRoutingList");
@@ -162,6 +163,7 @@ function bindHostEvents() {
   hostUI.castCopySnippetButton?.addEventListener("click", () => copyHostText(hostCastSnippet, hostUI.castHelperStatus, "已复制脚本"));
   hostUI.mediaPauseAllButton?.addEventListener("click", () => controlHostMediaGroup("pause_all", "", hostUI.mediaPauseAllButton));
   hostUI.mediaResumeButton?.addEventListener("click", () => controlHostMediaGroup("resume_paused", "", hostUI.mediaResumeButton));
+  hostUI.mediaAudioRestoreButton?.addEventListener("click", () => controlHostMediaGroup("restore_ducked", "", hostUI.mediaAudioRestoreButton));
 }
 
 async function refreshHostInfo(options = {}) {
@@ -855,6 +857,21 @@ function formatHostMediaTime(value) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
+function hostMediaSessionAudioKey(session = {}) {
+  return String(session.audioProcess || session.appId || session.id || "").toLowerCase().replace(/\.exe$/, "");
+}
+
+function hostCanDuckOtherMedia(sessions, target) {
+  if (!target || String(target.status).toLowerCase() !== "playing") return false;
+  const targetKey = hostMediaSessionAudioKey(target);
+  return sessions.some((session) => session.id !== target.id
+    && String(session.status).toLowerCase() === "playing"
+    && session.volumeAvailable
+    && !session.muted
+    && Number(session.volume) > .18
+    && hostMediaSessionAudioKey(session) !== targetKey);
+}
+
 function renderHostMediaSessions(sessions, errorMessage, group = {}) {
   if (!hostUI.mediaSessionPanel || !hostUI.mediaSessionList) return;
   hostUI.mediaSessionPanel.hidden = sessions.length === 0;
@@ -862,15 +879,18 @@ function renderHostMediaSessions(sessions, errorMessage, group = {}) {
 
   const playing = sessions.filter((session) => String(session.status).toLowerCase() === "playing").length;
   const restoreCount = Number(group.restoreCount) || 0;
+  const audioRestoreCount = Number(group.audioRestoreCount) || 0;
   hostUI.mediaSessionStatus.textContent = `${sessions.length} 个播放来源${playing ? ` · ${playing} 个正在播放` : ""}${errorMessage ? " · 状态可能已过期" : ""}`;
   hostUI.mediaGroupActions.hidden = sessions.length < 2;
   hostUI.mediaPauseAllButton.disabled = playing === 0;
   hostUI.mediaResumeButton.hidden = restoreCount === 0;
   hostUI.mediaResumeButton.textContent = restoreCount > 0 ? `恢复 ${restoreCount} 个` : "恢复";
-  hostUI.mediaSessionList.replaceChildren(...sessions.map((session) => createHostMediaSessionItem(session, sessions)));
+  hostUI.mediaAudioRestoreButton.hidden = audioRestoreCount === 0;
+  hostUI.mediaAudioRestoreButton.textContent = audioRestoreCount > 0 ? `恢复音量 ${audioRestoreCount}` : "恢复音量";
+  hostUI.mediaSessionList.replaceChildren(...sessions.map((session) => createHostMediaSessionItem(session, sessions, group)));
 }
 
-function createHostMediaSessionItem(session, sessions = []) {
+function createHostMediaSessionItem(session, sessions = [], group = {}) {
   const appName = hostMediaSessionAppLabel(session.appId);
   const status = String(session.status).toLowerCase() === "playing" ? "正在播放" : "已暂停";
   const item = createStackItem(session.title || appName, [
@@ -905,6 +925,17 @@ function createHostMediaSessionItem(session, sessions = []) {
     focus.addEventListener("click", () => controlHostMediaGroup("focus_session", session.id, focus));
     actions.classList.add("has-group-action");
     actions.appendChild(focus);
+    const duck = document.createElement("button");
+    const audioFocused = group.audioFocusTargetId === session.id && Number(group.audioRestoreCount) > 0;
+    const duckUseful = hostCanDuckOtherMedia(sessions, session);
+    duck.type = "button";
+    duck.className = "action-button";
+    duck.textContent = audioFocused && !duckUseful ? "声音已突出" : "压低其他";
+    duck.disabled = !duckUseful;
+    duck.dataset.hostMediaGroup = "duck_others";
+    duck.setAttribute("aria-pressed", audioFocused ? "true" : "false");
+    duck.addEventListener("click", () => controlHostMediaGroup("duck_others", session.id, duck));
+    actions.appendChild(duck);
   }
   item.appendChild(actions);
   if (session.canSeek && Number(session.durationSeconds) > 0) {

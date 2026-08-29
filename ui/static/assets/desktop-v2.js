@@ -145,14 +145,33 @@
     return `<label class="desktop-session-timeline"><span><span>播放进度</span><output data-desktop-media-position-output>${time(position)} / ${time(duration)}</output></span><input type="range" min="0" max="${duration}" step="1" value="${position}" aria-label="${escapeHTML(mediaSessionLabel(session))} 播放进度" data-desktop-media-session-position data-desktop-target-id="${escapeHTML(session.id || "")}" data-current-position="${position}"></label>`;
   }
 
+  function desktopMediaSessionAudioKey(session = {}) {
+    return String(session.audioProcess || session.appId || session.id || "").toLowerCase().replace(/\.exe$/, "");
+  }
+
+  function desktopCanDuckOtherMedia(sessions, target) {
+    if (!target || target.status !== "playing") return false;
+    const targetKey = desktopMediaSessionAudioKey(target);
+    return sessions.some((session) => session.id !== target.id
+      && session.status === "playing"
+      && session.volumeAvailable
+      && !session.muted
+      && Number(session.volume) > .18
+      && desktopMediaSessionAudioKey(session) !== targetKey);
+  }
+
   function desktopMediaGroupActionsHTML(sessions) {
     if (sessions.length < 2) return "";
     const playing = sessions.filter((session) => session.status === "playing").length;
     const restoreCount = Number(state.data?.mediaGroup?.restoreCount) || 0;
+    const audioRestoreCount = Number(state.data?.mediaGroup?.audioRestoreCount) || 0;
     const restore = restoreCount > 0
       ? `<button data-desktop-action-type="media_group" data-desktop-action="resume_paused">恢复 ${restoreCount} 个</button>`
       : "";
-    return `<div class="desktop-media-group-actions" aria-label="多来源播放控制"><button data-desktop-action-type="media_group" data-desktop-action="pause_all" ${playing ? "" : "disabled"}>全部暂停</button>${restore}</div>`;
+    const restoreAudio = audioRestoreCount > 0
+      ? `<button data-desktop-action-type="media_group" data-desktop-action="restore_ducked">恢复音量 ${audioRestoreCount}</button>`
+      : "";
+    return `<div class="desktop-media-group-actions" aria-label="多来源播放控制"><button data-desktop-action-type="media_group" data-desktop-action="pause_all" ${playing ? "" : "disabled"}>全部暂停</button>${restore}${restoreAudio}</div>`;
   }
 
   async function request(path, options = {}) {
@@ -234,7 +253,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -297,7 +316,10 @@
       const timeline = desktopMediaSessionTimelineHTML(session);
       const volume = session.volumeAvailable ? desktopSourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
       const focusUseful = !playing || sessions.some((candidate) => candidate.id !== session.id && candidate.status === "playing");
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button></span>${timeline}${volume}</article>`;
+      const audioFocused = state.data?.mediaGroup?.audioFocusTargetId === session.id && Number(state.data?.mediaGroup?.audioRestoreCount) > 0;
+      const duckUseful = desktopCanDuckOtherMedia(sessions, session);
+      const duckLabel = audioFocused && !duckUseful ? "声音已突出" : "压低其他";
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button><button data-desktop-action-type="media_group" data-desktop-action="duck_others" data-desktop-target-id="${escapeHTML(session.id)}" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></span>${timeline}${volume}</article>`;
     }).join("")}</div></section>`;
   }
 
@@ -458,7 +480,7 @@
     }
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId, value }) });
-      const groupMessage = { pause_all: "已暂停全部播放来源", resume_paused: "已恢复本次暂停的来源", focus_session: "现在只播放所选来源" }[action];
+      const groupMessage = { pause_all: "已暂停全部播放来源", resume_paused: "已恢复本次暂停的来源", focus_session: "现在只播放所选来源", duck_others: "已压低其他播放应用", restore_ducked: "已恢复应用音量" }[action];
       toast(groupMessage || "已执行");
       if (type === "media_session" || type === "media_group" || (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_set_volume", "video_captions_toggle"].includes(action))) {
         await new Promise((resolve) => window.setTimeout(resolve, 1100));

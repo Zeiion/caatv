@@ -552,15 +552,37 @@
     return sessions.find((session) => session.status === "playing") || sessions.find((session) => session.active) || sessions[0] || null;
   }
 
+  function mediaSessionAudioKey(session = {}) {
+    return String(session.audioProcess || session.appId || session.id || "").toLowerCase().replace(/\.exe$/, "");
+  }
+
+  function canDuckOtherMedia(sessions, activeSession) {
+    if (!activeSession || activeSession.status !== "playing") return false;
+    const targetKey = mediaSessionAudioKey(activeSession);
+    return sessions.some((session) => session.id !== activeSession.id
+      && session.status === "playing"
+      && session.volumeAvailable
+      && !session.muted
+      && Number(session.volume) > .18
+      && mediaSessionAudioKey(session) !== targetKey);
+  }
+
   function mediaGroupActionsHTML(sessions, activeSession) {
     if (sessions.length < 2 || !activeSession) return "";
     const playing = sessions.filter((session) => session.status === "playing");
     const restoreCount = Number(state.data?.mediaGroup?.restoreCount) || 0;
+    const audioRestoreCount = Number(state.data?.mediaGroup?.audioRestoreCount) || 0;
+    const audioFocused = state.data?.mediaGroup?.audioFocusTargetId === activeSession.id && audioRestoreCount > 0;
     const focusUseful = activeSession.status !== "playing" || playing.some((session) => session.id !== activeSession.id);
+    const duckUseful = canDuckOtherMedia(sessions, activeSession);
     const restore = restoreCount > 0
       ? `<button type="button" data-action-type="media_group" data-action="resume_paused" data-success="已恢复 ${restoreCount} 个播放来源" data-refresh="true">恢复 ${restoreCount} 个</button>`
       : "";
-    return `<div class="media-group-actions" aria-label="多来源播放控制"><button type="button" data-action-type="media_group" data-action="pause_all" data-success="已暂停全部播放来源" data-refresh="true" ${playing.length ? "" : "disabled"}>全部暂停</button>${restore}<button type="button" class="primary-group-action" data-action-type="media_group" data-action="focus_session" data-target-id="${escapeHTML(activeSession.id)}" data-success="现在只播放 ${escapeHTML(mediaSessionLabel(activeSession))}" data-refresh="true" ${focusUseful ? "" : "disabled"}>只播当前</button></div>`;
+    const restoreAudio = audioRestoreCount > 0
+      ? `<button type="button" data-action-type="media_group" data-action="restore_ducked" data-success="已恢复 ${audioRestoreCount} 个应用音量" data-refresh="true">恢复音量 ${audioRestoreCount}</button>`
+      : "";
+    const duckLabel = audioFocused && !duckUseful ? "声音已突出" : "压低其他";
+    return `<div class="media-group-actions" aria-label="多来源播放控制"><button type="button" data-action-type="media_group" data-action="pause_all" data-success="已暂停全部播放来源" data-refresh="true" ${playing.length ? "" : "disabled"}>全部暂停</button>${restore}${restoreAudio}<button type="button" class="primary-group-action" data-action-type="media_group" data-action="focus_session" data-target-id="${escapeHTML(activeSession.id)}" data-success="现在只播放 ${escapeHTML(mediaSessionLabel(activeSession))}" data-refresh="true" ${focusUseful ? "" : "disabled"}>只播当前</button><button type="button" data-action-type="media_group" data-action="duck_others" data-target-id="${escapeHTML(activeSession.id)}" data-success="已突出 ${escapeHTML(mediaSessionLabel(activeSession))}，其他应用降到 15%" data-refresh="true" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></div>`;
   }
 
   function contextKind() {

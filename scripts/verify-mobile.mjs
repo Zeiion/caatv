@@ -33,6 +33,10 @@ includes("internal/app/app.go", [
   'case "pause_all":',
   'case "resume_paused":',
   'case "focus_session":',
+  'case "duck_others":',
+  'case "restore_ducked":',
+  "AudioRestoreCount",
+  "mediaGroupDuckedSnapshot",
   "mediaGroupState",
   "mediaGroupPausedSnapshot",
 ]);
@@ -118,6 +122,9 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action="pause_all"',
   'data-action="resume_paused"',
   'data-action="focus_session"',
+  'data-action="duck_others"',
+  'data-action="restore_ducked"',
+  "audioRestoreCount",
   "session.canSeek",
   "data-media-session-position",
   'action: "set_position"',
@@ -152,6 +159,7 @@ includes("ui/static/assets/remote-v2.css", [
   ".watch-mode-nav button",
   "min-width: 44px",
   ".media-group-actions",
+  'button[aria-pressed="true"]',
   "@media (prefers-reduced-motion: reduce)",
 ]);
 includes("ui/static/index.html", [
@@ -159,8 +167,8 @@ includes("ui/static/index.html", [
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=56',
-  'remote-v2.js?v=56',
+  'remote-v2.css?v=57',
+  'remote-v2.js?v=57',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -186,6 +194,9 @@ includes("ui/static/assets/desktop-v2.js", [
   "sequence !== state.refreshSeq",
   'data-desktop-action-type="media_group"',
   'data-desktop-action="focus_session"',
+  'data-desktop-action="duck_others"',
+  'data-desktop-action="restore_ducked"',
+  "desktopCanDuckOtherMedia",
   "data-desktop-media-session-position",
   'desktopAction("media_session", "set_position"',
   'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
@@ -207,6 +218,9 @@ includes("ui/static/assets/host.js", [
   "function createHostMediaSessionVolume",
   "function createHostMediaSessionTimeline",
   "function controlHostMediaGroup",
+  "hostCanDuckOtherMedia",
+  'controlHostMediaGroup("duck_others"',
+  'controlHostMediaGroup("restore_ducked"',
   "hostRefreshSequence",
   "sequence !== hostRefreshSequence",
   'type: "media_group"',
@@ -233,15 +247,18 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-task-row",
   ".desktop-task-actions button",
   ".desktop-media-group-actions",
+  'button[aria-pressed="true"]',
 ]);
 includes("ui/static/host.html", [
   'id="hostMediaGroupActions"',
   'id="hostMediaPauseAllButton"',
   'id="hostMediaResumeButton"',
+  'id="hostMediaAudioRestoreButton"',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
   ".display-head-actions.host-media-group-actions .action-button",
+  '.action-button[aria-pressed="true"]',
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -255,13 +272,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v56',
-  'remote-v2.css?v=56',
-  'remote-v2.js?v=56',
-  'app.css?v=56',
-  'host.js?v=56',
-  'desktop-v2.css?v=56',
-  'desktop-v2.js?v=56',
+  'caatv-shell-v57',
+  'remote-v2.css?v=57',
+  'remote-v2.js?v=57',
+  'app.css?v=57',
+  'host.js?v=57',
+  'desktop-v2.css?v=57',
+  'desktop-v2.js?v=57',
 ]);
 
 const syntax = spawnSync(

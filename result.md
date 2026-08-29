@@ -1711,3 +1711,53 @@ npm run tauri:build
 | 安装版缓存 | `/remote`、`/desktop`、`/host` 与 Service Worker 均确认加载 v56 |
 
 详细语义、并发问题复现和后续编组方向见 `exp/multi-source-playback-groups-2026-08-29.md`。
+
+## 2026-08-29 多来源音量聚焦与 v57 安装
+
+实现内容：
+
+- `media_group` 新增 `duck_others` 和 `restore_ducked`。目标来源继续以原音量播放，其他正在播放、未静音、音量高于 18% 且支持 Core Audio 独立音量的应用被降到 15%；不会停止其他画面。
+- 服务端保存每个被压低应用的会话、应用音频键、原音量和 CAATV 目标音量。状态通过 `audioRestoreCount` 与 `audioFocusTargetId` 同步给所有手机、Desktop 和 Host，没有独占控制者。
+- 切换声音焦点时会先恢复新目标，再压低此前的目标。相同 `audioProcess` 的多个系统媒体会话只处理一次，避免 Chrome 等应用级音量被重复写入。
+- 单来源手动音量 / 静音操作会清除对应自动恢复记录；一键恢复前若发现当前音量已不再接近 15%，视为用户或其他应用已修改，保留新值。
+- Remote、Desktop V2、Host Console 都在已有“播放来源”中提供“压低其他 / 声音已突出 / 恢复音量 N”。Remote / Desktop 继续使用纯黑背景与原蓝色状态色，不新增导航或常驻设置。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run '^TestMediaGroup' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+```
+
+安装版 API 可向 `POST http://127.0.0.1:4545/api/host/action` 发送：
+
+```json
+{"type":"media_group","action":"duck_others","targetId":"Chrome"}
+{"type":"media_group","action":"restore_ducked","targetId":""}
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 编组定向测试 | 6 组通过，0.225s；覆盖压低、恢复、同应用去重、焦点切换、单来源手动覆盖、外部音量覆盖与瞬时枚举失败 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.304s、`internal/app` 2.512s、`internal/control` 0.260s、`internal/store` 0.270s；一次完整墙钟 3.44s |
+| CSS 与前端契约 | Tailwind 构建 0.969s（命令墙钟 1.62s）；22 组通过，Remote 59、Desktop 37、Host 28 项，三份 JavaScript 语法通过，最终契约墙钟 0.42s |
+| Chrome + PlayBridge 压低 / 恢复 | 通过；两者同时播放时突出 Chrome，PlayBridge 1.00 → 0.15、Chrome 保持 1.00；共享状态约 4.987s 可见；恢复后 PlayBridge 回到 1.00，状态约 3.240s 可见 |
+| 手动覆盖优先 | 通过；被压低的 PlayBridge 手动设为 0.42 后，约 2.877s 内 `audioRestoreCount` 变为 0；随后恢复请求明确返回“没有由 CAATV 压低的应用音量”，未覆盖 0.42 |
+| Remote 375×812 | v57、纯黑 `rgb(11, 11, 12)`、文档 360 / 360 无横向溢出；新增按钮 44px；实点“压低其他”与“恢复音量 1”均有明确 toast 和 pressed 状态 |
+| Remote 812×375 | 三枚编组操作同排，均为 44px；文档客户区 / 滚动宽度均 797px，无横向溢出 |
+| Desktop 1280×720 | v57、纯黑背景、两个来源各有 44px“压低其他”，共享恢复按钮按状态出现，无横向溢出 |
+| Host 375×812 | v57；头部与来源行的新增控制均 44px，来源操作在 2 列内换行，文档 360 / 360 无横向溢出 |
+| Tauri release | 首次 release 编译 24.86s、总墙钟约 35s；最终缓存复构建 release 0.84s、总墙钟 10.2s；最终 NSIS 8,158,279 bytes，SHA-256 `4DBE4D2928882FE85E6CDAD72EC03FC024141C23298518D1987BD3F69617ECCA` |
+| 静默覆盖安装 | 退出码 0，约 4.5s；安装后重新启动 Desktop PID 100676、sidecar PID 114340；TCP 4545 / 46899 正常监听 |
+| 已安装 sidecar | 13,931,008 bytes；SHA-256 `B1210BFE981EEC1CB1F2DE775892FCB81CDCC634ADBFA61D1BF2E202671FD9FB`，与打包输入一致 |
+| 安装版缓存与最终状态 | `/remote`、`/desktop`、`/host`、Service Worker 均为 v57；最终 Chrome `playing` 100%、PlayBridge `paused` 100%、恢复计数 0 |
+
+详细语义、安全边界和后续功能候选见 `exp/media-volume-focus-2026-08-29.md`。

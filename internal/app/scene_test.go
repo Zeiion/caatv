@@ -264,15 +264,102 @@ func TestMediaGroupDoesNotResumeOriginallyPausedSession(t *testing.T) {
 	executor.assertCalls(t, []string{"media-session:Chrome:pause", "media-session:Chrome:play"})
 }
 
+func TestMediaGroupDucksAndRestoresOtherApplications(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", AudioProcess: "chrome.exe", Status: "playing", VolumeAvailable: true, Volume: 1},
+		{ID: "PlayBridge", AppID: "PlayBridge", AudioProcess: "playbridge_desktop.exe", Status: "playing", VolumeAvailable: true, Volume: .8},
+		{ID: "Chrome-secondary", AppID: "Chrome", AudioProcess: "chrome.exe", Status: "playing", VolumeAvailable: true, Volume: .6},
+		{ID: "Spotify", AppID: "Spotify", AudioProcess: "spotify.exe", Status: "paused", VolumeAvailable: true, Volume: .9},
+	}}
+	application := newMacroTestApp(t, executor)
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "duck_others", TargetID: "Chrome"}); err != nil {
+		t.Fatalf("duck other applications: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session-volume:PlayBridge:set_volume:0.15"})
+	state := application.mediaGroupSnapshot(executor.mediaSessions)
+	if state.AudioRestoreCount != 1 || state.AudioFocusTargetID != "Chrome" {
+		t.Fatalf("audio focus state = %+v, want one restore for Chrome focus", state)
+	}
+
+	executor.mediaSessions[1].Volume = mediaGroupDuckedVolume
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "restore_ducked"}); err != nil {
+		t.Fatalf("restore ducked applications: %v", err)
+	}
+	executor.assertCalls(t, []string{
+		"media-session-volume:PlayBridge:set_volume:0.15",
+		"media-session-volume:PlayBridge:set_volume:0.80",
+	})
+	state = application.mediaGroupSnapshot(executor.mediaSessions)
+	if state.AudioRestoreCount != 0 || state.AudioFocusTargetID != "" {
+		t.Fatalf("audio focus state after restore = %+v, want empty", state)
+	}
+}
+
+func TestMediaGroupSwitchesAudioFocusAndManualVolumeWins(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", AudioProcess: "chrome.exe", Status: "playing", VolumeAvailable: true, Volume: 1},
+		{ID: "PlayBridge", AppID: "PlayBridge", AudioProcess: "playbridge_desktop.exe", Status: "playing", VolumeAvailable: true, Volume: .8},
+	}}
+	application := newMacroTestApp(t, executor)
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "duck_others", TargetID: "Chrome"}); err != nil {
+		t.Fatalf("focus Chrome audio: %v", err)
+	}
+	executor.mediaSessions[1].Volume = mediaGroupDuckedVolume
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "duck_others", TargetID: "PlayBridge"}); err != nil {
+		t.Fatalf("switch audio focus to PlayBridge: %v", err)
+	}
+	executor.assertCalls(t, []string{
+		"media-session-volume:PlayBridge:set_volume:0.15",
+		"media-session-volume:PlayBridge:set_volume:0.80",
+		"media-session-volume:Chrome:set_volume:0.15",
+	})
+	state := application.mediaGroupSnapshot(executor.mediaSessions)
+	if state.AudioRestoreCount != 1 || state.AudioFocusTargetID != "PlayBridge" {
+		t.Fatalf("switched audio focus state = %+v", state)
+	}
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_session", Action: "set_volume", TargetID: "Chrome", Value: .55}); err != nil {
+		t.Fatalf("manual volume override: %v", err)
+	}
+	state = application.mediaGroupSnapshot(executor.mediaSessions)
+	if state.AudioRestoreCount != 0 || state.AudioFocusTargetID != "" {
+		t.Fatalf("manual volume should clear automatic restore, got %+v", state)
+	}
+}
+
+func TestMediaGroupRestorePreservesExternalVolumeChange(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", AudioProcess: "chrome.exe", Status: "playing", VolumeAvailable: true, Volume: 1},
+		{ID: "PlayBridge", AppID: "PlayBridge", AudioProcess: "playbridge_desktop.exe", Status: "playing", VolumeAvailable: true, Volume: .8},
+	}}
+	application := newMacroTestApp(t, executor)
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "duck_others", TargetID: "Chrome"}); err != nil {
+		t.Fatalf("duck PlayBridge: %v", err)
+	}
+
+	executor.mediaSessions[1].Volume = .45
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "restore_ducked"}); err != nil {
+		t.Fatalf("clear externally overridden duck state: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session-volume:PlayBridge:set_volume:0.15"})
+	if state := application.mediaGroupSnapshot(executor.mediaSessions); state.AudioRestoreCount != 0 {
+		t.Fatalf("external volume override restore count = %d, want 0", state.AudioRestoreCount)
+	}
+}
+
 func TestMediaGroupStateSurvivesTransientSessionEnumerationFailure(t *testing.T) {
 	application := newMacroTestApp(t, &recordingExecutor{})
 	application.setMediaGroupPaused("Chrome", true)
+	application.setMediaGroupDucked(control.MediaSessionInfo{ID: "PlayBridge", AppID: "PlayBridge"}, .8)
+	application.setMediaGroupAudioTarget("Chrome")
 
-	if state := application.mediaGroupState(); state.RestoreCount != 1 {
-		t.Fatalf("group state after transient enumeration failure = %d, want 1", state.RestoreCount)
+	if state := application.mediaGroupState(); state.RestoreCount != 1 || state.AudioRestoreCount != 1 || state.AudioFocusTargetID != "Chrome" {
+		t.Fatalf("group state after transient enumeration failure = %+v", state)
 	}
-	if state := application.mediaGroupSnapshot(nil); state.RestoreCount != 0 {
-		t.Fatalf("authoritative empty session snapshot restore count = %d, want 0", state.RestoreCount)
+	if state := application.mediaGroupSnapshot(nil); state.RestoreCount != 0 || state.AudioRestoreCount != 0 || state.AudioFocusTargetID != "" {
+		t.Fatalf("authoritative empty session snapshot state = %+v, want empty", state)
 	}
 }
 

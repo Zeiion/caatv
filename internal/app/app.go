@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -74,6 +75,8 @@ type App struct {
 	mediaGroupActionMu     sync.Mutex
 	mediaGroupMu           sync.Mutex
 	mediaGroupPaused       map[string]struct{}
+	mediaGroupDucked       map[string]mediaGroupAudioRestore
+	mediaGroupAudioTarget  string
 	audioRoutingMu         sync.Mutex
 	audioRouting           control.AudioRoutingSnapshot
 	audioRoutingError      string
@@ -171,11 +174,21 @@ type CurrentPlaybackInfo struct {
 	Kind   string                       `json:"kind"`
 }
 
-// MediaGroupState is shared by every controller. RestoreCount only includes
-// sessions paused by a CAATV group action, never sessions the user had already
-// paused before the action.
+const mediaGroupDuckedVolume = 0.15
+
+type mediaGroupAudioRestore struct {
+	SessionID      string
+	AudioKey       string
+	OriginalVolume float64
+	DuckedVolume   float64
+}
+
+// MediaGroupState is shared by every controller. Restore counts only include
+// changes made by CAATV, never sources the user had already paused or lowered.
 type MediaGroupState struct {
-	RestoreCount int `json:"restoreCount"`
+	RestoreCount       int    `json:"restoreCount"`
+	AudioRestoreCount  int    `json:"audioRestoreCount"`
+	AudioFocusTargetID string `json:"audioFocusTargetId,omitempty"`
 }
 
 type bootstrapResponse struct {
@@ -517,6 +530,7 @@ func New(opts Options) (*App, error) {
 		activeConnCount:        map[string]int{},
 		activeLabels:           map[string]string{},
 		mediaGroupPaused:       map[string]struct{}{},
+		mediaGroupDucked:       map[string]mediaGroupAudioRestore{},
 		browserSources:         map[string]BrowserSource{},
 		browserAutomationState: map[string]string{},
 		renderingVolume:        50,
@@ -1173,14 +1187,30 @@ func (a *App) mediaGroupSnapshot(sessions []control.MediaSessionInfo) MediaGroup
 			delete(a.mediaGroupPaused, id)
 		}
 	}
-	state := MediaGroupState{RestoreCount: len(a.mediaGroupPaused)}
+	for id := range a.mediaGroupDucked {
+		if _, ok := available[id]; !ok {
+			delete(a.mediaGroupDucked, id)
+		}
+	}
+	if _, ok := available[a.mediaGroupAudioTarget]; !ok || len(a.mediaGroupDucked) == 0 {
+		a.mediaGroupAudioTarget = ""
+	}
+	state := MediaGroupState{
+		RestoreCount:       len(a.mediaGroupPaused),
+		AudioRestoreCount:  len(a.mediaGroupDucked),
+		AudioFocusTargetID: a.mediaGroupAudioTarget,
+	}
 	a.mediaGroupMu.Unlock()
 	return state
 }
 
 func (a *App) mediaGroupState() MediaGroupState {
 	a.mediaGroupMu.Lock()
-	state := MediaGroupState{RestoreCount: len(a.mediaGroupPaused)}
+	state := MediaGroupState{
+		RestoreCount:       len(a.mediaGroupPaused),
+		AudioRestoreCount:  len(a.mediaGroupDucked),
+		AudioFocusTargetID: a.mediaGroupAudioTarget,
+	}
 	a.mediaGroupMu.Unlock()
 	return state
 }
@@ -1217,6 +1247,80 @@ func (a *App) mediaGroupPausedSnapshot(sessions []control.MediaSessionInfo) map[
 	}
 	a.mediaGroupMu.Unlock()
 	return paused
+}
+
+func mediaSessionAudioKey(session control.MediaSessionInfo) string {
+	for _, value := range []string{session.AudioProcess, session.AppID, session.ID} {
+		value = strings.ToLower(strings.TrimSpace(value))
+		value = strings.TrimSuffix(value, ".exe")
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func (a *App) setMediaGroupDucked(session control.MediaSessionInfo, originalVolume float64) {
+	id := strings.TrimSpace(session.ID)
+	key := mediaSessionAudioKey(session)
+	if id == "" || key == "" {
+		return
+	}
+	a.mediaGroupMu.Lock()
+	a.mediaGroupDucked[id] = mediaGroupAudioRestore{
+		SessionID:      id,
+		AudioKey:       key,
+		OriginalVolume: max(0, min(1, originalVolume)),
+		DuckedVolume:   mediaGroupDuckedVolume,
+	}
+	a.mediaGroupMu.Unlock()
+}
+
+func (a *App) clearMediaGroupDucked(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	a.mediaGroupMu.Lock()
+	delete(a.mediaGroupDucked, sessionID)
+	if len(a.mediaGroupDucked) == 0 {
+		a.mediaGroupAudioTarget = ""
+	}
+	a.mediaGroupMu.Unlock()
+}
+
+func (a *App) setMediaGroupAudioTarget(sessionID string) {
+	a.mediaGroupMu.Lock()
+	if len(a.mediaGroupDucked) == 0 {
+		a.mediaGroupAudioTarget = ""
+	} else {
+		a.mediaGroupAudioTarget = strings.TrimSpace(sessionID)
+	}
+	a.mediaGroupMu.Unlock()
+}
+
+func (a *App) mediaGroupDuckedSnapshot(sessions []control.MediaSessionInfo) map[string]mediaGroupAudioRestore {
+	available := make(map[string]struct{}, len(sessions))
+	for _, session := range sessions {
+		if id := strings.TrimSpace(session.ID); id != "" {
+			available[id] = struct{}{}
+		}
+	}
+	a.mediaGroupMu.Lock()
+	for id := range a.mediaGroupDucked {
+		if _, ok := available[id]; !ok {
+			delete(a.mediaGroupDucked, id)
+		}
+	}
+	if len(a.mediaGroupDucked) == 0 {
+		a.mediaGroupAudioTarget = ""
+	}
+	ducked := make(map[string]mediaGroupAudioRestore, len(a.mediaGroupDucked))
+	for id, restore := range a.mediaGroupDucked {
+		ducked[id] = restore
+	}
+	a.mediaGroupMu.Unlock()
+	return ducked
 }
 
 func mediaGroupSessionLabel(session control.MediaSessionInfo) string {
@@ -2391,6 +2495,7 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 			if err := executor.ControlMediaSessionVolume(ctx, strings.TrimSpace(req.TargetID), req.Action, req.Value); err != nil {
 				return err
 			}
+			a.clearMediaGroupDucked(req.TargetID)
 			a.invalidateMediaSessions()
 			return nil
 		}
@@ -2536,8 +2641,10 @@ func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) er
 		}
 	}
 	tracked := a.mediaGroupPausedSnapshot(sessions)
+	ducked := a.mediaGroupDuckedSnapshot(sessions)
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	targetID := strings.TrimSpace(req.TargetID)
+	volumeExecutor, volumeSupported := a.executor.(control.MediaSessionVolumeExecutor)
 
 	controlSession := func(session control.MediaSessionInfo, command string) error {
 		if err := executor.ControlMediaSession(ctx, session.ID, command); err != nil {
@@ -2555,6 +2662,15 @@ func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) er
 			a.setMediaGroupPaused(session.ID, true)
 		}
 		return errors.Join(failures...)
+	}
+	controlVolume := func(session control.MediaSessionInfo, value float64) error {
+		if !volumeSupported {
+			return errors.New("应用独立音量不可用")
+		}
+		if err := volumeExecutor.ControlMediaSessionVolume(ctx, session.ID, "set_volume", value); err != nil {
+			return fmt.Errorf("%s：%w", mediaGroupSessionLabel(session), err)
+		}
+		return nil
 	}
 
 	switch action {
@@ -2626,6 +2742,120 @@ func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) er
 		if !strings.EqualFold(strings.TrimSpace(target.Status), "playing") {
 			err = controlSession(target, "play")
 		}
+	case "duck_others":
+		target, found := byID[targetID]
+		if !found {
+			return errors.New("要突出声音的来源不存在")
+		}
+		if !strings.EqualFold(strings.TrimSpace(target.Status), "playing") {
+			return fmt.Errorf("%s 尚未播放，不能突出声音", mediaGroupSessionLabel(target))
+		}
+		if !volumeSupported {
+			return errors.New("应用独立音量不可用")
+		}
+		targetAudioKey := mediaSessionAudioKey(target)
+		if targetAudioKey == "" {
+			return fmt.Errorf("%s 缺少音频应用标识", mediaGroupSessionLabel(target))
+		}
+
+		changed := false
+		for id, restore := range ducked {
+			if restore.AudioKey != targetAudioKey {
+				continue
+			}
+			session, exists := byID[id]
+			if exists && !session.VolumeAvailable {
+				return fmt.Errorf("%s 当前不能恢复独立音量", mediaGroupSessionLabel(session))
+			}
+			if exists && math.Abs(session.Volume-restore.DuckedVolume) <= 0.08 {
+				if volumeErr := controlVolume(session, restore.OriginalVolume); volumeErr != nil {
+					return volumeErr
+				}
+			}
+			a.clearMediaGroupDucked(id)
+			delete(ducked, id)
+			changed = true
+		}
+
+		trackedAudioKeys := map[string]struct{}{}
+		for _, restore := range ducked {
+			trackedAudioKeys[restore.AudioKey] = struct{}{}
+		}
+		seenAudioKeys := map[string]struct{}{targetAudioKey: {}}
+		var failures []error
+		for _, session := range sessions {
+			if !strings.EqualFold(strings.TrimSpace(session.Status), "playing") || !session.VolumeAvailable || session.Muted {
+				continue
+			}
+			audioKey := mediaSessionAudioKey(session)
+			if audioKey == "" {
+				continue
+			}
+			if _, seen := seenAudioKeys[audioKey]; seen {
+				continue
+			}
+			seenAudioKeys[audioKey] = struct{}{}
+			if _, alreadyDucked := trackedAudioKeys[audioKey]; alreadyDucked {
+				continue
+			}
+			if session.Volume <= mediaGroupDuckedVolume+0.03 {
+				continue
+			}
+			if volumeErr := controlVolume(session, mediaGroupDuckedVolume); volumeErr != nil {
+				failures = append(failures, volumeErr)
+				continue
+			}
+			a.setMediaGroupDucked(session, session.Volume)
+			trackedAudioKeys[audioKey] = struct{}{}
+			changed = true
+		}
+		err = errors.Join(failures...)
+		state := a.mediaGroupState()
+		if state.AudioRestoreCount == 0 {
+			a.setMediaGroupAudioTarget("")
+			if !changed && err == nil {
+				return errors.New("没有可压低的其他播放应用")
+			}
+		} else {
+			a.setMediaGroupAudioTarget(targetID)
+		}
+	case "restore_ducked":
+		if !volumeSupported {
+			return errors.New("应用独立音量不可用")
+		}
+		if len(ducked) == 0 {
+			return errors.New("没有由 CAATV 压低的应用音量")
+		}
+		ids := make([]string, 0, len(ducked))
+		for id := range ducked {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		var failures []error
+		for _, id := range ids {
+			restore := ducked[id]
+			session, found := byID[id]
+			if !found {
+				a.clearMediaGroupDucked(id)
+				continue
+			}
+			if !session.VolumeAvailable {
+				failures = append(failures, fmt.Errorf("%s 当前不能恢复独立音量", mediaGroupSessionLabel(session)))
+				continue
+			}
+			if math.Abs(session.Volume-restore.DuckedVolume) > 0.08 {
+				// The user or another application changed the volume after CAATV
+				// lowered it. Preserve that newer choice instead of overwriting it.
+				a.clearMediaGroupDucked(id)
+				continue
+			}
+			if volumeErr := controlVolume(session, restore.OriginalVolume); volumeErr != nil {
+				failures = append(failures, volumeErr)
+				continue
+			}
+			a.clearMediaGroupDucked(id)
+		}
+		err = errors.Join(failures...)
 	default:
 		return errors.New("不支持的多来源播放动作")
 	}
