@@ -129,6 +129,30 @@ func TestHostExposesRememberedCurrentPlayback(t *testing.T) {
 	}
 }
 
+func TestHostExposesAndControlsMediaSessions(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", Title: "Video", Artist: "Creator", Status: "playing", CanPause: true, Active: true},
+		{ID: "Spotify", AppID: "Spotify", Title: "Song", Artist: "Artist", Status: "paused", CanPlay: true},
+	}}
+	application := newMacroTestApp(t, executor)
+
+	rec := doJSONTestRequest(t, application.Routes(), http.MethodGet, "/api/host", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("host status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var info hostResponse
+	decodeCastTestJSON(t, rec.Body, &info)
+	if len(info.MediaSessions) != 2 || info.MediaSessions[0].ID != "Chrome" || !info.MediaSessions[0].Active {
+		t.Fatalf("media sessions not exposed: %+v", info.MediaSessions)
+	}
+
+	err := application.performAction(context.Background(), actionRequest{Type: "media_session", TargetID: "Spotify", Action: "play_pause"})
+	if err != nil {
+		t.Fatalf("control media session: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Spotify:play_pause"})
+}
+
 func TestPresentDisplaySceneRequiresTarget(t *testing.T) {
 	application := newMacroTestApp(t, &recordingExecutor{})
 	err := application.performAction(context.Background(), actionRequest{Type: "scene", Action: "present_display"})

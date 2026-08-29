@@ -1590,6 +1590,14 @@
     @apply min-h-10 justify-items-center px-3 py-2 text-center;
   }
 
+  .host-media-session-item {
+    @apply gap-2;
+  }
+
+  .host-media-session-actions {
+    @apply grid-cols-3;
+  }
+
   .launch-tile {
     @apply min-h-[104px] cursor-pointer content-between gap-3 overflow-hidden p-3.5 text-left transition hover:-translate-y-px hover:border-caa-lineStrong;
   }

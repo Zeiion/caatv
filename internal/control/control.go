@@ -58,6 +58,28 @@ type WindowTargetExecutor interface {
 	MoveWindowToDisplay(ctx context.Context, window ForegroundWindowInfo, target string) error
 }
 
+type MediaSessionInfo struct {
+	ID              string  `json:"id"`
+	AppID           string  `json:"appId"`
+	Title           string  `json:"title,omitempty"`
+	Artist          string  `json:"artist,omitempty"`
+	AlbumTitle      string  `json:"albumTitle,omitempty"`
+	Status          string  `json:"status,omitempty"`
+	PositionSeconds float64 `json:"positionSeconds,omitempty"`
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
+	CanPlay         bool    `json:"canPlay,omitempty"`
+	CanPause        bool    `json:"canPause,omitempty"`
+	CanStop         bool    `json:"canStop,omitempty"`
+	CanNext         bool    `json:"canNext,omitempty"`
+	CanPrevious     bool    `json:"canPrevious,omitempty"`
+	Active          bool    `json:"active,omitempty"`
+}
+
+type MediaSessionExecutor interface {
+	MediaSessions(ctx context.Context) ([]MediaSessionInfo, error)
+	ControlMediaSession(ctx context.Context, sessionID, action string) error
+}
+
 type ForegroundWindowInfo struct {
 	Title        string `json:"title"`
 	Process      string `json:"process,omitempty"`

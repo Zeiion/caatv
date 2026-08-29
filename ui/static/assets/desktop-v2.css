@@ -79,6 +79,17 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-video-actions { display: grid; grid-template-columns: repeat(4,minmax(88px,1fr)); gap: 8px; }
 .desktop-video-actions button { min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 700; }
 .desktop-video-actions button.primary-video-action { background: var(--text); color: var(--bg); }
+.desktop-session-list { display: grid; gap: 8px; }
+.desktop-session-row { min-width: 0; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items: center; gap: 12px; }
+.desktop-session-row.active { border-color: rgba(10,132,255,.45); }
+.desktop-session-app { width: 42px; height: 42px; border-radius: 10px; background: var(--surface-3); color: var(--primary); display: grid; place-items: center; font-weight: 800; }
+.desktop-session-copy { min-width: 0; display: grid; gap: 4px; }
+.desktop-session-copy strong, .desktop-session-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-session-copy small { color: var(--muted); }
+.desktop-session-actions { display: flex; gap: 7px; }
+.desktop-session-actions button { min-width: 72px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
+.desktop-session-actions button.primary-video-action { background: var(--text); color: var(--bg); }
+.desktop-session-actions button:disabled { opacity: .38; cursor: default; }
 .playing-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr); gap: 16px; }
 .now-card { min-height: calc(100vh - 220px); padding: clamp(34px, 5vw, 60px); border: 1px solid var(--border); border-radius: 20px; background: var(--surface); display: flex; flex-direction: column; }
 .playing-source { display: flex; align-items: center; gap: 10px; color: var(--primary); font-size: 12px; font-weight: 750; }
@@ -129,6 +140,8 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .now-card { min-height: 600px; }
   .qr-card { min-height: 330px; }
   .desktop-video-card { grid-template-columns: 1fr; }
+  .desktop-session-row { grid-template-columns: 42px minmax(0,1fr); }
+  .desktop-session-actions { grid-column: 1 / -1; }
 }
 
 @media (max-width: 680px) {

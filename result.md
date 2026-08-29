@@ -1240,3 +1240,44 @@ npm run tauri:build
 - 当前播放记忆解决的是“控制界面抢走前台焦点”，不是完整的 Windows GSMTC 媒体会话枚举。播放器窗口关闭后，缓存最长可能保留 30 分钟；执行时若 PID / 窗口已经消失会返回明确错误，不会把按键静默发给其他窗口。
 - 安装版验收时用户前台是游戏，没有自动抢焦点、移屏或发送 F / F11；精确窗口动作由 Windows 编译、窗口定位单元契约和场景调用顺序测试覆盖。真实 Bilibili 端到端手感仍应在用户主动播放时验收。
 - 下一阶段高价值能力仍是 GSMTC 多媒体会话选择器和浏览器助手的倍速 / 字幕 / 清晰度能力上报；届时 `currentPlayback` 可以从“最近视频窗口”升级为可验证的真实播放会话。
+
+## 2026-08-29 Windows 系统媒体会话与多来源控制（v42）
+
+实现内容：
+
+- Windows 执行器接入 `GlobalSystemMediaTransportControlsSessionManager`，返回来源应用、标题、作者、播放状态、进度、时长、能力位和当前活动会话；服务端使用 8 秒共享缓存，避免三端轮询时反复启动 PowerShell。
+- 动作协议新增 `media_session` 类型，通过稳定会话 ID 精确控制对应播放器，支持播放 / 暂停、停止、上一首、下一首和前后 10 秒跳转。原有 `video` 动作继续负责 Bilibili / 抖音 / YouTube 的页面级快进、弹幕、选集和播放器全屏，两种控制互不覆盖。
+- 手机采用渐进披露：一个会话时直接显示当前播放，两个及以上会话时才增加“播放来源”；显式选择优先于自动活动会话。Desktop 和 Host Web 使用紧凑行展示多个来源。
+- 安装版第一次视觉验收发现中文媒体标题出现替换字符。根因是 Windows PowerShell 5.1 控制台输出编码不是 UTF-8；在 WinRT 脚本前置设置无 BOM UTF-8 后，真实中文标题恢复，增加 contract 测试防回归。
+- 隐私边界保持不变：`/api/bootstrap` 只有本机或已配对设备可读取媒体会话；未配对局域网客户端不会收到当前播放标题。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test ./... -count=1
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；`cmd` 0.390s、`internal/app` 1.689s、`internal/control` 0.240s |
+| 前端 contract | 通过；17 组，Remote 19 项、Desktop 10 项、Host 5 项、SW 7 项，三份 JS 语法通过 |
+| 真实 GSMTC 只读探测 | 通过；安装版识别 2 个会话（PlayBridge、Chrome），无 API 错误；未发送播放或切换动作 |
+| 中文编码复验 | 通过；2 个会话均为有效 UTF-8，替换字符为 0，真实中文标题正常显示 |
+| Mobile 390×844 | 2 个来源、5 个当前会话动作；无横向溢出、无小于 44px 的可见按钮、无紫色 |
+| Mobile 812×375 | 2 个来源、5 个当前会话动作；无横向溢出、无小于 44px 的可见按钮 |
+| Desktop 1440×900 | 2 个会话行、6 个独立动作；黑色背景、无紫色渐变、无横向溢出 |
+| Host Web 1440×900 | 系统媒体面板可见，2 个会话行、6 个动作；无乱码和横向溢出 |
+| 最终 NSIS 构建 | 通过；Rust release 26.49s，安装包 8,040,428 bytes，SHA-256 `929292FD4968F1391804FB952BCF4144D5DF89D98FB1601690A63DC28615A89A` |
+| 覆盖安装 / 启动 | 通过；桌面 PID 118956，sidecar PID 118080；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 / sidecar | Remote、Desktop、Host、SW 均为 v42；打包与运行 sidecar SHA-256 均为 `3A0F2C03C1CC8AF3BE6FF237B18C8E10C66A6492807452DAD5071EC1F4601B6D` |
+
+边界：
+
+- 本轮真实验收仅枚举会话与检查 UI，没有自动触发播放 / 暂停 / 上一首 / 下一首，避免干扰用户正在使用的播放器；动作路由由 Host API 自动化测试和 Windows action contract 覆盖。
+- GSMTC 能控制播放器公开给 Windows 的标准媒体能力，但 Bilibili 的弹幕、网页全屏、清晰度等页面语义仍由浏览器视频助手负责；这正是保留两层控制模型的原因。

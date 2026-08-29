@@ -61,10 +61,15 @@ type App struct {
 	activeConnCount map[string]int
 	activeLabels    map[string]string
 
-	eventMu         sync.Mutex
-	events          []Event
-	playbackMu      sync.RWMutex
-	currentPlayback *CurrentPlaybackInfo
+	eventMu               sync.Mutex
+	events                []Event
+	playbackMu            sync.RWMutex
+	currentPlayback       *CurrentPlaybackInfo
+	mediaSessionMu        sync.Mutex
+	mediaSessions         []control.MediaSessionInfo
+	mediaSessionError     string
+	mediaSessionsUpdated  time.Time
+	mediaSessionsFetching bool
 
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
@@ -175,6 +180,8 @@ type bootstrapResponse struct {
 	DisplayError      string                       `json:"displayError,omitempty"`
 	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
 	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
+	MediaSessions     []control.MediaSessionInfo   `json:"mediaSessions,omitempty"`
+	MediaSessionError string                       `json:"mediaSessionError,omitempty"`
 	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
 	ForegroundError   string                       `json:"foregroundError,omitempty"`
 	NoopDescription   string                       `json:"noopDescription,omitempty"`
@@ -216,6 +223,8 @@ type hostResponse struct {
 	DisplayError      string                       `json:"displayError,omitempty"`
 	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
 	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
+	MediaSessions     []control.MediaSessionInfo   `json:"mediaSessions,omitempty"`
+	MediaSessionError string                       `json:"mediaSessionError,omitempty"`
 	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
 	ForegroundError   string                       `json:"foregroundError,omitempty"`
 	Events            []Event                      `json:"events"`
@@ -802,6 +811,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	requiresPairCode := !a.trustedLANPairAllowed(r)
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := control.ForegroundWindowInfo{}, (*SceneSuggestion)(nil), ""
+	mediaSessions, mediaSessionError := []control.MediaSessionInfo(nil), ""
 	wakeTargets := []store.WakeTarget{}
 	wakeAdapters := []WakeAdapter{}
 	files := []SharedFile{}
@@ -810,6 +820,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		wakeAdapters = listWakeAdapters()
 		files = a.listSharedFiles()
 		foreground, sceneSuggestion, foregroundError = a.foregroundSnapshot(r.Context())
+		mediaSessions, mediaSessionError = a.mediaSessionsSnapshot(r.Context())
 	}
 
 	resp := bootstrapResponse{
@@ -837,6 +848,8 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		DisplayError:      displayError,
 		ForegroundWindow:  foreground,
 		CurrentPlayback:   a.currentPlaybackSnapshot(),
+		MediaSessions:     mediaSessions,
+		MediaSessionError: mediaSessionError,
 		SceneSuggestion:   sceneSuggestion,
 		ForegroundError:   foregroundError,
 		HostConsoleURL:    a.primaryURL + "/host",
@@ -866,6 +879,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	trustedLAN := a.store.TrustedLANEnabled()
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := a.foregroundSnapshot(r.Context())
+	mediaSessions, mediaSessionError := a.mediaSessionsSnapshot(r.Context())
 	resp := hostResponse{
 		HostID:            a.mdnsID,
 		DeviceName:        a.deviceName,
@@ -891,6 +905,8 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		DisplayError:      displayError,
 		ForegroundWindow:  foreground,
 		CurrentPlayback:   a.currentPlaybackSnapshot(),
+		MediaSessions:     mediaSessions,
+		MediaSessionError: mediaSessionError,
 		SceneSuggestion:   sceneSuggestion,
 		ForegroundError:   foregroundError,
 		Events:            a.listEvents(),
@@ -1002,6 +1018,54 @@ func (a *App) currentPlaybackSnapshot() *CurrentPlaybackInfo {
 	copy := *current
 	applyForegroundDisplayAlias(&copy.Window, a.store.DisplayAliases())
 	return &copy
+}
+
+func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSessionInfo, string) {
+	executor, ok := a.executor.(control.MediaSessionExecutor)
+	if !ok {
+		return nil, ""
+	}
+
+	a.mediaSessionMu.Lock()
+	if !a.mediaSessionsUpdated.IsZero() && time.Since(a.mediaSessionsUpdated) < 8*time.Second {
+		sessions := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
+		errText := a.mediaSessionError
+		a.mediaSessionMu.Unlock()
+		return sessions, errText
+	}
+	if a.mediaSessionsFetching {
+		sessions := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
+		errText := a.mediaSessionError
+		a.mediaSessionMu.Unlock()
+		return sessions, errText
+	}
+	a.mediaSessionsFetching = true
+	a.mediaSessionMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(parent, 2500*time.Millisecond)
+	defer cancel()
+	sessions, err := executor.MediaSessions(ctx)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+
+	a.mediaSessionMu.Lock()
+	if err == nil {
+		a.mediaSessions = append([]control.MediaSessionInfo(nil), sessions...)
+	}
+	a.mediaSessionError = errText
+	a.mediaSessionsUpdated = time.Now()
+	a.mediaSessionsFetching = false
+	cached := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
+	a.mediaSessionMu.Unlock()
+	return cached, errText
+}
+
+func (a *App) invalidateMediaSessions() {
+	a.mediaSessionMu.Lock()
+	a.mediaSessionsUpdated = time.Time{}
+	a.mediaSessionMu.Unlock()
 }
 
 func applyDisplayAliases(displays []control.DisplayInfo, aliases map[string]string) {
@@ -1976,6 +2040,16 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.performVideoAction(ctx, req.Action)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
+	case "media_session":
+		executor, ok := a.executor.(control.MediaSessionExecutor)
+		if !ok {
+			return errors.New("系统媒体会话不可用")
+		}
+		if err := executor.ControlMediaSession(ctx, strings.TrimSpace(req.TargetID), req.Action); err != nil {
+			return err
+		}
+		a.invalidateMediaSessions()
+		return nil
 	case "cast":
 		return a.performCastAction(ctx, req)
 	case "pointer":
@@ -3405,6 +3479,8 @@ func actionSummary(req actionRequest) string {
 		return "当前播放 " + req.Action
 	case "media":
 		return "媒体控制 " + req.Action
+	case "media_session":
+		return "媒体会话 " + req.TargetID + " " + req.Action
 	case "cast":
 		return "投屏控制 " + req.Action
 	case "pointer":

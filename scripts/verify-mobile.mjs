@@ -86,6 +86,10 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action="video_player_fullscreen"',
   'data-action="present_display"',
   'data-action-type="scene"',
+  "mediaSessionId",
+  'data-action-type="media_session"',
+  "data-media-session-select",
+  "播放来源",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -105,11 +109,15 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-action="video_player_fullscreen"',
   'data-desktop-action="present_display"',
   'data-desktop-action-type="scene"',
+  "function mediaSessionsHTML",
+  'data-desktop-action-type="media_session"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
   'type: "scene", action: "present_display", targetId',
   'present.textContent = "移屏播放"',
+  "function renderHostMediaSessions",
+  'type: "media_session", targetId: session.id, action',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
@@ -117,13 +125,13 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-video-card",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v41',
-  'remote-v2.css?v=41',
-  'remote-v2.js?v=41',
-  'app.css?v=41',
-  'host.js?v=41',
-  'desktop-v2.css?v=41',
-  'desktop-v2.js?v=41',
+  'caatv-shell-v42',
+  'remote-v2.css?v=42',
+  'remote-v2.js?v=42',
+  'app.css?v=42',
+  'host.js?v=42',
+  'desktop-v2.css?v=42',
+  'desktop-v2.js?v=42',
 ]);
 
 const syntax = spawnSync(

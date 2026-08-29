@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/app.css?v=41">
+  <link rel="stylesheet" href="/assets/app.css?v=42">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -187,6 +187,16 @@
         <div id="hostCastSourceList" class="stack-list"></div>
       </section>
 
+      <section id="hostMediaSessionPanel" class="host-panel" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>系统媒体</h3>
+            <p id="hostMediaSessionStatus" class="subline">检测后台播放来源</p>
+          </div>
+        </div>
+        <div id="hostMediaSessionList" class="stack-list"></div>
+      </section>
+
       <section class="host-panel">
         <div class="panel-header">
           <div>
@@ -270,6 +280,6 @@
       </section>
     </section>
   </main>
-  <script defer src="/assets/host.js?v=41"></script>
+  <script defer src="/assets/host.js?v=42"></script>
 </body>
 </html>

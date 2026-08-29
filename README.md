@@ -57,6 +57,7 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 锁屏 / 睡眠 / 重启 / 关机二次确认
 - 桌面 Host Console：二维码、地址、配对设备管理、在线控制状态、局域网发现、最近事件、真机自检、可复制诊断报告，并支持 Host 配置备份 / 导入
 - 桌面接收页：`/desktop`，展示待机接收、动态 Now Playing、待播 / 收藏 / 历史、手机配对和核心接收状态；高级操作统一链接到 Host Console
+- Windows 系统媒体会话：手机、Desktop 和 Host Console 可同时发现并区分浏览器、PlayBridge、Spotify 等后台播放来源，按来源独立播放 / 暂停、上一首、下一首和跳转；Bilibili 等网站继续保留页面级快进、弹幕、选集与播放器全屏
 - Tauri 桌面壳：`desktop/tauri-shell`，内置 sidecar、系统托盘、隐藏到托盘和 Windows 开机自启开关
 
 ## 项目结构

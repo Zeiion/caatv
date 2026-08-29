@@ -563,10 +563,12 @@ func hasMacro(macros []store.Macro, id string) bool {
 }
 
 type recordingExecutor struct {
-	mu         sync.Mutex
-	calls      []string
-	failCalls  map[string]error
-	foreground *control.ForegroundWindowInfo
+	mu              sync.Mutex
+	calls           []string
+	failCalls       map[string]error
+	foreground      *control.ForegroundWindowInfo
+	mediaSessions   []control.MediaSessionInfo
+	mediaSessionErr error
 }
 
 func (r *recordingExecutor) Name() string {
@@ -654,6 +656,16 @@ func (r *recordingExecutor) SendText(_ context.Context, text string) error {
 
 func (r *recordingExecutor) MediaCommand(_ context.Context, action string) error {
 	call := "media:" + action
+	r.record(call)
+	return r.errFor(call)
+}
+
+func (r *recordingExecutor) MediaSessions(context.Context) ([]control.MediaSessionInfo, error) {
+	return append([]control.MediaSessionInfo(nil), r.mediaSessions...), r.mediaSessionErr
+}
+
+func (r *recordingExecutor) ControlMediaSession(_ context.Context, sessionID, action string) error {
+	call := "media-session:" + sessionID + ":" + action
 	r.record(call)
 	return r.errFor(call)
 }
