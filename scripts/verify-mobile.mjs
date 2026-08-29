@@ -181,7 +181,9 @@ includes("ui/static/assets/remote-v2.js", [
   "function openMiniPlayer",
   "function renderPlaybackTimerControl",
   'type: "playback_timer"',
+  'action: "schedule_end"',
   "data-playback-timer-minutes",
+  "data-playback-timer-end",
   "data-playback-timer-cancel",
 ]);
 includes("ui/static/assets/remote-v2.css", [
@@ -211,6 +213,7 @@ includes("ui/static/assets/remote-v2.css", [
   ".remote-shell.has-mini-player",
   ".playback-timer-popover",
   ".playback-timer-presets",
+  ".playback-timer-presets.supports-end",
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
@@ -220,8 +223,8 @@ includes("ui/static/index.html", [
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
-  'remote-v2.css?v=64',
-  'remote-v2.js?v=64',
+  'remote-v2.css?v=65',
+  'remote-v2.js?v=65',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -272,7 +275,9 @@ includes("ui/static/assets/desktop-v2.js", [
   "data-desktop-mini-open",
   "function renderDesktopPlaybackTimerControl",
   'type: "playback_timer"',
+  'action: "schedule_end"',
   "data-desktop-playback-timer-minutes",
+  "data-desktop-playback-timer-end",
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -322,6 +327,7 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-mini-progress",
   ".playback-timer-popover",
   ".playback-timer-presets",
+  ".playback-timer-presets.supports-end",
   "@media (prefers-reduced-motion: reduce)",
 ]);
 includes("ui/static/desktop.html", [
@@ -329,8 +335,8 @@ includes("ui/static/desktop.html", [
   'id="desktopPlaybackTimerButton"',
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
-  'desktop-v2.css?v=64',
-  'desktop-v2.js?v=64',
+  'desktop-v2.css?v=65',
+  'desktop-v2.js?v=65',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -360,13 +366,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v64',
-  'remote-v2.css?v=64',
-  'remote-v2.js?v=64',
-  'app.css?v=64',
-  'host.js?v=64',
-  'desktop-v2.css?v=64',
-  'desktop-v2.js?v=64',
+  'caatv-shell-v65',
+  'remote-v2.css?v=65',
+  'remote-v2.js?v=65',
+  'app.css?v=65',
+  'host.js?v=65',
+  'desktop-v2.css?v=65',
+  'desktop-v2.js?v=65',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

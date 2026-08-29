@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,4 +132,160 @@ func TestPlaybackTimerPausesOnlyBoundSession(t *testing.T) {
 		t.Fatalf("timer did not complete: %+v", state)
 	}
 	executor.assertCalls(t, []string{"media-session:bound:pause"})
+}
+
+func TestEndOfContentTimerRejectsSystemMediaSession(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{{
+		ID: "generic-session", Title: "系统媒体", Status: "playing", CanPause: true,
+	}}}
+	application := newMacroTestApp(t, executor)
+	t.Cleanup(application.Close)
+
+	err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule_end", Text: "media_session", TargetID: "generic-session",
+	})
+	if err == nil || !strings.Contains(err.Error(), "浏览器助手") {
+		t.Fatalf("system media end timer error=%v, want reliable-source guidance", err)
+	}
+	if state := application.currentPlaybackTimer(); state.Active {
+		t.Fatalf("unsupported end timer must not be scheduled: %+v", state)
+	}
+}
+
+func TestEndOfContentTimerStopsBeforeQueuedCast(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/episode-1.mp4", "title": "Episode 1", "mode": "media",
+	})
+	var current CastStatus
+	decodeCastTestJSON(t, start.Body, &current)
+	if start.Code != http.StatusOK || current.ID == "" {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	duration := 180.0
+	playing := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": current.ID, "status": "playing", "durationSeconds": duration,
+	})
+	if playing.Code != http.StatusOK {
+		t.Fatalf("receiver update status=%d body=%s", playing.Code, playing.Body.String())
+	}
+	queued := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/episode-2.mp4", "title": "Episode 2", "mode": "media",
+	})
+	if queued.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queued.Code, queued.Body.String())
+	}
+	if err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule_end", Text: "cast", TargetID: current.ID,
+	}); err != nil {
+		t.Fatalf("schedule end timer: %v", err)
+	}
+
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": current.ID, "status": "ended", "positionSeconds": duration, "durationSeconds": duration,
+	})
+	var held CastStatus
+	decodeCastTestJSON(t, ended.Body, &held)
+	if ended.Code != http.StatusOK || held.Active || held.ID != current.ID || held.Status != "ended" {
+		t.Fatalf("ended cast should stop before next item: status=%d cast=%+v", ended.Code, held)
+	}
+	if queue := application.currentCastQueue(); len(queue.Items) != 1 || queue.Items[0].Title != "Episode 2" {
+		t.Fatalf("end timer should preserve the next item: %+v", queue)
+	}
+	state := application.currentPlaybackTimer()
+	if state.Active || state.Mode != "end" || state.Status != "completed" || state.TargetID != current.ID {
+		t.Fatalf("end timer did not complete: %+v", state)
+	}
+}
+
+func TestEndOfContentTimerCompletesForExactBrowserPage(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	pageID := "page-bilibili-end"
+	pageURL := "https://www.bilibili.com/video/BV1timer"
+
+	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": pageURL, "pageId": pageID, "title": "Bilibili Episode",
+		"player": map[string]any{"present": true, "status": "playing", "positionSeconds": 12, "durationSeconds": 300},
+	})
+	if report.Code != http.StatusOK {
+		t.Fatalf("browser source report status=%d body=%s", report.Code, report.Body.String())
+	}
+	if err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule_end", Text: "browser", TargetID: pageID,
+	}); err != nil {
+		t.Fatalf("schedule browser end timer: %v", err)
+	}
+
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": pageURL, "pageId": pageID, "title": "Bilibili Episode",
+		"player": map[string]any{"present": true, "status": "ended", "positionSeconds": 300, "durationSeconds": 300},
+	})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("ended browser report status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	state := application.currentPlaybackTimer()
+	if state.Active || state.Mode != "end" || state.Status != "completed" || state.TargetID != pageID {
+		t.Fatalf("browser end timer did not complete: %+v", state)
+	}
+}
+
+func TestEndOfContentTimerDoesNotFollowBrowserNavigation(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	pageID := "page-navigation"
+	originalURL := "https://www.bilibili.com/video/BV1original"
+
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": originalURL, "pageId": pageID, "title": "Original",
+		"player": map[string]any{"present": true, "status": "playing", "durationSeconds": 180},
+	})
+	if err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule_end", Text: "browser", TargetID: pageID,
+	}); err != nil {
+		t.Fatalf("schedule browser end timer: %v", err)
+	}
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": "https://www.bilibili.com/video/BV1replacement", "pageId": pageID, "title": "Replacement",
+		"player": map[string]any{"present": true, "status": "playing", "durationSeconds": 240},
+	})
+
+	state := application.currentPlaybackTimer()
+	if state.Active || state.Status != "error" || !strings.Contains(state.Error, "网页已切换内容") {
+		t.Fatalf("navigation should invalidate the old end timer: %+v", state)
+	}
+}
+
+func TestEndOfContentTimerDoesNotFollowReplacementCast(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+
+	first := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/original.mp4", "title": "Original", "mode": "media",
+	})
+	var original CastStatus
+	decodeCastTestJSON(t, first.Body, &original)
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": original.ID, "status": "playing", "durationSeconds": 120,
+	})
+	if err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule_end", Text: "cast", TargetID: original.ID,
+	}); err != nil {
+		t.Fatalf("schedule original cast end timer: %v", err)
+	}
+
+	replacement := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/replacement.mp4", "title": "Replacement", "mode": "media",
+	})
+	var current CastStatus
+	decodeCastTestJSON(t, replacement.Body, &current)
+	if replacement.Code != http.StatusOK || !current.Active || current.ID == original.ID || current.Title != "Replacement" {
+		t.Fatalf("replacement cast did not start: status=%d cast=%+v", replacement.Code, current)
+	}
+	state := application.currentPlaybackTimer()
+	if state.Active || state.Status != "error" || !strings.Contains(state.Error, "投屏已切换") {
+		t.Fatalf("replacement should invalidate the old end timer: %+v", state)
+	}
 }

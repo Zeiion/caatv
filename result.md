@@ -1986,3 +1986,41 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 安装版资源 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部加载 v64；空闲 `playbackTimer` 不输出零时间戳 |
 
 详细语义、安全边界和下一批功能候选见 `exp/shared-playback-timer-2026-08-30.md`。
+
+## 2026-08-30 本集结束后暂停、队列断点与 v65 安装
+
+实现内容：
+
+- 共享播放定时新增 `mode=end` / `schedule_end`。可靠来源获得有限时长后，Remote 与 Desktop 在原弹层显示“本集结束”；Windows 通用媒体会话仍只显示分钟定时，避免伪造不可靠能力。
+- Cast / DLNA / FCast 以唯一 Cast ID 绑定，浏览器助手以 `pageId + 完整 URL` 绑定。替换 Cast 或同一网页标签跳到新 URL 时旧标记立即失效，不暂停新内容。
+- 接收器或页面上报 `ended` 时先消费结束标记并拦截自动下一条，当前播放停止，待播队列保持原样。未设置结束标记时原自动下一条逻辑不变。
+- 所有控制端读取同一主机状态并显示“末”角标；Remote / Desktop 使用同一 2×2 预设、目标标题、取消动作和完成 / 失败语义，没有控制权抢占。
+- UI 延续 `#0B0B0C` 原黑色、灰色表面和系统蓝；没有增加页面、导航项或紫色。四项触控目标在手机为 54px 高、桌面为 56px 高。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'Test(EndOfContentTimer|PlaybackTimer)' -count=1
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 本集结束与原定时定向回归 | 通过；覆盖系统媒体能力拒绝、结束时拦截自动下一条并保留队列、精确网页完成、同标签换 URL 保护、新 Cast 替换保护，以及分钟定时共享 / 取消 / 内容指纹保护 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.342s、`internal/app` 2.619s、`internal/control` 0.225s、`internal/store` 0.236s；墙钟 4.432s |
+| CSS 与前端契约 | Tailwind 0.949s、墙钟 1.625s；26 组契约通过，Remote 81、Remote CSS 27、Desktop 51、Desktop CSS 15、Service Worker 7 项；契约墙钟 0.495s，三份主 JavaScript 语法通过 |
+| Remote 375×812 | 原黑色；弹层 320×201.75px，无横向溢出；四项为 2×2，每项 140.2×54px；设置后顶部共享角标显示“末” |
+| Remote 667×375 | 弹层 320×254.75px，底部 320.75px，完整落在 375px 高视口内，无横向溢出 |
+| Desktop 1280×820 | 原黑色；弹层 340×261.75px，无横向溢出；四项为 2×2，每项 149.2×56px；活跃项 `aria-pressed=true`，说明明确保留待播下一条 |
+| Tauri / NSIS | 最终 Rust release 19.28s，总墙钟 28.552s；NSIS 8,199,001 bytes，SHA-256 `F3DD9773EA7D717FF9417546C92EBF670293B2D6EDA995318809EC2B128A6421` |
+| 静默覆盖安装 | 最终精确停止桌面壳 PID 105740 / sidecar PID 112140；安装退出码 0，3.408s；新桌面壳 PID 168040 / sidecar PID 164916 |
+| 已安装服务 | TCP 4545 / 46899 正常监听；Windows 执行器、FCast v3 与 mpv 均可用；sidecar 14,080,000 bytes，SHA-256 `AC8B1052F93726E1AC3F485B8B5E0B5C4F94B7C8620481EF771BB6082CB07A20` |
+| 安装版资源 / 视觉 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部为 v65；Desktop body 为 `rgb(11, 11, 12)`、主题色 `#0b0b0c`、无横向溢出，浏览器控制台 0 warning / error |
+
+能力边界、交互语义、队列状态机和后续候选见 `exp/end-of-content-hold-2026-08-30.md`。

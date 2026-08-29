@@ -120,6 +120,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.pruneBrowserSourcesLocked(time.Now())
 		a.browserMu.Unlock()
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
+		a.observePlaybackTimerBrowserSource(source)
 		rule := a.playbackRuleForSource(source)
 		a.recordBrowserRuleApplication(source, rule, ruleApplication)
 		overridden := rule != nil && a.browserPlaybackRuleOverrideActive(source)
@@ -360,7 +361,12 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 		a.castSession.PositionSeconds = a.castSession.DurationSeconds
 	}
 	a.castSession.UpdatedAt = time.Now()
-	if playerStatus == "ended" && len(a.castQueue) > 0 {
+	holdAtEnd := playerStatus == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
+	if holdAtEnd {
+		a.castSession.Active = false
+		a.castSession.CommandSeq++
+		a.castSession.Command = "stop"
+	} else if playerStatus == "ended" && len(a.castQueue) > 0 {
 		previousTitle := a.castSession.Title
 		next := a.popQueuedCastLocked(0)
 		a.startCastPreparedLocked(preparedCastStart{

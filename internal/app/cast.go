@@ -693,6 +693,7 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 
 func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time, rememberPrevious bool) CastStatus {
 	nextSeq := a.castSession.CommandSeq + 1
+	previousSessionID := a.castSession.ID
 	sessionID := fmt.Sprintf("%d", now.UnixNano())
 	if sessionID == a.castSession.ID {
 		now = now.Add(time.Nanosecond)
@@ -722,6 +723,9 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		ReceiverURL:         a.primaryURL + "/cast",
 		Command:             "load",
 		CommandSeq:          nextSeq,
+	}
+	if previousSessionID != "" && previousSessionID != sessionID {
+		a.failEndOfContentPlaybackTimer("cast", previousSessionID, "", "原投屏已切换，未影响新内容")
 	}
 	return a.castStatusResponseLocked()
 }
@@ -1198,7 +1202,12 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
 	}
-	if status == "ended" && len(a.castQueue) > 0 {
+	holdAtEnd := status == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
+	if holdAtEnd {
+		a.castSession.Active = false
+		a.castSession.CommandSeq++
+		a.castSession.Command = "stop"
+	} else if status == "ended" && len(a.castQueue) > 0 {
 		previousTitle := a.castSession.Title
 		next := a.popQueuedCastLocked(0)
 		a.startCastPreparedLocked(preparedCastStart{
@@ -1231,6 +1240,7 @@ func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
 func (a *App) stopCast(origin string) CastStatus {
 	a.castMu.Lock()
 	wasActive := a.castSession.Active
+	stoppedSessionID := a.castSession.ID
 	title := a.castSession.Title
 	if a.castSession.Active {
 		a.logEvent("投屏停止：%s -> %s", origin, title)
@@ -1251,6 +1261,7 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.ReceiverURL = a.primaryURL + "/cast"
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
+	a.cancelEndOfContentPlaybackTimer("cast", stoppedSessionID)
 	if a.mpv != nil {
 		a.mpv.Stop()
 	}

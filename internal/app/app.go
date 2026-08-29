@@ -72,6 +72,7 @@ type App struct {
 	playbackTimer          *time.Timer
 	playbackTimerSeq       uint64
 	playbackTimerState     PlaybackTimerInfo
+	playbackTimerTarget    playbackTimerTarget
 	mediaSessionMu         sync.Mutex
 	mediaSessions          []control.MediaSessionInfo
 	mediaSessionError      string

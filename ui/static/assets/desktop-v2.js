@@ -159,7 +159,12 @@
     if (!timer.active) return "";
     const expectedType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind];
     if (!expectedType || timer.targetType !== expectedType || (timer.targetId && model.targetId && timer.targetId !== model.targetId)) return "";
+    if (timer.mode === "end") return "本集结束后暂停";
     return `${Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60))} 分钟后暂停`;
+  }
+
+  function desktopPlaybackTimerSupportsEnd(model = {}) {
+    return (model.kind === "cast" || model.kind === "browser") && Boolean(model.targetId) && Number(model.duration) > 0;
   }
 
   function renderDesktopPlaybackTimerControl() {
@@ -168,16 +173,18 @@
     if (!button || !popover) return;
     const timer = state.data?.playbackTimer || {};
     const timerFailed = timer.status === "error" && Boolean(timer.error);
-    const available = Boolean(desktopMiniPlaybackModel()) || Boolean(timer.active) || timerFailed;
+    const model = desktopMiniPlaybackModel();
+    const available = Boolean(model) || Boolean(timer.active) || timerFailed;
     if (!available) state.playbackTimerOpen = false;
     button.classList.toggle("hidden", !available);
     button.classList.toggle("active", Boolean(timer.active));
     button.classList.toggle("error", timerFailed);
     button.setAttribute("aria-expanded", state.playbackTimerOpen ? "true" : "false");
     const count = button.querySelector(".playback-timer-count");
-    const remainingMinutes = timer.active ? Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60)) : 0;
+    const endTimerActive = timer.active && timer.mode === "end";
+    const remainingMinutes = timer.active && !endTimerActive ? Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60)) : 0;
     if (count) {
-      count.textContent = timerFailed ? "!" : (remainingMinutes > 99 ? "99+" : String(remainingMinutes || ""));
+      count.textContent = timerFailed ? "!" : (endTimerActive ? "末" : (remainingMinutes > 99 ? "99+" : String(remainingMinutes || "")));
       count.classList.toggle("hidden", !timer.active && !timerFailed);
     }
     popover.classList.toggle("hidden", !state.playbackTimerOpen || !available);
@@ -185,11 +192,13 @@
       popover.replaceChildren();
       return;
     }
-    const title = timer.active ? `${remainingMinutes} 分钟后暂停` : (timerFailed ? "定时未执行" : "播放定时");
+    const supportsEnd = endTimerActive || desktopPlaybackTimerSupportsEnd(model || {});
+    const title = timer.active ? (endTimerActive ? "本集结束后暂停" : `${remainingMinutes} 分钟后暂停`) : (timerFailed ? "定时未执行" : "播放定时");
     const detail = timer.active
-      ? `只暂停“${timer.targetTitle || "当前播放"}”，不会影响新内容`
-      : (timerFailed ? timer.error : "选择时绑定当前播放，多台设备共享同一倒计时");
-    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-desktop-playback-timer-close aria-label="关闭">×</button></div><div class="playback-timer-presets">${[15, 30, 60].map((minutes) => `<button type="button" data-desktop-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}</div>${timer.active ? '<button class="playback-timer-cancel" type="button" data-desktop-playback-timer-cancel>取消定时</button>' : ""}`;
+      ? (endTimerActive ? `“${timer.targetTitle || "当前播放"}”结束时停住，不自动播放待播下一条` : `只暂停“${timer.targetTitle || "当前播放"}”，不会影响新内容`)
+      : (timerFailed ? timer.error : (supportsEnd ? "可按时间暂停，也可让本集结束后不自动连播" : "选择时绑定当前播放，多台设备共享同一倒计时"));
+    const endPreset = supportsEnd ? `<button type="button" data-desktop-playback-timer-end aria-pressed="${endTimerActive ? "true" : "false"}"><strong>本集</strong><span>结束后暂停</span></button>` : "";
+    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-desktop-playback-timer-close aria-label="关闭">×</button></div><div class="playback-timer-presets ${supportsEnd ? "supports-end" : ""}">${[15, 30, 60].map((minutes) => `<button type="button" data-desktop-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && !endTimerActive && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}${endPreset}</div>${timer.active ? '<button class="playback-timer-cancel" type="button" data-desktop-playback-timer-cancel>取消定时</button>' : ""}`;
   }
 
   async function setDesktopPlaybackTimer(minutes, button) {
@@ -201,6 +210,28 @@
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "playback_timer", action: "schedule", value: minutes, targetId: model.targetId || "", text: targetType }) });
       toast(`已设置 ${minutes} 分钟后暂停`);
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function setDesktopEndOfContentPlaybackTimer(button) {
+    if (state.data?.playbackTimer?.active && state.data.playbackTimer.mode === "end") {
+      state.playbackTimerOpen = false;
+      renderDesktopPlaybackTimerControl();
+      return;
+    }
+    const model = desktopMiniPlaybackModel() || {};
+    const targetType = { cast: "cast", browser: "browser" }[model.kind] || "";
+    state.playbackTimerOpen = false;
+    renderDesktopPlaybackTimerControl();
+    button.disabled = true;
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "playback_timer", action: "schedule_end", targetId: model.targetId || "", text: targetType }) });
+      toast("已设置本集结束后暂停");
       await refresh({ quiet: true });
     } catch (error) {
       toast(error.message);
@@ -789,6 +820,8 @@
   document.addEventListener("click", async (event) => {
     const timerPreset = event.target.closest("[data-desktop-playback-timer-minutes]");
     if (timerPreset) return setDesktopPlaybackTimer(Number(timerPreset.dataset.desktopPlaybackTimerMinutes), timerPreset);
+    const timerEnd = event.target.closest("[data-desktop-playback-timer-end]");
+    if (timerEnd) return setDesktopEndOfContentPlaybackTimer(timerEnd);
     const timerCancel = event.target.closest("[data-desktop-playback-timer-cancel]");
     if (timerCancel) return cancelDesktopPlaybackTimer(timerCancel);
     if (event.target.closest("[data-desktop-playback-timer-close]")) {

@@ -15,6 +15,7 @@ const (
 	playbackTimerMinMinutes = 1
 	playbackTimerMaxMinutes = 360
 	playbackTimerResultTTL  = 10 * time.Minute
+	playbackTimerEndTimeout = 12 * time.Hour
 )
 
 // PlaybackTimerInfo is host-owned state shared by every controller. The timer
@@ -23,6 +24,7 @@ const (
 type PlaybackTimerInfo struct {
 	Active           bool       `json:"active"`
 	Status           string     `json:"status,omitempty"`
+	Mode             string     `json:"mode,omitempty"`
 	DurationMinutes  int        `json:"durationMinutes,omitempty"`
 	RemainingSeconds int        `json:"remainingSeconds,omitempty"`
 	TargetType       string     `json:"targetType,omitempty"`
@@ -39,6 +41,7 @@ type playbackTimerTarget struct {
 	ID          string
 	Title       string
 	Fingerprint string
+	SupportsEnd bool
 }
 
 func (a *App) performPlaybackTimerAction(ctx context.Context, req actionRequest) error {
@@ -55,6 +58,20 @@ func (a *App) performPlaybackTimerAction(ctx context.Context, req actionRequest)
 		}
 		a.schedulePlaybackTimer(target, minutes, time.Now())
 		a.logEvent("播放定时已设置：%d 分钟后暂停 %s", minutes, target.Title)
+		return nil
+	case "schedule_end":
+		target, err := a.selectPlaybackTimerTarget(ctx, req.Text, req.TargetID)
+		if err != nil {
+			return err
+		}
+		if !target.SupportsEnd {
+			if target.Type == "media_session" {
+				return errors.New("这个播放来源不会上报本集结束；可改用分钟定时，或连接浏览器助手")
+			}
+			return errors.New("当前内容尚未提供可靠的结束时间，请播放片刻后重试")
+		}
+		a.scheduleEndOfContentPlaybackTimer(target, time.Now())
+		a.logEvent("播放定时已设置：%s 结束后暂停", target.Title)
 		return nil
 	case "cancel":
 		if !a.cancelPlaybackTimer("cancelled") {
@@ -79,7 +96,7 @@ func (a *App) selectPlaybackTimerTarget(ctx context.Context, requestedType, requ
 
 	cast := a.currentCastStatus()
 	if cast.Active && playbackTimerMayBePlaying(cast.Status) {
-		return playbackTimerTarget{Type: "cast", ID: cast.ID, Title: firstNonEmpty(cast.Title, "当前投屏")}, nil
+		return playbackTimerTarget{Type: "cast", ID: cast.ID, Title: firstNonEmpty(cast.Title, "当前投屏"), SupportsEnd: cast.DurationSeconds > 0}, nil
 	}
 
 	browserSources := a.currentBrowserSources()
@@ -87,11 +104,11 @@ func (a *App) selectPlaybackTimerTarget(ctx context.Context, requestedType, requ
 		if source.PageID == "" || source.Player == nil || !strings.EqualFold(strings.TrimSpace(source.Player.Status), "playing") {
 			continue
 		}
-		return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL}, nil
+		return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL, SupportsEnd: source.Player.DurationSeconds > 0}, nil
 	}
 	for _, source := range browserSources {
 		if source.PageID != "" && source.Player != nil && source.Player.Present {
-			return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL}, nil
+			return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL, SupportsEnd: source.Player.DurationSeconds > 0}, nil
 		}
 	}
 
@@ -132,11 +149,11 @@ func (a *App) requestedPlaybackTimerTarget(ctx context.Context, requestedType, r
 		if !cast.Active || cast.ID != requestedID || !playbackTimerMayBePlaying(cast.Status) {
 			return playbackTimerTarget{}, errors.New("所选投屏已经结束")
 		}
-		return playbackTimerTarget{Type: "cast", ID: cast.ID, Title: firstNonEmpty(cast.Title, "当前投屏")}, nil
+		return playbackTimerTarget{Type: "cast", ID: cast.ID, Title: firstNonEmpty(cast.Title, "当前投屏"), SupportsEnd: cast.DurationSeconds > 0}, nil
 	case "browser":
 		for _, source := range a.currentBrowserSources() {
 			if source.PageID == requestedID && source.Player != nil && source.Player.Present {
-				return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL}, nil
+				return playbackTimerTarget{Type: "browser", ID: source.PageID, Title: firstNonEmpty(source.Title, "网页播放器"), Fingerprint: source.URL, SupportsEnd: source.Player.DurationSeconds > 0}, nil
 			}
 		}
 		return playbackTimerTarget{}, errors.New("所选网页播放器已经离线")
@@ -185,6 +202,7 @@ func (a *App) schedulePlaybackTimer(target playbackTimerTarget, minutes int, now
 	a.playbackTimerState = PlaybackTimerInfo{
 		Active:           true,
 		Status:           "scheduled",
+		Mode:             "minutes",
 		DurationMinutes:  minutes,
 		RemainingSeconds: int(math.Ceil(duration.Seconds())),
 		TargetType:       target.Type,
@@ -194,10 +212,139 @@ func (a *App) schedulePlaybackTimer(target playbackTimerTarget, minutes int, now
 		EndsAt:           timeReference(endsAt),
 		UpdatedAt:        timeReference(now),
 	}
+	a.playbackTimerTarget = target
 	a.playbackTimer = time.AfterFunc(duration, func() {
 		a.completePlaybackTimer(sequence, target)
 	})
 	a.playbackTimerMu.Unlock()
+}
+
+func (a *App) scheduleEndOfContentPlaybackTimer(target playbackTimerTarget, now time.Time) {
+	a.playbackTimerMu.Lock()
+	if a.playbackTimer != nil {
+		a.playbackTimer.Stop()
+	}
+	a.playbackTimerSeq++
+	sequence := a.playbackTimerSeq
+	a.playbackTimerState = PlaybackTimerInfo{
+		Active:      true,
+		Status:      "scheduled",
+		Mode:        "end",
+		TargetType:  target.Type,
+		TargetID:    target.ID,
+		TargetTitle: target.Title,
+		StartedAt:   timeReference(now),
+		UpdatedAt:   timeReference(now),
+	}
+	a.playbackTimerTarget = target
+	a.playbackTimer = time.AfterFunc(playbackTimerEndTimeout, func() {
+		a.expireEndOfContentPlaybackTimer(sequence, target)
+	})
+	a.playbackTimerMu.Unlock()
+}
+
+func (a *App) expireEndOfContentPlaybackTimer(sequence uint64, target playbackTimerTarget) {
+	now := time.Now()
+	a.playbackTimerMu.Lock()
+	if sequence != a.playbackTimerSeq || !a.playbackTimerState.Active || a.playbackTimerState.Mode != "end" {
+		a.playbackTimerMu.Unlock()
+		return
+	}
+	a.playbackTimer = nil
+	a.playbackTimerTarget = playbackTimerTarget{}
+	a.playbackTimerState.Active = false
+	a.playbackTimerState.Status = "error"
+	a.playbackTimerState.Error = "等待本集结束已超时，未影响当前播放"
+	a.playbackTimerState.UpdatedAt = timeReference(now)
+	a.playbackTimerMu.Unlock()
+	a.logEvent("播放定时未完成：等待 %s 结束超时", target.Title)
+}
+
+// completeEndOfContentPlaybackTimer consumes the shared end marker. Callers use
+// the return value to suppress queue auto-advance for exactly the bound source.
+func (a *App) completeEndOfContentPlaybackTimer(targetType, targetID, fingerprint string) bool {
+	now := time.Now()
+	a.playbackTimerMu.Lock()
+	if !a.endOfContentPlaybackTimerMatchesLocked(targetType, targetID, fingerprint) {
+		a.playbackTimerMu.Unlock()
+		return false
+	}
+	title := a.playbackTimerState.TargetTitle
+	a.finishEndOfContentPlaybackTimerLocked("completed", "", now)
+	a.playbackTimerMu.Unlock()
+	a.logEvent("播放定时完成：%s 已结束，队列停在下一条之前", title)
+	return true
+}
+
+func (a *App) failEndOfContentPlaybackTimer(targetType, targetID, fingerprint, message string) bool {
+	now := time.Now()
+	a.playbackTimerMu.Lock()
+	if !a.endOfContentPlaybackTimerMatchesLocked(targetType, targetID, fingerprint) {
+		a.playbackTimerMu.Unlock()
+		return false
+	}
+	title := a.playbackTimerState.TargetTitle
+	a.finishEndOfContentPlaybackTimerLocked("error", message, now)
+	a.playbackTimerMu.Unlock()
+	a.logEvent("播放定时未完成：%s（%s）", title, message)
+	return true
+}
+
+func (a *App) cancelEndOfContentPlaybackTimer(targetType, targetID string) bool {
+	now := time.Now()
+	a.playbackTimerMu.Lock()
+	if !a.endOfContentPlaybackTimerMatchesLocked(targetType, targetID, "") {
+		a.playbackTimerMu.Unlock()
+		return false
+	}
+	a.finishEndOfContentPlaybackTimerLocked("cancelled", "", now)
+	a.playbackTimerMu.Unlock()
+	return true
+}
+
+func (a *App) endOfContentPlaybackTimerMatchesLocked(targetType, targetID, fingerprint string) bool {
+	if !a.playbackTimerState.Active || a.playbackTimerState.Mode != "end" {
+		return false
+	}
+	target := a.playbackTimerTarget
+	if target.Type != targetType || target.ID == "" || target.ID != targetID {
+		return false
+	}
+	return fingerprint == "" || target.Fingerprint == "" || target.Fingerprint == fingerprint
+}
+
+func (a *App) finishEndOfContentPlaybackTimerLocked(status, message string, now time.Time) {
+	if a.playbackTimer != nil {
+		a.playbackTimer.Stop()
+		a.playbackTimer = nil
+	}
+	a.playbackTimerSeq++
+	a.playbackTimerTarget = playbackTimerTarget{}
+	a.playbackTimerState.Active = false
+	a.playbackTimerState.Status = status
+	a.playbackTimerState.RemainingSeconds = 0
+	a.playbackTimerState.Error = message
+	a.playbackTimerState.UpdatedAt = timeReference(now)
+}
+
+func (a *App) observePlaybackTimerBrowserSource(source BrowserSource) {
+	if source.PageID == "" {
+		return
+	}
+	a.playbackTimerMu.Lock()
+	if !a.playbackTimerState.Active || a.playbackTimerState.Mode != "end" || a.playbackTimerTarget.Type != "browser" || a.playbackTimerTarget.ID != source.PageID {
+		a.playbackTimerMu.Unlock()
+		return
+	}
+	expectedURL := a.playbackTimerTarget.Fingerprint
+	a.playbackTimerMu.Unlock()
+	if expectedURL != "" && source.URL != expectedURL {
+		a.failEndOfContentPlaybackTimer("browser", source.PageID, "", "原网页已切换内容，未影响新视频")
+		return
+	}
+	if source.Player != nil && strings.EqualFold(strings.TrimSpace(source.Player.Status), "ended") {
+		a.completeEndOfContentPlaybackTimer("browser", source.PageID, source.URL)
+	}
 }
 
 func (a *App) completePlaybackTimer(sequence uint64, target playbackTimerTarget) {
@@ -222,6 +369,7 @@ func (a *App) completePlaybackTimer(sequence uint64, target playbackTimerTarget)
 		return
 	}
 	a.playbackTimer = nil
+	a.playbackTimerTarget = playbackTimerTarget{}
 	a.playbackTimerState.Active = false
 	a.playbackTimerState.UpdatedAt = timeReference(now)
 	if err != nil {
@@ -336,6 +484,7 @@ func (a *App) cancelPlaybackTimer(status string) bool {
 		a.playbackTimer = nil
 	}
 	a.playbackTimerSeq++
+	a.playbackTimerTarget = playbackTimerTarget{}
 	a.playbackTimerState.Active = false
 	a.playbackTimerState.Status = status
 	a.playbackTimerState.RemainingSeconds = 0
@@ -351,6 +500,7 @@ func (a *App) stopPlaybackTimer() {
 	}
 	a.playbackTimerSeq++
 	a.playbackTimerState.Active = false
+	a.playbackTimerTarget = playbackTimerTarget{}
 	a.playbackTimerMu.Unlock()
 }
 
