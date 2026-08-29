@@ -239,6 +239,7 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 	switch method {
 	case "Play", "PlayUrl":
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
+		effectiveParams := nvaEffectivePlayParams(params, method)
 		mediaURL, title, err := s.app.resolveNVAPlayURL(params, method)
 		if err != nil {
 			s.app.logger.Printf("nva resolve play failed: %v", err)
@@ -246,7 +247,16 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 			_ = s.sendCommand("OnPlayState", map[string]any{"playState": 7})
 			return
 		}
-		if _, err := s.app.startCast(context.Background(), castStartRequest{URL: mediaURL, Title: title, Source: "哔哩必连", Mode: "media"}, "哔哩必连"); err != nil {
+		request := castStartRequest{
+			URL:           mediaURL,
+			Title:         title,
+			Source:        "哔哩必连",
+			Mode:          "media",
+			StartTime:     nvaPositiveNumberPointer(effectiveParams["seekTs"]),
+			Speed:         nvaPlaybackSpeedPointer(effectiveParams["userDesireSpeed"]),
+			SourceRefresh: newBilibiliNVARefreshSpec(effectiveParams),
+		}
+		if _, err := s.app.startCast(context.Background(), request, "哔哩必连"); err != nil {
 			s.app.logger.Printf("nva start cast failed: %v", err)
 			_ = s.sendCommand("OnPlayState", map[string]any{"playState": 7})
 			return
@@ -263,6 +273,8 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "seek", Value: nvaNumber(params["seekTs"])})
 	case "SetVolume":
 		s.app.applyDLNAVolume(context.Background(), int(nvaNumber(params["volume"])))
+	case "SwitchSpeed":
+		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "set_speed", Value: nvaNumber(params["speed"])})
 	}
 }
 
@@ -420,12 +432,97 @@ func (a *App) resolveNVAPlayURL(params map[string]any, method string) (string, s
 			return normalized, title, nil
 		}
 	}
-	if method == "PlayUrl" {
+	effectiveParams := nvaEffectivePlayParams(params, method)
+	if method == "PlayUrl" && newBilibiliNVARefreshSpec(effectiveParams) == nil {
 		return "", title, errors.New("PlayUrl 未携带可播放地址")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	return a.fetchBilibiliNVAURL(ctx, params, title)
+	return a.fetchBilibiliNVAURL(ctx, effectiveParams, title)
+}
+
+func nvaEffectivePlayParams(params map[string]any, method string) map[string]any {
+	effective := make(map[string]any, len(params)+8)
+	for key, value := range params {
+		effective[key] = value
+	}
+	if method != "PlayUrl" {
+		return effective
+	}
+	direct := strings.TrimSpace(nvaString(params["url"]))
+	if direct == "" || len(direct) > 64<<10 {
+		return effective
+	}
+	parsed, err := url.Parse(direct)
+	if err != nil {
+		return effective
+	}
+	extension := parsed.Query().Get("nva_ext")
+	if extension == "" || len(extension) > 64<<10 {
+		return effective
+	}
+	var envelope struct {
+		Content map[string]any `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(extension), &envelope); err != nil {
+		if decoded, decodeErr := url.QueryUnescape(extension); decodeErr != nil || json.Unmarshal([]byte(decoded), &envelope) != nil {
+			return effective
+		}
+	}
+	for key, value := range envelope.Content {
+		effective[key] = value
+	}
+	return effective
+}
+
+func newBilibiliNVARefreshSpec(params map[string]any) *castSourceRefreshSpec {
+	const maxParamLength = 4096
+	allowed := []string{"accessKey", "cid", "oid", "aid", "epId", "roomId", "userDesireQn"}
+	values := make(map[string]string, len(allowed))
+	for _, key := range allowed {
+		value := nvaString(params[key])
+		if value == "" || len(value) > maxParamLength || strings.ContainsAny(value, "\r\n\x00") {
+			continue
+		}
+		values[key] = value
+	}
+	objectID := firstNonEmpty(values["roomId"], values["epId"], values["oid"], values["aid"])
+	if objectID == "" || (values["cid"] == "" && values["roomId"] == "") {
+		return nil
+	}
+	return &castSourceRefreshSpec{Kind: castSourceRefreshBilibiliNVA, Label: "Bilibili", Params: values}
+}
+
+func nvaParamsFromRefresh(source *castSourceRefreshSpec) map[string]any {
+	params := make(map[string]any, len(source.Params))
+	for key, value := range source.Params {
+		params[key] = value
+	}
+	return params
+}
+
+func nvaPositiveNumberPointer(value any) *float64 {
+	number := nvaNumber(value)
+	if number <= 0 {
+		return nil
+	}
+	return &number
+}
+
+func nvaPlaybackSpeedPointer(value any) *float64 {
+	number := nvaNumber(value)
+	if number < 0.25 || number > 4 {
+		return nil
+	}
+	return &number
+}
+
+func (a *App) refreshCastSource(ctx context.Context, source *castSourceRefreshSpec, title string) (string, error) {
+	if source == nil || source.Kind != castSourceRefreshBilibiliNVA {
+		return "", errors.New("当前来源不支持自动换新地址")
+	}
+	mediaURL, _, err := a.fetchBilibiliNVAURL(ctx, nvaParamsFromRefresh(source), title)
+	return mediaURL, err
 }
 
 func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, title string) (string, string, error) {
@@ -467,9 +564,16 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 	req.Header.Set("User-Agent", "CAATV/0.1")
 	req.Header.Set("Referer", "https://www.bilibili.com/client")
 	req.Header.Set("Origin", "https://www.bilibili.com")
-	resp, err := http.DefaultClient.Do(req)
+	client := a.nvaHTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		return "", title, err
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", title, errors.New("Bilibili 取流请求超时")
+		}
+		return "", title, errors.New("Bilibili 取流网络错误")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

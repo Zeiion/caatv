@@ -24,7 +24,6 @@ func (s *audioRoutingExecutorStub) AudioRouting(context.Context) (control.AudioR
 }
 
 func TestAudioRoutingCancellationIsNotCached(t *testing.T) {
-	application := newCastTestApp(t)
 	stub := &audioRoutingExecutorStub{
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)),
 		snapshot: control.AudioRoutingSnapshot{
@@ -33,7 +32,7 @@ func TestAudioRoutingCancellationIsNotCached(t *testing.T) {
 		},
 		err: context.Canceled,
 	}
-	application.executor = stub
+	application := newCastTestAppWithExecutor(t, stub)
 
 	if _, errText := application.audioRoutingSnapshot(context.Background()); errText == "" {
 		t.Fatal("expected canceled snapshot to return an error")
@@ -52,7 +51,6 @@ func (s *audioRoutingExecutorStub) RouteAudioApplication(_ context.Context, proc
 }
 
 func TestAudioRoutingSnapshotAndAction(t *testing.T) {
-	application := newCastTestApp(t)
 	stub := &audioRoutingExecutorStub{
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)),
 		snapshot: control.AudioRoutingSnapshot{
@@ -64,7 +62,7 @@ func TestAudioRoutingSnapshotAndAction(t *testing.T) {
 			Status: "1 个输出设备 · 1 个活动应用",
 		},
 	}
-	application.executor = stub
+	application := newCastTestAppWithExecutor(t, stub)
 
 	snapshot, errText := application.audioRoutingSnapshot(context.Background())
 	if errText != "" || len(snapshot.Devices) != 1 || len(snapshot.Applications) != 1 {

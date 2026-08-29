@@ -66,6 +66,18 @@ includes("internal/app/cast.go", [
   'action == "retry_failed"',
   'action == "skip_failed"',
   'action == "cancel_recovery"',
+  'castRecoveryRefreshingSource = "refreshing_source"',
+  "SourceRefreshLabel string",
+  "func (a *App) completeCastSourceRefreshAndRetry",
+  "func temporaryCastURLAdvice",
+]);
+includes("internal/app/nva.go", [
+  "func nvaEffectivePlayParams",
+  'parsed.Query().Get("nva_ext")',
+  "func newBilibiliNVARefreshSpec",
+  "func (a *App) refreshCastSource",
+  'case "SwitchSpeed":',
+  'errors.New("Bilibili 取流网络错误")',
 ]);
 includes("internal/app/playback_rules.go", [
   "handlePlaybackRuleSession",
@@ -228,6 +240,10 @@ includes("ui/static/assets/remote-v2.js", [
 	'aria-pressed="${mode === activeMode}"',
   "function castRecoveryHTML",
   "function observeCastRecovery",
+  '"refreshing_source"',
+  "sourceRefreshLabel",
+  "地址可更新",
+  'aria-busy=\\"true\\"',
   'data-cast-control="retry_failed"',
   'data-cast-control="skip_failed"',
   'data-cast-control="cancel_recovery"',
@@ -301,8 +317,8 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=80',
-	'remote-v2.js?v=80',
+	'remote-v2.css?v=81',
+	'remote-v2.js?v=81',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -394,6 +410,10 @@ includes("ui/static/assets/desktop-v2.js", [
   "dialog.showModal()",
   "function desktopCastRecoveryHTML",
   "function observeDesktopCastRecovery",
+  '"refreshing_source"',
+  "sourceRefreshLabel",
+  "地址可更新",
+  'aria-busy=\\"true\\"',
   'data-cast-control="retry_failed"',
   'data-cast-control="skip_failed"',
   'data-cast-control="cancel_recovery"',
@@ -447,6 +467,9 @@ includes("ui/static/assets/host.js", [
   '"/api/cast/queue/undo"',
   "function renderHostCastRecovery",
   "function controlHostCastRecovery",
+  '"refreshing_source"',
+  "sourceRefreshLabel",
+  "地址可更新",
   'body: { action }',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
@@ -488,8 +511,8 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=80',
-	'desktop-v2.js?v=80',
+	'desktop-v2.css?v=81',
+	'desktop-v2.js?v=81',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -543,18 +566,18 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-  'app.css?v=80',
-  'cast.js?v=80',
+  'app.css?v=81',
+  'cast.js?v=81',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v80',
-	'remote-v2.css?v=80',
-	'remote-v2.js?v=80',
-	'app.css?v=80',
-	'host.js?v=80',
-	'desktop-v2.css?v=80',
-	'desktop-v2.js?v=80',
-	'cast.js?v=80',
+	'caatv-shell-v81',
+	'remote-v2.css?v=81',
+	'remote-v2.js?v=81',
+	'app.css?v=81',
+	'host.js?v=81',
+	'desktop-v2.css?v=81',
+	'desktop-v2.js?v=81',
+	'cast.js?v=81',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

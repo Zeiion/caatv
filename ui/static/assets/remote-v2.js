@@ -253,7 +253,8 @@
       const position = Number(cast.positionSeconds) || 0;
       const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
       const paused = cast.status === "paused";
-      const failed = cast.status === "error";
+      const recoveryBusy = ["refreshing_source", "retrying"].includes(cast?.recovery?.state);
+      const failed = cast.status === "error" || recoveryBusy;
       const canRouteCastAudio = audioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
       const audioSelector = canRouteCastAudio ? `<label class="now-output"><span>声音去向</span><select data-cast-audio-device data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${audioDeviceOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
       root.innerHTML = `
@@ -268,7 +269,7 @@
           <div class="transport">
             <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
             <button class="media-button" data-cast-control="seek_back" aria-label="后退">−10</button>
-            <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled" : ""}>${iconSVG(paused || failed ? "play" : "pause")}</button>
+            <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${recoveryBusy ? "正在恢复播放" : failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${iconSVG(paused || failed ? "play" : "pause")}</button>
             <button class="media-button" data-cast-control="seek_forward" aria-label="快进">+10</button>
             <button class="media-button" data-cast-control="queue_next" aria-label="下一条">${iconSVG("next")}</button>
           </div>
@@ -321,23 +322,28 @@
     const stateName = recovery?.state || "failed";
     const attempt = Number(recovery?.attempt) || 0;
     const maxAttempts = Number(recovery?.maxAttempts) || 2;
+    const refreshLabel = String(recovery?.sourceRefreshLabel || "").trim();
+    const busy = ["refreshing_source", "retrying"].includes(stateName);
     const seconds = recovery?.nextAt
       ? Math.max(1, Math.ceil((new Date(recovery.nextAt).getTime() - Date.now()) / 1000))
       : 0;
     let message = recovery?.message || "播放失败，可重试当前内容";
-    if (stateName === "waiting_retry" && seconds) message = `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
+    if (stateName === "waiting_retry" && seconds) message = refreshLabel
+      ? `${refreshLabel} 地址可更新，${seconds} 秒后换新并重试（${attempt}/${maxAttempts}）`
+      : `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
     if (stateName === "waiting_skip" && seconds) message = `自动恢复仍失败，${seconds} 秒后播放下一条`;
     const terminal = ["failed", "cancelled"].includes(stateName);
     const positive = ["recovered", "skipped"].includes(stateName);
     return {
       state: stateName,
       message,
-      reason: recovery?.reason || cast?.error || "",
+      reason: [recovery?.reason || cast?.error || "", recovery?.advice || ""].filter(Boolean).join(" · "),
       actor: recovery?.actor || "电脑播放器",
-      canRetry: Boolean(recovery?.canRetry || terminal || cast?.status === "error"),
-      canSkip: Boolean(recovery?.canSkip || ((terminal || cast?.status === "error") && queue.length)),
+      canRetry: Boolean(!busy && (recovery?.canRetry || terminal || cast?.status === "error")),
+      canSkip: Boolean(!busy && (recovery?.canSkip || ((terminal || cast?.status === "error") && queue.length))),
       canCancel: Boolean(recovery?.canCancel),
       terminal,
+      busy,
       positive,
       updatedAt: recovery?.updatedAt || cast?.updatedAt || "",
     };
@@ -997,10 +1003,11 @@
     const kind = context.kind;
     if (kind === "player") {
       const paused = state.data?.cast?.status === "paused";
-      const failed = state.data?.cast?.status === "error";
+      const recoveryBusy = ["refreshing_source", "retrying"].includes(state.data?.cast?.recovery?.state);
+      const failed = state.data?.cast?.status === "error" || recoveryBusy;
       const position = Number(state.data.cast.positionSeconds) || 0;
       const duration = Number(state.data.cast.durationSeconds) || 0;
-      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}" ${failed ? "disabled" : ""}>${failed ? "等待处理" : paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back">快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward">快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${recoveryBusy ? "正在恢复" : failed ? "等待处理" : paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back">快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward">快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };

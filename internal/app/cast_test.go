@@ -3255,6 +3255,11 @@ func TestCastReceiverWatchdogRecoversDeadReceiver(t *testing.T) {
 
 func newCastTestApp(t *testing.T) *App {
 	t.Helper()
+	return newCastTestAppWithExecutor(t, control.NewNoopExecutor(log.New(io.Discard, "", 0)))
+}
+
+func newCastTestAppWithExecutor(t *testing.T, executor control.Executor) *App {
+	t.Helper()
 	stateStore, err := store.New(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatalf("store: %v", err)
@@ -3263,7 +3268,7 @@ func newCastTestApp(t *testing.T) *App {
 		Addr:       "127.0.0.1:4545",
 		DeviceName: "CAATV Test",
 		Store:      stateStore,
-		Executor:   control.NewNoopExecutor(log.New(io.Discard, "", 0)),
+		Executor:   executor,
 		Logger:     log.New(io.Discard, "", 0),
 		Assets:     ui.Files,
 	})

@@ -804,4 +804,14 @@
 - [x] 列表循环不会把已判定失败的内容再次放回队尾，避免坏链接形成无限故障循环。
 - [x] 完成 29 组前端契约、Go / Rust 全量回归、三端实页响应式、跨设备重试 / 跳过和 0 控制台错误验收。
 - [x] 升级 Service Worker 与静态资源至 v80，构建并覆盖安装 Desktop 0.1.10，确认正式服务、DLNA / DIAL、FCast、Bonjour 与 mpv 正常。
-- [ ] 下一轮候选：为 Bilibili / 抖音带签名且已过期的媒体 URL 保存原页面信息，失败时先重新解析链接，再进入重试 / 跳过流程。
+- [x] 下一轮候选：Bilibili NVA 已保存可刷新内容上下文，并在重试前换新签名地址；DLNA / 抖音当前只收到临时媒体 URL，缺少内容 ID 与授权上下文时明确引导回手机 App 重新投屏，不伪造不可用的刷新。
+
+## 2026-08-30 Bilibili 临时播放地址换新与来源感知恢复（v81）
+
+- [x] 解析 NVA `PlayUrl` 的 `nva_ext.content`，仅在内存保留允许字段 `accessKey / cid / oid / aid / epId / roomId / userDesireQn`；不进入队列 JSON、持久化状态或普通错误日志。
+- [x] Bilibili 播放失败后先进入所有设备共享的 `refreshing_source`，请求新的 TV 播放地址，再以同一 Cast ID、当前进度和待播队列执行 reload；刷新失败安全回退旧地址并给出手机重投路径。
+- [x] NVA 首次播放支持 `seekTs`、`userDesireSpeed`，并补充 `SwitchSpeed` 控制；自动刷新与手动刷新均异步执行，刷新 / 重试期间拒绝重复恢复动作。
+- [x] DLNA 来源的抖音 / Bilibili 临时 URL 在无法恢复时显示“回到手机 App 重新投屏”，不把播放器重试误说成源地址已刷新。
+- [x] Remote、Desktop、Host 复用原恢复卡，显示来源换新状态与建议；换新 / reload 期间主播放键使用真实 disabled + `aria-busy`，继续保持黑色 + 绿色和至少 44px 操作目标。
+- [x] 修复 Windows 测试中后台播放观察器与测试直接替换执行器造成的接口并发撕裂，改为创建 App 前注入测试执行器；Go 全仓测试恢复稳定通过。
+- [x] 完成 30 组前端契约、Go / Rust 全量回归、真实 Desktop 失败卡与手机宽度恢复卡浏览器验收；升级 static v81，构建、静默覆盖安装并启动 Desktop 0.1.11。

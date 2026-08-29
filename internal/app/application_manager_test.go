@@ -33,14 +33,13 @@ func (s *applicationManagerExecutorStub) ControlApplication(_ context.Context, p
 }
 
 func TestRunningApplicationsSnapshotAndCloseAction(t *testing.T) {
-	application := newCastTestApp(t)
 	stub := &applicationManagerExecutorStub{
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)),
 		applications: []control.RunningApplicationInfo{{
 			ProcessID: 42, ProcessName: "notepad.exe", Title: "notes.txt - Notepad", WindowTitles: []string{"notes.txt - Notepad"}, WindowCount: 1,
 		}},
 	}
-	application.executor = stub
+	application := newCastTestAppWithExecutor(t, stub)
 
 	applications, errText := application.runningApplicationsSnapshot(context.Background())
 	if errText != "" || len(applications) != 1 || applications[0].ProcessID != 42 {
@@ -57,8 +56,7 @@ func TestRunningApplicationsSnapshotAndCloseAction(t *testing.T) {
 }
 
 func TestApplicationActionRequiresConfirmation(t *testing.T) {
-	application := newCastTestApp(t)
-	application.executor = &applicationManagerExecutorStub{Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0))}
+	application := newCastTestAppWithExecutor(t, &applicationManagerExecutorStub{Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0))})
 	if err := application.performAction(context.Background(), actionRequest{
 		Type: "application", Action: "force_kill", TargetID: "42", Text: "notepad.exe",
 	}); err == nil {
@@ -67,12 +65,11 @@ func TestApplicationActionRequiresConfirmation(t *testing.T) {
 }
 
 func TestRunningApplicationCancellationIsNotCached(t *testing.T) {
-	application := newCastTestApp(t)
 	stub := &applicationManagerExecutorStub{
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)),
 		err:      context.Canceled,
 	}
-	application.executor = stub
+	application := newCastTestAppWithExecutor(t, stub)
 	if _, errText := application.runningApplicationsSnapshot(context.Background()); errText == "" {
 		t.Fatal("expected cancellation error")
 	}
@@ -85,11 +82,10 @@ func TestRunningApplicationCancellationIsNotCached(t *testing.T) {
 }
 
 func TestApplicationActionPropagatesExecutorError(t *testing.T) {
-	application := newCastTestApp(t)
-	application.executor = &applicationManagerExecutorStub{
+	application := newCastTestAppWithExecutor(t, &applicationManagerExecutorStub{
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)),
 		err:      errors.New("protected"),
-	}
+	})
 	if err := application.performAction(context.Background(), actionRequest{
 		Type: "application", Action: "close", TargetID: "42", Text: "app.exe", Confirm: true,
 	}); err == nil || err.Error() != "protected" {

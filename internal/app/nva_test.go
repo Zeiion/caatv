@@ -2,16 +2,26 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type nvaRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn nvaRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
 
 func TestNVAServiceAndDirectPlayURL(t *testing.T) {
 	t.Parallel()
@@ -41,6 +51,197 @@ func TestNVAServiceAndDirectPlayURL(t *testing.T) {
 	if err != nil || mediaURL != "https://example.com/video.m3u8?nva_ext=test" || title != "NVA sample" {
 		t.Fatalf("direct NVA URL=%q title=%q err=%v", mediaURL, title, err)
 	}
+}
+
+func TestNVAPlayURLExtractsRefreshContextAndPlaybackPreferences(t *testing.T) {
+	t.Parallel()
+
+	extension, err := json.Marshal(map[string]any{
+		"content": map[string]any{
+			"accessKey":       "secret-access-key",
+			"aid":             "1234",
+			"cid":             "5678",
+			"epId":            "9012",
+			"userDesireQn":    "112",
+			"seekTs":          42.5,
+			"userDesireSpeed": 1.5,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := "https://upos-sz-mirror.example.com/video.m4s?" + url.Values{"nva_ext": {string(extension)}}.Encode()
+	effective := nvaEffectivePlayParams(map[string]any{
+		"url":   direct,
+		"title": "测试番剧",
+	}, "PlayUrl")
+	refresh := newBilibiliNVARefreshSpec(effective)
+	if refresh == nil || refresh.Kind != castSourceRefreshBilibiliNVA || refresh.Label != "Bilibili" {
+		t.Fatalf("missing NVA refresh context: %+v", refresh)
+	}
+	if refresh.Params["accessKey"] != "secret-access-key" || refresh.Params["cid"] != "5678" || refresh.Params["epId"] != "9012" || refresh.Params["userDesireQn"] != "112" {
+		t.Fatalf("unexpected NVA refresh parameters: %+v", refresh.Params)
+	}
+	seek := nvaPositiveNumberPointer(effective["seekTs"])
+	speed := nvaPlaybackSpeedPointer(effective["userDesireSpeed"])
+	if seek == nil || *seek != 42.5 || speed == nil || *speed != 1.5 {
+		t.Fatalf("playback preferences seek=%v speed=%v", seek, speed)
+	}
+}
+
+func TestBilibiliNVAPlaybackFailureRefreshesURLBeforeRetry(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	requestStarted := make(chan url.Values, 1)
+	releaseRequest := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(releaseRequest) })
+	application.nvaHTTPClient = &http.Client{Transport: nvaRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requestStarted <- req.URL.Query()
+		select {
+		case <-releaseRequest:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"code": 0,
+				"data": {"durl": [{"url": "https://fresh.example.com/episode.mp4?deadline=2"}]}
+			}`)),
+			Request: req,
+		}, nil
+	})}
+
+	initial, err := application.startCast(context.Background(), castStartRequest{
+		URL:       "https://old.example.com/episode.mp4?deadline=1",
+		Title:     "NVA Episode",
+		Source:    "哔哩必连",
+		Mode:      "media",
+		StartTime: float64Pointer(33),
+		SourceRefresh: &castSourceRefreshSpec{
+			Kind:  castSourceRefreshBilibiliNVA,
+			Label: "Bilibili",
+			Params: map[string]string{
+				"accessKey":    "secret-access-key",
+				"aid":          "1234",
+				"cid":          "5678",
+				"epId":         "9012",
+				"userDesireQn": "112",
+			},
+		},
+	}, "哔哩必连")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "error", "error": "HTTP 403", "positionSeconds": 87,
+	})
+	var failed CastStatus
+	decodeCastTestJSON(t, failure.Body, &failed)
+	if failure.Code != http.StatusOK || failed.Recovery == nil || failed.Recovery.SourceRefreshState != castSourceRefreshAvailable {
+		t.Fatalf("refreshable failure status=%d cast=%+v", failure.Code, failed)
+	}
+	if !application.executeAutomaticCastRetry(initial.ID, 1) {
+		t.Fatal("automatic retry did not begin source refresh")
+	}
+
+	var query url.Values
+	select {
+	case query = <-requestStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Bilibili refresh request did not start")
+	}
+	refreshing := application.currentCastStatus()
+	if refreshing.Recovery == nil || refreshing.Recovery.State != castRecoveryRefreshingSource || refreshing.Recovery.SourceRefreshState != castSourceRefreshing {
+		t.Fatalf("missing shared source-refresh state: %+v", refreshing)
+	}
+	if refreshing.Recovery.CanRetry || refreshing.Recovery.CanSkip || refreshing.Recovery.CanCancel {
+		t.Fatalf("refreshing source must not expose duplicate recovery actions: %+v", refreshing.Recovery)
+	}
+	serialized, err := json.Marshal(refreshing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "secret-access-key") {
+		t.Fatalf("NVA access key leaked into cast status: %s", serialized)
+	}
+	busyRetry := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "retry_failed"})
+	if busyRetry.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate retry should be rejected while refreshing: status=%d body=%s", busyRetry.Code, busyRetry.Body.String())
+	}
+
+	if query.Get("access_key") != "secret-access-key" || query.Get("cid") != "5678" || query.Get("object_id") != "9012" || query.Get("playurl_type") != "2" || query.Get("qn") != "112" || query.Get("sign") == "" {
+		t.Fatalf("unexpected Bilibili refresh query: %v", query)
+	}
+	releaseOnce.Do(func() { close(releaseRequest) })
+	deadline := time.Now().Add(2 * time.Second)
+	var retrying CastStatus
+	for time.Now().Before(deadline) {
+		retrying = application.currentCastStatus()
+		if retrying.Recovery != nil && retrying.Recovery.State == castRecoveryRetrying && retrying.Recovery.SourceRefreshState == castSourceRefreshed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if retrying.URL != "https://fresh.example.com/episode.mp4?deadline=2" || retrying.Command != "reload" || retrying.CommandValue != 87 || retrying.ID != initial.ID || retrying.Recovery == nil || retrying.Recovery.SourceRefreshState != castSourceRefreshed {
+		t.Fatalf("unexpected refreshed retry status: %+v", retrying)
+	}
+	recovered := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "playing", "positionSeconds": 88,
+	})
+	var restored CastStatus
+	decodeCastTestJSON(t, recovered.Body, &restored)
+	if recovered.Code != http.StatusOK || restored.Recovery == nil || restored.Recovery.State != castRecoveryRecovered || !strings.Contains(restored.Recovery.Message, "地址已更新") {
+		t.Fatalf("refreshed playback did not close recovery: status=%d cast=%+v", recovered.Code, restored)
+	}
+}
+
+func TestBilibiliNVARefreshNetworkErrorDoesNotLeakAccessKey(t *testing.T) {
+	t.Parallel()
+	application := newCastTestApp(t)
+	application.nvaHTTPClient = &http.Client{Transport: nvaRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("request failed for " + req.URL.String())
+	})}
+	_, err := application.refreshCastSource(context.Background(), &castSourceRefreshSpec{
+		Kind: castSourceRefreshBilibiliNVA,
+		Params: map[string]string{
+			"accessKey": "secret-access-key",
+			"cid":       "5678",
+			"oid":       "1234",
+		},
+	}, "测试视频")
+	if err == nil || strings.Contains(err.Error(), "secret-access-key") || err.Error() != "Bilibili 取流网络错误" {
+		t.Fatalf("unsafe refresh error: %v", err)
+	}
+}
+
+func TestDLNATemporaryURLAddsReprojectAdvice(t *testing.T) {
+	t.Parallel()
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	initial, err := application.startCast(context.Background(), castStartRequest{
+		URL:    "https://v26-dy-o-abtest.zjcdn.com/video/tos/cn/tos-cn-ve-15/?dy_q=temporary-signature",
+		Title:  "抖音视频",
+		Source: "DLNA",
+		Mode:   "media",
+	}, "DLNA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "error", "error": "HTTP 403",
+	})
+	var failed CastStatus
+	decodeCastTestJSON(t, failure.Body, &failed)
+	if failure.Code != http.StatusOK || failed.Recovery == nil || failed.Recovery.SourceRefreshLabel != "" || !strings.Contains(failed.Recovery.Advice, "手机 App 重新投屏") {
+		t.Fatalf("missing temporary URL guidance: status=%d cast=%+v", failure.Code, failed)
+	}
+}
+
+func float64Pointer(value float64) *float64 {
+	return &value
 }
 
 func TestNVAFrameCodec(t *testing.T) {

@@ -2421,3 +2421,47 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、FCast v3、mpv 均可用；安装态 Desktop 与 Service Worker 加载 v80。 |
 
 状态机、故障边界、三端 UX、实测尺寸和后续候选见 `exp/playback-failure-recovery-2026-08-30.md`。
+
+## 2026-08-30 Bilibili 临时播放地址换新、v81 / Desktop 0.1.11
+
+实现内容：
+
+- Bilibili Nirvana / NVA 现在解析 `PlayUrl` 的 `nva_ext.content`，在内存保留刷新所需的内容 ID、授权与清晰度字段。首次播放同步应用 `seekTs`、`userDesireSpeed`，并支持 `SwitchSpeed`。
+- 播放失败后，自动恢复或任一设备手动重试会先进入共享 `refreshing_source`，向 Bilibili TV 取流接口换新 URL，再以相同 Cast ID 和当前进度 reload；新地址失败时保留旧地址并继续既有恢复流程。
+- 刷新上下文不进入队列 JSON、持久化状态或普通错误日志；网络错误不会回显携带 `accessKey` 的请求 URL。刷新期间拒绝重复恢复动作。
+- DLNA 下发的抖音 / Bilibili 临时 URL 缺少可验证的刷新上下文时，不声称已换新；三端提示用户回到手机 App 重新投屏。
+- Remote、Desktop、Host 复用原恢复卡显示来源、换新状态和建议；换新 / reload 期间主播放键使用真实 disabled 与 `aria-busy`，继续使用黑色 + 绿色。
+- 修复 Windows 测试在后台观察器运行后直接替换执行器造成的 Go 接口并发撕裂；测试执行器改为 App 创建前注入，全量测试恢复稳定。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.11_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 通过，1.664s；30 组契约通过，Remote JS 129、Remote CSS 44、Desktop JS 96、Desktop CSS 30、Host JS 52；三份主 JavaScript 语法通过。 |
+| Go 全量回归 | 通过，3.915s；`cmd/caatv-server` 0.320s、`internal/app` 2.496s、`internal/control` 0.276s、`internal/store` 0.275s。此前两次 Windows access violation 定位为测试替换执行器的并发撕裂，改为构造前注入后消失。 |
+| Bilibili 刷新 | `nva_ext` 提取、签名参数、阻塞期间共享忙碌状态、重复重试拒绝、同 ID / 87s reload、恢复完成、网络错误脱敏全部通过。 |
+| DLNA 边界 | 抖音临时 URL 的 403 恢复卡明确显示手机重新投屏建议；不生成虚假的来源刷新状态。 |
+| Rust / release | Desktop 0.1.11 的 1 项测试通过，测试编译 4.26s；release 编译 20.13s，完整 NSIS 29.169s。 |
+| race 尝试 | 当前环境 `CGO_ENABLED=0` 且无 gcc / clang，`go test -race` 在启动前退出；已记录，未阻塞其他全量与阻塞 transport 并发测试。 |
+| go vet | 本轮新增代码无 vet 问题；全仓仍有既存 `internal/control/windows.go:1313` Windows monitor callback `unsafe.Pointer` 提示。 |
+| Desktop 实页 | 1280×800 真实 DLNA 403：原因、手机重投建议、disabled 主播放键与单一恢复动作均正确。 |
+| 手机宽度 QA | 390×844 的 Bilibili 换新中和 DLNA 永久失败两种恢复卡均无横向溢出，长说明自然换行，操作目标至少 44px。 |
+| Tauri / NSIS | 0.1.11；8,280,793 bytes；SHA-256 `E55DCE12F5A9B4EDA586166297BD2AD62594E12231E9964AFD903AF14531F8BA`；静默安装 exit 0，3.557s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.11，23,376,896 bytes；PID 214080，已启动。 |
+| 已安装服务 | PID 206940；14,373,376 bytes；SHA-256 `2D2C2950C57A2A27A7D2C91BF08F19A06617E4FDD3A723BD2678533E3EBB4858`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、Bilibili NVA、FCast v3、mpv 可用；Remote、Desktop、Host 与 Service Worker 均加载 v81。 |
+
+协议依据、状态机、安全边界、失败记录和浏览器验收见 `exp/bilibili-source-refresh-2026-08-30.md`。

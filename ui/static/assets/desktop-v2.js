@@ -706,7 +706,8 @@
     const duration = Number(cast.durationSeconds) || 0;
     const progress = duration ? Math.min(100, position / duration * 100) : 0;
     const paused = cast.status === "paused";
-    const failed = cast.status === "error";
+    const recoveryBusy = ["refreshing_source", "retrying"].includes(cast?.recovery?.state);
+    const failed = cast.status === "error" || recoveryBusy;
     const canRouteCastAudio = desktopAudioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
     const audioSelector = canRouteCastAudio ? `<label class="desktop-cast-output"><span>声音去向</span><select data-desktop-cast-audio data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${desktopAudioOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
     return `
@@ -721,7 +722,7 @@
           <div class="transport">
             <button class="media-control" data-cast-control="previous" title="上一集" aria-label="上一集">↶</button>
             <button class="media-control" data-cast-control="seek_back" title="快退 10 秒" aria-label="快退 10 秒">−10</button>
-            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled" : ""}>${paused || failed ? "▶" : "Ⅱ"}</button>
+            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${recoveryBusy ? "正在恢复播放" : failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${paused || failed ? "▶" : "Ⅱ"}</button>
             <button class="media-control" data-cast-control="seek_forward" title="快进 10 秒" aria-label="快进 10 秒">+10</button>
             <button class="media-control" data-cast-control="queue_next" title="下一集" aria-label="下一集">→</button>
           </div>
@@ -744,23 +745,28 @@
     const stateName = recovery?.state || "failed";
     const attempt = Number(recovery?.attempt) || 0;
     const maxAttempts = Number(recovery?.maxAttempts) || 2;
+    const refreshLabel = String(recovery?.sourceRefreshLabel || "").trim();
+    const busy = ["refreshing_source", "retrying"].includes(stateName);
     const seconds = recovery?.nextAt
       ? Math.max(1, Math.ceil((new Date(recovery.nextAt).getTime() - Date.now()) / 1000))
       : 0;
     let message = recovery?.message || "播放失败，可重试当前内容";
-    if (stateName === "waiting_retry" && seconds) message = `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
+    if (stateName === "waiting_retry" && seconds) message = refreshLabel
+      ? `${refreshLabel} 地址可更新，${seconds} 秒后换新并重试（${attempt}/${maxAttempts}）`
+      : `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
     if (stateName === "waiting_skip" && seconds) message = `自动恢复仍失败，${seconds} 秒后播放下一条`;
     const terminal = ["failed", "cancelled"].includes(stateName);
     const positive = ["recovered", "skipped"].includes(stateName);
     return {
       state: stateName,
       message,
-      reason: recovery?.reason || cast?.error || "",
+      reason: [recovery?.reason || cast?.error || "", recovery?.advice || ""].filter(Boolean).join(" · "),
       actor: recovery?.actor || "电脑播放器",
-      canRetry: Boolean(recovery?.canRetry || terminal || cast?.status === "error"),
-      canSkip: Boolean(recovery?.canSkip || ((terminal || cast?.status === "error") && queue.length)),
+      canRetry: Boolean(!busy && (recovery?.canRetry || terminal || cast?.status === "error")),
+      canSkip: Boolean(!busy && (recovery?.canSkip || ((terminal || cast?.status === "error") && queue.length))),
       canCancel: Boolean(recovery?.canCancel),
       terminal,
+      busy,
       positive,
       updatedAt: recovery?.updatedAt || cast?.updatedAt || "",
     };

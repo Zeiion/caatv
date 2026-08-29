@@ -969,23 +969,28 @@ function hostCastRecoveryModel(cast = {}, queue = {}) {
   const state = recovery?.state || "failed";
   const attempt = Number(recovery?.attempt) || 0;
   const maxAttempts = Number(recovery?.maxAttempts) || 2;
+  const refreshLabel = String(recovery?.sourceRefreshLabel || "").trim();
+  const busy = ["refreshing_source", "retrying"].includes(state);
   const seconds = recovery?.nextAt
     ? Math.max(1, Math.ceil((new Date(recovery.nextAt).getTime() - Date.now()) / 1000))
     : 0;
   let message = recovery?.message || "播放失败，可重试当前内容";
-  if (state === "waiting_retry" && seconds) message = `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
+  if (state === "waiting_retry" && seconds) message = refreshLabel
+    ? `${refreshLabel} 地址可更新，${seconds} 秒后换新并重试（${attempt}/${maxAttempts}）`
+    : `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
   if (state === "waiting_skip" && seconds) message = `自动恢复仍失败，${seconds} 秒后播放下一条`;
   const terminal = ["failed", "cancelled"].includes(state);
   const positive = ["recovered", "skipped"].includes(state);
   return {
     state,
     message,
-    reason: recovery?.reason || cast?.error || "",
+    reason: [recovery?.reason || cast?.error || "", recovery?.advice || ""].filter(Boolean).join(" · "),
     actor: recovery?.actor || "电脑播放器",
-    canRetry: Boolean(recovery?.canRetry || terminal || cast?.status === "error"),
-    canSkip: Boolean(recovery?.canSkip || ((terminal || cast?.status === "error") && items.length)),
+    canRetry: Boolean(!busy && (recovery?.canRetry || terminal || cast?.status === "error")),
+    canSkip: Boolean(!busy && (recovery?.canSkip || ((terminal || cast?.status === "error") && items.length))),
     canCancel: Boolean(recovery?.canCancel),
     terminal,
+    busy,
     positive,
     updatedAt: recovery?.updatedAt || cast?.updatedAt || "",
   };

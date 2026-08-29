@@ -112,6 +112,7 @@ type App struct {
 	castReceiverRelaunchAt    time.Time
 	castPrepared              preparedCastStart
 	castRecoveryTimer         *time.Timer
+	nvaHTTPClient             *http.Client
 	mpv                       *mpvBackend
 	browserMu                 sync.RWMutex
 	browserSource             BrowserSource
@@ -581,6 +582,7 @@ func New(opts Options) (*App, error) {
 		fcastSessions:          map[*fcastSession]struct{}{},
 		fcastUpdate:            make(chan struct{}, 1),
 		castQueuePlaybackMode:  opts.Store.CastQueuePlaybackMode(),
+		nvaHTTPClient:          http.DefaultClient,
 	}
 	app.mpv = newMPVBackend(app)
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
