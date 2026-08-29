@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1412,6 +1413,51 @@ func TestCastQueueReorderMovesItems(t *testing.T) {
 	decodeCastTestJSON(t, next.Body, &played)
 	if played.Cast.Title != "Third" {
 		t.Fatalf("reordered first item should play next: %+v", played)
+	}
+}
+
+func TestCastQueueMoveUpdatesOneItemAtomically(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	var queue CastQueueResponse
+	for _, title := range []string{"First", "Second", "Third"} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url": "https://example.com/" + strings.ToLower(title) + ".mp4", "title": title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+
+	move := func(id string, action string) {
+		t.Helper()
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": id, "action": action})
+		if response.Code != http.StatusOK {
+			t.Fatalf("move %s status=%d body=%s", action, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	thirdID := queue.Items[2].ID
+	move(thirdID, "first")
+	if got := []string{queue.Items[0].Title, queue.Items[1].Title, queue.Items[2].Title}; !slices.Equal(got, []string{"Third", "First", "Second"}) {
+		t.Fatalf("move first=%v", got)
+	}
+	move(thirdID, "down")
+	move(thirdID, "up")
+	if got := []string{queue.Items[0].Title, queue.Items[1].Title, queue.Items[2].Title}; !slices.Equal(got, []string{"Third", "First", "Second"}) {
+		t.Fatalf("move down/up=%v", got)
+	}
+
+	boundary := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "up"})
+	if boundary.Code != http.StatusOK {
+		t.Fatalf("boundary move status=%d body=%s", boundary.Code, boundary.Body.String())
+	}
+	invalid := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "sideways"})
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid move status=%d body=%s", invalid.Code, invalid.Body.String())
 	}
 }
 

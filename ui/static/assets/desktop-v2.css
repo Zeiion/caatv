@@ -215,6 +215,8 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .side-stack { display: grid; align-content: start; gap: 13px; }
 .side-panel { padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .side-panel h3 { margin: 0 0 16px; }
+.side-panel-heading { min-height: 44px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.side-panel-heading h3 { margin: 0; }
 .side-actions { display: grid; grid-template-columns: repeat(2,1fr); gap: 8px; }
 .side-actions button { min-height: 47px; border: 0; border-radius: 14px; background: var(--surface-2); font-weight: 700; }
 .list { display: grid; gap: 8px; }
@@ -226,6 +228,20 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .list-button { flex: none; min-height: 44px; padding: 0 13px; border-radius: 12px; background: var(--surface-3); }
 .list-actions { flex: none; display: flex; gap: 8px; }
 .list-actions .list-button.primary { background: var(--primary); color: var(--primary-ink); }
+.queue-primary-actions { align-items: center; }
+.queue-clear { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 700; }
+.queue-dialog { width: min(460px,calc(100% - 40px)); max-width: none; margin: auto; padding: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px rgba(0,0,0,.54); }
+.queue-dialog::backdrop { background: rgba(0,0,0,.62); backdrop-filter: blur(3px); }
+.queue-sheet { padding: 20px; }
+.queue-sheet-head { min-height: 62px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.queue-sheet-head > span { min-width: 0; display: grid; gap: 4px; }
+.queue-sheet-head small { color: var(--muted); font-size: 11px; }
+.queue-sheet-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+.queue-sheet-head > button { min-width: 52px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface-3); color: var(--muted); font-weight: 700; }
+.queue-sheet-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.queue-sheet-actions button { min-height: 52px; padding: 0 12px; border: 0; border-radius: 11px; background: var(--surface-2); font-weight: 750; }
+.queue-sheet-actions button:disabled { cursor: default; opacity: .34; }
+.queue-sheet-actions button.danger { color: var(--red); background: rgba(255,69,58,.08); }
 .empty { padding: 40px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--muted); text-align: center; }
 .qr-layout { display: grid; grid-template-columns: minmax(0,1fr) 310px; gap: 16px; }
 .device-hero { min-height: 420px; padding: 45px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); display: flex; flex-direction: column; justify-content: space-between; }
@@ -292,6 +308,10 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .transport { gap: 6px; }
   .media-control { width: 48px; height: 48px; }
   .media-control.main { width: 56px; height: 56px; }
+  .list-row { flex-wrap: wrap; }
+  .queue-primary-actions { flex: 1 0 100%; justify-content: flex-end; padding-left: 48px; }
+  .queue-dialog { width: 100%; margin: auto auto 0; border-bottom: 0; border-radius: 20px 20px 0 0; }
+  .queue-sheet { padding-bottom: max(20px,env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

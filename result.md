@@ -2061,3 +2061,42 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 接收器能力 | Windows 执行器；SSDP、Bonjour、FCast v3 和 mpv 均可用；`/remote`、`/desktop` 与 Service Worker 均确认加载 v67 |
 
 设计语义、续播状态规则、手势阈值和后续候选见 `exp/native-now-playing-resume-gestures-2026-08-30.md`。
+
+## 2026-08-30 多设备待播队列管理、v68 / Desktop 0.1.2
+
+实现内容：
+
+- Remote 与 Desktop 在原待播列表内增加“播放 + 管理”，二级面板提供设为下一条、上移、下移、移出与清空；没有新增页面、导航项或常驻工具栏。
+- 服务端新增按条目 ID 的原子移动接口。每次都在锁内读取主机最新顺序，多个手机或桌面端连续操作时不会提交过期完整队列覆盖其他设备。
+- 首尾无效动作使用真正的 `disabled`；异步期间锁定同一区域控件并刷新主机状态。UI 保持 `#0B0B0C` 黑色、`#32D583` 绿色主色和 44px 以上触控目标。
+- 当前播放卡原有播放 / 暂停、上一集 / 下一集、±10 秒、±30 秒、进度、倍速与播放器全屏不变；本轮把“当前播放”和“接下来”职责分开收口。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestCastQueue(Move|Reorder|Clear)' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.2_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 队列定向回归 | 原子移动、完整重排与清空用例通过；覆盖 first / up / down、首尾幂等与非法动作。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.273s、`internal/app` 2.260s、`internal/control` 0.230s、`internal/store` 0.232s。 |
+| CSS 与前端契约 | Tailwind 构建通过；26 组契约通过，Remote 95、Remote CSS 34、Desktop 62、Desktop CSS 21，三份主 JavaScript 语法通过。 |
+| Rust | `cargo test` 1 项通过，内嵌 sidecar 继续使用稳定防火墙路径。 |
+| Remote 375×812 / 812×375 | 无横向溢出；播放 / 管理 44px 高；竖屏贴底面板 360×207px，横屏居中面板 460×208px，动作 52px 高。 |
+| Desktop 1280×720 / 375×812 / 812×375 | 三种尺寸均无横向溢出；播放 / 管理 58×44px；竖屏贴底面板 360×215px，桌面 / 横屏面板 460×216px；控制台 0 warning / error。 |
+| 实际队列闭环 | Remote 成功执行设为下一条、下移和移出；Desktop 成功设为下一条；边界动作正确禁用并且主机顺序实时一致。 |
+| Tauri / NSIS | 0.1.2 release 构建通过；NSIS 8,210,193 bytes，SHA-256 `58B5DD2BCE61D93E8F4B9D81ECBE1CE2F542420E5B941FD8DB3FBA4DC90D9A17`。 |
+| 已安装桌面壳 | FileVersion 0.1.2，23,126,528 bytes；PID 180284，正常响应。 |
+| 已安装服务 | PID 174568；14,123,008 bytes，SHA-256 `DD1CF0E5AB581BA7E6CB70CD550B7F60452F3503F09C5F33C48E8C4B0EE463B3`，与打包输入一致；TCP 4545 / 46899 均由该进程监听。 |
+| 接收器与资源 | FCast、mpv、SSDP、局域网发现均可用；`/remote`、`/desktop` 与 Service Worker 均确认加载 v68；安装态移动接口返回预期 400 校验结果。 |
+
+并发语义、响应式尺寸与后续功能候选见 `exp/multi-device-queue-management-2026-08-30.md`。

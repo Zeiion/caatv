@@ -948,7 +948,7 @@
     const browserSection = kind === "video" || kind === "browser_player" ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button></div></section>` : "";
     const mediaTitle = kind === "player" || kind === "video" || kind === "media_session" ? "其他媒体" : "媒体播放";
     const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>浏览器与应用</span></div><div class="control-grid media-control-grid"><button data-action-type="media" data-action="previous">上一项</button><button class="primary-control" data-action-type="media" data-action="play_pause">播放 / 暂停</button><button data-action-type="media" data-action="next">下一项</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></section>`;
-    const queueSection = queue.length ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放列表</h3><span>${queue.length} 条待播</span></div><div class="remote-queue">${queue.slice(0, 6).map((item, index) => `<article><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span><button class="list-action" data-cast-item-kind="queue" data-item-id="${escapeHTML(item.id)}">播放</button></article>`).join("")}</div></section>` : "";
+    const queueSection = queue.length ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放列表</h3><span>${queue.length} 条待播</span></div><div class="remote-queue">${queue.slice(0, 6).map((item, index) => `<article><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span>${queueActionsHTML(item, index, queue.length)}</article>`).join("")}</div></section>` : "";
     return `<div class="common-controls">${browserSourceSection}${sessionSection}${screenSection}${browserSection}${mediaSection}${queueSection}</div>`;
   }
 
@@ -984,17 +984,24 @@
   }
 
   function collectionHTML(title, items, kind) {
-    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2></div><div class="collection-list">${items.map((item, index) => {
+    const headerAction = kind === "queue" ? `<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button>` : "";
+    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div><div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
       const meta = [item.source || shortURL(item.url), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
       const attrs = `data-cast-item-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
       const actions = kind === "queue"
-        ? `<button class="list-action" ${attrs}>播放</button>`
+        ? queueActionsHTML(item, index, items.length)
         : resume
           ? `<span class="list-actions"><button class="list-action" ${attrs} data-cast-start-time="0" aria-label="从头播放${escapeHTML(item.title || shortURL(item.url))}">从头</button><button class="list-action primary" ${attrs} data-cast-start-time="${resume}" aria-label="从 ${formatTime(resume)} 继续播放${escapeHTML(item.title || shortURL(item.url))}">继续</button></span>`
           : `<button class="list-action" ${attrs}>再播</button>`;
       return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
     }).join("")}</div></section>`;
+  }
+
+  function queueActionsHTML(item, index, total) {
+    const id = escapeHTML(item.id || "");
+    const title = escapeHTML(item.title || shortURL(item.url));
+    return `<span class="list-actions queue-primary-actions"><button class="list-action primary" data-cast-item-kind="queue" data-item-id="${id}">播放</button><button class="list-action" type="button" data-queue-menu="${id}" aria-haspopup="dialog" aria-controls="queueManageDialog" aria-label="管理 ${title}">管理</button></span>`;
   }
 
   function resumePoint(item = {}) {
@@ -1192,6 +1199,55 @@
       controls.forEach((control) => { control.disabled = false; });
       button.removeAttribute("aria-busy");
     }
+  }
+
+  async function manageCastQueue(button) {
+    const action = button.dataset.queueAction || "";
+    if (action === "clear" && !window.confirm("清空全部待播内容？\n\n当前正在播放的内容不会停止。")) return;
+    const scope = button.closest(".collection, .remote-control-group") || document;
+    const controls = $$('button[data-queue-action], button[data-cast-item-kind="queue"]', scope);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    vibrate();
+    try {
+      const requestOptions = { method: "POST" };
+      let path = "/api/cast/queue/move";
+      if (action === "remove") path = "/api/cast/queue/remove";
+      if (action === "clear") path = "/api/cast/queue/clear";
+      if (action !== "clear") requestOptions.body = JSON.stringify(action === "remove"
+        ? { id: button.dataset.queueId || "" }
+        : { id: button.dataset.queueId || "", action });
+      await request(path, requestOptions);
+      $("#queueManageDialog")?.close();
+      showToast(({ first: "已设为下一条", up: "已上移", down: "已下移", remove: "已移出队列", clear: "待播队列已清空" })[action] || "队列已更新");
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+      await bootstrap({ quiet: true });
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function openQueueManager(button) {
+    const queue = state.data?.castQueue?.items || [];
+    const index = queue.findIndex((item) => item.id === button.dataset.queueMenu);
+    if (index < 0) return showToast("待播内容已不存在");
+    const item = queue[index];
+    let dialog = $("#queueManageDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "queueManageDialog";
+      dialog.className = "queue-dialog";
+      document.body.append(dialog);
+    }
+    const id = escapeHTML(item.id || "");
+    const title = escapeHTML(item.title || shortURL(item.url));
+    const firstDisabled = index === 0 ? "disabled aria-disabled=\"true\"" : "";
+    const downDisabled = index + 1 >= queue.length ? "disabled aria-disabled=\"true\"" : "";
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="queueDialogTitle"><div class="queue-sheet-head"><span><small>调整播放顺序</small><strong id="queueDialogTitle">${title}</strong></span><button type="button" data-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-sheet-actions"><button type="button" data-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
+    dialog.showModal();
   }
 
   function connectWS() {
@@ -1447,6 +1503,11 @@
     if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
     const resumeRuleButton = event.target.closest("[data-playback-rule-resume]");
     if (resumeRuleButton) return resumePlaybackRuleForSession(resumeRuleButton.dataset.playbackRuleResume, resumeRuleButton);
+    if (event.target.closest("[data-queue-dialog-close]")) return $("#queueManageDialog")?.close();
+    const queueMenuButton = event.target.closest("[data-queue-menu]");
+    if (queueMenuButton) return openQueueManager(queueMenuButton);
+    const queueButton = event.target.closest("[data-queue-action]");
+    if (queueButton) return manageCastQueue(queueButton);
     const itemButton = event.target.closest("[data-cast-item-kind]");
     if (itemButton) return playCollectionItem(itemButton);
     const applicationButton = event.target.closest("[data-application-action]");

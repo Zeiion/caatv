@@ -676,7 +676,7 @@
         </article>
         <aside class="side-stack">
           <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
-          <section class="side-panel"><h3>接下来</h3>${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue")).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
+          <section class="side-panel"><div class="side-panel-heading"><h3>接下来</h3>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue", queue.length)).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
         </aside>
       </div>`;
   }
@@ -685,11 +685,11 @@
     return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[status] || "已连接";
   }
 
-  function rowHTML(item, index, kind) {
+  function rowHTML(item, index, kind, total = 0) {
     const resume = resumePoint(item);
     const meta = [item.source || hostFromURL(item.url), resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
     const attrs = `data-library-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
-    const actions = kind === "queue" ? `<button class="list-button" ${attrs}>播放</button>` : resume
+    const actions = kind === "queue" ? desktopQueueActionsHTML(item, index, total) : resume
       ? `<span class="list-actions"><button class="list-button" ${attrs} data-cast-start-time="0">从头</button><button class="list-button primary" ${attrs} data-cast-start-time="${resume}">继续</button></span>`
       : `<button class="list-button" ${attrs}>再播</button>`;
     return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
@@ -701,12 +701,18 @@
     return duration >= 60 && resume >= 30 && duration - resume > 30 && resume / duration < .95 ? Math.floor(resume) : 0;
   }
 
+  function desktopQueueActionsHTML(item, index, total) {
+    const id = escapeHTML(item.id || "");
+    const title = escapeHTML(item.title || hostFromURL(item.url));
+    return `<span class="list-actions queue-primary-actions"><button class="list-button primary" data-library-kind="queue" data-item-id="${id}">播放</button><button class="list-button" type="button" data-desktop-queue-menu="${id}" aria-haspopup="dialog" aria-controls="desktopQueueManageDialog" aria-label="管理 ${title}">管理</button></span>`;
+  }
+
   function libraryHTML() {
     const queue = state.data.castQueue?.items || [];
     const favorites = state.data.castFavorites || [];
     const history = state.data.castHistory || [];
     return `
-      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div></div>${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue")).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
@@ -857,6 +863,54 @@
     }
   }
 
+  async function manageDesktopQueue(button) {
+    const action = button.dataset.desktopQueueAction || "";
+    if (action === "clear" && !window.confirm("清空全部待播内容？\n\n当前正在播放的内容不会停止。")) return;
+    const scope = button.closest(".section, .side-panel") || document;
+    const controls = $$('button[data-desktop-queue-action], button[data-library-kind="queue"]', scope);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      const requestOptions = { method: "POST" };
+      let path = "/api/cast/queue/move";
+      if (action === "remove") path = "/api/cast/queue/remove";
+      if (action === "clear") path = "/api/cast/queue/clear";
+      if (action !== "clear") requestOptions.body = JSON.stringify(action === "remove"
+        ? { id: button.dataset.queueId || "" }
+        : { id: button.dataset.queueId || "", action });
+      await request(path, requestOptions);
+      $("#desktopQueueManageDialog")?.close();
+      toast(({ first: "已设为下一条", up: "已上移", down: "已下移", remove: "已移出队列", clear: "待播队列已清空" })[action] || "队列已更新");
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+      await refresh({ quiet: true });
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function openDesktopQueueManager(button) {
+    const queue = state.data?.castQueue?.items || [];
+    const index = queue.findIndex((item) => item.id === button.dataset.desktopQueueMenu);
+    if (index < 0) return toast("待播内容已不存在");
+    const item = queue[index];
+    let dialog = $("#desktopQueueManageDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "desktopQueueManageDialog";
+      dialog.className = "queue-dialog desktop-queue-dialog";
+      document.body.append(dialog);
+    }
+    const id = escapeHTML(item.id || "");
+    const title = escapeHTML(item.title || hostFromURL(item.url));
+    const firstDisabled = index === 0 ? "disabled aria-disabled=\"true\"" : "";
+    const downDisabled = index + 1 >= queue.length ? "disabled aria-disabled=\"true\"" : "";
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopQueueDialogTitle"><div class="queue-sheet-head"><span><small>调整播放顺序</small><strong id="desktopQueueDialogTitle">${title}</strong></span><button type="button" data-desktop-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-sheet-actions"><button type="button" data-desktop-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-desktop-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-desktop-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-desktop-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
+    dialog.showModal();
+  }
+
   document.addEventListener("click", async (event) => {
     const timerPreset = event.target.closest("[data-desktop-playback-timer-minutes]");
     if (timerPreset) return setDesktopPlaybackTimer(Number(timerPreset.dataset.desktopPlaybackTimerMinutes), timerPreset);
@@ -892,6 +946,11 @@
     if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
+    if (event.target.closest("[data-desktop-queue-dialog-close]")) return $("#desktopQueueManageDialog")?.close();
+    const queueMenuButton = event.target.closest("[data-desktop-queue-menu]");
+    if (queueMenuButton) return openDesktopQueueManager(queueMenuButton);
+    const queueButton = event.target.closest("[data-desktop-queue-action]");
+    if (queueButton) return manageDesktopQueue(queueButton);
     const itemButton = event.target.closest("[data-library-kind]");
     if (itemButton) return playLibrary(itemButton);
     if (event.target.closest("[data-save-favorite]")) {

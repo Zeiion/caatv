@@ -193,6 +193,12 @@ includes("ui/static/assets/remote-v2.js", [
   "function handleShakeLocate",
   'action: "locate"',
   "data-cast-value",
+  "function queueActionsHTML",
+  "function openQueueManager",
+  "function manageCastQueue",
+  'data-queue-action="first"',
+  '"/api/cast/queue/move"',
+  "dialog.showModal()",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -226,6 +232,9 @@ includes("ui/static/assets/remote-v2.css", [
   ".cast-timeline",
   ".native-player-actions",
   ".list-actions",
+  ".queue-dialog",
+  ".queue-sheet-actions",
+  ".queue-primary-actions",
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
@@ -235,8 +244,8 @@ includes("ui/static/index.html", [
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
-  'remote-v2.css?v=67',
-  'remote-v2.js?v=67',
+  'remote-v2.css?v=68',
+  'remote-v2.js?v=68',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -295,6 +304,12 @@ includes("ui/static/assets/desktop-v2.js", [
   "data-cast-start-time",
   "desktop-native-actions",
   'data-desktop-action="video_seek"',
+  "function desktopQueueActionsHTML",
+  "function openDesktopQueueManager",
+  "function manageDesktopQueue",
+  'data-desktop-queue-action="first"',
+  '"/api/cast/queue/move"',
+  "dialog.showModal()",
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -349,14 +364,17 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-cast-timeline",
   ".desktop-native-actions",
   ".list-actions",
+  ".queue-dialog",
+  ".queue-sheet-actions",
+  ".queue-primary-actions",
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
   'id="desktopPlaybackTimerButton"',
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
-  'desktop-v2.css?v=67',
-  'desktop-v2.js?v=67',
+  'desktop-v2.css?v=68',
+  'desktop-v2.js?v=68',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -386,13 +404,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v67',
-  'remote-v2.css?v=67',
-  'remote-v2.js?v=67',
-  'app.css?v=67',
-  'host.js?v=67',
-  'desktop-v2.css?v=67',
-  'desktop-v2.js?v=67',
+  'caatv-shell-v68',
+  'remote-v2.css?v=68',
+  'remote-v2.js?v=68',
+  'app.css?v=68',
+  'host.js?v=68',
+  'desktop-v2.css?v=68',
+  'desktop-v2.js?v=68',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

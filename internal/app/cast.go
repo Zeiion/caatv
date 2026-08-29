@@ -105,6 +105,11 @@ type castQueueReorderRequest struct {
 	IDs []string `json:"ids"`
 }
 
+type castQueueMoveRequest struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}
+
 type castQueueDisplayRequest struct {
 	ID                string `json:"id"`
 	ReceiverDisplayID string `json:"receiverDisplayId"`
@@ -306,6 +311,31 @@ func (a *App) handleCastQueueReorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queue, err := a.reorderCastQueue(req.IDs, actor.Label)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if actor.Token != "" {
+		_ = a.store.TouchDevice(actor.Token)
+	}
+	writeJSON(w, http.StatusOK, queue)
+}
+
+func (a *App) handleCastQueueMove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actor, ok := a.authorizeCastWrite(w, r)
+	if !ok {
+		return
+	}
+	var req castQueueMoveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	queue, err := a.moveQueuedCast(req.ID, req.Action, actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1438,6 +1468,48 @@ func (a *App) reorderCastQueue(ids []string, origin string) (CastQueueResponse, 
 	if changed {
 		a.logEvent("投屏队列顺序已更新：%s", origin)
 	}
+	return a.castQueueResponseLocked(), nil
+}
+
+func (a *App) moveQueuedCast(id string, action string, origin string) (CastQueueResponse, error) {
+	id = strings.TrimSpace(id)
+	action = strings.ToLower(strings.TrimSpace(action))
+	if id == "" {
+		return CastQueueResponse{}, errors.New("队列项不能为空")
+	}
+	if action != "first" && action != "up" && action != "down" {
+		return CastQueueResponse{}, errors.New("队列移动动作无效")
+	}
+
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	index := a.findQueuedCastLocked(id)
+	if index < 0 {
+		return CastQueueResponse{}, errors.New("队列项不存在")
+	}
+	target := index
+	switch action {
+	case "first":
+		target = 0
+	case "up":
+		if target > 0 {
+			target--
+		}
+	case "down":
+		if target+1 < len(a.castQueue) {
+			target++
+		}
+	}
+	if target == index {
+		return a.castQueueResponseLocked(), nil
+	}
+
+	item := a.castQueue[index]
+	a.castQueue = append(a.castQueue[:index], a.castQueue[index+1:]...)
+	a.castQueue = append(a.castQueue, CastQueueItem{})
+	copy(a.castQueue[target+1:], a.castQueue[target:])
+	a.castQueue[target] = item
+	a.logEvent("投屏队列项目已移动：%s -> %s", origin, firstNonEmpty(item.Title, item.URL))
 	return a.castQueueResponseLocked(), nil
 }
 

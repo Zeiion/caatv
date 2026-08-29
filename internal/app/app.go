@@ -676,6 +676,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/queue/play", a.handleCastQueuePlay)
 	mux.HandleFunc("/api/cast/queue/next", a.handleCastQueueNext)
 	mux.HandleFunc("/api/cast/queue/reorder", a.handleCastQueueReorder)
+	mux.HandleFunc("/api/cast/queue/move", a.handleCastQueueMove)
 	mux.HandleFunc("/api/cast/queue/display", a.handleCastQueueDisplay)
 	mux.HandleFunc("/api/cast/queue/clear", a.handleCastQueueClear)
 	mux.HandleFunc("/api/cast/history/remove", a.handleCastHistoryRemove)
