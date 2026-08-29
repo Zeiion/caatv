@@ -7,7 +7,7 @@
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/remote-v2.css?v=68">
+  <link rel="stylesheet" href="/assets/remote-v2.css?v=69">
 </head>
 <body>
   <div id="app" class="app">
@@ -92,7 +92,8 @@
             <label id="castDisplayField" class="hidden">接收显示器<select id="castDisplay"></select></label>
             <div class="two-actions">
               <button class="primary" type="submit">立即播放</button>
-              <button id="queueCastButton" class="secondary" type="button">加入待播</button>
+              <button id="queueCastButton" class="secondary" type="button">接着播放</button>
+              <button id="queueEndCastButton" class="secondary" type="button">加到队尾</button>
             </div>
             <div class="file-picker">
               <label>或选择本地音视频<input id="castFileInput" type="file" accept="video/*,audio/*" multiple></label>
@@ -121,6 +122,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/remote-v2.js?v=68" defer></script>
+  <script src="/assets/remote-v2.js?v=69" defer></script>
 </body>
 </html>

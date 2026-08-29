@@ -688,10 +688,7 @@
   function rowHTML(item, index, kind, total = 0) {
     const resume = resumePoint(item);
     const meta = [item.source || hostFromURL(item.url), resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
-    const attrs = `data-library-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
-    const actions = kind === "queue" ? desktopQueueActionsHTML(item, index, total) : resume
-      ? `<span class="list-actions"><button class="list-button" ${attrs} data-cast-start-time="0">从头</button><button class="list-button primary" ${attrs} data-cast-start-time="${resume}">继续</button></span>`
-      : `<button class="list-button" ${attrs}>再播</button>`;
+    const actions = kind === "queue" ? desktopQueueActionsHTML(item, index, total) : desktopLibraryActionsHTML(item, kind, resume);
     return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
   }
 
@@ -705,6 +702,14 @@
     const id = escapeHTML(item.id || "");
     const title = escapeHTML(item.title || hostFromURL(item.url));
     return `<span class="list-actions queue-primary-actions"><button class="list-button primary" data-library-kind="queue" data-item-id="${id}">播放</button><button class="list-button" type="button" data-desktop-queue-menu="${id}" aria-haspopup="dialog" aria-controls="desktopQueueManageDialog" aria-label="管理 ${title}">管理</button></span>`;
+  }
+
+  function desktopLibraryActionsHTML(item, kind, resume) {
+    const id = escapeHTML(item.id || "");
+    const url = escapeHTML(item.url || "");
+    const title = escapeHTML(item.title || hostFromURL(item.url));
+    const attrs = `data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}"`;
+    return `<span class="list-actions library-primary-actions"><button class="list-button primary" ${attrs} aria-label="${resume ? `从 ${time(resume)} 继续播放` : "再次播放"}${title}">${resume ? "继续" : "再播"}</button><button class="list-button" type="button" data-desktop-library-menu="${id}" data-library-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="desktopLibraryDialog" aria-label="更多播放方式 ${title}">更多</button></span>`;
   }
 
   function libraryHTML() {
@@ -863,6 +868,58 @@
     }
   }
 
+  function openDesktopLibraryMenu(button) {
+    const kind = button.dataset.libraryKind || "history";
+    const item = libraryItem(kind, button.dataset.desktopLibraryMenu, button.dataset.itemUrl);
+    if (!item) return toast("播放记录已不存在");
+    let dialog = $("#desktopLibraryDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "desktopLibraryDialog";
+      dialog.className = "queue-dialog library-action-dialog";
+      document.body.append(dialog);
+    }
+    const id = escapeHTML(item.id || "");
+    const url = escapeHTML(item.url || "");
+    const title = escapeHTML(item.title || hostFromURL(item.url));
+    const resume = resumePoint(item);
+    const fromStart = resume ? `<button type="button" data-desktop-library-action="play_start" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">从头播放</button>` : "";
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopLibraryDialogTitle"><div class="queue-sheet-head"><span><small>选择播放方式</small><strong id="desktopLibraryDialogTitle">${title}</strong></span><button type="button" data-desktop-library-dialog-close aria-label="关闭播放方式">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-desktop-library-action="queue_next" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-desktop-library-action="queue_end" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button></div></div>`;
+    dialog.showModal();
+  }
+
+  async function manageDesktopLibraryItem(button) {
+    const kind = button.dataset.libraryKind || "history";
+    const item = libraryItem(kind, button.dataset.itemId, button.dataset.itemUrl);
+    if (!item) return toast("播放记录已不存在");
+    const controls = $$('button[data-desktop-library-action]', button.closest("dialog") || document);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      const action = button.dataset.desktopLibraryAction || "";
+      const payload = { ...item, startTime: action === "play_start" ? 0 : resumePoint(item) };
+      if (action === "play_start") {
+        await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
+        toast("已从头播放");
+        $("#desktopLibraryDialog")?.close();
+        await refresh({ quiet: true });
+        setView("playing");
+        return;
+      }
+      const queuePosition = action === "queue_next" ? "next" : "end";
+      await request("/api/cast/queue", { method: "POST", body: JSON.stringify({ ...payload, queuePosition }) });
+      toast(queuePosition === "next" ? "会在当前内容后播放" : "已加到队尾");
+      $("#desktopLibraryDialog")?.close();
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+      await refresh({ quiet: true });
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
   async function manageDesktopQueue(button) {
     const action = button.dataset.desktopQueueAction || "";
     if (action === "clear" && !window.confirm("清空全部待播内容？\n\n当前正在播放的内容不会停止。")) return;
@@ -947,6 +1004,11 @@
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
     if (event.target.closest("[data-desktop-queue-dialog-close]")) return $("#desktopQueueManageDialog")?.close();
+    if (event.target.closest("[data-desktop-library-dialog-close]")) return $("#desktopLibraryDialog")?.close();
+    const libraryMenuButton = event.target.closest("[data-desktop-library-menu]");
+    if (libraryMenuButton) return openDesktopLibraryMenu(libraryMenuButton);
+    const libraryActionButton = event.target.closest("[data-desktop-library-action]");
+    if (libraryActionButton) return manageDesktopLibraryItem(libraryActionButton);
     const queueMenuButton = event.target.closest("[data-desktop-queue-menu]");
     if (queueMenuButton) return openDesktopQueueManager(queueMenuButton);
     const queueButton = event.target.closest("[data-desktop-queue-action]");

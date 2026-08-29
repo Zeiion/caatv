@@ -2271,7 +2271,7 @@
 
   .file-card-actions .action-button,
   .file-card-actions .primary-button {
-    @apply min-h-10 justify-center px-2.5 py-2 text-center text-sm;
+    @apply min-h-11 justify-center px-2.5 py-2 text-center text-sm;
   }
 
   .file-rename-form {

@@ -2100,3 +2100,43 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 接收器与资源 | FCast、mpv、SSDP、局域网发现均可用；`/remote`、`/desktop` 与 Service Worker 均确认加载 v68；安装态移动接口返回预期 400 校验结果。 |
 
 并发语义、响应式尺寸与后续功能候选见 `exp/multi-device-queue-management-2026-08-30.md`。
+
+## 2026-08-30 不抢占当前播放的“接着播放”、v69 / Desktop 0.1.3
+
+实现内容：
+
+- Remote 链接表单明确提供“立即播放 / 接着播放 / 加到队尾”。收藏和最近播放只常驻主播放按钮与“更多”，面板内再提供从头播放、接着播放和加到队尾。
+- Desktop 媒体库复用相同渐进披露；Host Web 本地媒体提供“接着播 / 队尾”。三端写入同一 Host 队列，没有新增页面、导航项或队列副本。
+- `/api/cast/queue` 支持 `queuePosition: next | end`。服务端在锁内新增或移动规范化 URL 相同的已有条目，保留 ID、刷新续播点，并避免多设备重复入队。
+- 继续保持黑色 + 绿色；手机动作面板贴底、桌面居中。新增控件至少 44px，修复 Host 文件操作沿用 40px 旧高度的问题。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestCastQueue(Position|Move|Reorder|Clear)' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.3_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 队列定向回归 | 通过，包内 0.157s；覆盖 next / end、新增、已有 URL 原子移动、ID 保留、续播点更新、旧重复行为与非法位置。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.306s、`internal/app` 2.292s、`internal/control` 0.255s、`internal/store` 0.266s。 |
+| CSS 与前端契约 | Tailwind 构建通过；26 组契约通过，Remote 100、Remote CSS 35、Desktop 67、Desktop CSS 21、Host 36、Host CSS 源 7；主 JavaScript 语法通过。 |
+| Rust | `cargo test` 1 项通过。 |
+| Remote 375×812 / 320×640 | 三项表单动作在 375px 为 93×50px、320px 为 75×50px；列表操作 44px；底部面板分别为 360×147px / 305×147px，无横向溢出。 |
+| Desktop 1280×720 / 320×640 | 列表操作 58×44px；居中面板 460×156px、窄窗贴底面板 305×155px；均无横向溢出。 |
+| Host Web 1280 / 375 | 接着播 / 队尾为 44px 高；375px 下各 149×44px，文档宽 360px，无横向溢出，控制台 0 warning / error。 |
+| 不抢占真实闭环 | 手机收藏、链接表单、Desktop 收藏与 Host 文件分别执行 next / end；全程 `cast.active=false`。相同内容从下一条移到队尾后队列数量不增，唯一 URL 数与条目数一致。 |
+| Tauri / NSIS | 0.1.3 release 20.71s；NSIS 8,214,482 bytes，SHA-256 `CD99C1BF7F952C36651D9D1C68E382A9E07CDCD752A056045B2D3B08DA6FDD00`。 |
+| 已安装桌面壳 | FileVersion 0.1.3，23,142,400 bytes；PID 174888，正常响应。 |
+| 已安装服务 | PID 182848；14,138,880 bytes，SHA-256 `307FAD4043BA461C74F7D4211FE03B9E6E8B717EB8349FE3F5A02FB8C88D1BCC`，与打包输入一致；TCP 4545 / 46899 均由该进程监听。 |
+| 接收器与资源 | FCast、mpv、SSDP、局域网发现均可用；Remote、Desktop、Host 与 Service Worker 均加载 v69；安装态非法位置返回预期 400 且不改队列。 |
+
+原子语义、交互取舍、实测尺寸和下一批功能候选见 `exp/play-next-without-takeover-2026-08-30.md`。

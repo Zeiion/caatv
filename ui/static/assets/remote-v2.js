@@ -988,12 +988,9 @@
     return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div><div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
       const meta = [item.source || shortURL(item.url), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
-      const attrs = `data-cast-item-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
       const actions = kind === "queue"
         ? queueActionsHTML(item, index, items.length)
-        : resume
-          ? `<span class="list-actions"><button class="list-action" ${attrs} data-cast-start-time="0" aria-label="从头播放${escapeHTML(item.title || shortURL(item.url))}">从头</button><button class="list-action primary" ${attrs} data-cast-start-time="${resume}" aria-label="从 ${formatTime(resume)} 继续播放${escapeHTML(item.title || shortURL(item.url))}">继续</button></span>`
-          : `<button class="list-action" ${attrs}>再播</button>`;
+        : libraryItemActionsHTML(item, kind, resume);
       return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
     }).join("")}</div></section>`;
   }
@@ -1002,6 +999,14 @@
     const id = escapeHTML(item.id || "");
     const title = escapeHTML(item.title || shortURL(item.url));
     return `<span class="list-actions queue-primary-actions"><button class="list-action primary" data-cast-item-kind="queue" data-item-id="${id}">播放</button><button class="list-action" type="button" data-queue-menu="${id}" aria-haspopup="dialog" aria-controls="queueManageDialog" aria-label="管理 ${title}">管理</button></span>`;
+  }
+
+  function libraryItemActionsHTML(item, kind, resume) {
+    const id = escapeHTML(item.id || "");
+    const url = escapeHTML(item.url || "");
+    const title = escapeHTML(item.title || shortURL(item.url));
+    const attrs = `data-cast-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}"`;
+    return `<span class="list-actions library-primary-actions"><button class="list-action primary" ${attrs} aria-label="${resume ? `从 ${formatTime(resume)} 继续播放` : "再次播放"}${title}">${resume ? "继续" : "再播"}</button><button class="list-action" type="button" data-library-item-menu="${id}" data-library-item-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="libraryItemDialog" aria-label="更多播放方式 ${title}">更多</button></span>`;
   }
 
   function resumePoint(item = {}) {
@@ -1097,11 +1102,11 @@
     } catch (error) { showToast(error.message); }
   }
 
-  async function addQueue(payload) {
+  async function addQueue(payload, queuePosition = "end") {
     if (!payload.url) return showToast("请先粘贴投屏链接");
     try {
-      await request("/api/cast/queue", { method: "POST", body: JSON.stringify(payload) });
-      showToast("已加入待播");
+      await request("/api/cast/queue", { method: "POST", body: JSON.stringify({ ...payload, queuePosition }) });
+      showToast(queuePosition === "next" ? "会在当前内容后播放" : "已加到队尾");
       await bootstrap({ quiet: true });
     } catch (error) { showToast(error.message); }
   }
@@ -1195,6 +1200,59 @@
       setTab("home");
     } catch (error) {
       showToast(error.message);
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function openLibraryItemMenu(button) {
+    const kind = button.dataset.libraryItemKind || "history";
+    const item = findCastItem(kind, button.dataset.libraryItemMenu, button.dataset.itemUrl);
+    if (!item) return showToast("播放记录已不存在");
+    let dialog = $("#libraryItemDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "libraryItemDialog";
+      dialog.className = "queue-dialog library-action-dialog";
+      document.body.append(dialog);
+    }
+    const id = escapeHTML(item.id || "");
+    const url = escapeHTML(item.url || "");
+    const title = escapeHTML(item.title || shortURL(item.url));
+    const resume = resumePoint(item);
+    const fromStart = resume ? `<button type="button" data-library-item-action="play_start" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">从头播放</button>` : "";
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="libraryItemDialogTitle"><div class="queue-sheet-head"><span><small>选择播放方式</small><strong id="libraryItemDialogTitle">${title}</strong></span><button type="button" data-library-item-dialog-close aria-label="关闭播放方式">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-library-item-action="queue_next" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-library-item-action="queue_end" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button></div></div>`;
+    dialog.showModal();
+  }
+
+  async function manageLibraryItem(button) {
+    const kind = button.dataset.libraryItemKind || "history";
+    const item = findCastItem(kind, button.dataset.itemId, button.dataset.itemUrl);
+    if (!item) return showToast("播放记录已不存在");
+    const controls = $$('button[data-library-item-action]', button.closest("dialog") || document);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      const action = button.dataset.libraryItemAction || "";
+      const payload = castPayload(item);
+      payload.startTime = action === "play_start" ? 0 : resumePoint(item);
+      if (action === "play_start") {
+        await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
+        showToast("已从头播放");
+        $("#libraryItemDialog")?.close();
+        await bootstrap({ quiet: true });
+        setTab("home");
+        return;
+      }
+      const queuePosition = action === "queue_next" ? "next" : "end";
+      await request("/api/cast/queue", { method: "POST", body: JSON.stringify({ ...payload, queuePosition }) });
+      showToast(queuePosition === "next" ? "会在当前内容后播放" : "已加到队尾");
+      $("#libraryItemDialog")?.close();
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+      await bootstrap({ quiet: true });
     } finally {
       controls.forEach((control) => { control.disabled = false; });
       button.removeAttribute("aria-busy");
@@ -1504,6 +1562,11 @@
     const resumeRuleButton = event.target.closest("[data-playback-rule-resume]");
     if (resumeRuleButton) return resumePlaybackRuleForSession(resumeRuleButton.dataset.playbackRuleResume, resumeRuleButton);
     if (event.target.closest("[data-queue-dialog-close]")) return $("#queueManageDialog")?.close();
+    if (event.target.closest("[data-library-item-dialog-close]")) return $("#libraryItemDialog")?.close();
+    const libraryMenuButton = event.target.closest("[data-library-item-menu]");
+    if (libraryMenuButton) return openLibraryItemMenu(libraryMenuButton);
+    const libraryActionButton = event.target.closest("[data-library-item-action]");
+    if (libraryActionButton) return manageLibraryItem(libraryActionButton);
     const queueMenuButton = event.target.closest("[data-queue-menu]");
     if (queueMenuButton) return openQueueManager(queueMenuButton);
     const queueButton = event.target.closest("[data-queue-action]");
@@ -1700,7 +1763,8 @@
     event.preventDefault();
     startCast(castPayload());
   });
-  $("#queueCastButton").addEventListener("click", () => addQueue(castPayload()));
+  $("#queueCastButton").addEventListener("click", () => addQueue(castPayload(), "next"));
+  $("#queueEndCastButton").addEventListener("click", () => addQueue(castPayload(), "end"));
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
   $("#watchRefreshButton").addEventListener("click", () => bootstrap());

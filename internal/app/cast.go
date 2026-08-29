@@ -93,6 +93,7 @@ type castStartRequest struct {
 	Container         string            `json:"container,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
 	StartTime         *float64          `json:"startTime,omitempty"`
+	QueuePosition     string            `json:"queuePosition,omitempty"`
 	Volume            *float64          `json:"volume,omitempty"`
 	Speed             *float64          `json:"speed,omitempty"`
 }
@@ -1355,20 +1356,16 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 	if err != nil {
 		return CastQueueResponse{}, err
 	}
+	requestedPosition := strings.ToLower(strings.TrimSpace(req.QueuePosition))
+	explicitPosition := requestedPosition != ""
+	if requestedPosition == "" {
+		requestedPosition = "end"
+	}
+	if requestedPosition != "next" && requestedPosition != "end" {
+		return CastQueueResponse{}, errors.New("待播位置无效")
+	}
 	now := time.Now()
-
-	a.castMu.Lock()
-	if len(a.castQueue) >= maxCastQueueItems {
-		a.castMu.Unlock()
-		return CastQueueResponse{}, fmt.Errorf("待播队列最多 %d 条", maxCastQueueItems)
-	}
-	for _, item := range a.castQueue {
-		if item.URL == prepared.URL {
-			a.castMu.Unlock()
-			return CastQueueResponse{}, errors.New("待播队列已有这个链接")
-		}
-	}
-	a.castQueue = append(a.castQueue, CastQueueItem{
+	item := CastQueueItem{
 		ID:                newCastQueueItemID("queue-"),
 		URL:               prepared.URL,
 		Title:             prepared.Title,
@@ -1378,10 +1375,45 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 		StartTime:         prepared.StartTime,
 		AddedAt:           now,
-	})
+	}
+
+	a.castMu.Lock()
+	for index, queued := range a.castQueue {
+		if queued.URL == prepared.URL {
+			if !explicitPosition {
+				a.castMu.Unlock()
+				return CastQueueResponse{}, errors.New("待播队列已有这个链接")
+			}
+			item.ID = queued.ID
+			item.AddedAt = queued.AddedAt
+			a.castQueue = append(a.castQueue[:index], a.castQueue[index+1:]...)
+			if requestedPosition == "next" {
+				a.castQueue = append([]CastQueueItem{item}, a.castQueue...)
+			} else {
+				a.castQueue = append(a.castQueue, item)
+			}
+			queue := a.castQueueResponseLocked()
+			a.castMu.Unlock()
+			a.logEvent("投屏队列位置已更新：%s -> %s", origin, prepared.Title)
+			return queue, nil
+		}
+	}
+	if len(a.castQueue) >= maxCastQueueItems {
+		a.castMu.Unlock()
+		return CastQueueResponse{}, fmt.Errorf("待播队列最多 %d 条", maxCastQueueItems)
+	}
+	if requestedPosition == "next" {
+		a.castQueue = append([]CastQueueItem{item}, a.castQueue...)
+	} else {
+		a.castQueue = append(a.castQueue, item)
+	}
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
-	a.logEvent("投屏加入队列：%s -> %s", origin, prepared.Title)
+	if requestedPosition == "next" {
+		a.logEvent("投屏设为下一条：%s -> %s", origin, prepared.Title)
+	} else {
+		a.logEvent("投屏加入队列：%s -> %s", origin, prepared.Title)
+	}
 	a.rememberCastHistory(CastStatus{
 		URL:               prepared.URL,
 		Title:             prepared.Title,

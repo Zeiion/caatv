@@ -1461,6 +1461,79 @@ func TestCastQueueMoveUpdatesOneItemAtomically(t *testing.T) {
 	}
 }
 
+func TestCastQueuePositionAddsOrMovesWithoutDuplicates(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	var queue CastQueueResponse
+	queueItem := func(title string, position string, startTime float64) *httptest.ResponseRecorder {
+		t.Helper()
+		payload := map[string]any{
+			"url": "https://example.com/" + strings.ToLower(title) + ".mp4", "title": title,
+		}
+		if position != "" {
+			payload["queuePosition"] = position
+		}
+		if startTime > 0 {
+			payload["startTime"] = startTime
+		}
+		return doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", payload)
+	}
+	for _, title := range []string{"First", "Second"} {
+		response := queueItem(title, "", 0)
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	firstID := queue.Items[0].ID
+	secondID := queue.Items[1].ID
+
+	next := queueItem("Third", "next", 12)
+	if next.Code != http.StatusOK {
+		t.Fatalf("queue next status=%d body=%s", next.Code, next.Body.String())
+	}
+	decodeCastTestJSON(t, next.Body, &queue)
+	thirdID := queue.Items[0].ID
+	if got := []string{queue.Items[0].Title, queue.Items[1].Title, queue.Items[2].Title}; !slices.Equal(got, []string{"Third", "First", "Second"}) {
+		t.Fatalf("queue next=%v", got)
+	}
+	if queue.Items[0].StartTime != 12 {
+		t.Fatalf("queue next startTime=%v", queue.Items[0].StartTime)
+	}
+
+	moveFirst := queueItem("First", "next", 44)
+	if moveFirst.Code != http.StatusOK {
+		t.Fatalf("move existing next status=%d body=%s", moveFirst.Code, moveFirst.Body.String())
+	}
+	decodeCastTestJSON(t, moveFirst.Body, &queue)
+	if got := []string{queue.Items[0].ID, queue.Items[1].ID, queue.Items[2].ID}; !slices.Equal(got, []string{firstID, thirdID, secondID}) {
+		t.Fatalf("move existing next=%v", got)
+	}
+	if queue.Items[0].StartTime != 44 {
+		t.Fatalf("move existing startTime=%v", queue.Items[0].StartTime)
+	}
+
+	moveThirdToEnd := queueItem("Third", "end", 0)
+	if moveThirdToEnd.Code != http.StatusOK {
+		t.Fatalf("move existing end status=%d body=%s", moveThirdToEnd.Code, moveThirdToEnd.Body.String())
+	}
+	decodeCastTestJSON(t, moveThirdToEnd.Body, &queue)
+	if got := []string{queue.Items[0].ID, queue.Items[1].ID, queue.Items[2].ID}; !slices.Equal(got, []string{firstID, secondID, thirdID}) {
+		t.Fatalf("move existing end=%v", got)
+	}
+
+	duplicate := queueItem("First", "", 0)
+	if duplicate.Code != http.StatusBadRequest {
+		t.Fatalf("legacy duplicate status=%d body=%s", duplicate.Code, duplicate.Body.String())
+	}
+	invalid := queueItem("Fourth", "middle", 0)
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid position status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+}
+
 func TestCastQueueReorderRejectsInvalidIDs(t *testing.T) {
 	t.Parallel()
 

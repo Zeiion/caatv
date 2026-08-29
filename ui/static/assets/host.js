@@ -2447,7 +2447,7 @@ function renderHostFiles(files) {
     item.dataset.fileId = file.id || "";
     item.prepend(createHostFileSelectControl(file));
     const actions = document.createElement("div");
-    actions.className = "device-actions";
+    actions.className = "device-actions file-card-actions";
     const download = document.createElement("a");
     download.className = "primary-button file-download-button";
     download.href = file.downloadUrl || `/api/files/download?id=${encodeURIComponent(file.id || "")}`;
@@ -2471,9 +2471,15 @@ function renderHostFiles(files) {
       const queue = document.createElement("button");
       queue.type = "button";
       queue.className = "action-button";
-      queue.textContent = "待播";
-      queue.addEventListener("click", () => queueHostFile(file));
+      queue.textContent = "接着播";
+      queue.addEventListener("click", () => queueHostFile(file, "next"));
       actions.appendChild(queue);
+      const queueEnd = document.createElement("button");
+      queueEnd.type = "button";
+      queueEnd.className = "action-button";
+      queueEnd.textContent = "队尾";
+      queueEnd.addEventListener("click", () => queueHostFile(file, "end"));
+      actions.appendChild(queueEnd);
       const favorite = document.createElement("button");
       favorite.type = "button";
       favorite.className = "action-button";
@@ -2974,10 +2980,10 @@ async function hostStartCastPayload(payload) {
   });
 }
 
-async function hostQueueCastPayload(payload) {
+async function hostQueueCastPayload(payload, queuePosition = "end") {
   await hostRequest("/api/cast/queue", {
     method: "POST",
-    body: payload,
+    body: { ...payload, queuePosition },
   });
 }
 
@@ -3005,15 +3011,15 @@ async function castHostFile(file) {
   }
 }
 
-async function queueHostFile(file) {
+async function queueHostFile(file, queuePosition = "end") {
   const payload = hostFileCastPayload(file);
   if (!payload) {
     hostUI.hostMetaValue.textContent = "文件不能加入待播";
     return false;
   }
   try {
-    await hostQueueCastPayload(payload);
-    hostUI.hostMetaValue.textContent = "文件已加入待播";
+    await hostQueueCastPayload(payload, queuePosition);
+    hostUI.hostMetaValue.textContent = queuePosition === "next" ? "文件会在当前内容后播放" : "文件已加到队尾";
     await refreshHostInfo();
     return true;
   } catch (error) {
