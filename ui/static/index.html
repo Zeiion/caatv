@@ -7,7 +7,7 @@
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/remote-v2.css?v=29">
+  <link rel="stylesheet" href="/assets/remote-v2.css?v=34">
 </head>
 <body>
   <div id="app" class="app">
@@ -19,9 +19,8 @@
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
         <div class="brand-row"><div class="brand-mark">C</div><span>CAATV</span></div>
-        <p class="overline">CONNECT TO YOUR SCREEN</p>
-        <h1>让手机成为电脑最顺手的遥控器。</h1>
-        <p class="muted">连接后可以直接投屏、控制播放，也可以把手机当作触控板和键盘。</p>
+        <h1>连接电脑</h1>
+        <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
       <form id="pairForm" class="pair-card">
         <div class="receiver-preview">
@@ -52,7 +51,7 @@
 
         <section id="tab-remote" class="tab-panel hidden" data-tab="remote">
           <div class="section-heading">
-            <div><p class="overline">REMOTE</p><h1>遥控</h1></div>
+            <h1>遥控</h1>
             <span id="remoteContextLabel" class="soft-badge">智能场景</span>
           </div>
           <div id="remoteModeTabs" class="mode-tabs" role="tablist">
@@ -65,7 +64,7 @@
         </section>
 
         <section id="tab-cast" class="tab-panel hidden" data-tab="cast">
-          <div class="section-heading"><div><p class="overline">SEND TO SCREEN</p><h1>投到电脑</h1></div></div>
+          <div class="section-heading"><h1>投到电脑</h1></div>
           <form id="castForm" class="cast-composer surface">
             <label>视频或直播链接<textarea id="castUrl" rows="3" placeholder="粘贴 Bilibili、抖音、HLS、MP4 等链接"></textarea></label>
             <label>标题（可选）<input id="castTitle" placeholder="会显示在正在播放中"></label>
@@ -83,7 +82,7 @@
         </section>
 
         <section id="tab-more" class="tab-panel hidden" data-tab="more">
-          <div class="section-heading"><div><p class="overline">MORE</p><h1>更多</h1></div></div>
+          <div class="section-heading"><h1>更多</h1></div>
           <div id="moreContent"></div>
         </section>
       </main>
@@ -98,6 +97,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/remote-v2.js?v=29" defer></script>
+  <script src="/assets/remote-v2.js?v=34" defer></script>
 </body>
 </html>

@@ -172,7 +172,7 @@
       const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
       const paused = cast.status === "paused";
       root.innerHTML = `
-        <div class="section-heading"><div><p class="overline">NOW PLAYING</p><h1>正在播放</h1></div><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
+        <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
         <article class="hero now-playing">
           <div class="source-line"><span class="live-dot"></span>${escapeHTML(cast.source || shortURL(cast.url))}</div>
           <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
@@ -180,31 +180,31 @@
           <div class="progress"><span style="width:${progress}%"></span></div>
           <div class="time-row"><span>${formatTime(position)}</span><span>${duration ? formatTime(duration) : "直播 / 未知"}</span></div>
           <div class="transport">
-            <button class="media-button" data-cast-control="previous" aria-label="上一条">↶</button>
+            <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
             <button class="media-button" data-cast-control="seek_back" aria-label="后退">−10</button>
-            <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${paused ? "播放" : "暂停"}">${paused ? "▶" : "Ⅱ"}</button>
+            <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${paused ? "播放" : "暂停"}">${iconSVG(paused ? "play" : "pause")}</button>
             <button class="media-button" data-cast-control="seek_forward" aria-label="快进">+10</button>
-            <button class="media-button" data-cast-control="queue_next" aria-label="下一条">→</button>
+            <button class="media-button" data-cast-control="queue_next" aria-label="下一条">${iconSVG("next")}</button>
           </div>
         </article>
         <section class="home-section">
           <div class="section-row"><h2>播放控制</h2><button data-tab-target="remote">完整遥控</button></div>
           <div class="quick-grid">
-            ${actionTile("音量 −", "降低电脑音量", "−", "cast", "volume_down")}
-            ${actionTile("音量 +", "提高电脑音量", "+", "cast", "volume_up")}
-            ${actionTile("全屏", "切换播放窗口", "⛶", "cast", "fullscreen")}
-            ${actionTile("停止播放", "返回待机画面", "■", "cast", "stop")}
+            ${actionTile("音量 −", "降低电脑音量", "volume-down", "cast", "volume_down")}
+            ${actionTile("音量 +", "提高电脑音量", "volume-up", "cast", "volume_up")}
+            ${actionTile("全屏", "切换播放窗口", "fullscreen", "cast", "fullscreen")}
+            ${actionTile("停止", "结束本次播放", "stop", "cast", "stop")}
           </div>
         </section>
         ${queue.length ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
     } else {
       const launcherTiles = (state.data?.tvProfiles || []).slice(0, 4).map((item) =>
-        actionTile(item.name, "全屏启动", "▶", "tv", item.id)
+        actionTile(item.name, "全屏启动", "play", "tv", item.id)
       ).join("");
       root.innerHTML = `
-        <div class="section-heading"><div><p class="overline">CONNECTED</p><h1>你好，${escapeHTML(state.data?.deviceLabel || "遥控器")}</h1></div></div>
+        <div class="section-heading"><h1>${escapeHTML(state.data?.deviceLabel || "遥控器")}</h1><span class="soft-badge">已连接</span></div>
         <article class="hero idle">
-          <div><span class="soft-badge">电脑已就绪</span><h1>想在电脑上做什么？</h1><p>直接投一个视频，或把手机变成遥控器。</p></div>
+          <div><h2>电脑已就绪</h2><p>选择投屏，或直接控制电脑。</p></div>
           <div class="hero-actions">
             <button class="primary" data-tab-target="cast">投到电脑</button>
             <button class="secondary" data-tab-target="remote">打开遥控</button>
@@ -223,7 +223,21 @@
     const attr = ["launcher", "tv", "macro"].includes(type)
       ? `data-action-type="${type}" data-target-id="${escapeHTML(action)}"`
       : type === "cast" ? `data-cast-control="${action}"` : `data-action-type="${type}" data-action="${action}"`;
-    return `<button class="action-tile" ${attr}><span class="tile-icon">${icon}</span><span><strong>${escapeHTML(title)}</strong><br><small>${escapeHTML(subtitle)}</small></span></button>`;
+    return `<button class="action-tile" ${attr}><span class="tile-icon">${iconSVG(icon)}</span><span><strong>${escapeHTML(title)}</strong><br><small>${escapeHTML(subtitle)}</small></span></button>`;
+  }
+
+  function iconSVG(name) {
+    const paths = {
+      play: '<path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/>',
+      pause: '<path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor" stroke="none"/>',
+      previous: '<path d="M7 6v12M17 6l-8 6 8 6z"/>',
+      next: '<path d="M17 6v12M7 6l8 6-8 6z"/>',
+      "volume-down": '<path d="M5 10v4h3l4 3V7l-4 3H5zM15 10.5a3 3 0 0 1 0 3"/>',
+      "volume-up": '<path d="M4 10v4h3l4 3V7l-4 3H4zM14 9a4 4 0 0 1 0 6M16.5 6.5a7.5 7.5 0 0 1 0 11"/>',
+      fullscreen: '<path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/>',
+      stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="1" fill="currentColor" stroke="none"/>',
+    };
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.play}</svg>`;
   }
 
   function renderRemote() {
@@ -249,12 +263,12 @@
   function contextHTML(kind) {
     if (kind === "player") {
       const paused = state.data?.cast?.status === "paused";
-      return `<article class="context-card"><p class="overline">PLAYER CONTROLS</p><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>这里只显示当前播放真正需要的控制。</p><div class="context-actions"><button data-cast-control="previous">上一条</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一条</button><button data-cast-control="seek_back">后退</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="seek_forward">快进</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="mute">静音</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>${escapeHTML(statusLabel(state.data.cast.status))}</p><div class="context-actions"><button data-cast-control="previous">上一条</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一条</button><button data-cast-control="seek_back">后退</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="seek_forward">快进</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="mute">静音</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
     }
     if (kind === "browser") {
-      return `<article class="context-card"><p class="overline">BROWSER CONTROLS</p><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>根据电脑当前窗口，自动给出网页浏览常用动作。</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button class="primary-action" data-action-type="key" data-key="enter">确定</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_page_up">向上</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button><button data-action-type="shortcut" data-action="browser_page_down">向下</button></div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button class="primary-action" data-action-type="key" data-key="enter">确定</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_page_up">向上</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button><button data-action-type="shortcut" data-action="browser_page_down">向下</button></div></article>`;
     }
-    return `<article class="context-card"><p class="overline">PC CONTROLS</p><h2>控制电脑</h2><p>当前没有播放内容。你可以切换窗口、回到桌面或调节媒体。</p><div class="context-actions"><button data-action-type="shortcut" data-action="alt_tab">切换窗口</button><button class="primary-action" data-action-type="shortcut" data-action="desktop">显示桌面</button><button data-action-type="key" data-key="escape">返回</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></article>`;
+    return `<article class="context-card"><h2>控制电脑</h2><p>桌面</p><div class="context-actions"><button data-action-type="shortcut" data-action="alt_tab">切换窗口</button><button class="primary-action" data-action-type="shortcut" data-action="desktop">显示桌面</button><button data-action-type="key" data-key="escape">返回</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></article>`;
   }
 
   function dpadHTML() {

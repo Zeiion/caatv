@@ -1,9 +1,11 @@
 package com.zeiion.caatv.mobile
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,14 +41,13 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         private const val LOCAL_NETWORK_REQUEST = 4402
         private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
-        private const val BG = 0xFF0D0B20.toInt()
-        private const val SURFACE = 0xFF1A1638.toInt()
-        private const val SURFACE_2 = 0xFF2B2555.toInt()
-        private const val PRIMARY = 0xFFA8ADFF.toInt()
-        private const val PRIMARY_INK = 0xFF141330.toInt()
-        private const val TEXT = 0xFFF3EFFF.toInt()
-        private const val MUTED = 0xFFAAA4C4.toInt()
-        private const val GREEN = 0xFF66E0B0.toInt()
+        private const val BG = 0xFF101012.toInt()
+        private const val SURFACE = 0xFF1C1C1E.toInt()
+        private const val PRIMARY = 0xFF0A84FF.toInt()
+        private const val PRIMARY_INK = 0xFFFFFFFF.toInt()
+        private const val TEXT = 0xFFF5F5F7.toInt()
+        private const val MUTED = 0xFFA1A1AA.toInt()
+        private const val BORDER = 0xFF38383A.toInt()
     }
 
     private lateinit var root: FrameLayout
@@ -119,7 +120,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     private fun createPicker(): View {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(32))
+            setPadding(dp(20), dp(12), dp(20), dp(32))
             setBackgroundColor(BG)
         }
         val scroll = ScrollView(this).apply {
@@ -128,34 +129,41 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         }
 
         content.addView(TextView(this).apply {
-            text = "C  CAATV"
-            textSize = 20f
+            text = "CAATV"
+            textSize = 17f
             setTextColor(TEXT)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(34))
         })
         content.addView(TextView(this).apply {
-            text = "选择要控制的电脑"
-            textSize = 34f
+            text = "选择电脑"
+            textSize = 28f
             setTextColor(TEXT)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(58), 0, dp(8))
+            setPadding(0, 0, 0, dp(7))
         })
         content.addView(TextView(this).apply {
-            text = "CAATV 会自动发现同一 Wi-Fi 下的接收器。第一次输入电脑上的配对码，以后会自动重连。"
-            textSize = 15f
+            text = "同一 Wi-Fi 下的 CAATV 会自动显示在这里。"
+            textSize = 14f
             setTextColor(MUTED)
-            setLineSpacing(0f, 1.2f)
+        })
+
+        content.addView(TextView(this).apply {
+            text = "附近设备"
+            textSize = 13f
+            setTextColor(MUTED)
+            setPadding(0, dp(30), 0, dp(8))
         })
 
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(32), 0, dp(12))
+            setPadding(0, 0, 0, dp(10))
         }
         status = TextView(this).apply {
             text = "正在自动发现…"
-            textSize = 13f
-            setTextColor(GREEN)
+            textSize = 12f
+            setTextColor(MUTED)
         }
         statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         statusRow.addView(makeButton("刷新", false) { discovery.refresh() })
@@ -167,22 +175,21 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         content.addView(receiverList, LinearLayout.LayoutParams(-1, -2))
 
         content.addView(TextView(this).apply {
-            text = "没有发现？手动连接"
-            textSize = 16f
-            setTextColor(TEXT)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(34), 0, dp(10))
+            text = "手动连接"
+            textSize = 13f
+            setTextColor(MUTED)
+            setPadding(0, dp(28), 0, dp(8))
         })
         manualAddress = EditText(this).apply {
             hint = "例如 192.168.1.20:4545"
-            setHintTextColor(0xFF77718F.toInt())
+            setHintTextColor(0xFF71717A.toInt())
             setTextColor(TEXT)
             setSingleLine(true)
             setPadding(dp(15), 0, dp(15), 0)
-            background = rounded(SURFACE, 16)
+            background = rounded(SURFACE, 11, BORDER)
         }
-        content.addView(manualAddress, LinearLayout.LayoutParams(-1, dp(52)))
-        content.addView(makeButton("连接这个地址", true) {
+        content.addView(manualAddress, LinearLayout.LayoutParams(-1, dp(50)))
+        content.addView(makeButton("连接", true) {
             val url = normalizeManualURL(manualAddress.text.toString())
             if (url == null) {
                 status.text = "请输入有效的电脑 IP 或 URL"
@@ -190,16 +197,16 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                 connect(Receiver(url, url, "手动连接", Uri.parse(url).host.orEmpty(), Uri.parse(url).port, url))
             }
         }.apply {
-            val params = LinearLayout.LayoutParams(-1, dp(54))
+            val params = LinearLayout.LayoutParams(-1, dp(50))
             params.topMargin = dp(10)
             layoutParams = params
         })
 
         content.addView(TextView(this).apply {
-            text = "自动发现依赖同一局域网、系统本地网络权限和路由器组播。手动地址始终可用。"
+            text = "自动发现不可用时，输入电脑端显示的局域网地址。"
             textSize = 12f
             setTextColor(MUTED)
-            setPadding(0, dp(18), 0, 0)
+            setPadding(0, dp(14), 0, 0)
         })
         return scroll
     }
@@ -208,26 +215,28 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         receiverList.removeAllViews()
         if (currentReceivers.isEmpty()) {
             receiverList.addView(TextView(this).apply {
-                text = "附近暂时没有发现 CAATV 电脑"
+                text = "暂未发现电脑"
                 textSize = 14f
                 setTextColor(MUTED)
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(27), dp(16), dp(27))
-                background = rounded(SURFACE, 22)
-            }, LinearLayout.LayoutParams(-1, -2))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(16), 0)
+                background = rounded(SURFACE, 12, BORDER)
+            }, LinearLayout.LayoutParams(-1, dp(58)))
             return
         }
-        currentReceivers.forEachIndexed { index, receiver ->
+        val lastID = preferences.getString(LAST_ID, "").orEmpty()
+        currentReceivers.forEach { receiver ->
+            val suffix = if (receiver.id == lastID) "  ·  上次连接" else ""
             receiverList.addView(makeButton(
-                receiver.name + "\n" + receiver.host + ":" + receiver.port,
-                index == 0,
+                receiver.name + "\n" + receiver.host + ":" + receiver.port + suffix,
+                false,
             ) { connect(receiver) }.apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(18), 0, dp(18), 0)
+                setPadding(dp(16), 0, dp(16), 0)
                 isAllCaps = false
-                textSize = 15f
-            }, LinearLayout.LayoutParams(-1, dp(72)).apply {
-                bottomMargin = dp(9)
+                textSize = 14f
+            }, LinearLayout.LayoutParams(-1, dp(66)).apply {
+                bottomMargin = dp(8)
             })
         }
     }
@@ -448,16 +457,22 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             text = label
             isAllCaps = false
             setTextColor(if (primary) PRIMARY_INK else TEXT)
-            background = rounded(if (primary) PRIMARY else SURFACE_2, 15)
+            background = RippleDrawable(
+                ColorStateList.valueOf(0x33FFFFFF),
+                rounded(if (primary) PRIMARY else SURFACE, 11, if (primary) null else BORDER),
+                null,
+            )
+            minHeight = dp(48)
             setOnClickListener { action() }
         }
     }
 
-    private fun rounded(color: Int, radiusDP: Int): GradientDrawable {
+    private fun rounded(color: Int, radiusDP: Int, strokeColor: Int? = null): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(color)
             cornerRadius = dp(radiusDP).toFloat()
+            strokeColor?.let { setStroke(dp(1), it) }
         }
     }
 

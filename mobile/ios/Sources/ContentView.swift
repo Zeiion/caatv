@@ -137,128 +137,100 @@ private struct DevicePickerView: View {
     @State private var manualAddress = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 11) {
-                    Text("C")
-                        .font(.headline.bold())
-                        .foregroundStyle(Color.caatvPrimaryInk)
-                        .frame(width: 39, height: 39)
-                        .background(Color.caatvPrimary, in: RoundedRectangle(cornerRadius: 13))
-                    Text("CAATV").font(.title3.bold())
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: discovery.receivers.isEmpty
+                              ? "antenna.radiowaves.left.and.right"
+                              : "checkmark.circle.fill")
+                            .foregroundStyle(discovery.receivers.isEmpty
+                                             ? Color.secondary
+                                             : Color.caatvGreen)
+                            .accessibilityHidden(true)
+                        Text(message.isEmpty ? discovery.status : message)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
                 }
-                .padding(.bottom, 58)
 
-                Text("CONNECT TO YOUR SCREEN")
-                    .font(.caption2.bold())
-                    .tracking(1.8)
-                    .foregroundStyle(Color.caatvPrimary)
-                    .padding(.bottom, 8)
-                Text("选择要控制的电脑")
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
-                    .tracking(-1.2)
-                    .padding(.bottom, 13)
-                Text("自动发现同一 Wi-Fi 下的 CAATV。第一次输入电脑上的配对码，以后打开 App 会自动重连。")
-                    .foregroundStyle(Color.caatvMuted)
-                    .lineSpacing(4)
-
-                HStack {
-                    Text(message.isEmpty ? discovery.status : message)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.caatvGreen)
-                    Spacer()
-                    Button("刷新") { discovery.refresh() }
-                        .font(.footnote.bold())
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Color.caatvPrimary)
-                }
-                .padding(.top, 31)
-                .padding(.bottom, 12)
-
-                if discovery.receivers.isEmpty {
-                    Text("附近暂时没有发现 CAATV 电脑")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.caatvMuted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                        .background(Color.caatvSurface, in: RoundedRectangle(cornerRadius: 22))
-                } else {
-                    LazyVStack(spacing: 9) {
+                Section("附近设备") {
+                    if discovery.receivers.isEmpty {
+                        Text("暂未发现电脑")
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    } else {
                         ForEach(discovery.receivers) { receiver in
                             Button {
                                 connect(receiver)
                             } label: {
-                                HStack(spacing: 13) {
+                                HStack(spacing: 12) {
                                     Circle()
                                         .fill(Color.caatvGreen)
-                                        .frame(width: 9, height: 9)
+                                        .frame(width: 8, height: 8)
+                                        .accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(receiver.name)
-                                            .font(.headline)
-                                            .foregroundStyle(.white)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(.primary)
                                         Text("\(receiver.host):\(receiver.port)")
                                             .font(.caption)
-                                            .foregroundStyle(Color.caatvMuted)
+                                            .foregroundStyle(.secondary)
                                     }
-                                    Spacer()
+                                    Spacer(minLength: 8)
                                     if receiver.id == lastReceiverID {
                                         Text("上次连接")
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(Color.caatvPrimary)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
                                     }
                                     Image(systemName: "chevron.right")
-                                        .foregroundStyle(Color.caatvMuted)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .accessibilityHidden(true)
                                 }
-                                .padding(.horizontal, 18)
-                                .frame(maxWidth: .infinity, minHeight: 72)
-                                .background(Color.caatvSurface, in: RoundedRectangle(cornerRadius: 20))
+                                .contentShape(Rectangle())
+                                .frame(minHeight: 44)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("连接到 \(receiver.name)")
                         }
                     }
                 }
 
-                Text("没有发现？手动连接")
-                    .font(.headline)
-                    .padding(.top, 34)
-                    .padding(.bottom, 11)
-                TextField("例如 192.168.1.20:4545", text: $manualAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .padding(.horizontal, 15)
-                    .frame(height: 52)
-                    .background(Color.caatvSurface, in: RoundedRectangle(cornerRadius: 16))
-                Button {
-                    connectManual(manualAddress)
-                } label: {
-                    Text("连接这个地址")
-                        .fontWeight(.bold)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .foregroundStyle(Color.caatvPrimaryInk)
-                        .background(Color.caatvPrimary, in: RoundedRectangle(cornerRadius: 16))
+                Section {
+                    TextField("192.168.1.20:4545", text: $manualAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .submitLabel(.go)
+                        .onSubmit { connectManual(manualAddress) }
+                    Button("连接") { connectManual(manualAddress) }
+                        .disabled(manualAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } header: {
+                    Text("手动连接")
+                } footer: {
+                    Text("自动发现不可用时，输入电脑端显示的局域网地址。")
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 10)
-
-                Text("自动发现依赖本地网络权限和路由器组播；组播不可用时仍可输入电脑显示的地址。")
-                    .font(.caption)
-                    .foregroundStyle(Color.caatvMuted)
-                    .padding(.top, 18)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 22)
-            .padding(.bottom, 34)
+            .listStyle(.insetGrouped)
+            .navigationTitle("选择电脑")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        discovery.refresh()
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+            .refreshable { discovery.refresh() }
         }
-        .background(Color.caatvBackground)
     }
 }
 
 private extension Color {
-    static let caatvBackground = Color(red: 13 / 255, green: 11 / 255, blue: 32 / 255)
-    static let caatvSurface = Color(red: 26 / 255, green: 22 / 255, blue: 56 / 255)
-    static let caatvPrimary = Color(red: 168 / 255, green: 173 / 255, blue: 255 / 255)
-    static let caatvPrimaryInk = Color(red: 20 / 255, green: 19 / 255, blue: 48 / 255)
-    static let caatvMuted = Color(red: 170 / 255, green: 164 / 255, blue: 196 / 255)
-    static let caatvGreen = Color(red: 102 / 255, green: 224 / 255, blue: 176 / 255)
+    static let caatvBackground = Color(uiColor: .systemBackground)
+    static let caatvGreen = Color(uiColor: .systemGreen)
 }

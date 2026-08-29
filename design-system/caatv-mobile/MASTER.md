@@ -1,0 +1,53 @@
+# CAATV Mobile Design System
+
+## Design read
+
+客厅场景下用于发现电脑、投屏和遥控的工具型移动界面；采用接近 iOS/Android 系统媒体遥控器的中性视觉，优先保证单手操作、状态可读和低干扰。
+
+## Product principles
+
+1. 状态先于品牌：当前电脑、连接状态和正在播放永远比品牌宣言更重要。
+2. 一个界面只保留一个主动作；说明只在失败、权限或首次配对时出现。
+3. 原生设备发现页遵循平台列表、Section、刷新和返回模式；共享 WebView 使用同一信息层级，不模拟营销页。
+4. 自动重连不能覆盖用户主动选择，导航不能因轮询或状态刷新跳转。
+
+## Visual tokens
+
+| Token | Dark web / Android | Native iOS |
+| --- | --- | --- |
+| Background | `#0B0B0C` / `#101012` | `systemBackground` |
+| Surface | `#1C1C1E` | `secondarySystemGroupedBackground` |
+| Raised surface | `#2C2C2E` | system grouped list |
+| Text | `#F5F5F7` | `label` |
+| Secondary text | `#B4B4BB` | `secondaryLabel` |
+| Action | `#0A84FF` | `systemBlue` |
+| Connected | `#32D583` | `systemGreen` |
+| Destructive | `#FF453A` | `systemRed` |
+
+- System font only; no downloaded display font.
+- 4/8 spacing rhythm. Content gutter 16–20; section spacing 24; control gap 8–12.
+- Radius 8–16 by hierarchy. No 20–30px card stack, gradient blob, glow, or ornamental glass.
+- Border separates adjacent dark surfaces; shadow only for transient toast/modal.
+
+## Components and interaction
+
+- iOS touch target at least 44pt; Android at least 48dp; WebView primary controls at least 44 CSS px.
+- Bottom navigation has four destinations maximum, sits on the safe-area edge, and uses one consistent outline icon family.
+- Playing screen: source/status, title, progress, transport, then secondary actions. It must fit on a small phone without a decorative hero.
+- Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.
+- Press feedback changes color/opacity/ripple without moving layout. Reduced motion removes non-essential transitions.
+- Icons are SVG, SF Symbols, or Android vector/platform primitives; no emoji as structural controls.
+
+## Copy
+
+- Use direct labels: “选择电脑”“正在播放”“连接”“刷新”.
+- Avoid English overlines, greetings, slogans, “想做什么” prompts, repeated explanations, and generic “高级体验” wording.
+- Error text states the problem and recovery action near the failed control.
+
+## Anti-patterns
+
+- Purple/pink gradient, glowing blobs, bento cards for every action.
+- Oversized 34–48px mobile headings that push P0 controls below the fold.
+- Floating pill navigation with heavy blur/shadow.
+- Mixing text glyphs, emoji and vectors at the same icon level.
+- Color-only online/offline indication, sub-44pt controls, or placeholder-only form labels.

@@ -69,6 +69,7 @@ internal/store/        配对设备、启动器、TV Mode 配置持久化
 ui/static/             手机端 PWA 与桌面 Host Console 静态资源
 mobile/android/        Android 原生发现壳（NsdManager + WebView）
 mobile/ios/            iOS / iPadOS 原生发现壳（Bonjour + WKWebView）
+design-system/         CAATV Mobile 视觉 token、交互规则与反模式
 TODO.md                需求拆解与迭代清单
 caatv_requirements_for_codex.md
 ```

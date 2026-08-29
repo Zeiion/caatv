@@ -487,3 +487,11 @@
 - [x] 增加发现协议回归、Android 静态校验和 iOS project 生成配置校验。
 - [x] 更新 README、`mobile/README.md`、架构记录和 `result.md`，重新安装启动桌面端并提交代码。
 - [ ] 在 Android 8+ 真机与 iOS 16+ 真机完成权限弹窗、Bonjour 发现、手动连接、上传文件和冷启动自动重连验收；当前 Windows 主机没有 Android / iOS 构建工具链。
+
+## 2026-08-29 移动端 UI 去 AI 化
+
+- [x] 联网筛选 Codex 设计技能并安装 `ui-ux-pro-max`，生成后人工校准 CAATV Mobile 设计系统。
+- [x] 用 390×844 真实页面定位紫色渐变、超大标题、悬浮胶囊导航、卡片堆叠、英文 overline 和解释性文案等 AI 痕迹。
+- [x] 重构 Remote V2 为中性系统色、紧凑播放控制、平面分组、贴底导航和统一 SVG 图标。
+- [x] iOS 设备选择器改为原生 NavigationStack / List / Section；Android 改为中性设备列表、48dp 控件和 ripple 反馈。
+- [x] 完成 375px / 横屏 / reduced-motion / 触控尺寸检查、全量回归、正式重装、结果记录与提交。

@@ -45,6 +45,8 @@ includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.
   "@JavascriptInterface",
   "reconnectLastReceiver()",
   "onShowFileChooser",
+  "RippleDrawable",
+  "minHeight = dp(48)",
 ]);
 
 includes("mobile/ios/project.yml", [
@@ -62,9 +64,27 @@ includes("mobile/ios/Sources/ReceiverWebView.swift", [
   "window.CAATVNative.openDevicePicker",
   "caatvDevicePicker",
 ]);
+includes("mobile/ios/Sources/ContentView.swift", [
+  "NavigationStack",
+  "Section(\"附近设备\")",
+  ".frame(minHeight: 44)",
+  ".accessibilityLabel",
+]);
 includes("ui/static/assets/remote-v2.js", [
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
+  "function iconSVG(name)",
+]);
+includes("ui/static/assets/remote-v2.css", [
+  "--bg: #0b0b0c",
+  "min-height: 44px",
+  "border-top: 1px solid var(--border)",
+  "@media (prefers-reduced-motion: reduce)",
+]);
+includes("ui/static/sw.js", [
+  'caatv-shell-v34',
+  'remote-v2.css?v=34',
+  'remote-v2.js?v=34',
 ]);
 
 const syntax = spawnSync(

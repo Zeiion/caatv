@@ -38,7 +38,7 @@ struct ReceiverWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 13 / 255, green: 11 / 255, blue: 32 / 255, alpha: 1)
+        webView.backgroundColor = UIColor(red: 11 / 255, green: 11 / 255, blue: 12 / 255, alpha: 1)
         webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
         context.coordinator.loadedURL = url
         return webView

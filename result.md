@@ -1043,3 +1043,46 @@ npm run tauri:build
 - iOS 工程生成、签名和真机运行必须在 macOS/Xcode 完成；当前已提供 XcodeGen `project.yml` 和完整 Swift 源码，但不能把静态检查表述成真机通过。
 - 真机仍需分别验证本地网络权限弹窗、访客网络 / AP isolation 边界、发现耗时、WebView 文件上传和冷启动自动重连。失败时可直接输入桌面显示的 `IP:4545`，不依赖组播。
 - 设计决策和平台映射见 `exp/mobile-auto-discovery-architecture-2026-08-29.md`。
+
+## 2026-08-29 移动端 UI 去 AI 化
+
+实现内容：
+
+- 联网比较移动设计 skill，安装 `nextlevelbuilder/ui-ux-pro-max-skill`。生成器先后误判为营销 Hero / operations landing，因此没有机械套用推荐色板，而是按其触控、可访问性、平台规范和反模式规则人工建立 `design-system/caatv-mobile/MASTER.md`。
+- Remote V2 从紫色渐变和悬浮卡片体系改为中性系统黑灰、单一蓝色动作色、平面分组、贴底安全区导航和统一 SVG 图标；删除英文 overline、问候语、口号与重复说明。
+- Now Playing 高度从 385px 压缩到 300px，动作 tile 从 112px 压缩为 76px 横向结构；上下文控制从 420px 压缩为 310px，同时保持所有可见按钮至少 44px。
+- iOS 设备选择器改为 `NavigationStack + List + Section`，使用系统颜色、SF Symbols、pull-to-refresh、44pt 行高和明确 accessibility label，自动支持 Dynamic Type 与系统 light/dark appearance。
+- Android 设备选择器改为系统黑灰列表，首台设备不再错误显示为已选中；按钮最小 48dp、使用 `RippleDrawable`，手动连接和错误文案收敛为就地反馈。
+- Service Worker 与 Remote 指纹升级至 v34，避免已安装 PWA / WebView 继续读取旧紫色 UI。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run mobile:verify
+node --check ui\static\assets\remote-v2.js
+node --check ui\static\sw.js
+go test ./... -count=1 -timeout 120s
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Mobile contract | 通过；12 组覆盖 mDNS、Android、iOS、原生 bridge、SVG、触控尺寸、reduced-motion 和 v34 cache contract |
+| JavaScript / XML | 通过；Remote V2、Service Worker 语法及 3 个 Android XML 均通过 |
+| Go 全量回归 | 通过；`internal/app` 1.579s、`internal/control` 0.173s |
+| 375×812 竖屏 | 首页和投屏页均无横向溢出，可见 button <44px 数量为 0 |
+| 812×375 横屏 | 无横向溢出；侧栏、header、page 左边界分离，无覆盖 |
+| 安装版 390×844 | v34 生效，无横向溢出，可见 button <44px 数量为 0，console warning/error 为 0 |
+| 文字对比度 | 主文字 15.63:1、次要文字 9.54:1、蓝色动作 5.39:1，均达到 4.5:1 |
+| 最终 NSIS 构建 | 通过；总墙钟 28.78s，Rust release 19.04s，安装包 8,019,837 bytes |
+| 覆盖安装 / 启动 | 通过；桌面 PID 85104，sidecar PID 79112；监听 `[::]:4545` / `[::]:46899` |
+| sidecar 一致性 | 通过；输入和安装文件 SHA-256 均为 `CD7A2659C71B08634ABCA44CFC5DE64A3BDCC96EA60327211C659566ED29C686` |
+
+边界：
+
+- 当前 Windows 主机无法编译 Android 或 iOS；原生页完成源码 contract 和平台结构检查，但 Dynamic Type 最大字号、Android 字体缩放、系统 light/dark 与真机安全区仍需对应平台真机验收。
+- reduced-motion CSS 回退已验证存在；浏览器当前系统偏好为 false，因此没有把静态规则冒充成真实开启 reduced-motion 后的截图。
+- 设计检索的自动结果两次不适配真实产品，最终采用人工校准版而非保留错误的营销模板。详细前后对比见 `exp/mobile-ui-redesign-2026-08-29.md`。

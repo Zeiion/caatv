@@ -2,6 +2,8 @@
 
 CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-SD API直接查找桌面端发布的 `_caatv._tcp`，选择电脑后加载该电脑提供的 V2 手机界面。配对 token、Cookie 和 Web Storage 都由系统 WebView 持久保存。
 
+移动端视觉规范位于 `design-system/caatv-mobile/MASTER.md`：使用系统字体、中性背景、单一蓝色动作色和原生列表模式，禁止渐变光斑、超大标题、悬浮胶囊导航以及把每个动作做成厚重卡片。iOS 发现页跟随系统 light/dark appearance；共享遥控页保持适合全屏媒体场景的深色界面。
+
 ## 用户流程
 
 1. 手机和电脑连接同一个 Wi-Fi。
