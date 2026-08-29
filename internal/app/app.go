@@ -61,8 +61,10 @@ type App struct {
 	activeConnCount map[string]int
 	activeLabels    map[string]string
 
-	eventMu sync.Mutex
-	events  []Event
+	eventMu         sync.Mutex
+	events          []Event
+	playbackMu      sync.RWMutex
+	currentPlayback *CurrentPlaybackInfo
 
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
@@ -141,6 +143,12 @@ type SceneSuggestion struct {
 	Confidence string `json:"confidence"`
 }
 
+type CurrentPlaybackInfo struct {
+	Window control.ForegroundWindowInfo `json:"window"`
+	SeenAt time.Time                    `json:"seenAt"`
+	Kind   string                       `json:"kind"`
+}
+
 type bootstrapResponse struct {
 	HostID            string                       `json:"hostId"`
 	DeviceName        string                       `json:"deviceName"`
@@ -166,6 +174,7 @@ type bootstrapResponse struct {
 	Displays          []control.DisplayInfo        `json:"displays"`
 	DisplayError      string                       `json:"displayError,omitempty"`
 	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
+	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
 	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
 	ForegroundError   string                       `json:"foregroundError,omitempty"`
 	NoopDescription   string                       `json:"noopDescription,omitempty"`
@@ -206,6 +215,7 @@ type hostResponse struct {
 	Displays          []control.DisplayInfo        `json:"displays"`
 	DisplayError      string                       `json:"displayError,omitempty"`
 	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
+	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
 	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
 	ForegroundError   string                       `json:"foregroundError,omitempty"`
 	Events            []Event                      `json:"events"`
@@ -478,6 +488,7 @@ func New(opts Options) (*App, error) {
 	app.startMDNSResponder()
 	app.startFCastReceiver(":46899")
 	app.startCastReceiverWatchdog()
+	app.startPlaybackObserver()
 	return app, nil
 }
 
@@ -825,6 +836,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Displays:          displays,
 		DisplayError:      displayError,
 		ForegroundWindow:  foreground,
+		CurrentPlayback:   a.currentPlaybackSnapshot(),
 		SceneSuggestion:   sceneSuggestion,
 		ForegroundError:   foregroundError,
 		HostConsoleURL:    a.primaryURL + "/host",
@@ -878,6 +890,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		Displays:          displays,
 		DisplayError:      displayError,
 		ForegroundWindow:  foreground,
+		CurrentPlayback:   a.currentPlaybackSnapshot(),
 		SceneSuggestion:   sceneSuggestion,
 		ForegroundError:   foregroundError,
 		Events:            a.listEvents(),
@@ -940,7 +953,55 @@ func (a *App) foregroundSnapshot(parent context.Context) (control.ForegroundWind
 		return control.ForegroundWindowInfo{}, nil, err.Error()
 	}
 	applyForegroundDisplayAlias(&window, a.store.DisplayAliases())
-	return window, inferSceneSuggestion(window), ""
+	suggestion := inferSceneSuggestion(window)
+	a.rememberPlaybackWindow(window, suggestion)
+	return window, suggestion, ""
+}
+
+func (a *App) startPlaybackObserver() {
+	go func() {
+		ticker := time.NewTicker(400 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			a.observePlaybackWindow()
+			select {
+			case <-a.done:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func (a *App) observePlaybackWindow() {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	window, err := a.executor.ForegroundWindow(ctx)
+	if err != nil {
+		return
+	}
+	a.rememberPlaybackWindow(window, inferSceneSuggestion(window))
+}
+
+func (a *App) rememberPlaybackWindow(window control.ForegroundWindowInfo, suggestion *SceneSuggestion) {
+	if suggestion == nil || (suggestion.ID != "video_web" && suggestion.ID != "player") || window.PID == 0 {
+		return
+	}
+	a.playbackMu.Lock()
+	a.currentPlayback = &CurrentPlaybackInfo{Window: window, SeenAt: time.Now(), Kind: suggestion.ID}
+	a.playbackMu.Unlock()
+}
+
+func (a *App) currentPlaybackSnapshot() *CurrentPlaybackInfo {
+	a.playbackMu.RLock()
+	current := a.currentPlayback
+	a.playbackMu.RUnlock()
+	if current == nil || time.Since(current.SeenAt) > 30*time.Minute {
+		return nil
+	}
+	copy := *current
+	applyForegroundDisplayAlias(&copy.Window, a.store.DisplayAliases())
+	return &copy
 }
 
 func applyDisplayAliases(displays []control.DisplayInfo, aliases map[string]string) {
@@ -1911,6 +1972,8 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.executor.KeyTap(ctx, req.Key, req.Modifiers)
 	case "shortcut":
 		return a.runShortcut(ctx, req.Action)
+	case "video":
+		return a.performVideoAction(ctx, req.Action)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "cast":
@@ -1926,6 +1989,8 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		}
 		a.recordSystemAction(req.Action)
 		return nil
+	case "scene":
+		return a.performSceneAction(ctx, req)
 	case "launcher":
 		launcher, found := a.store.FindLauncher(req.TargetID)
 		if !found {
@@ -1960,6 +2025,87 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 	default:
 		return errors.New("未知动作类型")
 	}
+}
+
+func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {
+	switch req.Action {
+	case "present_display":
+		targetID := strings.TrimSpace(req.TargetID)
+		if targetID == "" {
+			return errors.New("目标显示器不能为空")
+		}
+
+		foreground, err := a.playbackTarget(ctx, true)
+		if err != nil {
+			return err
+		}
+		moveAction := "window_move_display_" + targetID
+		if targeter, ok := a.executor.(control.WindowTargetExecutor); ok {
+			if err := targeter.MoveWindowToDisplay(ctx, foreground, targetID); err != nil {
+				return err
+			}
+			if err := targeter.FocusWindow(ctx, foreground); err != nil {
+				return err
+			}
+		} else {
+			if err := a.executor.SystemCommand(ctx, moveAction); err != nil {
+				return err
+			}
+		}
+		a.recordSystemAction(moveAction)
+
+		suggestion := inferSceneSuggestion(foreground)
+		if suggestion == nil {
+			return nil
+		}
+		switch suggestion.ID {
+		case "video_web", "player":
+			return a.runShortcut(ctx, "video_player_fullscreen")
+		case "browser":
+			return a.runShortcut(ctx, "browser_fullscreen")
+		default:
+			return nil
+		}
+	default:
+		return fmt.Errorf("unsupported scene action: %s", req.Action)
+	}
+}
+
+func (a *App) performVideoAction(ctx context.Context, action string) error {
+	window, err := a.playbackTarget(ctx, false)
+	if err != nil {
+		return err
+	}
+	if targeter, ok := a.executor.(control.WindowTargetExecutor); ok {
+		if err := targeter.FocusWindow(ctx, window); err != nil {
+			return err
+		}
+	}
+	return a.runShortcut(ctx, action)
+}
+
+func (a *App) playbackTarget(ctx context.Context, allowBrowser bool) (control.ForegroundWindowInfo, error) {
+	window, foregroundErr := a.executor.ForegroundWindow(ctx)
+	suggestion := inferSceneSuggestion(window)
+	if suggestion != nil && !isCAATVControlWindow(window) {
+		isPlayback := suggestion.ID == "video_web" || suggestion.ID == "player"
+		if isPlayback || (allowBrowser && suggestion.ID == "browser") {
+			a.rememberPlaybackWindow(window, suggestion)
+			return window, nil
+		}
+	}
+	if current := a.currentPlaybackSnapshot(); current != nil {
+		return current.Window, nil
+	}
+	if foregroundErr != nil {
+		return control.ForegroundWindowInfo{}, fmt.Errorf("读取当前窗口失败: %w", foregroundErr)
+	}
+	return control.ForegroundWindowInfo{}, errors.New("没有可控制的当前播放")
+}
+
+func isCAATVControlWindow(window control.ForegroundWindowInfo) bool {
+	text := strings.ToLower(strings.TrimSpace(window.Process + " " + window.Title))
+	return strings.Contains(text, "caatv-desktop-shell") || strings.Contains(text, "caatv receiver") || strings.Contains(text, "caatv host")
 }
 
 func (a *App) performPointerAction(ctx context.Context, req actionRequest) error {
@@ -3255,6 +3401,8 @@ func actionSummary(req actionRequest) string {
 		return fmt.Sprintf("按键 %s", req.Key)
 	case "shortcut":
 		return req.Action
+	case "video":
+		return "当前播放 " + req.Action
 	case "media":
 		return "媒体控制 " + req.Action
 	case "cast":
@@ -3263,6 +3411,8 @@ func actionSummary(req actionRequest) string {
 		return "指针 " + req.Action
 	case "system":
 		return "系统控制 " + req.Action
+	case "scene":
+		return "场景 " + req.Action + " " + req.TargetID
 	case "launcher":
 		return "启动器 " + req.TargetID
 	case "tv":

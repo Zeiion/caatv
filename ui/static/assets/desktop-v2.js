@@ -19,7 +19,7 @@
   };
 
   function foregroundVideoInfo(data = state.data) {
-    const window = data?.foregroundWindow || {};
+    const window = data?.currentPlayback?.window || data?.foregroundWindow || {};
     const text = `${window.process || ""} ${window.title || ""}`.toLowerCase();
     if (/bilibili|哔哩哔哩/.test(text)) return { site: "Bilibili", bilibili: true, title: window.title || "Bilibili 当前播放" };
     if (/youtube/.test(text)) return { site: "YouTube", title: window.title || "YouTube 当前播放" };
@@ -104,7 +104,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -137,16 +137,20 @@
     const video = foregroundVideoInfo();
     if (!video) return "";
     const common = `
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_seek_back">快退 10 秒</button>
-      <button class="primary-video-action" data-desktop-action-type="shortcut" data-desktop-action="space">播放 / 暂停</button>
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_seek_forward">快进 10 秒</button>
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_player_fullscreen">播放器全屏</button>`;
+      <button data-desktop-action-type="video" data-desktop-action="video_seek_back">快退 10 秒</button>
+      <button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space">播放 / 暂停</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_seek_forward">快进 10 秒</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_player_fullscreen">播放器全屏</button>`;
     const bilibili = video.bilibili ? `
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_danmaku_toggle">弹幕</button>
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_prev_episode">上一集</button>
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_next_episode">下一集</button>
-      <button data-desktop-action-type="shortcut" data-desktop-action="video_web_fullscreen">网页全屏</button>` : "";
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}</div></article></section>`;
+      <button data-desktop-action-type="video" data-desktop-action="video_danmaku_toggle">弹幕</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_prev_episode">上一集</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_next_episode">下一集</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_web_fullscreen">网页全屏</button>` : "";
+    const currentDisplayID = state.data?.currentPlayback?.window?.displayId || state.data?.foregroundWindow?.displayId || "";
+    const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
+      return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
+    }).join("");
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}${destinations}</div></article></section>`;
   }
 
   function playingHTML() {
@@ -227,9 +231,9 @@
     } catch (error) { toast(error.message); }
   }
 
-  async function desktopAction(type, action) {
+  async function desktopAction(type, action, targetId = "") {
     try {
-      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action }) });
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId }) });
       toast("已执行");
     } catch (error) { toast(error.message); }
   }
@@ -266,7 +270,7 @@
     const actionButton = event.target.closest("[data-host-action]");
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
-    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction);
+    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl);
     const itemButton = event.target.closest("[data-library-kind]");

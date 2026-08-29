@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -562,9 +563,10 @@ func hasMacro(macros []store.Macro, id string) bool {
 }
 
 type recordingExecutor struct {
-	mu        sync.Mutex
-	calls     []string
-	failCalls map[string]error
+	mu         sync.Mutex
+	calls      []string
+	failCalls  map[string]error
+	foreground *control.ForegroundWindowInfo
 }
 
 func (r *recordingExecutor) Name() string {
@@ -589,7 +591,22 @@ func (r *recordingExecutor) ScreenPreview(context.Context, string) (control.Scre
 }
 
 func (r *recordingExecutor) ForegroundWindow(context.Context) (control.ForegroundWindowInfo, error) {
+	if r.foreground != nil {
+		return *r.foreground, nil
+	}
 	return control.ForegroundWindowInfo{Title: "Test - Google Chrome", Process: "chrome.exe", ClassName: "Chrome_WidgetWin_1", PID: 42}, nil
+}
+
+func (r *recordingExecutor) FocusWindow(_ context.Context, window control.ForegroundWindowInfo) error {
+	call := fmt.Sprintf("focus:%d", window.PID)
+	r.record(call)
+	return r.errFor(call)
+}
+
+func (r *recordingExecutor) MoveWindowToDisplay(_ context.Context, window control.ForegroundWindowInfo, target string) error {
+	call := fmt.Sprintf("move-window:%d:%s", window.PID, target)
+	r.record(call)
+	return r.errFor(call)
 }
 
 func (r *recordingExecutor) MovePointer(context.Context, float64, float64) error {

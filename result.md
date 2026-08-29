@@ -1198,3 +1198,45 @@ npm run tauri:build
 | sidecar 一致性 | 打包输入和安装文件 SHA-256 均为 `7BBDC0E0BA27FE1AF24B8F828C4E36CD01E3AD9419B522A03BEF423CB68D74FB` |
 
 验收边界：没有在真实桌面上自动点击复制 / 仅外接或移动当前窗口，以免打乱用户正在使用的显示拓扑；命令映射由已有 Windows 实现、Go 回归和安装版 DOM contract 覆盖。
+
+## 2026-08-29 当前播放记忆与一键跨屏播放（v41）
+
+实现内容：
+
+- 服务端新增 400ms 当前播放观察器，记录最近 30 分钟内仍有意义的视频网站 / 本地播放器窗口，并通过 `currentPlayback` 同时提供给 Desktop V2、Remote V2 和 Host Web。
+- Windows 执行器新增按 PID、标题、窗口类枚举目标窗口、恢复最小化窗口、绑定输入线程并重新聚焦的能力。点击 CAATV 桌面壳或 Host Console 后，快进 / 暂停 / 弹幕 / 选集 / 全屏仍会回到原播放器。
+- `video` 动作与普通 `shortcut` 分离；`present_display` 会按内容类型执行“定位原播放窗口 → 移到目标显示器 → 聚焦 → F 或 F11”。
+- 手机视频上下文把两个步骤合并为“投到 Ex”，桌面当前播放卡增加相同目标屏动作；Host 显示器列表增加“移屏播放”。普通桌面场景仍只提供“移到 Ex”。
+- 运行态审计发现 Host Web 的 Wake-on-LAN 五列表单超出半宽面板 66px；改为两列字段和跨两列保存动作后，1440px `scrollWidth` 从 1491 降为 1425，与 `clientWidth` 一致。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./... -count=1 -timeout 120s
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；最终总墙钟 4.00s，`internal/app` 1.959s、`internal/control` 0.237s |
+| 场景动作回归 | 通过；Bilibili `move → focus → F`、普通浏览器 `move → focus → F11`、本地播放器 `move → focus → F` |
+| 焦点回归 | 通过；当前前台为 `CAATV Receiver` 时，视频快进仍按记忆 PID 聚焦原 Bilibili 窗口并发送 Right |
+| API 回归 | 通过；Host 响应在存在播放目标时暴露 `currentPlayback.window / seenAt / kind` |
+| 前端 contract | 通过；17 组，Remote 15 项、Desktop 8 项、Host 3 项、SW 7 项，三份 JS 语法通过 |
+| Mobile 390×844 | 通过；无横向溢出，可见按钮小于 44px 数量为 0 |
+| Desktop 1440×900 | 通过；黑灰 / 蓝色体系、无渐变、无横向溢出 |
+| Host Web 1440×900 | 通过；两块屏幕各有“移屏播放”，Wake-on-LAN 表单两列，`scrollWidth = clientWidth = 1425` |
+| 正式 NSIS 构建 | 通过；最终总墙钟 35.20s，安装包 8,029,146 bytes，SHA-256 `D77908DE8B49C98BD2811A8078AE8ED947B1A0C0AC6645CC67528F4E7D88E18D` |
+| 覆盖安装 / 启动 | 通过；silent install exit 0；桌面 PID 96728，sidecar PID 105520 |
+| 安装版资源 / 端口 | `/remote`、`/desktop`、`/host` 均为 v41；监听 `[::]:4545` 和 `[::]:46899` |
+
+边界：
+
+- 当前播放记忆解决的是“控制界面抢走前台焦点”，不是完整的 Windows GSMTC 媒体会话枚举。播放器窗口关闭后，缓存最长可能保留 30 分钟；执行时若 PID / 窗口已经消失会返回明确错误，不会把按键静默发给其他窗口。
+- 安装版验收时用户前台是游戏，没有自动抢焦点、移屏或发送 F / F11；精确窗口动作由 Windows 编译、窗口定位单元契约和场景调用顺序测试覆盖。真实 Bilibili 端到端手感仍应在用户主动播放时验收。
+- 下一阶段高价值能力仍是 GSMTC 多媒体会话选择器和浏览器助手的倍速 / 字幕 / 清晰度能力上报；届时 `currentPlayback` 可以从“最近视频窗口”升级为可验证的真实播放会话。

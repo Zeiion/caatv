@@ -79,9 +79,13 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action="browser_reopen_tab"',
   'class="remote-queue"',
   'foregroundWindow?.process',
+  'currentPlayback?.window',
   'kind: "video"',
+  'data-action-type="video"',
   'data-action="video_seek_forward"',
   'data-action="video_player_fullscreen"',
+  'data-action="present_display"',
+  'data-action-type="scene"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -95,8 +99,17 @@ includes("ui/static/assets/remote-v2.css", [
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
   "function foregroundVideoHTML",
+  "currentPlayback?.window",
+  'data-desktop-action-type="video"',
   'data-desktop-action="video_seek_forward"',
   'data-desktop-action="video_player_fullscreen"',
+  'data-desktop-action="present_display"',
+  'data-desktop-action-type="scene"',
+]);
+includes("ui/static/assets/host.js", [
+  "function presentHostForegroundOnDisplay",
+  'type: "scene", action: "present_display", targetId',
+  'present.textContent = "移屏播放"',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
@@ -104,11 +117,13 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-video-card",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v39',
-  'remote-v2.css?v=39',
-  'remote-v2.js?v=39',
-  'desktop-v2.css?v=39',
-  'desktop-v2.js?v=39',
+  'caatv-shell-v41',
+  'remote-v2.css?v=41',
+  'remote-v2.js?v=41',
+  'app.css?v=41',
+  'host.js?v=41',
+  'desktop-v2.css?v=41',
+  'desktop-v2.js?v=41',
 ]);
 
 const syntax = spawnSync(
@@ -130,6 +145,16 @@ if (desktopSyntax.status !== 0) {
   throw new Error(desktopSyntax.stderr || desktopSyntax.stdout || "desktop-v2.js syntax check failed");
 }
 checks.push("desktop-v2.js: node --check");
+
+const hostSyntax = spawnSync(
+  process.execPath,
+  ["--check", resolve(root, "ui/static/assets/host.js")],
+  { encoding: "utf8" },
+);
+if (hostSyntax.status !== 0) {
+  throw new Error(hostSyntax.stderr || hostSyntax.stdout || "host.js syntax check failed");
+}
+checks.push("host.js: node --check");
 
 for (const check of checks) console.log("PASS", check);
 console.log(`Mobile contract verification passed (${checks.length} groups).`);

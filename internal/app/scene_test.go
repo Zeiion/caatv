@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,86 @@ func TestInferSceneSuggestion(t *testing.T) {
 				t.Fatalf("suggestion = %+v, want id=%s tab=%s", got, tt.wantID, tt.wantTab)
 			}
 		})
+	}
+}
+
+func TestPresentDisplaySceneUsesContextualFullscreen(t *testing.T) {
+	tests := []struct {
+		name       string
+		foreground control.ForegroundWindowInfo
+		wantKey    string
+	}{
+		{
+			name:       "bilibili uses player fullscreen",
+			foreground: control.ForegroundWindowInfo{Title: "Some Video - Bilibili - Google Chrome", Process: "chrome.exe", PID: 42},
+			wantKey:    "key:f",
+		},
+		{
+			name:       "generic browser uses window fullscreen",
+			foreground: control.ForegroundWindowInfo{Title: "Docs - Google Chrome", Process: "chrome.exe", PID: 42},
+			wantKey:    "key:f11",
+		},
+		{
+			name:       "native player uses player fullscreen",
+			foreground: control.ForegroundWindowInfo{Title: "Movie.mkv", Process: "vlc.exe", PID: 42},
+			wantKey:    "key:f",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor := &recordingExecutor{foreground: &tt.foreground}
+			application := newMacroTestApp(t, executor)
+			err := application.performAction(context.Background(), actionRequest{
+				Type:     "scene",
+				Action:   "present_display",
+				TargetID: "display-2",
+			})
+			if err != nil {
+				t.Fatalf("present display: %v", err)
+			}
+			executor.assertCalls(t, []string{"move-window:42:display-2", "focus:42", tt.wantKey})
+		})
+	}
+}
+
+func TestVideoActionTargetsRememberedPlaybackAfterDesktopTakesFocus(t *testing.T) {
+	desktop := control.ForegroundWindowInfo{Title: "CAATV Receiver", Process: "caatv-desktop-shell.exe", PID: 7}
+	executor := &recordingExecutor{foreground: &desktop}
+	application := newMacroTestApp(t, executor)
+	video := control.ForegroundWindowInfo{Title: "Some Video - Bilibili - Google Chrome", Process: "chrome.exe", PID: 42}
+	application.rememberPlaybackWindow(video, inferSceneSuggestion(video))
+
+	err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_seek_forward"})
+	if err != nil {
+		t.Fatalf("video action: %v", err)
+	}
+	executor.assertCalls(t, []string{"focus:42", "key:right"})
+}
+
+func TestHostExposesRememberedCurrentPlayback(t *testing.T) {
+	desktop := control.ForegroundWindowInfo{Title: "CAATV Receiver", Process: "caatv-desktop-shell.exe", PID: 7}
+	executor := &recordingExecutor{foreground: &desktop}
+	application := newMacroTestApp(t, executor)
+	video := control.ForegroundWindowInfo{Title: "Some Video - Bilibili - Google Chrome", Process: "chrome.exe", PID: 42, DisplayID: "display-1"}
+	application.rememberPlaybackWindow(video, inferSceneSuggestion(video))
+
+	rec := doJSONTestRequest(t, application.Routes(), http.MethodGet, "/api/host", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("host status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var info hostResponse
+	decodeCastTestJSON(t, rec.Body, &info)
+	if info.CurrentPlayback == nil || info.CurrentPlayback.Window.PID != 42 || info.CurrentPlayback.Kind != "video_web" {
+		t.Fatalf("current playback not exposed: %+v", info.CurrentPlayback)
+	}
+}
+
+func TestPresentDisplaySceneRequiresTarget(t *testing.T) {
+	application := newMacroTestApp(t, &recordingExecutor{})
+	err := application.performAction(context.Background(), actionRequest{Type: "scene", Action: "present_display"})
+	if err == nil {
+		t.Fatal("expected missing target error")
 	}
 }
 

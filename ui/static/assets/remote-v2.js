@@ -258,7 +258,7 @@
   }
 
   function foregroundVideoContext() {
-    const window = state.data?.foregroundWindow || {};
+    const window = state.data?.currentPlayback?.window || state.data?.foregroundWindow || {};
     const text = `${window.processName || window.process || ""} ${window.title || ""}`.toLowerCase();
     if (/bilibili|哔哩哔哩/.test(text)) return { site: "Bilibili", bilibili: true, title: window.title || "Bilibili 当前播放" };
     if (/youtube/.test(text)) return { site: "YouTube", title: window.title || "YouTube 当前播放" };
@@ -284,10 +284,10 @@
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
-      const common = `<button data-action-type="shortcut" data-action="video_seek_back">快退 10 秒</button><button class="primary-action" data-action-type="shortcut" data-action="space">播放 / 暂停</button><button data-action-type="shortcut" data-action="video_seek_forward">快进 10 秒</button>`;
+      const common = `<button data-action-type="video" data-action="video_seek_back">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space">播放 / 暂停</button><button data-action-type="video" data-action="video_seek_forward">快进 10 秒</button>`;
       const extra = video.bilibili
-        ? `<button data-action-type="shortcut" data-action="video_prev_episode">上一集</button><button data-action-type="shortcut" data-action="video_danmaku_toggle">弹幕</button><button data-action-type="shortcut" data-action="video_next_episode">下一集</button><button data-action-type="shortcut" data-action="video_web_fullscreen">网页全屏</button><button data-action-type="shortcut" data-action="video_player_fullscreen">播放器全屏</button>`
-        : `<button data-action-type="media" data-action="mute">静音</button><button data-action-type="shortcut" data-action="video_player_fullscreen">播放器全屏</button><button data-action-type="shortcut" data-action="browser_fullscreen">窗口全屏</button>`;
+        ? `<button data-action-type="video" data-action="video_prev_episode">上一集</button><button data-action-type="video" data-action="video_danmaku_toggle">弹幕</button><button data-action-type="video" data-action="video_next_episode">下一集</button><button data-action-type="video" data-action="video_web_fullscreen">网页全屏</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button>`
+        : `<button data-action-type="media" data-action="mute">静音</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button><button data-action-type="video" data-action="browser_fullscreen">窗口全屏</button>`;
       return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-actions">${common}${extra}</div></article>`;
     }
     if (kind === "browser") {
@@ -298,11 +298,16 @@
 
   function commonControlsHTML(kind) {
     const displays = state.data?.displays || [];
-    const currentDisplayID = state.data?.foregroundWindow?.displayId || "";
+    const currentDisplayID = kind === "video"
+      ? (state.data?.currentPlayback?.window?.displayId || state.data?.foregroundWindow?.displayId || "")
+      : (state.data?.foregroundWindow?.displayId || "");
     const moveTargets = displays.filter((display) => display.id !== currentDisplayID);
     const queue = state.data?.castQueue?.items || [];
     const displayButtons = moveTargets.map((display) => {
       const label = display.alias || display.name || `显示器 ${display.index}`;
+      if (kind === "video") {
+        return `<button class="primary-control" data-action-type="scene" data-action="present_display" data-target-id="${escapeHTML(display.id)}" data-success="已在 E${escapeHTML(display.index)} 全屏播放" data-refresh="true">投到 E${escapeHTML(display.index)}<small>${escapeHTML(label)} · 全屏</small></button>`;
+      }
       return `<button data-action-type="system" data-action="window_move_display_${escapeHTML(display.id)}" data-success="已移到 ${escapeHTML(label)}">移到 E${escapeHTML(display.index)}<small>${escapeHTML(label)}</small></button>`;
     }).join("");
     const screenSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>屏幕</h3><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div></section>`;

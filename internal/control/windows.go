@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,6 +47,12 @@ var (
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procEnumWindows         = user32.NewProc("EnumWindows")
+	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
+	procIsIconic            = user32.NewProc("IsIconic")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procBringWindowToTop    = user32.NewProc("BringWindowToTop")
+	procAttachThreadInput   = user32.NewProc("AttachThreadInput")
 	procMoveWindow          = user32.NewProc("MoveWindow")
 	procShowWindow          = user32.NewProc("ShowWindow")
 	dxva2                   = syscall.NewLazyDLL("dxva2.dll")
@@ -58,6 +65,7 @@ var (
 	procOpenProcess         = kernel32.NewProc("OpenProcess")
 	procCloseHandle         = kernel32.NewProc("CloseHandle")
 	procQueryFullProcess    = kernel32.NewProc("QueryFullProcessImageNameW")
+	procGetCurrentThreadID  = kernel32.NewProc("GetCurrentThreadId")
 	errUnsupported          = fmt.Errorf("unsupported key")
 )
 
@@ -1104,14 +1112,39 @@ func (w *WindowsExecutor) identifyDisplays(ctx context.Context, displays []Displ
 }
 
 func (w *WindowsExecutor) moveForegroundWindowToDisplay(ctx context.Context, target string) error {
-	display, err := w.displayByID(ctx, target)
-	if err != nil {
-		return err
-	}
-	_ = ctx
 	hwnd, _, callErr := procGetForegroundWindow.Call()
 	if hwnd == 0 {
 		return fmt.Errorf("get foreground window: %w", callErr)
+	}
+	return w.moveWindowHandleToDisplay(ctx, hwnd, target)
+}
+
+func (w *WindowsExecutor) FocusWindow(ctx context.Context, window ForegroundWindowInfo) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hwnd, err := findWindowHandle(window)
+	if err != nil {
+		return err
+	}
+	return focusWindowHandle(hwnd)
+}
+
+func (w *WindowsExecutor) MoveWindowToDisplay(ctx context.Context, window ForegroundWindowInfo, target string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hwnd, err := findWindowHandle(window)
+	if err != nil {
+		return err
+	}
+	return w.moveWindowHandleToDisplay(ctx, hwnd, target)
+}
+
+func (w *WindowsExecutor) moveWindowHandleToDisplay(ctx context.Context, hwnd uintptr, target string) error {
+	display, err := w.displayByID(ctx, target)
+	if err != nil {
+		return err
 	}
 	_, _, _ = procShowWindow.Call(hwnd, uintptr(showWindowRestore))
 	result, _, moveErr := procMoveWindow.Call(
@@ -1126,6 +1159,71 @@ func (w *WindowsExecutor) moveForegroundWindowToDisplay(ctx context.Context, tar
 		return fmt.Errorf("move foreground window: %w", moveErr)
 	}
 	_, _, _ = procShowWindow.Call(hwnd, uintptr(showWindowMaximize))
+	return nil
+}
+
+func findWindowHandle(window ForegroundWindowInfo) (uintptr, error) {
+	if window.PID == 0 {
+		return 0, errors.New("window PID is missing")
+	}
+	var best uintptr
+	bestScore := -1
+	callback := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+		visible, _, _ := procIsWindowVisible.Call(hwnd)
+		if visible == 0 {
+			return 1
+		}
+		var pid uint32
+		procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+		if pid != window.PID {
+			return 1
+		}
+		title := windowTitle(hwnd)
+		className := windowClassName(hwnd)
+		score := 0
+		if title != "" {
+			score++
+		}
+		if window.Title != "" && title == window.Title {
+			score += 4
+		}
+		if window.ClassName != "" && className == window.ClassName {
+			score += 2
+		}
+		if score > bestScore {
+			best = hwnd
+			bestScore = score
+		}
+		return 1
+	})
+	result, _, enumErr := procEnumWindows.Call(callback, 0)
+	if result == 0 {
+		return 0, fmt.Errorf("enumerate windows: %w", enumErr)
+	}
+	if best == 0 {
+		return 0, fmt.Errorf("window not found for PID %d", window.PID)
+	}
+	return best, nil
+}
+
+func focusWindowHandle(hwnd uintptr) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		_, _, _ = procShowWindow.Call(hwnd, uintptr(showWindowRestore))
+	}
+	foreground, _, _ := procGetForegroundWindow.Call()
+	currentThread, _, _ := procGetCurrentThreadID.Call()
+	foregroundThread, _, _ := procGetWindowThreadPID.Call(foreground, 0)
+	if currentThread != 0 && foregroundThread != 0 && currentThread != foregroundThread {
+		_, _, _ = procAttachThreadInput.Call(currentThread, foregroundThread, 1)
+		defer procAttachThreadInput.Call(currentThread, foregroundThread, 0)
+	}
+	_, _, _ = procBringWindowToTop.Call(hwnd)
+	result, _, focusErr := procSetForegroundWindow.Call(hwnd)
+	if result == 0 {
+		return fmt.Errorf("focus window: %w", focusErr)
+	}
 	return nil
 }
 

@@ -51,6 +51,13 @@ type DisplayCapabilityProbe interface {
 	DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error)
 }
 
+// WindowTargetExecutor lets the app keep controlling a media window after the
+// desktop shell or Host Console takes foreground focus.
+type WindowTargetExecutor interface {
+	FocusWindow(ctx context.Context, window ForegroundWindowInfo) error
+	MoveWindowToDisplay(ctx context.Context, window ForegroundWindowInfo, target string) error
+}
+
 type ForegroundWindowInfo struct {
 	Title        string `json:"title"`
 	Process      string `json:"process,omitempty"`

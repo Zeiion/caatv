@@ -1040,6 +1040,15 @@ function createHostDisplayItem(display) {
   move.addEventListener("click", () => moveHostForegroundToDisplay(display, move));
   actions.appendChild(move);
 
+  const present = document.createElement("button");
+  present.type = "button";
+  present.className = "action-button";
+  present.textContent = "移屏播放";
+  present.title = "把当前内容移到此屏并进入合适的全屏模式";
+  present.disabled = !targetId;
+  present.addEventListener("click", () => presentHostForegroundOnDisplay(display, present));
+  actions.appendChild(present);
+
   item.appendChild(actions);
   item.appendChild(createHostDisplayDDCControls(display));
 
@@ -1458,6 +1467,36 @@ function castCompatibilityDetail(info) {
 	const announce = info.lastSSDPAnnounce;
 	const announceLabel = announce ? `最近公告 ${announce.targets || 0} 目标` : "";
 	return [appURL, services, searchLabel, httpLabel, announceLabel, subscribers ? `${subscribers} 个事件订阅` : ""].filter(Boolean).join(" · ");
+}
+
+async function presentHostForegroundOnDisplay(display, button) {
+  const targetId = hostDisplayActionTarget(display) || hostDisplayTarget(display);
+  if (!targetId) {
+    return;
+  }
+  button.disabled = true;
+  const label = displayShortLabel(display);
+  if (hostUI.previewStatus) {
+    hostUI.previewStatus.textContent = `当前内容投到 ${label} 中`;
+  }
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "scene", action: "present_display", targetId },
+    });
+    hostPreviewDisplayID = hostDisplayTarget(display);
+    updateHostPreviewControls();
+    if (hostUI.previewStatus) {
+      hostUI.previewStatus.textContent = `当前内容已在 ${label} 全屏`;
+    }
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    if (hostUI.previewStatus) {
+      hostUI.previewStatus.textContent = error.message;
+    }
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderCastHelper(data) {
