@@ -1087,6 +1087,46 @@ npm run tauri:build
 - reduced-motion CSS 回退已验证存在；浏览器当前系统偏好为 false，因此没有把静态规则冒充成真实开启 reduced-motion 后的截图。
 - 设计检索的自动结果两次不适配真实产品，最终采用人工校准版而非保留错误的营销模板。详细前后对比见 `exp/mobile-ui-redesign-2026-08-29.md`。
 
+## 2026-08-29 桌面原黑色恢复与当前播放控制（v39）
+
+实现内容：
+
+- Desktop V2 恢复 CAATV 原有 `#0B0B0C` 黑底、灰色 surface、`#0A84FF` 主操作和 `#32D583` 在线状态；删除紫色 token、渐变光晕和装饰阴影，并降低 hero / Now Playing 的字号与圆角。
+- 桌面接收页新增“当前播放”卡片。前台窗口为 Bilibili、YouTube、抖音或 Netflix 时，直接显示视频网站标题和视频动作，而不是把用户带到浏览器标签管理。
+- Remote V2 智能遥控增加独立 `video` 上下文：通用视频提供快退 10 秒、播放暂停、快进 10 秒和全屏；Bilibili 额外提供弹幕、上一集、下一集、网页全屏与播放器全屏。
+- 当前播放动作复用 Host Windows 快捷键桥；CAATV 自己接收的 DLNA / FCast / 链接投屏继续使用有进度、待播和状态同步的 Cast 播放器，两套状态按真实能力分层展示。
+- 使用 `ui-ux-pro-max` 的当前状态、触控尺寸、响应式和渐进披露规则校准层级：当前任务优先，屏幕、浏览器标签和其他媒体控制作为次级分组保留。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./...
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；总墙钟 4.74s，`internal/app` 1.973s |
+| Mobile / Desktop contract | 通过；15 组，Remote JS 11 项、Desktop JS 4 项、Desktop CSS 3 项、SW 5 项，并通过两份 JS `node --check`；0.90s |
+| Bilibili 快捷键 | 通过；断言 Left / Space / Right、D、W、F、`[`、`]` 全部映射到 Host 动作 |
+| Desktop 1440×900 | 通过；背景 `#0B0B0C`、主色 `#0A84FF`、hero `background-image: none`，无横向溢出 |
+| Mobile 390×844 | 通过；智能遥控、屏幕模式、显示器移动和其他媒体分组无横向溢出 |
+| Mobile 375×812 | 通过；无横向溢出，可见按钮小于 44px 数量为 0 |
+| Mobile 812×375 | 通过；横屏无横向溢出，底部导航与滚动内容可用 |
+| 正式 NSIS 构建 | 通过；总墙钟 66.37s，安装包 8,022,487 bytes，SHA-256 `513911D131C757CFE12AF90E7964D948C2C94A3EA2C5D7B3DC0C41F435184F8E` |
+| 覆盖安装 / 启动 | 通过；silent install exit 0；桌面 PID 105860，sidecar PID 92272 |
+| 安装版资源 / 端口 | 通过；`/remote` 与 `/desktop` 均引用 v39，sidecar 监听 `[::]:4545` 与 `[::]:46899` |
+
+能力边界与下一步判断：
+
+- 前台 Bilibili 等网页当前能可靠执行播放器快捷动作，但浏览器没有上报媒体状态时，CAATV 不能诚实显示网页内部的精确进度、清晰度、字幕和倍速；这些信息只对 CAATV 自己的 Cast 会话完整可见。
+- 下一批最值得做的功能不是继续堆按钮，而是 Windows 多媒体会话选择器、浏览器助手上报倍速 / 字幕 / 清晰度能力、一键“移到另一屏并全屏”、跨内容继续播放记录。它们应按当前内容能力动态出现。
+- 安装版验收时用户前台是游戏，未发送真实按键以避免干扰；Bilibili 专用路径由前端 contract 与 Host 快捷键自动化测试覆盖，真实手机仍应做一次网页焦点、弹幕和两种全屏的端到端手感验收。
+
 ## 2026-08-29 方向键与原色调修正
 
 用户反馈 v34 的方向键不如旧交互，且不希望出现紫色。安装版复现显示色彩实际已经是黑灰 / 蓝绿，但方向控制被做成了五个互不相连的方块。修正后保留原色调，只调整方向键的结构和短屏适配。

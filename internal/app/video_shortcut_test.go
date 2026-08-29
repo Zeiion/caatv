@@ -14,6 +14,9 @@ func TestVideoWebsiteShortcuts(t *testing.T) {
 	ctx := context.Background()
 
 	for _, action := range []string{
+		"video_seek_back",
+		"space",
+		"video_seek_forward",
 		"video_danmaku_toggle",
 		"video_web_fullscreen",
 		"video_player_fullscreen",
@@ -26,6 +29,9 @@ func TestVideoWebsiteShortcuts(t *testing.T) {
 	}
 
 	executor.assertCalls(t, []string{
+		"key:left",
+		"key:space",
+		"key:right",
 		"key:d",
 		"key:w",
 		"key:f",

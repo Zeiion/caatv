@@ -18,6 +18,16 @@
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
   };
 
+  function foregroundVideoInfo(data = state.data) {
+    const window = data?.foregroundWindow || {};
+    const text = `${window.process || ""} ${window.title || ""}`.toLowerCase();
+    if (/bilibili|哔哩哔哩/.test(text)) return { site: "Bilibili", bilibili: true, title: window.title || "Bilibili 当前播放" };
+    if (/youtube/.test(text)) return { site: "YouTube", title: window.title || "YouTube 当前播放" };
+    if (/douyin|抖音/.test(text)) return { site: "抖音", title: window.title || "抖音当前播放" };
+    if (/netflix/.test(text)) return { site: "Netflix", title: window.title || "Netflix 当前播放" };
+    return null;
+  }
+
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
@@ -64,12 +74,12 @@
 
   function renderChrome() {
     const meta = {
-      receive: ["RECEIVER", "接收"],
-      playing: ["NOW PLAYING", "正在播放"],
-      library: ["LIBRARY", "媒体库"],
-      devices: ["DEVICES", "设备"],
-      settings: ["SETTINGS", "设置"],
-    }[state.view] || ["RECEIVER", "接收"];
+      receive: ["投屏接收", "接收"],
+      playing: ["播放状态", "正在播放"],
+      library: ["内容管理", "媒体库"],
+      devices: ["连接管理", "设备"],
+      settings: ["接收器选项", "设置"],
+    }[state.view] || ["投屏接收", "接收"];
     $("#viewOverline").textContent = meta[0];
     $("#viewTitle").textContent = meta[1];
     $$("[data-view]", $("#desktopNav")).forEach((button) => button.classList.toggle("active", button.dataset.view === state.view));
@@ -94,7 +104,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -112,14 +122,31 @@
     const launchers = data.launchers || [];
     return `
       <article class="receiver-hero">
-        <div><p class="eyebrow">READY TO CAST</p><h2>随时可以投到这台电脑。</h2><p class="hero-sub">在 Bilibili、抖音或支持 DLNA 的应用中选择「${escapeHTML(data.deviceName)}」，也可以用手机 CAATV 直接发送链接。</p></div>
+        <div><p class="eyebrow">接收器已就绪</p><h2>随时可以投到这台电脑。</h2><p class="hero-sub">在 Bilibili、抖音或支持 DLNA 的应用中选择「${escapeHTML(data.deviceName)}」，也可以用手机 CAATV 直接发送链接。</p></div>
         <div class="hero-footer">
           <div class="pair-code"><small>新手机配对码</small><strong>${escapeHTML(data.pairCode || "------")}</strong></div>
           <div class="hero-buttons"><button class="primary" data-view-action="devices">连接手机</button><a class="secondary link-button" href="/remote">打开手机端</a></div>
         </div>
       </article>
+      ${foregroundVideoHTML()}
       ${profiles.length ? `<section class="section"><div class="section-heading"><div><h2>电视模式</h2><p>一键启动并进入全屏</p></div></div><div class="cards">${profiles.slice(0, 6).map((item) => `<button class="card" data-host-action="tv" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">▶</span><h3>${escapeHTML(item.name)}</h3><p>全屏启动</p></button>`).join("")}</div></section>` : ""}
       ${!profiles.length && launchers.length ? `<section class="section"><div class="section-heading"><div><h2>快速打开</h2><p>从电脑继续</p></div></div><div class="cards">${launchers.slice(0, 5).map((item) => `<button class="card" data-host-action="launcher" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">↗</span><h3>${escapeHTML(item.name)}</h3><p>${escapeHTML(item.description || item.category || "启动器")}</p></button>`).join("")}</div></section>` : ""}`;
+  }
+
+  function foregroundVideoHTML() {
+    const video = foregroundVideoInfo();
+    if (!video) return "";
+    const common = `
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_seek_back">快退 10 秒</button>
+      <button class="primary-video-action" data-desktop-action-type="shortcut" data-desktop-action="space">播放 / 暂停</button>
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_seek_forward">快进 10 秒</button>
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_player_fullscreen">播放器全屏</button>`;
+    const bilibili = video.bilibili ? `
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_danmaku_toggle">弹幕</button>
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_prev_episode">上一集</button>
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_next_episode">下一集</button>
+      <button data-desktop-action-type="shortcut" data-desktop-action="video_web_fullscreen">网页全屏</button>` : "";
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}</div></article></section>`;
   }
 
   function playingHTML() {
@@ -200,6 +227,13 @@
     } catch (error) { toast(error.message); }
   }
 
+  async function desktopAction(type, action) {
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action }) });
+      toast("已执行");
+    } catch (error) { toast(error.message); }
+  }
+
   async function castControl(action) {
     try {
       await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
@@ -231,6 +265,8 @@
     if (viewButton) return setView(viewButton.dataset.view || viewButton.dataset.viewAction);
     const actionButton = event.target.closest("[data-host-action]");
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
+    const desktopActionButton = event.target.closest("[data-desktop-action-type]");
+    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl);
     const itemButton = event.target.closest("[data-library-kind]");

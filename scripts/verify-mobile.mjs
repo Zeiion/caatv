@@ -79,6 +79,9 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action="browser_reopen_tab"',
   'class="remote-queue"',
   'foregroundWindow?.process',
+  'kind: "video"',
+  'data-action="video_seek_forward"',
+  'data-action="video_player_fullscreen"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -89,10 +92,23 @@ includes("ui/static/assets/remote-v2.css", [
   "-webkit-line-clamp: 2",
   "@media (prefers-reduced-motion: reduce)",
 ]);
+includes("ui/static/assets/desktop-v2.js", [
+  "function foregroundVideoInfo",
+  "function foregroundVideoHTML",
+  'data-desktop-action="video_seek_forward"',
+  'data-desktop-action="video_player_fullscreen"',
+]);
+includes("ui/static/assets/desktop-v2.css", [
+  "--bg: #0b0b0c",
+  "--primary: #0a84ff",
+  ".desktop-video-card",
+]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v38',
-  'remote-v2.css?v=38',
-  'remote-v2.js?v=38',
+  'caatv-shell-v39',
+  'remote-v2.css?v=39',
+  'remote-v2.js?v=39',
+  'desktop-v2.css?v=39',
+  'desktop-v2.js?v=39',
 ]);
 
 const syntax = spawnSync(
@@ -104,6 +120,16 @@ if (syntax.status !== 0) {
   throw new Error(syntax.stderr || syntax.stdout || "remote-v2.js syntax check failed");
 }
 checks.push("remote-v2.js: node --check");
+
+const desktopSyntax = spawnSync(
+  process.execPath,
+  ["--check", resolve(root, "ui/static/assets/desktop-v2.js")],
+  { encoding: "utf8" },
+);
+if (desktopSyntax.status !== 0) {
+  throw new Error(desktopSyntax.stderr || desktopSyntax.stdout || "desktop-v2.js syntax check failed");
+}
+checks.push("desktop-v2.js: node --check");
 
 for (const check of checks) console.log("PASS", check);
 console.log(`Mobile contract verification passed (${checks.length} groups).`);
