@@ -28,6 +28,7 @@
     mediaSessionId: "",
     browserSourcePageId: "",
     playbackSettingsOpen: false,
+    bootstrapSeq: 0,
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -92,10 +93,12 @@
   }
 
   async function bootstrap({ quiet = false } = {}) {
+    const sequence = ++state.bootstrapSeq;
     try {
       const headers = state.token ? { "X-CAATV-Token": state.token } : {};
       const response = await fetch("/api/bootstrap", { headers, cache: "no-store" });
       const data = await response.json();
+      if (sequence !== state.bootstrapSeq) return;
       if (!response.ok) throw Object.assign(new Error(data.error || "连接失败"), { status: response.status });
       state.online = true;
       if (!data.paired) {
@@ -116,6 +119,7 @@
       connectWS();
       consumeInitialIntent();
     } catch (error) {
+      if (sequence !== state.bootstrapSeq) return;
       state.online = false;
       updateConnection();
       if (!quiet && !state.data) {
@@ -548,6 +552,17 @@
     return sessions.find((session) => session.status === "playing") || sessions.find((session) => session.active) || sessions[0] || null;
   }
 
+  function mediaGroupActionsHTML(sessions, activeSession) {
+    if (sessions.length < 2 || !activeSession) return "";
+    const playing = sessions.filter((session) => session.status === "playing");
+    const restoreCount = Number(state.data?.mediaGroup?.restoreCount) || 0;
+    const focusUseful = activeSession.status !== "playing" || playing.some((session) => session.id !== activeSession.id);
+    const restore = restoreCount > 0
+      ? `<button type="button" data-action-type="media_group" data-action="resume_paused" data-success="已恢复 ${restoreCount} 个播放来源" data-refresh="true">恢复 ${restoreCount} 个</button>`
+      : "";
+    return `<div class="media-group-actions" aria-label="多来源播放控制"><button type="button" data-action-type="media_group" data-action="pause_all" data-success="已暂停全部播放来源" data-refresh="true" ${playing.length ? "" : "disabled"}>全部暂停</button>${restore}<button type="button" class="primary-group-action" data-action-type="media_group" data-action="focus_session" data-target-id="${escapeHTML(activeSession.id)}" data-success="现在只播放 ${escapeHTML(mediaSessionLabel(activeSession))}" data-refresh="true" ${focusUseful ? "" : "disabled"}>只播当前</button></div>`;
+  }
+
   function contextKind() {
     if (state.data?.cast?.active) return { kind: "player", label: "正在播放" };
     const explicitBrowserSource = freshBrowserSources().find((source) => source.pageId === state.browserSourcePageId);
@@ -624,7 +639,7 @@
     const screenSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>屏幕</h3><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div></section>`;
     const sessions = state.data?.mediaSessions || [];
     const activeSession = selectedMediaSession();
-    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div><div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
+    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div>${mediaGroupActionsHTML(sessions, activeSession)}<div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
     const browserSources = freshBrowserSources();
     const activeBrowserSource = selectedBrowserSource();
     const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";

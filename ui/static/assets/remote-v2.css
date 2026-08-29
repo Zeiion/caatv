@@ -164,6 +164,10 @@ button:active { opacity: .72; }
 .media-control-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
 .control-grid .primary-control { background: var(--text); color: var(--bg); }
 .session-source-grid { display: grid; gap: 7px; }
+.media-group-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+.media-group-actions button { flex: 1 1 92px; min-height: 44px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 700; white-space: nowrap; }
+.media-group-actions button.primary-group-action { background: var(--text); color: var(--bg); }
+.media-group-actions button:disabled { opacity: .38; cursor: default; }
 .session-source { width: 100%; min-height: 54px; padding: 9px 11px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-2); display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
 .session-source.active { border-color: rgba(10,132,255,.55); background: rgba(10,132,255,.11); }
 .session-source > span { min-width: 0; display: grid; gap: 3px; }

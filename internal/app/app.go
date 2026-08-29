@@ -61,25 +61,29 @@ type App struct {
 	activeConnCount map[string]int
 	activeLabels    map[string]string
 
-	eventMu               sync.Mutex
-	events                []Event
-	playbackMu            sync.RWMutex
-	currentPlayback       *CurrentPlaybackInfo
-	mediaSessionMu        sync.Mutex
-	mediaSessions         []control.MediaSessionInfo
-	mediaSessionError     string
-	mediaSessionsUpdated  time.Time
-	mediaSessionsFetching bool
-	audioRoutingMu        sync.Mutex
-	audioRouting          control.AudioRoutingSnapshot
-	audioRoutingError     string
-	audioRoutingUpdated   time.Time
-	audioRoutingFetching  bool
-	applicationMu         sync.Mutex
-	runningApplications   []control.RunningApplicationInfo
-	applicationError      string
-	applicationsUpdated   time.Time
-	applicationsFetching  bool
+	eventMu                sync.Mutex
+	events                 []Event
+	playbackMu             sync.RWMutex
+	currentPlayback        *CurrentPlaybackInfo
+	mediaSessionMu         sync.Mutex
+	mediaSessions          []control.MediaSessionInfo
+	mediaSessionError      string
+	mediaSessionsUpdated   time.Time
+	mediaSessionsFetching  bool
+	mediaSessionGeneration uint64
+	mediaGroupActionMu     sync.Mutex
+	mediaGroupMu           sync.Mutex
+	mediaGroupPaused       map[string]struct{}
+	audioRoutingMu         sync.Mutex
+	audioRouting           control.AudioRoutingSnapshot
+	audioRoutingError      string
+	audioRoutingUpdated    time.Time
+	audioRoutingFetching   bool
+	applicationMu          sync.Mutex
+	runningApplications    []control.RunningApplicationInfo
+	applicationError       string
+	applicationsUpdated    time.Time
+	applicationsFetching   bool
 
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
@@ -167,6 +171,13 @@ type CurrentPlaybackInfo struct {
 	Kind   string                       `json:"kind"`
 }
 
+// MediaGroupState is shared by every controller. RestoreCount only includes
+// sessions paused by a CAATV group action, never sessions the user had already
+// paused before the action.
+type MediaGroupState struct {
+	RestoreCount int `json:"restoreCount"`
+}
+
 type bootstrapResponse struct {
 	HostID              string                           `json:"hostId"`
 	DeviceName          string                           `json:"deviceName"`
@@ -195,6 +206,7 @@ type bootstrapResponse struct {
 	CurrentPlayback     *CurrentPlaybackInfo             `json:"currentPlayback,omitempty"`
 	MediaSessions       []control.MediaSessionInfo       `json:"mediaSessions,omitempty"`
 	MediaSessionError   string                           `json:"mediaSessionError,omitempty"`
+	MediaGroup          MediaGroupState                  `json:"mediaGroup"`
 	AudioRouting        control.AudioRoutingSnapshot     `json:"audioRouting"`
 	AudioRoutingError   string                           `json:"audioRoutingError,omitempty"`
 	RunningApplications []control.RunningApplicationInfo `json:"runningApplications"`
@@ -244,6 +256,7 @@ type hostResponse struct {
 	CurrentPlayback     *CurrentPlaybackInfo             `json:"currentPlayback,omitempty"`
 	MediaSessions       []control.MediaSessionInfo       `json:"mediaSessions,omitempty"`
 	MediaSessionError   string                           `json:"mediaSessionError,omitempty"`
+	MediaGroup          MediaGroupState                  `json:"mediaGroup"`
 	AudioRouting        control.AudioRoutingSnapshot     `json:"audioRouting"`
 	AudioRoutingError   string                           `json:"audioRoutingError,omitempty"`
 	RunningApplications []control.RunningApplicationInfo `json:"runningApplications"`
@@ -503,6 +516,7 @@ func New(opts Options) (*App, error) {
 		},
 		activeConnCount:        map[string]int{},
 		activeLabels:           map[string]string{},
+		mediaGroupPaused:       map[string]struct{}{},
 		browserSources:         map[string]BrowserSource{},
 		browserAutomationState: map[string]string{},
 		renderingVolume:        50,
@@ -842,6 +856,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := control.ForegroundWindowInfo{}, (*SceneSuggestion)(nil), ""
 	mediaSessions, mediaSessionError := []control.MediaSessionInfo(nil), ""
+	mediaGroup := MediaGroupState{}
 	audioRouting, audioRoutingError := control.AudioRoutingSnapshot{Devices: []control.AudioDeviceInfo{}, Applications: []control.AudioApplicationInfo{}, Status: "当前平台不支持应用音频路由"}, ""
 	runningApplications, applicationError := []control.RunningApplicationInfo{}, ""
 	wakeTargets := []store.WakeTarget{}
@@ -853,6 +868,11 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		files = a.listSharedFiles()
 		foreground, sceneSuggestion, foregroundError = a.foregroundSnapshot(r.Context())
 		mediaSessions, mediaSessionError = a.mediaSessionsSnapshot(r.Context())
+		if mediaSessionError == "" {
+			mediaGroup = a.mediaGroupSnapshot(mediaSessions)
+		} else {
+			mediaGroup = a.mediaGroupState()
+		}
 		audioRouting, audioRoutingError = a.audioRoutingSnapshot(r.Context())
 		runningApplications, applicationError = a.runningApplicationsSnapshot(r.Context())
 	}
@@ -884,6 +904,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		CurrentPlayback:     a.currentPlaybackSnapshot(),
 		MediaSessions:       mediaSessions,
 		MediaSessionError:   mediaSessionError,
+		MediaGroup:          mediaGroup,
 		AudioRouting:        audioRouting,
 		AudioRoutingError:   audioRoutingError,
 		RunningApplications: runningApplications,
@@ -920,6 +941,10 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := a.foregroundSnapshot(r.Context())
 	mediaSessions, mediaSessionError := a.mediaSessionsSnapshot(r.Context())
+	mediaGroup := a.mediaGroupState()
+	if mediaSessionError == "" {
+		mediaGroup = a.mediaGroupSnapshot(mediaSessions)
+	}
 	audioRouting, audioRoutingError := a.audioRoutingSnapshot(r.Context())
 	runningApplications, applicationError := a.runningApplicationsSnapshot(r.Context())
 	resp := hostResponse{
@@ -949,6 +974,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		CurrentPlayback:     a.currentPlaybackSnapshot(),
 		MediaSessions:       mediaSessions,
 		MediaSessionError:   mediaSessionError,
+		MediaGroup:          mediaGroup,
 		AudioRouting:        audioRouting,
 		AudioRoutingError:   audioRoutingError,
 		RunningApplications: runningApplications,
@@ -1092,6 +1118,7 @@ func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSess
 		return sessions, errText
 	}
 	a.mediaSessionsFetching = true
+	generation := a.mediaSessionGeneration
 	a.mediaSessionMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, 2500*time.Millisecond)
@@ -1103,6 +1130,14 @@ func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSess
 	}
 
 	a.mediaSessionMu.Lock()
+	if generation != a.mediaSessionGeneration {
+		a.mediaSessionsUpdated = time.Time{}
+		a.mediaSessionsFetching = false
+		cached := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
+		cachedError := a.mediaSessionError
+		a.mediaSessionMu.Unlock()
+		return cached, cachedError
+	}
 	if err == nil {
 		a.mediaSessions = append([]control.MediaSessionInfo(nil), sessions...)
 		a.mediaSessionsUpdated = time.Now()
@@ -1120,8 +1155,77 @@ func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSess
 
 func (a *App) invalidateMediaSessions() {
 	a.mediaSessionMu.Lock()
+	a.mediaSessionGeneration++
 	a.mediaSessionsUpdated = time.Time{}
 	a.mediaSessionMu.Unlock()
+}
+
+func (a *App) mediaGroupSnapshot(sessions []control.MediaSessionInfo) MediaGroupState {
+	available := make(map[string]struct{}, len(sessions))
+	for _, session := range sessions {
+		if id := strings.TrimSpace(session.ID); id != "" {
+			available[id] = struct{}{}
+		}
+	}
+	a.mediaGroupMu.Lock()
+	for id := range a.mediaGroupPaused {
+		if _, ok := available[id]; !ok {
+			delete(a.mediaGroupPaused, id)
+		}
+	}
+	state := MediaGroupState{RestoreCount: len(a.mediaGroupPaused)}
+	a.mediaGroupMu.Unlock()
+	return state
+}
+
+func (a *App) mediaGroupState() MediaGroupState {
+	a.mediaGroupMu.Lock()
+	state := MediaGroupState{RestoreCount: len(a.mediaGroupPaused)}
+	a.mediaGroupMu.Unlock()
+	return state
+}
+
+func (a *App) setMediaGroupPaused(sessionID string, paused bool) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	a.mediaGroupMu.Lock()
+	if paused {
+		a.mediaGroupPaused[sessionID] = struct{}{}
+	} else {
+		delete(a.mediaGroupPaused, sessionID)
+	}
+	a.mediaGroupMu.Unlock()
+}
+
+func (a *App) mediaGroupPausedSnapshot(sessions []control.MediaSessionInfo) map[string]struct{} {
+	byID := make(map[string]control.MediaSessionInfo, len(sessions))
+	for _, session := range sessions {
+		byID[strings.TrimSpace(session.ID)] = session
+	}
+	a.mediaGroupMu.Lock()
+	for id := range a.mediaGroupPaused {
+		session, ok := byID[id]
+		if !ok || strings.EqualFold(strings.TrimSpace(session.Status), "playing") {
+			delete(a.mediaGroupPaused, id)
+		}
+	}
+	paused := make(map[string]struct{}, len(a.mediaGroupPaused))
+	for id := range a.mediaGroupPaused {
+		paused[id] = struct{}{}
+	}
+	a.mediaGroupMu.Unlock()
+	return paused
+}
+
+func mediaGroupSessionLabel(session control.MediaSessionInfo) string {
+	for _, value := range []string{session.AppID, session.Title, session.ID} {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return "媒体来源"
 }
 
 func (a *App) audioRoutingSnapshot(parent context.Context) (control.AudioRoutingSnapshot, string) {
@@ -2263,7 +2367,11 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.performVideoAction(ctx, req.Action, req.TargetID, req.Value)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
+	case "media_group":
+		return a.performMediaGroupAction(ctx, req)
 	case "media_session":
+		a.mediaGroupActionMu.Lock()
+		defer a.mediaGroupActionMu.Unlock()
 		if isMediaSessionPositionAction(req.Action) {
 			executor, ok := a.executor.(control.MediaSessionPositionExecutor)
 			if !ok {
@@ -2292,6 +2400,9 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		}
 		if err := executor.ControlMediaSession(ctx, strings.TrimSpace(req.TargetID), req.Action); err != nil {
 			return err
+		}
+		if mediaSessionActionOverridesGroup(req.Action) {
+			a.setMediaGroupPaused(req.TargetID, false)
 		}
 		a.invalidateMediaSessions()
 		return nil
@@ -2395,6 +2506,131 @@ func isMediaSessionVolumeAction(action string) bool {
 
 func isMediaSessionPositionAction(action string) bool {
 	return strings.EqualFold(strings.TrimSpace(action), "set_position")
+}
+
+func mediaSessionActionOverridesGroup(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "play_pause", "play", "resume", "pause", "stop":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) error {
+	executor, ok := a.executor.(control.MediaSessionExecutor)
+	if !ok {
+		return errors.New("系统媒体会话不可用")
+	}
+	a.mediaGroupActionMu.Lock()
+	defer a.mediaGroupActionMu.Unlock()
+
+	sessions, err := executor.MediaSessions(ctx)
+	if err != nil {
+		return fmt.Errorf("读取播放来源：%w", err)
+	}
+	byID := make(map[string]control.MediaSessionInfo, len(sessions))
+	for _, session := range sessions {
+		if id := strings.TrimSpace(session.ID); id != "" {
+			byID[id] = session
+		}
+	}
+	tracked := a.mediaGroupPausedSnapshot(sessions)
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	targetID := strings.TrimSpace(req.TargetID)
+
+	controlSession := func(session control.MediaSessionInfo, command string) error {
+		if err := executor.ControlMediaSession(ctx, session.ID, command); err != nil {
+			return fmt.Errorf("%s：%w", mediaGroupSessionLabel(session), err)
+		}
+		return nil
+	}
+	pauseSessions := func(items []control.MediaSessionInfo) error {
+		var failures []error
+		for _, session := range items {
+			if err := controlSession(session, "pause"); err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			a.setMediaGroupPaused(session.ID, true)
+		}
+		return errors.Join(failures...)
+	}
+
+	switch action {
+	case "pause_all":
+		playing := make([]control.MediaSessionInfo, 0, len(sessions))
+		for _, session := range sessions {
+			if !strings.EqualFold(strings.TrimSpace(session.Status), "playing") {
+				continue
+			}
+			if !session.CanPause {
+				return fmt.Errorf("%s 不支持暂停，未执行", mediaGroupSessionLabel(session))
+			}
+			playing = append(playing, session)
+		}
+		if len(playing) == 0 {
+			return errors.New("当前没有正在播放的来源")
+		}
+		err = pauseSessions(playing)
+	case "resume_paused":
+		if len(tracked) == 0 {
+			return errors.New("没有由 CAATV 暂停的来源")
+		}
+		toResume := make([]control.MediaSessionInfo, 0, len(tracked))
+		for id := range tracked {
+			session, found := byID[id]
+			if !found {
+				continue
+			}
+			if !session.CanPlay {
+				return fmt.Errorf("%s 当前不能恢复，未执行", mediaGroupSessionLabel(session))
+			}
+			toResume = append(toResume, session)
+		}
+		slices.SortFunc(toResume, func(left, right control.MediaSessionInfo) int {
+			return strings.Compare(left.ID, right.ID)
+		})
+		var failures []error
+		for _, session := range toResume {
+			if controlErr := controlSession(session, "play"); controlErr != nil {
+				failures = append(failures, controlErr)
+				continue
+			}
+			a.setMediaGroupPaused(session.ID, false)
+		}
+		err = errors.Join(failures...)
+	case "focus_session":
+		target, found := byID[targetID]
+		if !found {
+			return errors.New("要播放的来源不存在")
+		}
+		if !strings.EqualFold(strings.TrimSpace(target.Status), "playing") && !target.CanPlay {
+			return fmt.Errorf("%s 当前不能播放", mediaGroupSessionLabel(target))
+		}
+		others := make([]control.MediaSessionInfo, 0, len(sessions))
+		for _, session := range sessions {
+			if session.ID == targetID || !strings.EqualFold(strings.TrimSpace(session.Status), "playing") {
+				continue
+			}
+			if !session.CanPause {
+				return fmt.Errorf("%s 不支持暂停，未执行", mediaGroupSessionLabel(session))
+			}
+			others = append(others, session)
+		}
+		if pauseErr := pauseSessions(others); pauseErr != nil {
+			err = pauseErr
+			break
+		}
+		a.setMediaGroupPaused(targetID, false)
+		if !strings.EqualFold(strings.TrimSpace(target.Status), "playing") {
+			err = controlSession(target, "play")
+		}
+	default:
+		return errors.New("不支持的多来源播放动作")
+	}
+	a.invalidateMediaSessions()
+	return err
 }
 
 func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {
@@ -3836,6 +4072,8 @@ func actionSummary(req actionRequest) string {
 		return "媒体控制 " + req.Action
 	case "media_session":
 		return "媒体会话 " + req.TargetID + " " + req.Action
+	case "media_group":
+		return "多来源媒体 " + req.Action + " " + req.TargetID
 	case "cast":
 		return "投屏控制 " + req.Action
 	case "pointer":

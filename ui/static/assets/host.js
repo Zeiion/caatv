@@ -7,6 +7,7 @@ let hostDiagnosticsRunning = false;
 let hostDiagnosticsHasRun = false;
 let hostDisplayCapabilities = {};
 let hostSelectedFileIDs = new Set();
+let hostRefreshSequence = 0;
 const HOST_VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 
@@ -57,6 +58,9 @@ function cacheHostUI() {
   hostUI.mediaSessionPanel = document.getElementById("hostMediaSessionPanel");
   hostUI.mediaSessionStatus = document.getElementById("hostMediaSessionStatus");
   hostUI.mediaSessionList = document.getElementById("hostMediaSessionList");
+  hostUI.mediaGroupActions = document.getElementById("hostMediaGroupActions");
+  hostUI.mediaPauseAllButton = document.getElementById("hostMediaPauseAllButton");
+  hostUI.mediaResumeButton = document.getElementById("hostMediaResumeButton");
   hostUI.audioRoutingPanel = document.getElementById("hostAudioRoutingPanel");
   hostUI.audioRoutingStatus = document.getElementById("hostAudioRoutingStatus");
   hostUI.audioRoutingList = document.getElementById("hostAudioRoutingList");
@@ -156,16 +160,21 @@ function bindHostEvents() {
   hostUI.diagnosticsAnnounceButton?.addEventListener("click", announceHostCompatibility);
   hostUI.castCopyBookmarkletButton?.addEventListener("click", () => copyHostText(hostCastBookmarklet, hostUI.castHelperStatus, "已复制按钮"));
   hostUI.castCopySnippetButton?.addEventListener("click", () => copyHostText(hostCastSnippet, hostUI.castHelperStatus, "已复制脚本"));
+  hostUI.mediaPauseAllButton?.addEventListener("click", () => controlHostMediaGroup("pause_all", "", hostUI.mediaPauseAllButton));
+  hostUI.mediaResumeButton?.addEventListener("click", () => controlHostMediaGroup("resume_paused", "", hostUI.mediaResumeButton));
 }
 
 async function refreshHostInfo(options = {}) {
   if (!options.force && isHostDisplayAliasEditing()) {
     return;
   }
+  const sequence = ++hostRefreshSequence;
   try {
     const data = await hostRequest("/api/host");
+    if (sequence !== hostRefreshSequence) return;
     renderHostInfo(data);
   } catch (error) {
+    if (sequence !== hostRefreshSequence) return;
     hostUI.hostMetaValue.textContent = error.message;
   }
 }
@@ -211,7 +220,7 @@ function renderHostInfo(data) {
 
   renderHostFiles(data.files || []);
   renderCastHelper(data);
-  renderHostMediaSessions(data.mediaSessions || [], data.mediaSessionError || "");
+  renderHostMediaSessions(data.mediaSessions || [], data.mediaSessionError || "", data.mediaGroup || {});
   renderHostAudioRouting(data.audioRouting || {}, data.audioRoutingError || "");
   renderHostApplications(data.runningApplications || [], data.applicationError || "");
 
@@ -846,17 +855,22 @@ function formatHostMediaTime(value) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
-function renderHostMediaSessions(sessions, errorMessage) {
+function renderHostMediaSessions(sessions, errorMessage, group = {}) {
   if (!hostUI.mediaSessionPanel || !hostUI.mediaSessionList) return;
   hostUI.mediaSessionPanel.hidden = sessions.length === 0;
   if (!sessions.length) return;
 
   const playing = sessions.filter((session) => String(session.status).toLowerCase() === "playing").length;
+  const restoreCount = Number(group.restoreCount) || 0;
   hostUI.mediaSessionStatus.textContent = `${sessions.length} 个播放来源${playing ? ` · ${playing} 个正在播放` : ""}${errorMessage ? " · 状态可能已过期" : ""}`;
-  hostUI.mediaSessionList.replaceChildren(...sessions.map(createHostMediaSessionItem));
+  hostUI.mediaGroupActions.hidden = sessions.length < 2;
+  hostUI.mediaPauseAllButton.disabled = playing === 0;
+  hostUI.mediaResumeButton.hidden = restoreCount === 0;
+  hostUI.mediaResumeButton.textContent = restoreCount > 0 ? `恢复 ${restoreCount} 个` : "恢复";
+  hostUI.mediaSessionList.replaceChildren(...sessions.map((session) => createHostMediaSessionItem(session, sessions)));
 }
 
-function createHostMediaSessionItem(session) {
+function createHostMediaSessionItem(session, sessions = []) {
   const appName = hostMediaSessionAppLabel(session.appId);
   const status = String(session.status).toLowerCase() === "playing" ? "正在播放" : "已暂停";
   const item = createStackItem(session.title || appName, [
@@ -880,6 +894,18 @@ function createHostMediaSessionItem(session) {
     button.addEventListener("click", () => controlHostMediaSession(session, action, button));
     actions.appendChild(button);
   });
+  if (sessions.length > 1) {
+    const focus = document.createElement("button");
+    const focusUseful = String(session.status).toLowerCase() !== "playing" || sessions.some((candidate) => candidate.id !== session.id && String(candidate.status).toLowerCase() === "playing");
+    focus.type = "button";
+    focus.className = "action-button";
+    focus.textContent = "只播此项";
+    focus.disabled = !focusUseful;
+    focus.dataset.hostMediaGroup = "focus_session";
+    focus.addEventListener("click", () => controlHostMediaGroup("focus_session", session.id, focus));
+    actions.classList.add("has-group-action");
+    actions.appendChild(focus);
+  }
   item.appendChild(actions);
   if (session.canSeek && Number(session.durationSeconds) > 0) {
     item.appendChild(createHostMediaSessionTimeline(session));
@@ -969,6 +995,23 @@ async function controlHostMediaSession(session, action, control, value = 0) {
     return false;
   } finally {
     control.disabled = false;
+  }
+}
+
+async function controlHostMediaGroup(action, targetId, control) {
+  const controls = [...hostUI.mediaSessionPanel.querySelectorAll(".host-media-group-actions button, [data-host-media-group]")];
+  controls.forEach((button) => { button.disabled = true; });
+  control?.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "media_group", action, targetId },
+    });
+  } catch (error) {
+    hostUI.mediaSessionStatus.textContent = error.message;
+  } finally {
+    control?.removeAttribute("aria-busy");
+    await refreshHostInfo({ force: true });
   }
 }
 

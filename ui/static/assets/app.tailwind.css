@@ -1598,6 +1598,18 @@
     @apply grid-cols-3;
   }
 
+  .host-media-session-actions .action-button {
+    @apply min-h-11;
+  }
+
+  .host-media-session-actions.has-group-action {
+    @apply grid-cols-2 sm:grid-cols-4;
+  }
+
+  .display-head-actions.host-media-group-actions .action-button {
+    @apply min-h-11;
+  }
+
   .host-source-volume {
     @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-caa-line pt-2;
   }

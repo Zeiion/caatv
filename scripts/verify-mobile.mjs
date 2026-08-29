@@ -27,6 +27,15 @@ includes("internal/app/mdns.go", [
   '"api":    "/api/bootstrap"',
   '"ver":    "2"',
 ]);
+includes("internal/app/app.go", [
+  "type MediaGroupState struct",
+  'case "media_group":',
+  'case "pause_all":',
+  'case "resume_paused":',
+  'case "focus_session":',
+  "mediaGroupState",
+  "mediaGroupPausedSnapshot",
+]);
 
 includes("mobile/android/app/src/main/AndroidManifest.xml", [
   "android.permission.INTERNET",
@@ -102,6 +111,13 @@ includes("ui/static/assets/remote-v2.js", [
   'autoFullscreen',
   "function sourceVolumeHTML",
   "function mediaSessionTimelineHTML",
+  "function mediaGroupActionsHTML",
+  "bootstrapSeq",
+  "sequence !== state.bootstrapSeq",
+  'data-action-type="media_group"',
+  'data-action="pause_all"',
+  'data-action="resume_paused"',
+  'data-action="focus_session"',
   "session.canSeek",
   "data-media-session-position",
   'action: "set_position"',
@@ -135,6 +151,7 @@ includes("ui/static/assets/remote-v2.css", [
   "@media (max-width: 451px) and (max-height: 500px)",
   ".watch-mode-nav button",
   "min-width: 44px",
+  ".media-group-actions",
   "@media (prefers-reduced-motion: reduce)",
 ]);
 includes("ui/static/index.html", [
@@ -142,8 +159,8 @@ includes("ui/static/index.html", [
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=54',
-  'remote-v2.js?v=54',
+  'remote-v2.css?v=56',
+  'remote-v2.js?v=56',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -164,6 +181,11 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-playback-rule-form',
   "function desktopSourceVolumeHTML",
   "function desktopMediaSessionTimelineHTML",
+  "function desktopMediaGroupActionsHTML",
+  "refreshSeq",
+  "sequence !== state.refreshSeq",
+  'data-desktop-action-type="media_group"',
+  'data-desktop-action="focus_session"',
   "data-desktop-media-session-position",
   'desktopAction("media_session", "set_position"',
   'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
@@ -184,6 +206,10 @@ includes("ui/static/assets/host.js", [
   'type: "media_session", targetId: session.id, action, value',
   "function createHostMediaSessionVolume",
   "function createHostMediaSessionTimeline",
+  "function controlHostMediaGroup",
+  "hostRefreshSequence",
+  "sequence !== hostRefreshSequence",
+  'type: "media_group"',
   'controlHostMediaSession(session, "set_position"',
   "function createHostBrowserSourceItem",
   'body: { type: "video", action, targetId: source.pageId, value }',
@@ -206,6 +232,17 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-audio-route-row",
   ".desktop-task-row",
   ".desktop-task-actions button",
+  ".desktop-media-group-actions",
+]);
+includes("ui/static/host.html", [
+  'id="hostMediaGroupActions"',
+  'id="hostMediaPauseAllButton"',
+  'id="hostMediaResumeButton"',
+]);
+includes("ui/static/assets/app.tailwind.css", [
+  ".host-media-session-actions .action-button",
+  ".display-head-actions.host-media-group-actions .action-button",
+  "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
   "const pageID = stablePageID()",
@@ -218,13 +255,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v54',
-  'remote-v2.css?v=54',
-  'remote-v2.js?v=54',
-  'app.css?v=54',
-  'host.js?v=54',
-  'desktop-v2.css?v=54',
-  'desktop-v2.js?v=54',
+  'caatv-shell-v56',
+  'remote-v2.css?v=56',
+  'remote-v2.js?v=56',
+  'app.css?v=56',
+  'host.js?v=56',
+  'desktop-v2.css?v=56',
+  'desktop-v2.js?v=56',
 ]);
 
 const syntax = spawnSync(

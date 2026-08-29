@@ -1670,3 +1670,44 @@ npm run tauri:build
 | 安装版缓存 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部确认加载 v54 |
 
 详细设计、官方接口依据和边界见 `exp/system-media-exact-seek-2026-08-29.md`。
+
+## 2026-08-29 多来源播放编组与 v56 安装
+
+实现内容：
+
+- 新增共享 `media_group` 动作：`pause_all`、`resume_paused`、`focus_session`。恢复集合位于服务端，多个手机、Desktop 和 Host Console 可接续控制，没有独占 owner。
+- 只恢复 CAATV 实际暂停成功的来源；操作前原本暂停的 PlayBridge 不会因恢复组而自动播放。单会话手动播控会从恢复集合移除。
+- 编组动作与普通媒体会话动作串行执行，防止两个控制端把暂停 / 恢复步骤交错。
+- 媒体快照增加 generation 防护，动作发生前已开始的慢枚举不能再覆盖动作后的新缓存。
+- Windows 媒体枚举临时报错时保留恢复集合；只有无错误的权威快照确认来源消失后才清理。
+- Remote `bootstrapSeq`、Desktop `refreshSeq`、Host `hostRefreshSequence` 丢弃过期响应，消除轮询与强制刷新乱序造成的短暂旧状态。
+- UI 使用现有“播放来源”区域，不增加导航；Remote / Desktop 保持原纯黑色调。三端“全部暂停 / 恢复 / 只播当前”相关按钮均至少 44px。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'Test(MediaGroup|InvalidatedMediaFetch)' -v -count=1
+go test ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 编组与竞态单元测试 | 通过；覆盖暂停 / 恢复 / 独播 / 手动覆盖 / 原本暂停不恢复，以及失效中的旧查询不得重建缓存 |
+| Go 全量回归 | 通过；无缓存运行 `cmd` 0.349s、`internal/app` 2.249s、`internal/control` 0.297s、`internal/store` 0.313s，命令墙钟 3.55s |
+| CSS 与前端契约 | Tailwind 1.80s；22 组 contract 通过，App 7、Remote 56、Desktop 34、Host 25 项，三份 JavaScript 语法通过，最终 contract 墙钟 0.63s |
+| Chrome + PlayBridge 安装版闭环 | 通过；最终 v56 上 Chrome 暂停状态在 1682ms 内可见、恢复在 1646ms 内可见；PlayBridge 全程保持原本 paused，恢复集合 1 → 0 |
+| Remote 连续状态采样 | 通过；“全部暂停 / 恢复 1 个 / 只播当前”均成功；250ms 连续采样没有出现新状态被旧轮询响应覆盖 |
+| Remote 竖屏 / 横屏 | 纯黑 `rgb(11, 11, 12)`，编组按钮 44px，360px 竖屏与 812×375 相关区域无横向溢出 |
+| Desktop | 纯黑 `rgb(11, 11, 12)`，组按钮和两个“只播此项”均 44px；1280px 初验与 360px 回归无横向溢出 |
+| Host 360px | v56 资源加载；组按钮和两个“只播此项”均 44px，文档宽度 360 / 360，无横向溢出 |
+| Tauri release | release 编译 22.30s，总墙钟约 32s；NSIS 8,142,036 bytes，SHA-256 `3A1A2E7FCE63B4B24D4569A8FF53F596FD7F2A06DFCCA99740E12F3A9C4C745E` |
+| 静默覆盖安装 | 退出码 0，4.13s；桌面壳 PID 154916，sidecar PID 156416；TCP 4545 / 46899 正常监听 |
+| 已安装 sidecar | 13,897,216 bytes；SHA-256 `6848D57E3A4E4F4C4FA4250A0B93406E5F9B27780A7E621E95C3EA470672CB1B`，与打包输入一致 |
+| 安装版缓存 | `/remote`、`/desktop`、`/host` 与 Service Worker 均确认加载 v56 |
+
+详细语义、并发问题复现和后续编组方向见 `exp/multi-source-playback-groups-2026-08-29.md`。

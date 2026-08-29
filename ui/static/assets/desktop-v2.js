@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, refreshSeq: 0 };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -145,6 +145,16 @@
     return `<label class="desktop-session-timeline"><span><span>播放进度</span><output data-desktop-media-position-output>${time(position)} / ${time(duration)}</output></span><input type="range" min="0" max="${duration}" step="1" value="${position}" aria-label="${escapeHTML(mediaSessionLabel(session))} 播放进度" data-desktop-media-session-position data-desktop-target-id="${escapeHTML(session.id || "")}" data-current-position="${position}"></label>`;
   }
 
+  function desktopMediaGroupActionsHTML(sessions) {
+    if (sessions.length < 2) return "";
+    const playing = sessions.filter((session) => session.status === "playing").length;
+    const restoreCount = Number(state.data?.mediaGroup?.restoreCount) || 0;
+    const restore = restoreCount > 0
+      ? `<button data-desktop-action-type="media_group" data-desktop-action="resume_paused">恢复 ${restoreCount} 个</button>`
+      : "";
+    return `<div class="desktop-media-group-actions" aria-label="多来源播放控制"><button data-desktop-action-type="media_group" data-desktop-action="pause_all" ${playing ? "" : "disabled"}>全部暂停</button>${restore}</div>`;
+  }
+
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
@@ -164,8 +174,10 @@
   }
 
   async function refresh({ quiet = false } = {}) {
+    const sequence = ++state.refreshSeq;
     try {
       const data = await request("/api/host");
+      if (sequence !== state.refreshSeq) return;
       const castStarted = Boolean(data.cast?.active) && !state.wasCasting;
       state.wasCasting = Boolean(data.cast?.active);
       state.data = data;
@@ -175,6 +187,7 @@
       renderChrome();
       render();
     } catch (error) {
+      if (sequence !== state.refreshSeq) return;
       state.online = false;
       renderChrome();
       if (!quiet) toast(error.message);
@@ -277,13 +290,14 @@
   function mediaSessionsHTML() {
     const sessions = state.data?.mediaSessions || [];
     if (!sessions.length || (sessions.length === 1 && foregroundVideoInfo())) return "";
-    return `<section class="section"><div class="section-heading"><div><h2>系统媒体</h2><p>${sessions.length} 个播放来源</p></div></div><div class="desktop-session-list">${sessions.map((session) => {
+    return `<section class="section"><div class="section-heading media-section-heading"><div><h2>系统媒体</h2><p>${sessions.length} 个播放来源</p></div>${desktopMediaGroupActionsHTML(sessions)}</div><div class="desktop-session-list">${sessions.map((session) => {
       const playing = session.status === "playing";
       const canToggle = playing ? session.canPause : session.canPlay;
       const meta = [session.artist, mediaSessionLabel(session), Number(session.durationSeconds) > 0 ? `${time(session.positionSeconds)} / ${time(session.durationSeconds)}` : ""].filter(Boolean).join(" · ");
       const timeline = desktopMediaSessionTimelineHTML(session);
       const volume = session.volumeAvailable ? desktopSourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span>${timeline}${volume}</article>`;
+      const focusUseful = !playing || sessions.some((candidate) => candidate.id !== session.id && candidate.status === "playing");
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button></span>${timeline}${volume}</article>`;
     }).join("")}</div></section>`;
   }
 
@@ -437,11 +451,16 @@
     } catch (error) { toast(error.message); }
   }
 
-  async function desktopAction(type, action, targetId = "", value = 0) {
+  async function desktopAction(type, action, targetId = "", value = 0, control = null) {
+    if (control) {
+      control.disabled = true;
+      control.setAttribute("aria-busy", "true");
+    }
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId, value }) });
-      toast("已执行");
-      if (type === "media_session" || (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_set_volume", "video_captions_toggle"].includes(action))) {
+      const groupMessage = { pause_all: "已暂停全部播放来源", resume_paused: "已恢复本次暂停的来源", focus_session: "现在只播放所选来源" }[action];
+      toast(groupMessage || "已执行");
+      if (type === "media_session" || type === "media_group" || (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_set_volume", "video_captions_toggle"].includes(action))) {
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
         await refresh({ quiet: true });
       }
@@ -449,6 +468,11 @@
     } catch (error) {
       toast(error.message);
       return false;
+    } finally {
+      if (control) {
+        control.disabled = false;
+        control.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -515,7 +539,7 @@
     const actionButton = event.target.closest("[data-host-action]");
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
-    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId);
+    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId, 0, desktopActionButton);
     const applicationButton = event.target.closest("[data-desktop-application-action]");
     if (applicationButton) return controlDesktopApplication(applicationButton);
     const deleteRuleButton = event.target.closest("[data-desktop-playback-rule-delete]");

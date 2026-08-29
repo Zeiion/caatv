@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 
 	"caatv/internal/control"
@@ -201,6 +202,132 @@ func TestHostExposesAndControlsMediaSessions(t *testing.T) {
 		t.Fatalf("control media session position: %v", err)
 	}
 	executor.assertCalls(t, []string{"media-session:Spotify:play_pause", "media-session-volume:Spotify:set_volume:0.42", "media-session-position:Chrome:125.50"})
+}
+
+func TestMediaGroupPauseResumeFocusAndManualOverride(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", Status: "playing", CanPlay: true, CanPause: true},
+		{ID: "PlayBridge", AppID: "PlayBridge", Status: "playing", CanPlay: true, CanPause: true},
+		{ID: "Spotify", AppID: "Spotify", Status: "paused", CanPlay: true, CanPause: true},
+	}}
+	application := newMacroTestApp(t, executor)
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "pause_all"}); err != nil {
+		t.Fatalf("pause all media sessions: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Chrome:pause", "media-session:PlayBridge:pause"})
+	if state := application.mediaGroupSnapshot(executor.mediaSessions); state.RestoreCount != 2 {
+		t.Fatalf("pause restore count = %d, want 2", state.RestoreCount)
+	}
+
+	executor.mediaSessions[0].Status = "paused"
+	executor.mediaSessions[1].Status = "paused"
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "resume_paused"}); err != nil {
+		t.Fatalf("resume grouped media sessions: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Chrome:pause", "media-session:PlayBridge:pause", "media-session:Chrome:play", "media-session:PlayBridge:play"})
+	if state := application.mediaGroupSnapshot(executor.mediaSessions); state.RestoreCount != 0 {
+		t.Fatalf("resume restore count = %d, want 0", state.RestoreCount)
+	}
+
+	executor.mediaSessions[0].Status = "playing"
+	executor.mediaSessions[1].Status = "paused"
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "focus_session", TargetID: "PlayBridge"}); err != nil {
+		t.Fatalf("focus media session: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Chrome:pause", "media-session:PlayBridge:pause", "media-session:Chrome:play", "media-session:PlayBridge:play", "media-session:Chrome:pause", "media-session:PlayBridge:play"})
+	if state := application.mediaGroupSnapshot(executor.mediaSessions); state.RestoreCount != 1 {
+		t.Fatalf("focus restore count = %d, want 1", state.RestoreCount)
+	}
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_session", Action: "play", TargetID: "Chrome"}); err != nil {
+		t.Fatalf("manual media override: %v", err)
+	}
+	if state := application.mediaGroupSnapshot(executor.mediaSessions); state.RestoreCount != 0 {
+		t.Fatalf("manual override restore count = %d, want 0", state.RestoreCount)
+	}
+}
+
+func TestMediaGroupDoesNotResumeOriginallyPausedSession(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "Chrome", AppID: "Chrome", Status: "playing", CanPlay: true, CanPause: true},
+		{ID: "PlayBridge", AppID: "PlayBridge", Status: "paused", CanPlay: true, CanPause: true},
+	}}
+	application := newMacroTestApp(t, executor)
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "pause_all"}); err != nil {
+		t.Fatalf("pause all: %v", err)
+	}
+	executor.mediaSessions[0].Status = "paused"
+	if err := application.performAction(context.Background(), actionRequest{Type: "media_group", Action: "resume_paused"}); err != nil {
+		t.Fatalf("resume paused: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Chrome:pause", "media-session:Chrome:play"})
+}
+
+func TestMediaGroupStateSurvivesTransientSessionEnumerationFailure(t *testing.T) {
+	application := newMacroTestApp(t, &recordingExecutor{})
+	application.setMediaGroupPaused("Chrome", true)
+
+	if state := application.mediaGroupState(); state.RestoreCount != 1 {
+		t.Fatalf("group state after transient enumeration failure = %d, want 1", state.RestoreCount)
+	}
+	if state := application.mediaGroupSnapshot(nil); state.RestoreCount != 0 {
+		t.Fatalf("authoritative empty session snapshot restore count = %d, want 0", state.RestoreCount)
+	}
+}
+
+type staleMediaFetchExecutor struct {
+	*recordingExecutor
+	mu      sync.Mutex
+	calls   int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (e *staleMediaFetchExecutor) MediaSessions(ctx context.Context) ([]control.MediaSessionInfo, error) {
+	e.mu.Lock()
+	e.calls++
+	call := e.calls
+	e.mu.Unlock()
+	if call == 1 {
+		close(e.started)
+		select {
+		case <-e.release:
+			return []control.MediaSessionInfo{{ID: "Chrome", AppID: "Chrome", Status: "playing", CanPause: true}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return []control.MediaSessionInfo{{ID: "Chrome", AppID: "Chrome", Status: "paused", CanPlay: true}}, nil
+}
+
+func TestInvalidatedMediaFetchCannotOverwriteNewerState(t *testing.T) {
+	executor := &staleMediaFetchExecutor{
+		recordingExecutor: &recordingExecutor{},
+		started:           make(chan struct{}),
+		release:           make(chan struct{}),
+	}
+	application := newMacroTestApp(t, executor)
+	done := make(chan struct{})
+	go func() {
+		_, _ = application.mediaSessionsSnapshot(context.Background())
+		close(done)
+	}()
+	<-executor.started
+	application.invalidateMediaSessions()
+	close(executor.release)
+	<-done
+
+	application.mediaSessionMu.Lock()
+	staleApplied := !application.mediaSessionsUpdated.IsZero()
+	application.mediaSessionMu.Unlock()
+	if staleApplied {
+		t.Fatal("invalidated in-flight media session fetch overwrote the cache")
+	}
+	sessions, errText := application.mediaSessionsSnapshot(context.Background())
+	if errText != "" || len(sessions) != 1 || sessions[0].Status != "paused" {
+		t.Fatalf("fresh media session snapshot = %+v error=%q", sessions, errText)
+	}
 }
 
 func TestPresentDisplaySceneRequiresTarget(t *testing.T) {
