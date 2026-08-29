@@ -204,6 +204,8 @@ DLNA 搜不到时优先看分项计数：`DLNA 定向/ssdp:all/HTTP 外部 0/0/0
 
 如果 Windows 防火墙规则不明确，可在管理员 PowerShell 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-firewall.ps1 -BaseUrl http://127.0.0.1:4545`。脚本会定位当前监听 `4545` 的 CAATV sidecar，并创建显式 TCP `4545`、SSDP UDP `1900` 入站和 SSDP UDP `1900` 出站 Allow 规则；普通权限运行时只会打印需要提升执行的命令，不会修改系统防火墙。
 
+从 `0.1.0` 当前安装包开始，Windows NSIS 会在安装时一次性请求管理员权限，并自动维护仅允许 `LocalSubnet` 的 TCP 4545、UDP 1900 和 UDP 5353 入站规则；卸载时删除这些规则。桌面壳释放的 sidecar 固定为 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe`，更新不再改变可执行文件路径。开发模式或旧安装仍可使用上面的 helper 补规则。
+
 要排除“本机服务正常但电视同侧网络收不到”的情况，可把 `scripts\dlna-controlpoint-probe.ps1` 放到另一台同局域网 Windows 机器上运行：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -Seconds 6`。它会像 DLNA 控制端一样发送 MediaRenderer v1/v2、AVTransport v2、Microsoft registrar 和 `ssdp:all` M-SEARCH，并继续拉取 DLNA 描述、ConnectionManager 和 Microsoft registrar SOAP；如果这台机器能看到 CAATV，而电视仍搜不到，优先排查电视端应用过滤、路由器 AP 隔离 / IGMP snooping 或电视所在 VLAN。
 
 现场等待电视刷新列表时，优先在 CAATV 主机上运行单命令现场测试：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-field-test.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 120`，然后刷新电视 / 控制端投屏列表。它会同时运行原始 SSDP 抓包和 CAATV 服务端 watch，最后按 raw UDP、服务端记录、服务端 SSDP 响应写回、外部 HTTP 四段链路给出 `Likely gap`。如果结果是 DIAL-only，说明组播并非完全阻断，但当前电视 / App 入口没有发送 DLNA MediaRenderer 或 `ssdp:all` 搜索，需要换到 DLNA / UPnP renderer 投屏入口或启用电视 DLNA renderer。只想观察服务端记录时，可运行 `scripts\dlna-watch.ps1 -BaseUrl http://127.0.0.1:4545 -Seconds 120`；这个脚本默认忽略启动前的历史记录，只打印观察窗口内新出现的外部 DLNA 定向 / `ssdp:all` / DIAL / OTHER 搜索和 HTTP 拉取。
@@ -314,8 +316,8 @@ Host Console 和 Desktop 大屏页的“真机自检”会集中检查服务 API
 它的职责是：
 
 - 作为 Windows 用户唯一入口启动 `caatv-desktop-shell.exe`
-- 从 Tauri exe 内嵌字节释放 Go sidecar 到 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar`
-- release 桌面壳会按内嵌 sidecar 内容释放带 hash 的 `caatv-server-*.exe`；只替换仓库 `src-tauri\binaries` 不会自动刷新已经构建好的桌面壳，改动 sidecar 后需要重新 `cargo build --release` 并重启桌面壳
+- 从 Tauri exe 内嵌字节释放 Go sidecar 到稳定路径 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe`；更新时先写 hash 临时文件再原子替换，兼顾更新安全与防火墙规则稳定性
+- 只替换仓库 `src-tauri\binaries` 不会自动刷新已经构建好的桌面壳；改动 sidecar 后仍需要重新 `cargo build --release` 并重启桌面壳
 - 用 `CREATE_NO_WINDOW` 和 Windows GUI sidecar 构建参数避免黑色 cmd 弹窗
 - 传入 `--parent-pid`，让 Go sidecar 在桌面壳退出后自行关闭
 - 载入 `http://127.0.0.1:4545/desktop`，并提供 Web / Host / Cast 视图切换和外部浏览器快捷入口

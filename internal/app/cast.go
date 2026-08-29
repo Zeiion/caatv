@@ -662,7 +662,7 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 	status := a.startCastPreparedLocked(prepared, now, true)
 	a.castMu.Unlock()
 	a.logEvent("投屏开始：%s -> %s（%s）", origin, status.Title, status.Source)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, prepared.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -866,7 +866,7 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 	a.castMu.Unlock()
 
 	a.logEvent("投屏上一条：%s -> %s", origin, status.Title)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -933,7 +933,20 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 	})
 }
 
-func (a *App) launchCastReceiverIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus) {
+// launchCastTargetIfNeeded deliberately uses two delivery paths. Direct media
+// URLs are played by the CAATV receiver, while normal web pages are opened by
+// the desktop browser. Most video sites deny iframe embedding via CSP or
+// X-Frame-Options, so treating a page URL like receiver media made the phone
+// report success even though the TV had no usable picture.
+func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus) {
+	if !strings.EqualFold(status.Mode, "media") {
+		if err := a.openExternalCastTarget(ctx, status); err != nil {
+			a.logger.Printf("cast page launch failed: %v", err)
+			return
+		}
+		a.logEvent("投屏网页已交给桌面浏览器：%s", status.Title)
+		return
+	}
 	if !shouldLaunchCastReceiver(before, now) {
 		return
 	}
@@ -1309,7 +1322,7 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
 	a.logEvent("投屏播放队列：%s -> %s", origin, status.Title)
-	a.launchCastReceiverIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status)
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")

@@ -117,6 +117,23 @@
         <div id="mobileEntryGrid" class="mobile-entry-grid"></div>
       </section>
 
+      <section id="mobileControlDeck" class="mobile-control-deck" aria-label="常用遥控">
+        <div class="mobile-control-deck-head">
+          <strong>常用遥控</strong>
+          <span>播放 · 音量 · 显示 · 电源</span>
+        </div>
+        <div class="mobile-control-deck-grid">
+          <button id="mobilePlayButton" class="mobile-control-button is-primary" type="button"><span aria-hidden="true">▶</span><strong>播放</strong></button>
+          <button id="mobileFullscreenButton" class="mobile-control-button" type="button"><span aria-hidden="true">⛶</span><strong>全屏</strong></button>
+          <button id="mobileVolumeDownButton" class="mobile-control-button" type="button"><span aria-hidden="true">−</span><strong>音量</strong></button>
+          <button id="mobileMuteButton" class="mobile-control-button" type="button"><span aria-hidden="true">⌁</span><strong>静音</strong></button>
+          <button id="mobileVolumeUpButton" class="mobile-control-button" type="button"><span aria-hidden="true">＋</span><strong>音量</strong></button>
+          <button id="mobileDisplayButton" class="mobile-control-button" type="button"><span aria-hidden="true">▣</span><strong>显示器</strong></button>
+          <button id="mobileDisplayOffButton" class="mobile-control-button" type="button"><span aria-hidden="true">▭</span><strong>关屏</strong></button>
+          <button id="mobileShutdownButton" class="mobile-control-button is-danger" type="button"><span aria-hidden="true">⏻</span><strong>关机</strong></button>
+        </div>
+      </section>
+
       <button id="quickCommandButton" class="quick-command-button" type="button" aria-label="快速查找功能">
         <span aria-hidden="true">⌕</span>
         <strong>找功能</strong>
@@ -229,128 +246,36 @@
             </section>
 
             <section id="panel-cast" class="panel hidden">
-              <div class="panel-header">
-                <h3>局域网投屏</h3>
-                <p class="subline">把视频或网页链接交给桌面端播放，手机继续做遥控器。</p>
+              <div class="cast-hub-hero">
+                <div>
+                  <p class="section-label">CAATV CAST</p>
+                  <h3>投屏中心</h3>
+                  <p class="subline">选择电脑屏幕，发送内容，手机立即变成遥控器。</p>
+                </div>
+                <a class="cast-receiver-link" href="/cast" target="_blank" rel="noopener">打开接收页 <span aria-hidden="true">↗</span></a>
               </div>
-              <section id="castStartCard" class="text-composer">
-                <label class="field">
-                  <span>投屏链接</span>
-                  <input id="castUrlInput" type="url" inputmode="url" placeholder="https://www.bilibili.com/video/...">
-                </label>
-                <div class="cast-link-tools">
-                  <button id="castPasteButton" class="action-button" type="button">粘贴链接</button>
-                  <button id="castProbeButton" class="action-button action-strong" type="button">解析链接</button>
-                  <span id="castProbeStatus" class="inline-note">未解析</span>
+
+              <section id="castStartDisplayPanel" class="cast-destination-card">
+                <div class="cast-destination-icon" aria-hidden="true">▣</div>
+                <div class="cast-destination-copy">
+                  <span class="section-label">播放到</span>
+                  <strong>这台电脑</strong>
+                  <span id="castStartDisplayStatus" class="inline-note">自动选择显示器</span>
                 </div>
-                <div class="cast-scope-bar">
-                  <div class="cast-scope-item">
-                    <strong>内容投屏</strong>
-                    <span>只交给电脑播放</span>
-                  </div>
-                  <div class="cast-scope-item">
-                    <strong>网页降级</strong>
-                    <span>桌面浏览器打开</span>
-                  </div>
-                  <div class="cast-scope-item">
-                    <strong>受限内容</strong>
-                    <span>DRM / 登录态不承诺</span>
-                  </div>
-                  <button id="castScopeCompatibilityButton" class="smart-cycle-button" type="button">兼容状态</button>
-                </div>
-                <div id="castProbeCandidates" class="cast-source-list hidden"></div>
-                <label class="field">
-                  <span>标题</span>
-                  <input id="castTitleInput" type="text" maxlength="80" placeholder="可选，默认使用链接名称">
-                </label>
-                <div class="cast-start-actions">
-                  <button id="castStartButton" class="primary-button" type="button">投到桌面端</button>
-                  <button id="castQueueAddButton" class="action-button" type="button">加入队列</button>
-                  <button id="castFavoriteSaveButton" class="action-button" type="button">收藏链接</button>
-                </div>
-                <div id="castStartDisplayPanel" class="cast-start-display-panel">
-                  <div class="cast-target-head">
-                    <span class="section-label">接收显示器</span>
-                    <span id="castStartDisplayStatus" class="inline-note">自动</span>
-                  </div>
-                  <div id="castStartDisplayList" class="cast-display-list"></div>
-                </div>
+                <div id="castStartDisplayList" class="cast-display-list cast-destination-list"></div>
               </section>
-              <section id="castCompatibilityCard" class="setting-card cast-compat-card">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">兼容发现</p>
-                    <h3>DLNA / DIAL</h3>
+
+              <section id="castControlCard" class="setting-card cast-control-card cast-now-playing is-idle">
+                <div class="cast-now-playing-summary">
+                  <div id="castNowPlayingGlyph" class="cast-now-playing-glyph" aria-hidden="true">▶</div>
+                  <div class="cast-now-playing-copy">
+                    <p class="section-label">正在播放</p>
+                    <h3 id="castStatusTitle">尚未投屏</h3>
+                    <span id="castStatusMeta" class="inline-note">从下方发送链接或本地媒体</span>
                   </div>
-                  <div class="cast-compat-head-actions">
-                    <span id="castCompatibilityStatus" class="inline-note">检测中</span>
-                    <button id="castCompatibilityAnnounceButton" class="smart-cycle-button" type="button">重发</button>
-                    <button id="castCompatibilityRefreshButton" class="smart-cycle-button" type="button">刷新</button>
-                    <button id="castCompatibilityCopyButton" class="smart-cycle-button" type="button">复制</button>
-                    <button id="castDiagnosticsCopyButton" class="smart-cycle-button" type="button">报告</button>
-                    <button id="castValidationCopyButton" class="smart-cycle-button" type="button">验收</button>
-                  </div>
+                  <span id="castNowPlayingState" class="cast-state-pill">空闲</span>
                 </div>
-                <div id="castCompatibilityGrid" class="cast-compat-grid"></div>
-              </section>
-              <section id="castBrowserSourceCard" class="cast-browser-source-card hidden">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">桌面浏览器</p>
-                    <h3 id="castBrowserSourceTitle">当前网页</h3>
-                  </div>
-                  <span id="castBrowserSourceMeta" class="inline-note">等待上报</span>
-                </div>
-                <div id="castBrowserSourceList" class="cast-source-list"></div>
-              </section>
-              <section id="castQueueCard" class="cast-queue-card">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">待播队列</p>
-                    <h3>下一条</h3>
-                  </div>
-                  <div class="cast-queue-head-actions">
-                    <span id="castQueueCount" class="inline-note">0 条</span>
-                    <button id="castQueueClearButton" class="action-button action-danger" type="button" disabled>清空</button>
-                  </div>
-                </div>
-                <div id="castQueueList" class="cast-queue-list"></div>
-              </section>
-              <section id="castFavoritesCard" class="cast-favorites-card">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">投屏收藏</p>
-                    <h3>常用</h3>
-                  </div>
-                  <div class="cast-favorites-head-actions">
-                    <span id="castFavoritesCount" class="inline-note">0 条</span>
-                    <button id="castFavoritesClearButton" class="action-button action-danger" type="button" disabled>清空</button>
-                  </div>
-                </div>
-                <div id="castFavoritesList" class="cast-source-list"></div>
-              </section>
-              <section id="castHistoryCard" class="cast-history-card">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">最近投屏</p>
-                    <h3>重投</h3>
-                  </div>
-                  <div class="cast-history-head-actions">
-                    <span id="castHistoryCount" class="inline-note">0 条</span>
-                    <button id="castHistoryClearButton" class="action-button action-danger" type="button" disabled>清空</button>
-                  </div>
-                </div>
-                <div id="castHistoryList" class="cast-source-list"></div>
-              </section>
-              <section id="castControlCard" class="setting-card cast-control-card hidden">
-                <div class="setting-head">
-                  <div>
-                    <p class="section-label">当前投屏</p>
-                    <h3 id="castStatusTitle">未投屏</h3>
-                  </div>
-                  <span id="castStatusMeta" class="inline-note">等待链接</span>
-                </div>
-                <div id="castProgressPanel" class="cast-progress-panel">
+                <div id="castProgressPanel" class="cast-progress-panel hidden">
                   <div class="cast-progress-meta">
                     <span id="castProgressCurrent">00:00</span>
                     <span id="castProgressDuration">--:--</span>
@@ -358,19 +283,117 @@
                   <input id="castProgressRange" type="range" min="0" max="0" step="1" value="0" disabled>
                   <p id="castErrorText" class="inline-note is-error hidden"></p>
                 </div>
-                <div id="castControlGrid" class="action-grid compact-grid cast-control-grid"></div>
-                <div id="castDisplayPanel" class="cast-display-panel">
+                <div id="castControlGrid" class="action-grid compact-grid cast-control-grid hidden"></div>
+                <div id="castDisplayPanel" class="cast-display-panel hidden">
                   <div class="setting-head">
                     <div>
-                      <p class="section-label">接收显示器</p>
-                      <h3>投屏位置</h3>
+                      <p class="section-label">播放位置</p>
+                      <h3>切换显示器</h3>
                     </div>
                     <span id="castDisplayStatus" class="inline-note">未选择</span>
                   </div>
                   <div id="castDisplayList" class="cast-display-list"></div>
                 </div>
-                <button id="castStopButton" class="action-button action-danger action-wide" type="button">停止投屏</button>
+                <button id="castStopButton" class="action-button action-danger action-wide hidden" type="button">停止投屏</button>
               </section>
+
+              <nav id="castWorkspaceTabs" class="cast-workspace-tabs" aria-label="投屏内容" role="tablist">
+                <button class="cast-workspace-tab is-active" type="button" role="tab" aria-selected="true" data-cast-workspace="send">发送</button>
+                <button class="cast-workspace-tab" type="button" role="tab" aria-selected="false" data-cast-workspace="queue">队列 <span id="castQueueTabCount" class="cast-tab-count hidden">0</span></button>
+                <button class="cast-workspace-tab" type="button" role="tab" aria-selected="false" data-cast-workspace="favorites">收藏 <span id="castFavoritesTabCount" class="cast-tab-count hidden">0</span></button>
+                <button class="cast-workspace-tab" type="button" role="tab" aria-selected="false" data-cast-workspace="history">历史 <span id="castHistoryTabCount" class="cast-tab-count hidden">0</span></button>
+                <button class="cast-workspace-tab" type="button" role="tab" aria-selected="false" data-cast-workspace="compatibility">兼容</button>
+              </nav>
+
+              <div id="castWorkspaceSend" class="cast-workspace-pane" data-cast-pane="send">
+                <section id="castStartCard" class="text-composer cast-send-card">
+                  <div class="cast-send-head">
+                    <div>
+                      <p class="section-label">发送内容</p>
+                      <h3>链接或媒体地址</h3>
+                    </div>
+                    <span id="castProbeStatus" class="inline-note">未解析</span>
+                  </div>
+                  <label class="field">
+                    <span>投屏链接</span>
+                    <input id="castUrlInput" type="url" inputmode="url" placeholder="粘贴视频、音频或网页链接">
+                  </label>
+                  <div class="cast-link-tools">
+                    <button id="castPasteButton" class="action-button" type="button">粘贴</button>
+                    <button id="castProbeButton" class="action-button action-strong" type="button">识别内容</button>
+                  </div>
+                  <div id="castProbeCandidates" class="cast-source-list hidden"></div>
+                  <label class="field">
+                    <span>显示标题</span>
+                    <input id="castTitleInput" type="text" maxlength="80" placeholder="可选，默认使用链接名称">
+                  </label>
+                  <div class="cast-start-actions">
+                    <button id="castStartButton" class="primary-button" type="button">立即播放</button>
+                    <button id="castQueueAddButton" class="action-button" type="button">加入队列</button>
+                    <button id="castFavoriteSaveButton" class="action-button" type="button">收藏</button>
+                  </div>
+                  <div class="cast-scope-bar">
+                    <div class="cast-scope-item"><strong>媒体直放</strong><span>在接收页播放</span></div>
+                    <div class="cast-scope-item"><strong>网页链接</strong><span>桌面浏览器打开</span></div>
+                    <div class="cast-scope-item"><strong>手机遥控</strong><span>播放后自动接管</span></div>
+                    <button id="castScopeCompatibilityButton" class="smart-cycle-button" type="button">查看兼容性</button>
+                  </div>
+                </section>
+                <section id="castBrowserSourceCard" class="cast-browser-source-card hidden">
+                  <div class="setting-head">
+                    <div><p class="section-label">桌面浏览器</p><h3 id="castBrowserSourceTitle">当前网页</h3></div>
+                    <span id="castBrowserSourceMeta" class="inline-note">等待上报</span>
+                  </div>
+                  <div id="castBrowserSourceList" class="cast-source-list"></div>
+                </section>
+              </div>
+
+              <div id="castWorkspaceQueue" class="cast-workspace-pane hidden" data-cast-pane="queue">
+                <section id="castQueueCard" class="cast-queue-card">
+                  <div class="setting-head">
+                    <div><p class="section-label">待播队列</p><h3>接下来播放</h3></div>
+                    <div class="cast-queue-head-actions"><span id="castQueueCount" class="inline-note">0 条</span><button id="castQueueClearButton" class="action-button action-danger" type="button" disabled>清空</button></div>
+                  </div>
+                  <div id="castQueueList" class="cast-queue-list"></div>
+                </section>
+              </div>
+
+              <div id="castWorkspaceFavorites" class="cast-workspace-pane hidden" data-cast-pane="favorites">
+                <section id="castFavoritesCard" class="cast-favorites-card">
+                  <div class="setting-head">
+                    <div><p class="section-label">投屏收藏</p><h3>常用内容</h3></div>
+                    <div class="cast-favorites-head-actions"><span id="castFavoritesCount" class="inline-note">0 条</span><button id="castFavoritesClearButton" class="action-button action-danger" type="button" disabled>清空</button></div>
+                  </div>
+                  <div id="castFavoritesList" class="cast-source-list"></div>
+                </section>
+              </div>
+
+              <div id="castWorkspaceHistory" class="cast-workspace-pane hidden" data-cast-pane="history">
+                <section id="castHistoryCard" class="cast-history-card">
+                  <div class="setting-head">
+                    <div><p class="section-label">最近投屏</p><h3>再次播放</h3></div>
+                    <div class="cast-history-head-actions"><span id="castHistoryCount" class="inline-note">0 条</span><button id="castHistoryClearButton" class="action-button action-danger" type="button" disabled>清空</button></div>
+                  </div>
+                  <div id="castHistoryList" class="cast-source-list"></div>
+                </section>
+              </div>
+
+              <div id="castWorkspaceCompatibility" class="cast-workspace-pane hidden" data-cast-pane="compatibility">
+                <section id="castCompatibilityCard" class="setting-card cast-compat-card">
+                  <div class="setting-head">
+                    <div><p class="section-label">设备兼容与诊断</p><h3>DLNA / DIAL</h3></div>
+                    <div class="cast-compat-head-actions">
+                      <span id="castCompatibilityStatus" class="inline-note">检测中</span>
+                      <button id="castCompatibilityAnnounceButton" class="smart-cycle-button" type="button">重发</button>
+                      <button id="castCompatibilityRefreshButton" class="smart-cycle-button" type="button">刷新</button>
+                      <button id="castCompatibilityCopyButton" class="smart-cycle-button" type="button">复制</button>
+                      <button id="castDiagnosticsCopyButton" class="smart-cycle-button" type="button">报告</button>
+                      <button id="castValidationCopyButton" class="smart-cycle-button" type="button">验收</button>
+                    </div>
+                  </div>
+                  <div id="castCompatibilityGrid" class="cast-compat-grid"></div>
+                </section>
+              </div>
             </section>
 
             <section id="panel-files" class="panel hidden">
@@ -912,6 +935,14 @@
                   <label class="toggle-line">
                     <span>三指拖动</span>
                     <input id="threeFingerDragToggle" type="checkbox">
+                  </label>
+
+                  <label class="toggle-line">
+                    <span>
+                      <strong>边缘快捷手势</strong>
+                      <small>默认关闭，避免从触控板边缘滑出时误触</small>
+                    </span>
+                    <input id="edgeGesturesToggle" type="checkbox">
                   </label>
 
                   <label class="toggle-line">

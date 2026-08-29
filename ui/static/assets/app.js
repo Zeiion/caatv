@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   hand: "caatv.hand",
   tapToClick: "caatv.tapToClick",
   threeFingerDrag: "caatv.threeFingerDrag",
+  edgeGestures: "caatv.edgeGestures",
   naturalScroll: "caatv.naturalScroll",
   largeText: "caatv.largeText",
   highContrast: "caatv.highContrast",
@@ -25,6 +26,7 @@ const STORAGE_KEYS = {
   sleepPresets: "caatv.sleepPresets",
   castQueue: "caatv.castQueue",
   castReceiverDisplay: "caatv.castReceiverDisplay",
+  castWorkspace: "caatv.castWorkspace",
 };
 
 const AUTH_COOKIE_NAME = "caatv_token";
@@ -58,8 +60,8 @@ const DEFAULT_SLEEP_PRESETS = [
   { id: "sleep-screen", label: "关屏", minutes: 0, mode: "screen" },
 ];
 const TOUCH_TAP_SLOP_PX = 18;
-const TOUCH_TAP_RESCUE_SLOP_PX = 28;
-const TOUCH_TAP_RESCUE_MS = 260;
+const TOUCH_TAP_RESCUE_SLOP_PX = 18;
+const TOUCH_TAP_RESCUE_MS = 220;
 const TOUCH_DOUBLE_TAP_MS = 360;
 const TOUCH_DOUBLE_TAP_SLOP_PX = 34;
 const TOUCH_DOUBLE_TAP_HOLD_MS = 230;
@@ -184,6 +186,7 @@ const state = {
   leftHanded: localStorage.getItem(STORAGE_KEYS.hand) === "left",
   tapToClick: localStorage.getItem(STORAGE_KEYS.tapToClick) !== "false",
   threeFingerDrag: localStorage.getItem(STORAGE_KEYS.threeFingerDrag) !== "false",
+  edgeGestures: localStorage.getItem(STORAGE_KEYS.edgeGestures) === "true",
   naturalScroll: localStorage.getItem(STORAGE_KEYS.naturalScroll) !== "false",
   largeText: localStorage.getItem(STORAGE_KEYS.largeText) === "true",
   highContrast: localStorage.getItem(STORAGE_KEYS.highContrast) === "true",
@@ -220,6 +223,7 @@ const state = {
   castProbeDraft: null,
   castProbeCandidates: [],
   castReceiverDisplayID: localStorage.getItem(STORAGE_KEYS.castReceiverDisplay) || "",
+  castWorkspace: localStorage.getItem(STORAGE_KEYS.castWorkspace) || "send",
   castHistory: [],
   castFavorites: [],
   browserSource: null,
@@ -659,10 +663,7 @@ const ACTION_GROUPS = {
     { id: "site", label: "网站", hint: "弹幕 / 网页全屏 / 上下集", actions: VIDEO_SITE_ACTIONS },
   ],
   cast: [
-    { id: "all", label: "全部", hint: "发起 + 播控", type: "cast-all" },
-    { id: "start", label: "发起", hint: "粘贴视频 / 网页链接", type: "cast-start" },
-    { id: "control", label: "播控", hint: "播放 / 进度 / 全屏", type: "cast-control" },
-    { id: "compatibility", label: "兼容", hint: "DLNA / DIAL / SSDP", type: "cast-compat" },
+    { id: "hub", label: "投屏中心", hint: "发送、播控与队列", type: "cast-hub" },
   ],
   files: [
     { id: "all", label: "传输", hint: "上传到电脑 / 下载到手机", type: "files-all" },
@@ -993,6 +994,15 @@ function cacheUI() {
   ui.mobileEntryPanel = document.getElementById("mobileEntryPanel");
   ui.mobileEntryGrid = document.getElementById("mobileEntryGrid");
   ui.mobileEntryMoreButton = document.getElementById("mobileEntryMoreButton");
+  ui.mobileControlDeck = document.getElementById("mobileControlDeck");
+  ui.mobilePlayButton = document.getElementById("mobilePlayButton");
+  ui.mobileFullscreenButton = document.getElementById("mobileFullscreenButton");
+  ui.mobileVolumeDownButton = document.getElementById("mobileVolumeDownButton");
+  ui.mobileMuteButton = document.getElementById("mobileMuteButton");
+  ui.mobileVolumeUpButton = document.getElementById("mobileVolumeUpButton");
+  ui.mobileDisplayButton = document.getElementById("mobileDisplayButton");
+  ui.mobileDisplayOffButton = document.getElementById("mobileDisplayOffButton");
+  ui.mobileShutdownButton = document.getElementById("mobileShutdownButton");
   ui.thumbFlowGrid = document.getElementById("thumbFlowGrid");
   ui.primaryActionGrid = document.getElementById("primaryActionGrid");
   ui.browserQuickGrid = document.getElementById("browserQuickGrid");
@@ -1067,6 +1077,13 @@ function cacheUI() {
   ui.castFavoritesCount = document.getElementById("castFavoritesCount");
   ui.castFavoritesClearButton = document.getElementById("castFavoritesClearButton");
   ui.castFavoritesList = document.getElementById("castFavoritesList");
+  ui.castWorkspaceTabs = document.getElementById("castWorkspaceTabs");
+  ui.castWorkspacePanes = Array.from(document.querySelectorAll("[data-cast-pane]"));
+  ui.castQueueTabCount = document.getElementById("castQueueTabCount");
+  ui.castFavoritesTabCount = document.getElementById("castFavoritesTabCount");
+  ui.castHistoryTabCount = document.getElementById("castHistoryTabCount");
+  ui.castNowPlayingGlyph = document.getElementById("castNowPlayingGlyph");
+  ui.castNowPlayingState = document.getElementById("castNowPlayingState");
   ui.castStatusTitle = document.getElementById("castStatusTitle");
   ui.castStatusMeta = document.getElementById("castStatusMeta");
   ui.castProgressPanel = document.getElementById("castProgressPanel");
@@ -1193,6 +1210,7 @@ function cacheUI() {
   ui.leftHandToggle = document.getElementById("leftHandToggle");
   ui.tapToClickToggle = document.getElementById("tapToClickToggle");
   ui.threeFingerDragToggle = document.getElementById("threeFingerDragToggle");
+  ui.edgeGesturesToggle = document.getElementById("edgeGesturesToggle");
   ui.naturalScrollToggle = document.getElementById("naturalScrollToggle");
   ui.settingsSummary = document.getElementById("settingsSummary");
   ui.settingsPointerCard = document.getElementById("settingsPointerCard");
@@ -1275,6 +1293,14 @@ function bindStaticEvents() {
   bindActionButton(ui.simpleVolumeDownButton, { label: "音量 -", type: "media", action: "volume_down" });
   ui.simpleMuteButton?.addEventListener("click", () => executeAction({ label: "静音", type: "media", action: "mute" }, ui.simpleMuteButton));
   bindActionButton(ui.simpleVolumeUpButton, { label: "音量 +", type: "media", action: "volume_up" });
+  ui.mobilePlayButton?.addEventListener("click", () => executeMobileMediaAction("播放 / 暂停", "play_pause", ui.mobilePlayButton));
+  ui.mobileFullscreenButton?.addEventListener("click", () => executeMobileMediaAction("全屏", "fullscreen", ui.mobileFullscreenButton, "shortcut"));
+  ui.mobileVolumeDownButton?.addEventListener("click", () => executeMobileMediaAction("音量 -", "volume_down", ui.mobileVolumeDownButton));
+  ui.mobileMuteButton?.addEventListener("click", () => executeMobileMediaAction("静音", "mute", ui.mobileMuteButton));
+  ui.mobileVolumeUpButton?.addEventListener("click", () => executeMobileMediaAction("音量 +", "volume_up", ui.mobileVolumeUpButton));
+  ui.mobileDisplayButton?.addEventListener("click", openMobileDisplayControls);
+  ui.mobileDisplayOffButton?.addEventListener("click", () => executeAction({ label: "关闭屏幕", type: "system", action: "display_off" }, ui.mobileDisplayOffButton));
+  ui.mobileShutdownButton?.addEventListener("click", () => executeAction({ label: "关机", type: "system", action: "shutdown", confirm: "确认立即关闭电脑？" }, ui.mobileShutdownButton));
   ui.sendTextButton.addEventListener("click", sendText);
   ui.readClipboardButton?.addEventListener("click", loadClipboardIntoComposer);
   ui.openAddressButton?.addEventListener("click", openComposerTextInAddressBar);
@@ -1286,6 +1312,7 @@ function bindStaticEvents() {
   ui.castQueueAddButton?.addEventListener("click", queueRemoteCast);
   ui.castFavoriteSaveButton?.addEventListener("click", saveCastFavoriteFromInputs);
   ui.castScopeCompatibilityButton?.addEventListener("click", jumpToCastCompatibility);
+  ui.castWorkspaceTabs?.addEventListener("click", handleCastWorkspaceClick);
   ui.castQueueClearButton?.addEventListener("click", clearCastQueue);
   ui.castHistoryClearButton?.addEventListener("click", clearCastHistory);
   ui.castFavoritesClearButton?.addEventListener("click", clearCastFavorites);
@@ -1343,6 +1370,7 @@ function bindStaticEvents() {
   ui.leftHandToggle.addEventListener("change", handleHandToggle);
   ui.tapToClickToggle.addEventListener("change", handleTapToClickToggle);
   ui.threeFingerDragToggle.addEventListener("change", handleThreeFingerDragToggle);
+  ui.edgeGesturesToggle?.addEventListener("change", handleEdgeGesturesToggle);
   ui.naturalScrollToggle.addEventListener("change", handleNaturalScrollToggle);
   ui.largeTextToggle?.addEventListener("change", handleLargeTextToggle);
   ui.highContrastToggle?.addEventListener("change", handleHighContrastToggle);
@@ -1528,6 +1556,19 @@ function renderMobileEntryPanel() {
     return;
   }
   ui.mobileEntryGrid.replaceChildren(...mobileEntryItems().map(createMobileEntryButton));
+}
+
+function executeMobileMediaAction(label, action, sourceElement, fallbackType = "media") {
+  if (state.cast?.active) {
+    return executeAction({ label, type: "cast-control", action }, sourceElement);
+  }
+  const fallbackAction = fallbackType === "shortcut" && action === "fullscreen" ? "browser_fullscreen" : action;
+  return executeAction({ label, type: fallbackType, action: fallbackAction }, sourceElement);
+}
+
+function openMobileDisplayControls() {
+  setActiveTab("system", { openDrawer: true, silent: true });
+  setActiveSubcategory("system", "display", true);
 }
 
 function mobileEntryItems() {
@@ -2534,6 +2575,7 @@ function renderCommandPanel() {
   ui.commandDrawerTitle.textContent = scene.label;
   ui.commandDrawerHint.textContent = group.hint || scene.hint;
   renderSubCategoryBar(tab);
+  ui.subCategoryBar.classList.toggle("hidden", tab === "cast");
   renderKeyboardPanel(tab, group);
   renderBrowserPanel(tab, group);
   renderMediaPanel(tab, group);
@@ -3044,7 +3086,6 @@ function buildCommandSearchItems() {
       keywords: ["投屏", "兼容", "DLNA", "DIAL", "SSDP", "电视搜不到", "发现", "排障"],
       run: () => {
         setActiveTab("cast", { openDrawer: true, silent: true });
-        setActiveSubcategory("cast", "compatibility", true);
         jumpToCastCompatibility();
         return true;
       },
@@ -3659,17 +3700,47 @@ function renderCastPanel(tab, group) {
   if (tab !== "cast") {
     return;
   }
-  ui.castStartCard.classList.toggle("hidden", group.type !== "cast-start" && group.type !== "cast-all");
   renderCastProbeCandidates();
-  ui.castQueueCard?.classList.remove("hidden");
-  ui.castFavoritesCard?.classList.remove("hidden");
-  ui.castHistoryCard?.classList.remove("hidden");
   renderBrowserCastSource();
   renderCastQueue();
   renderCastFavorites();
   renderCastHistory();
-  ui.castControlCard.classList.toggle("hidden", group.type !== "cast-control" && group.type !== "cast-all");
+  renderCastWorkspace();
   renderRemoteCast(state.cast);
+}
+
+const CAST_WORKSPACES = new Set(["send", "queue", "favorites", "history", "compatibility"]);
+
+function handleCastWorkspaceClick(event) {
+  const button = event.target.closest("[data-cast-workspace]");
+  if (!button) {
+    return;
+  }
+  setCastWorkspace(button.dataset.castWorkspace);
+}
+
+function setCastWorkspace(workspace, options = {}) {
+  state.castWorkspace = CAST_WORKSPACES.has(workspace) ? workspace : "send";
+  localStorage.setItem(STORAGE_KEYS.castWorkspace, state.castWorkspace);
+  renderCastWorkspace();
+  if (options.scroll) {
+    ui.castWorkspaceTabs?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+}
+
+function renderCastWorkspace() {
+  if (!CAST_WORKSPACES.has(state.castWorkspace)) {
+    state.castWorkspace = "send";
+  }
+  ui.castWorkspaceTabs?.querySelectorAll("[data-cast-workspace]").forEach((button) => {
+    const active = button.dataset.castWorkspace === state.castWorkspace;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  (ui.castWorkspacePanes || []).forEach((pane) => {
+    pane.classList.toggle("hidden", pane.dataset.castPane !== state.castWorkspace);
+  });
 }
 
 function renderFilesPanel(tab, group) {
@@ -4309,6 +4380,7 @@ function currentLocalProfileSettings() {
     leftHanded: Boolean(state.leftHanded),
     tapToClick: Boolean(state.tapToClick),
     threeFingerDrag: Boolean(state.threeFingerDrag),
+    edgeGestures: Boolean(state.edgeGestures),
     naturalScroll: Boolean(state.naturalScroll),
     largeText: Boolean(state.largeText),
     highContrast: Boolean(state.highContrast),
@@ -4356,6 +4428,7 @@ function normalizeLocalProfileSettings(settings) {
     leftHanded: Boolean(settings.leftHanded),
     tapToClick: settings.tapToClick !== false,
     threeFingerDrag: settings.threeFingerDrag !== false,
+    edgeGestures: Boolean(settings.edgeGestures),
     naturalScroll: settings.naturalScroll !== false,
     largeText: Boolean(settings.largeText),
     highContrast: Boolean(settings.highContrast),
@@ -4393,6 +4466,7 @@ function applyLocalProfileSettings(settings) {
   state.leftHanded = settings.leftHanded;
   state.tapToClick = settings.tapToClick;
   state.threeFingerDrag = settings.threeFingerDrag;
+  state.edgeGestures = settings.edgeGestures;
   state.naturalScroll = settings.naturalScroll;
   state.largeText = settings.largeText;
   state.highContrast = settings.highContrast;
@@ -4423,6 +4497,7 @@ function persistLocalPreferenceSettings() {
   localStorage.setItem(STORAGE_KEYS.hand, state.leftHanded ? "left" : "right");
   localStorage.setItem(STORAGE_KEYS.tapToClick, state.tapToClick ? "true" : "false");
   localStorage.setItem(STORAGE_KEYS.threeFingerDrag, state.threeFingerDrag ? "true" : "false");
+  localStorage.setItem(STORAGE_KEYS.edgeGestures, state.edgeGestures ? "true" : "false");
   localStorage.setItem(STORAGE_KEYS.naturalScroll, state.naturalScroll ? "true" : "false");
   localStorage.setItem(STORAGE_KEYS.largeText, state.largeText ? "true" : "false");
   localStorage.setItem(STORAGE_KEYS.highContrast, state.highContrast ? "true" : "false");
@@ -9250,7 +9325,17 @@ function renderRemoteCast(status) {
     return;
   }
   const active = Boolean(status?.active);
-  ui.castStatusTitle.textContent = active ? (status.title || "未命名投屏") : "未投屏";
+  const playbackState = String(status?.status || "").toLowerCase();
+  const stateLabel = !active
+    ? "空闲"
+    : playbackState === "playing"
+      ? "播放中"
+      : playbackState === "paused"
+        ? "已暂停"
+        : playbackState === "error"
+          ? "异常"
+          : "连接中";
+  ui.castStatusTitle.textContent = active ? (status.title || "未命名投屏") : "尚未投屏";
   ui.castStatusMeta.textContent = active
     ? [
       status.source || "CAATV Cast",
@@ -9258,11 +9343,17 @@ function renderRemoteCast(status) {
       formatBrowserPlaybackRate(status.playbackRate),
       status.receiverDisplayName || "",
     ].filter(Boolean).join(" · ")
-    : "等待链接";
+    : "从下方发送链接或本地媒体";
+  ui.castNowPlayingState.textContent = stateLabel;
+  ui.castNowPlayingState.classList.toggle("is-live", active && playbackState !== "error");
+  ui.castNowPlayingState.classList.toggle("is-error", active && playbackState === "error");
+  ui.castNowPlayingGlyph.textContent = active && playbackState === "paused" ? "Ⅱ" : active ? "▶" : "＋";
+  ui.castControlCard.classList.toggle("is-idle", !active);
+  ui.castProgressPanel.classList.toggle("hidden", !active);
+  ui.castControlGrid.classList.toggle("hidden", !active);
+  ui.castStopButton.classList.toggle("hidden", !active);
   renderCastProgress(status);
   renderCastDisplayHandoff(status);
-  const activeCastGroup = getActiveGroup("cast").type;
-  ui.castControlCard.classList.toggle("hidden", state.activeTab !== "cast" || (activeCastGroup !== "cast-control" && activeCastGroup !== "cast-all"));
   renderActionGrid(ui.castControlGrid, SMART_ACTIONS.cast);
 }
 
@@ -9280,8 +9371,8 @@ function jumpToCastCompatibility() {
   if (!ui.castCompatibilityCard) {
     return;
   }
-  ui.castCompatibilityCard.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  flashElement(ui.castCompatibilityCard);
+  setCastWorkspace("compatibility", { scroll: true });
+  window.requestAnimationFrame(() => flashElement(ui.castCompatibilityCard));
   showToast("已定位兼容状态");
 }
 
@@ -10081,12 +10172,17 @@ function renderCastStartDisplayPicker() {
     return;
   }
   const displays = [...(state.displays || [])].sort((a, b) => (a.index || 0) - (b.index || 0));
-  if (state.displayError || !displays.length) {
-    ui.castStartDisplayPanel.classList.add("hidden");
+  ui.castStartDisplayPanel.classList.remove("hidden");
+  if (state.displayError) {
+    ui.castStartDisplayStatus.textContent = "显示器信息暂不可用";
     ui.castStartDisplayList.replaceChildren();
     return;
   }
-  ui.castStartDisplayPanel.classList.remove("hidden");
+  if (!displays.length) {
+    ui.castStartDisplayStatus.textContent = "使用系统默认显示器";
+    ui.castStartDisplayList.replaceChildren();
+    return;
+  }
   let selected = displays.find((display) => castDisplayTarget(display) === state.castReceiverDisplayID);
   if (state.castReceiverDisplayID && !selected) {
     state.castReceiverDisplayID = "";
@@ -10452,7 +10548,7 @@ async function startCastPayload(payload, options = {}) {
       ui.castUrlInput.value = "";
       ui.castTitleInput.value = "";
     }
-    setActiveSubcategory("cast", "control", true);
+    ui.castControlCard?.scrollIntoView?.({ behavior: "smooth", block: "start" });
     const toastMessage = options.toastMessage === false
       ? false
       : (options.toastMessage || (options.fromQueue ? "已播放下一条" : "已发送到桌面端投屏"));
@@ -10614,7 +10710,7 @@ function applyQueuedCastPlayResponse(response, toastMessage) {
   if (response?.queue) {
     applyCastQueueResponse(response.queue);
   }
-  setActiveSubcategory("cast", "control", true);
+  ui.castControlCard?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   showToast(toastMessage);
   return true;
 }
@@ -11038,6 +11134,7 @@ function renderCastQueue() {
   }
   state.castQueue = normalizeCastQueue(state.castQueue, state.castQueueMax);
   ui.castQueueCount.textContent = state.castQueue.length ? `${state.castQueue.length} 条` : "0 条";
+  renderCastTabCount(ui.castQueueTabCount, state.castQueue.length);
   if (ui.castQueueClearButton) {
     ui.castQueueClearButton.disabled = !state.castQueue.length;
   }
@@ -11054,6 +11151,7 @@ function renderCastFavorites() {
   }
   state.castFavorites = normalizeCastFavorites(state.castFavorites);
   ui.castFavoritesCount.textContent = state.castFavorites.length ? `${state.castFavorites.length} 条` : "0 条";
+  renderCastTabCount(ui.castFavoritesTabCount, state.castFavorites.length);
   if (ui.castFavoritesClearButton) {
     ui.castFavoritesClearButton.disabled = !state.castFavorites.length;
   }
@@ -11070,6 +11168,7 @@ function renderCastHistory() {
   }
   state.castHistory = normalizeCastHistory(state.castHistory);
   ui.castHistoryCount.textContent = state.castHistory.length ? `${state.castHistory.length} 条` : "0 条";
+  renderCastTabCount(ui.castHistoryTabCount, state.castHistory.length);
   if (ui.castHistoryClearButton) {
     ui.castHistoryClearButton.disabled = !state.castHistory.length;
   }
@@ -11078,6 +11177,14 @@ function renderCastHistory() {
     return;
   }
   ui.castHistoryList.replaceChildren(...state.castHistory.map(createCastHistoryItem));
+}
+
+function renderCastTabCount(element, count) {
+  if (!element) {
+    return;
+  }
+  element.textContent = String(count || 0);
+  element.classList.toggle("hidden", !count);
 }
 
 function createCastFavoriteItem(item) {
@@ -13537,6 +13644,14 @@ function handleThreeFingerDragToggle(event) {
   applyPreferences();
 }
 
+function handleEdgeGesturesToggle(event) {
+  state.edgeGestures = event.target.checked;
+  clearActiveLocalProfile();
+  localStorage.setItem(STORAGE_KEYS.edgeGestures, state.edgeGestures ? "true" : "false");
+  applyPreferences();
+  showToast(state.edgeGestures ? "触控板边缘快捷手势已开启" : "触控板边缘快捷手势已关闭");
+}
+
 function handleNaturalScrollToggle(event) {
   state.naturalScroll = event.target.checked;
   clearActiveLocalProfile();
@@ -13709,9 +13824,13 @@ function applyPreferences() {
   ui.leftHandToggle.checked = state.leftHanded;
   ui.tapToClickToggle.checked = state.tapToClick;
   ui.threeFingerDragToggle.checked = state.threeFingerDrag;
+  if (ui.edgeGesturesToggle) {
+    ui.edgeGesturesToggle.checked = state.edgeGestures;
+  }
   ui.naturalScrollToggle.checked = state.naturalScroll;
   document.body.classList.toggle("left-handed", state.leftHanded);
-  ui.settingsSummary.textContent = `默认模式：${controlModeLabel(state.controlMode)}；轻点左键 ${state.tapToClick ? "已开启" : "已关闭"}；三指拖动 ${state.threeFingerDrag ? "已开启" : "已关闭"}；防息屏 ${state.keepScreenAwake ? "已开启" : "未开启"}。`;
+  document.body.classList.toggle("has-edge-gestures", state.edgeGestures);
+  ui.settingsSummary.textContent = `默认模式：${controlModeLabel(state.controlMode)}；轻点左键 ${state.tapToClick ? "已开启" : "已关闭"}；边缘手势 ${state.edgeGestures ? "已开启" : "已关闭"}；防息屏 ${state.keepScreenAwake ? "已开启" : "未开启"}。`;
   syncAirMouseUI();
   syncAccessibilityUI();
 }
@@ -13844,6 +13963,8 @@ function setControlMode(mode, silent = false) {
   ui.modePanelButton.classList.toggle("hidden", state.controlMode !== "button");
   ui.modePanelTouch.classList.toggle("hidden", state.controlMode !== "touch");
   ui.modePanelAir.classList.toggle("hidden", state.controlMode !== "air");
+  document.body.classList.toggle("control-mode-touch", state.controlMode === "touch");
+  document.body.classList.toggle("control-mode-air", state.controlMode === "air");
   if (state.controlMode !== "air") {
     disableAirMouse(true);
   }
@@ -14385,7 +14506,7 @@ function handleTouchStart(event) {
   state.touch.lastX = touch.clientX;
   state.touch.lastY = touch.clientY;
   state.touch.moved = false;
-  state.touch.edge = detectEdge(touch.clientX, touch.clientY, rect);
+  state.touch.edge = state.edgeGestures ? detectEdge(touch.clientX, touch.clientY, rect) : "";
   state.touch.edgeTriggered = false;
   state.touch.doubleTapHoldCandidate = isDoubleTapHoldCandidate(touch.clientX, touch.clientY) && !state.touch.edge;
   window.clearTimeout(state.touch.doubleTapHoldTimer);

@@ -1,5 +1,40 @@
 # CAATV TODO
 
+## 2026-08-29 PlayBridge 式投屏中心重构与 Windows 弹窗治理
+
+- [x] 把投屏入口重构为单一 Cast Hub：接收目标和“正在播放”前置，发送、队列、收藏、历史、兼容诊断改为工作区标签，不再依赖旧二级分类和长页面滚动。
+- [x] 保留现有 Cast、队列、收藏、历史、浏览器来源、显示器 handoff、DLNA / DIAL API，并让当前播放卡在空闲和播放状态都可见。
+- [x] 修复桌面壳每次 sidecar 内容变化就释放新的 hash 文件名的问题，统一使用稳定的 `caatv-server.exe`，避免 Windows 防火墙把每次升级识别为新程序。
+- [x] Windows NSIS 改为一次性管理员安装，安装 / 卸载时维护仅限 `LocalSubnet` 的 TCP 4545、UDP 1900、UDP 5353 规则，减少安全中心反复询问。
+- [x] 完成 Go、Rust、JavaScript、Tailwind、NSIS 全量构建和 390×844 / 1280×900 浏览器视觉与交互验证，结果写入 `result.md`。
+- [ ] 用新 NSIS 在干净 Windows 账户做一次真实升级安装与重启验证，确认只出现安装 UAC、不再出现运行期防火墙询问；这一步不阻塞本轮代码交付。
+- [ ] FCast / mpv 后端技术验证继续作为下一阶段；go2tv“从 CAATV 投到电视”的发送端集成按用户要求暂缓。
+
+## 2026-08-29 同类开源项目调研
+
+- [x] 说明 `alexballas/go2tv` 的定位与 CAATV 的方向差异：它是 DLNA / Chromecast 发送端，CAATV 当前主要是 Windows 接收端与手机遥控编排层。
+- [x] 按遥控输入、投屏接收、开放投屏协议、TV 媒体中心、连续桌面串流五个方向筛选同类项目，并记录活跃度、许可证和可复用边界。
+- [x] 形成对比结论与建议，详见 `exp/opensource-landscape-2026-08-29.md`。
+- [ ] 优先做 PlayBridge Desktop、FCast Receiver、Macast 的同局域网真机对测，记录发现成功率、首帧时间、拖动/续播、字幕和错误恢复。
+- [ ] 设计 CAATV 的 FCast 兼容层和 mpv 播放后端小型技术验证；保留现有 HTML5 接收页作为免依赖降级路径。
+- [ ] 评估引入 go2tv 的“从 CAATV 投到真实电视”发送能力，优先复用 MIT 许可的设备发现、SOAP / Chromecast 与转码模块。
+- [ ] 在继续扩展局域网控制前收紧安全基线：WSS/TLS、WebSocket Origin 校验、token 不进入 URL、Cookie 安全属性和配对限速。
+
+## 2026-08-29 投屏与移动端遥控整体优化
+
+- [x] 审查投屏链路，确认网页来源被第三方 `X-Frame-Options` / CSP 拒绝嵌入时会出现“状态已投屏但没有可用画面”。
+- [x] 网页投屏改为桌面浏览器直接接管，媒体直链继续使用 CAATV Cast 接收页，并补充回归测试。
+- [x] 收敛手机遥控首屏，固定展示播放、音量、显示器和关机等高频动作，把低频配置留在功能抽屉。
+- [x] 降低触控板误触：默认关闭边缘快捷手势，隐藏手机端紧邻触控板的点击按钮，并缩紧轻点判定。
+- [x] 复核显示器 / DDC/CI、音量和关机控制的错误反馈与操作入口。
+- [x] 完成 Go / JavaScript / CSS 构建验证并记录到 `result.md`。
+
+## 2026-07-17 当前打包任务
+
+- [ ] 重新构建 Windows release 包，生成 `dist\caatv-windows-amd64.zip`。
+- [ ] 重新构建 Tauri 桌面安装包，生成 NSIS installer。
+- [ ] 对打包产物做最小健康检查，并把可复现命令、耗时和产物路径记录到 `result.md`。
+
 ## 2026-06-05 投屏接收页 / 桌面内嵌 / 自动连播
 
 - [x] 定位“手机已连接但桌面端或网页内嵌不展示”：`/cast` page 模式原本没有给 iframe 设置 `src`，只显示外部浏览器降级面板；Tauri 外壳也缺少独立 Cast 状态轮询。

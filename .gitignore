@@ -1,4 +1,5 @@
 .caatv/
+.caatv-*/
 dist/
 build/
 node_modules/

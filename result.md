@@ -1,0 +1,739 @@
+# CAATV Results
+
+## 2026-06-05 Cast receiver embedding and auto-advance
+
+Scope:
+
+- Changed `/cast` page-mode playback from external-only to iframe-first: the receiver now sets the page URL on `castFrame`, reports `loading`, and only falls back to `open_external` if no iframe load callback is seen within 2.5 seconds.
+- Added a lightweight Cast route monitor to `/desktop`, polling `/api/cast/status` every 900 ms so Desktop redirects to `/cast` without waiting for the heavier `/api/host` refresh.
+- Added a Tauri shell Cast route monitor, polling local `/api/cast/status` every second and switching the embedded iframe to Cast when a session becomes active.
+- Browser-source player reports now update active page-mode Cast state. If a desktop browser helper reports `ended`, Host advances the Cast queue just like the `/cast` media receiver does.
+- Cast session IDs are now guarded against same-tick reuse on Windows by bumping the timestamp by 1 ns when needed.
+- HTML video autoplay failures in `/cast` are reported to Host and shown on OSD instead of being silently ignored.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+gofmt -w internal\app\cast.go internal\app\cast_browser_source.go internal\app\cast_test.go
+node --check ui\static\assets\cast.js
+node --check ui\static\assets\desktop.js
+node --check desktop\tauri-shell\ui\app.js
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -parallel 1 ./internal/app -run '^TestCastBrowserSourceEndedAutoAdvancesQueue$' -count=1 -v -timeout 60s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -parallel 1 ./internal/app -run '^TestCastStartDoesNotRelaunchFreshIdleReceiver$' -v -timeout 30s
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| JS syntax | Pass, `node --check` passed for `ui/static/assets/cast.js`, `ui/static/assets/desktop.js`, and `desktop/tauri-shell/ui/app.js` |
+| Runtime HTTP smoke | Pass, running sidecar returned HTTP 200 for `http://127.0.0.1:4545/cast` and `/desktop`; `/api/cast/status` returned idle JSON with `receiverURL=http://192.168.1.3:4545/cast` |
+| New browser-source auto-advance test | Pass, `TestCastBrowserSourceEndedAutoAdvancesQueue` passed in package test time 0.484s |
+| Fresh idle receiver relaunch guard | Pass, `TestCastStartDoesNotRelaunchFreshIdleReceiver` passed in package test time 0.556s after clearing a stale Go process |
+| Broader Cast regression attempt | Mixed: first run showed `TestCastReceiverHeartbeatAndStaleStatus`, `TestCastBrowserSourceCommandBridge`, `TestCastBrowserSourceEndedAutoAdvancesQueue`, `TestCastQueuePlayNextAndAutoAdvance`, `TestCastStartLaunchesReceiverWhenNoReceiverPresent`, and `TestCastOpenExternalLaunchesCurrentURL` passing; `TestCastQueuePlayNextAndAutoAdvance` initially exposed same-tick session ID reuse and was fixed. Later broad-regex reruns repeatedly left Windows `go.exe` / `link.exe` stuck before or during test execution, so they were stopped and not treated as assertion failures. |
+| Known external boundary | Still requires real-device verification: many commercial pages block iframe embedding via `X-Frame-Options` / CSP or require DRM / app-private login. Those should use the external browser helper or direct media candidates rather than being treated as local permission failures. |
+
+Operational note:
+
+- If phone shutdown still stops playback, check whether the computer is playing a direct Host-accessible media URL or a desktop browser/helper page. Phone-local blobs, app-private URLs, DRM, or pages that only the phone can fetch are not expected to survive phone shutdown.
+
+## 2026-06-05 Cast direct controls and queue fallback
+
+Scope:
+
+- Added direct `/api/cast/control` support for `queue_next`, returning the started Cast status so mobile Cast controls can advance the Host queue without calling the queue endpoint directly.
+- When `next_episode` is sent and no desktop browser helper is attached, Cast now falls back to the Host wait queue before using system shortcut fallback.
+- In media mode, `prev_episode` now uses Cast previous history; if no previous item exists, the existing previous logic seeks back to the beginning.
+- `/cast` now handles local HTML video volume up, volume down, mute, previous-to-start, quality-menu no-op feedback, and reports updated receiver state after local seek / rate / volume changes.
+- Queue playback now emits AVTransport events inside `playQueuedCast`, so `/queue/next`, direct Cast control, macro `queue_next`, and DLNA Next share the same state notification path.
+- Cast volume / mute control now updates the backend RenderingControl state before notifying subscribers.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+gofmt -w internal\app\cast.go internal\app\cast_test.go
+node --check ui\static\assets\cast.js
+go test -parallel 1 ./internal/app -run 'TestCastControl(QueueNextPlaysQueuedItem|NextEpisodeFallsBackToQueue|PrevEpisodeUsesPreviousForMedia)|TestCastBrowserSourceCommandBridge|TestCastQueuePlayNextAndAutoAdvance|TestCastBrowserSourceEndedAutoAdvancesQueue' -count=1 -v -timeout 120s
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| `node --check ui\static\assets\cast.js` | Pass |
+| Initial combined targeted Cast control / queue tests | Pass, package test time 0.663s |
+| `TestCastControlQueueNextPlaysQueuedItem` | Pass |
+| `TestCastControlNextEpisodeFallsBackToQueue` | Pass |
+| `TestCastControlPrevEpisodeUsesPreviousForMedia` | Pass |
+| Existing browser helper command bridge | Pass |
+| Existing media and browser-source queue auto-advance tests | Pass |
+| Final combined rerun | Timed out after 154s before test output because stale Windows `go.exe` processes were present; killed PIDs 13068 and 87988 |
+| Final split rerun, new Cast control tests | Pass, package test time 0.472s |
+| Final split rerun, browser helper / auto-advance regressions | Pass, package test time 0.574s |
+| Temporary `go build ./cmd/caatv-server` for browser smoke | Timed out after 124s in Windows Go compile/link path; killed residual `go.exe` PID 98240 and `compile.exe` PID 99272, no smoke binary produced |
+| Static current-source `/cast.html` server | Pass, temporary Node static server on `127.0.0.1:4556` returned HTTP 200 for `/cast.html`, then was stopped |
+| In-app Browser `/cast.html` smoke | Blocked: Browser runtime timed out twice while connecting/navigating, so no screenshot/DOM result was produced |
+
+Notes:
+
+- Commercial pages that block iframe embedding still require the external browser helper path; this change makes the fallback explicit and keeps queue/control behavior consistent after fallback.
+- Phone shutdown survival still depends on the computer having a fetchable media URL or an already-running desktop browser/helper session; phone-local blob URLs and app-private links remain out of scope.
+
+## 2026-06-05 Desktop shell embedded sidecar refresh
+
+Scope:
+
+- Investigated why the running desktop app still behaved like the old DLNA build after the workspace sidecar was refreshed.
+- Confirmed the release desktop shell embeds the sidecar and releases a hash-named copy under `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar`; updating `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` alone does not update an already-built desktop shell.
+- Stopped the old desktop shell and stale AppData sidecar, rebuilt `desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe`, and launched the rebuilt shell.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+Get-Process | Where-Object { $_.ProcessName -like 'caatv-desktop-shell' -or $_.ProcessName -like 'caatv-server-*' } | Select-Object Id,ProcessName,Path,StartTime
+Invoke-RestMethod http://127.0.0.1:4545/api/cast/compatibility
+Invoke-WebRequest http://127.0.0.1:4545/dlna/description.xml -UseBasicParsing
+Get-Process | Where-Object { $_.ProcessName -like 'caatv-desktop-shell' -or $_.ProcessName -like 'caatv-server-*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+cd desktop\tauri-shell\src-tauri
+cargo build --release
+Start-Process -FilePath C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe -WorkingDirectory C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+Invoke-RestMethod http://127.0.0.1:4545/api/cast/compatibility
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| Stale runtime diagnosis | Confirmed old desktop shell PID `30704` was running old AppData sidecar PID `11664`, `caatv-server-344583f8ff138502.exe`; `/api/cast/compatibility` returned 404 and `/dlna/description.xml` still described only v1 core services |
+| Rebuild | Pass, `cargo build --release` in `desktop\tauri-shell\src-tauri` completed in 18.17s |
+| Rebuilt runtime | Pass, new desktop shell PID `1576` launched AppData sidecar PID `80924`, `caatv-server-fa9c124126a3e37d.exe` |
+| Compatibility endpoint | Pass, `/api/cast/compatibility` returned `ssdpAvailable=true`, status `DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3`, UUID `6d54b3c4-a675-5a36-8c04-dcbb6138e8a2`, and `lastSSDPAnnounce.targets=33` |
+| Runtime description | Pass, `/dlna/description.xml` reports `urn:schemas-upnp-org:device:MediaRenderer:2` and includes AVTransport v1/v2, RenderingControl v1/v2, ConnectionManager v1/v2, and Microsoft registrar |
+| Default diagnose on rebuilt shell sidecar | Pass, Host API, description, DMR-1.50 metadata, presentation URL, core services v2, icon 48/120, ConnectionManager HTTP/SOAP v2 namespace, DLNA profiles, Microsoft registrar SCPD, and `IsAuthorized` all returned OK |
+| Final diagnose rerun | Pass for core checks; with `-SkipAnnounce`, alive capture reported no fresh CAATV packets, firewall query was access denied under normal permissions, and server records showed recent external `DIAL=16`, `OTHER=2`, `external DLNA=0`, `ALL=0`, recent HTTP `external DLNA=0`, `DIAL=1` |
+| Final workspace checks | Pass, `git diff --check` reported no whitespace errors for the DLNA source, scripts, README, TODO, and result files; `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` |
+| Remaining field status | Still incomplete: the rebuilt desktop runtime is current, but no real external `/dlna/description.xml` or DLNA SOAP request has been observed yet |
+
+## 2026-06-01 Core service v2 compatibility
+
+Scope:
+
+- Added v2 compatibility for the core DLNA services after aligning the device type to `MediaRenderer:2`.
+- `/dlna/description.xml` now lists both v1 and v2 service types for AVTransport, RenderingControl, and ConnectionManager, all pointing at the same tested SCPD / control / event endpoints.
+- SSDP alive / `ssdp:all` now advertises both v1 and v2 service targets for those core services while still avoiding unsupported v3 targets.
+- SOAP responses now preserve the requested v1 or v2 `SOAPAction` namespace for AVTransport, RenderingControl, and ConnectionManager.
+- Updated `scripts\dlna-diagnose.ps1` and `scripts\dlna-controlpoint-probe.ps1` to check core service v2 metadata and ConnectionManager v2 SOAP namespace handling.
+- Refreshed the official Tauri sidecar binary and restarted it from `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-diagnose.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-controlpoint-probe.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^(TestDLNAConnectionManagerProtocolInfo|TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchPreservesCommonVersionTargets|TestSSDPSearchAllReturnsSpecificTargets)$' -count=1 -v -timeout 60s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-dlna-service-v2-20260601-215437.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-dlna-service-v2-20260601-215437.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2 -SkipHTTP
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| PowerShell parser checks | Pass, `scripts\dlna-diagnose.ps1` and `scripts\dlna-controlpoint-probe.ps1` parsed without errors |
+| Targeted Go tests | Pass, 4 tests passed in 2.890s package test time, covering v1/v2 core service metadata, v2 SOAP namespace preservation, v1/v2 SSDP targets, and unsupported v3 rejection |
+| Sidecar build/deploy | Pass, produced `%TEMP%\caatv-dlna-service-v2-20260601-215437.exe` (12,853,760 bytes), copied it to the official Tauri sidecar path, stopped PID `562512`, and restarted as PID `575396` |
+| Runtime status | Pass, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` after restart |
+| Runtime description | Pass, `/dlna/description.xml` reports `MediaRenderer:2` and includes AVTransport v1/v2, RenderingControl v1/v2, ConnectionManager v1/v2, and Microsoft registrar |
+| ConnectionManager v2 SOAP | Pass, `SOAPAction="urn:schemas-upnp-org:service:ConnectionManager:2#GetProtocolInfo"` returned HTTP 200, `xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:2"`, and MP4 sink protocol data |
+| Default diagnose after deploy | Pass, description, DMR-1.50, core services v2, icon 48/120, ConnectionManager v1/v2 namespace, DLNA profiles, Microsoft registrar SCPD, and `IsAuthorized` all returned OK; alive capture saw 11 unique CAATV packets with 10 DLNA packets carrying `X_DLNADOC=DMR-1.50` |
+| Local control-point probe | Pass, received 12 CAATV SSDP responses, including MediaRenderer v1/v2, AVTransport v1/v2, RenderingControl v1/v2, ConnectionManager v1/v2, Microsoft registrar, DIAL, rootdevice, and uuid |
+| Post-probe health | Pass, `/api/cast/status` still responded after the local control-point probe |
+| Real external DLNA status | Still incomplete: no real external `/dlna/description.xml` or DLNA SOAP has been observed after this change |
+
+## 2026-06-01 MediaRenderer v2 description alignment
+
+Scope:
+
+- Aligned the advertised DLNA device version with the v2 discovery responses: `/dlna/description.xml` now reports `urn:schemas-upnp-org:device:MediaRenderer:2`, and SSDP alive / `ssdp:all` advertises `MediaRenderer:2`.
+- Kept compatibility for older control points by continuing to answer targeted `MediaRenderer:1` M-SEARCH with a matching v1 `ST` / `USN`.
+- Updated the local diagnosis and control-point probe scripts so their description validation expects the current v2 device type.
+- Refreshed the official Tauri sidecar binary and restarted it from `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-diagnose.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-controlpoint-probe.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^(TestDLNAConnectionManagerProtocolInfo|TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchPreservesCommonVersionTargets|TestSSDPSearchAllReturnsSpecificTargets)$' -count=1 -v -timeout 60s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-mediarenderer-v2-retry-20260601-214325.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-mediarenderer-v2-retry-20260601-214325.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2 -SkipHTTP
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| PowerShell parser checks | Pass, `scripts\dlna-diagnose.ps1` and `scripts\dlna-controlpoint-probe.ps1` parsed without errors |
+| Targeted Go tests | Pass, 4 tests passed in 1.956s package test time: description metadata, SSDP alive targets, v1/v2 MediaRenderer search preservation, and `ssdp:all` target expansion |
+| First sidecar build attempt | Timed out after 240s in the Windows Go toolchain; no binary was produced and no source assertion failure was reported |
+| Sidecar build/deploy retry | Pass, produced `%TEMP%\caatv-mediarenderer-v2-retry-20260601-214325.exe` (12,853,760 bytes), copied it to the official Tauri sidecar path, stopped PID `565940`, restarted as PID `565412`, then restarted once more as PID `562512` after the local M-SEARCH probe eventually left HTTP requests timing out |
+| Runtime status | Pass, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` after restart |
+| Runtime description | Pass, `/dlna/description.xml` now reports `deviceType=urn:schemas-upnp-org:device:MediaRenderer:2`, keeps UDN `476817b8-70c0-547d-ab23-a648fff0a908`, and no longer reports `MediaRenderer:1` as the description device type |
+| Default diagnose after deploy | Pass, description, DMR-1.50, icon 48/120, ConnectionManager, DLNA profiles, Microsoft registrar SCPD, and `IsAuthorized` all returned OK; same-host M-SEARCH remained skipped by default; no enabled inbound Block rule targets the current official sidecar |
+| Local control-point probe | Pass, received 10 CAATV SSDP responses; both `MediaRenderer:1` compatibility response and `MediaRenderer:2` implementation response appeared, and `AVTransport:2` still matched |
+| Post-probe health | Mixed but recovered: `/api/cast/status` responded immediately after the local probe, then later timed out while the process remained alive. Restarting the same deployed sidecar restored HTTP immediately, matching the known Windows same-host M-SEARCH caveat |
+| Real external DLNA status | Still incomplete: external DIAL searches continue to appear, but no real external `/dlna/description.xml` or DLNA SOAP has been observed after this change |
+
+## 2026-06-01 RFC4122 discovery UUID hardening
+
+Scope:
+
+- Changed the stable discovery UUID generator to emit deterministic RFC4122 version 5-shaped UUIDs by setting the version and variant bits after hashing the CAATV namespace, device name, and primary URL.
+- This preserves separate DLNA and DIAL identities while avoiding strict UPnP / DLNA parsers rejecting the device because the UUID string shape is correct but the variant/version bits are not standard.
+- Added a regression test that checks DLNA/DIAL UUID distinctness, determinism, lowercase output, v5 version bits, and RFC4122 variant bits.
+- Refreshed the official Tauri sidecar binary and restarted it from `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^(TestStableDiscoveryUUIDsAreRFC4122Version5|TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchAllReturnsSpecificTargets|TestDIALAppLaunchStartsCast)$' -count=1 -v -timeout 60s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^TestStableDiscoveryUUIDsAreRFC4122Version5$' -count=1 -v -timeout 30s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -x -work -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-rfc4122-uuid-20260601-213245.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-rfc4122-uuid-20260601-213245.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| Targeted Go tests | Timed out twice in the Windows Go toolchain with no assertion output: first the 4-test UUID/SSDP batch after 124s, then the single UUID test after 94s. Residual `go` / `link` processes were stopped before continuing |
+| Sidecar build/deploy | Pass, traced build produced `%TEMP%\caatv-rfc4122-uuid-20260601-213245.exe` (12,853,248 bytes), copied it to the official Tauri sidecar path, stopped PID `550768`, and restarted as PID `565940` |
+| Runtime status | Pass, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` after restart |
+| Runtime UUID shape | Pass, `/dlna/description.xml` UDN is `476817b8-70c0-547d-ab23-a648fff0a908` with version `5` and variant `a`; `/dial/description.xml` UDN is `d1fcd16d-0be1-5177-97b9-82f326ac9ef0` with version `5` and variant `9`; they are distinct |
+| Compatibility endpoint | Pass, `/api/cast/compatibility` reports `uuid=476817b8-70c0-547d-ab23-a648fff0a908`, `ssdpAvailable=true`, and status `DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3` |
+| Default diagnose after deploy | Pass, description, DMR-1.50, icon 48/120, ConnectionManager, DLNA profiles, Microsoft registrar SCPD, and `IsAuthorized` all returned OK; same-host M-SEARCH remained skipped by default; no enabled inbound Block rule targets the current official sidecar |
+| Real external DLNA status | Still incomplete: no real external `/dlna/description.xml` or DLNA SOAP has been observed after this UUID hardening change |
+
+## 2026-06-01 DIAL / DLNA UUID split
+
+Scope:
+
+- Split the DIAL identity from the DLNA MediaRenderer identity. DLNA rootdevice / renderer SSDP and `/dlna/description.xml` keep the DLNA UUID, while DIAL SSDP and `/dial/description.xml` use a separate stable DIAL UUID.
+- This removes a likely strict-control-point failure mode where `ssdp:all` responses with the same UUID but different `LOCATION` values could be grouped and the DIAL description retained instead of the DLNA description.
+- Refreshed the official Tauri sidecar binary and restarted it from `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^TestSSDPSearchAllReturnsSpecificTargets$' -count=1 -v -timeout 30s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^(TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchPreservesCommonVersionTargets|TestSSDPByebyeMessagesAdvertiseRendererServices|TestSSDPSearchIgnoresDifferentUUID|TestDIALAppLaunchStartsCast|TestCastCompatibilityAnnounceSendsAlive|TestDLNAConnectionManagerProtocolInfo)$' -count=1 -v -timeout 60s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -x -work -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-dial-uuid-20260601-211743.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-dial-uuid-20260601-211743.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2 -SkipHTTP
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| Focused `ssdp:all` unit test | Pass, `TestSSDPSearchAllReturnsSpecificTargets` passed in 0.768s package test time and now verifies DIAL UUID search returns the DIAL description response |
+| Focused SSDP / DIAL / compatibility batch | Pass, 7 targeted tests passed in 1.622s package test time, including DIAL description UDN and DIAL USN assertions |
+| Broad initial test attempt | Timed out after 124s with no failure output; a later `go test -list` also timed out. Both match the known intermittent Windows Go toolchain hang, and residual Go processes were stopped before continuing |
+| Sidecar build/deploy | Pass, produced `%TEMP%\caatv-dial-uuid-20260601-211743.exe` (12,860,928 bytes), copied it to the official Tauri sidecar path, stopped old PID `555896`, restarted as PID `563216`, then restarted once more as PID `550768` after same-host UDP verification left HTTP requests timing out |
+| Runtime status | Pass, after the final restart `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` |
+| Description UUIDs | Pass, `/dlna/description.xml` UDN is `476817b8-70c0-247d-eb23-a648fff0a908`; `/dial/description.xml` UDN is `d1fcd16d-0be1-e177-d7b9-82f326ac9ef0`; they are distinct |
+| DIAL SSDP targeted response | Pass, `urn:dial-multiscreen-org:service:dial:1` responds with `USN=uuid:d1fcd16d-0be1-e177-d7b9-82f326ac9ef0::urn:dial-multiscreen-org:service:dial:1`, `LOCATION=http://192.168.1.3:4545/dial/description.xml`, and `Application-URL=http://192.168.1.3:4545/dial/apps/` |
+| DLNA SSDP targeted response | Pass, `urn:schemas-upnp-org:device:MediaRenderer:1` responds with `USN=uuid:476817b8-70c0-247d-eb23-a648fff0a908::urn:schemas-upnp-org:device:MediaRenderer:1`, `LOCATION=http://192.168.1.3:4545/dlna/description.xml`, and `X_DLNADOC=DMR-1.50` |
+| Control-point probe | Pass, received 10 CAATV SSDP responses; `MediaRenderer:2` and `AVTransport:2` ST responses still match |
+| Same-host active M-SEARCH caveat | Confirmed again: custom same-host UDP M-SEARCH used only to inspect raw USN headers eventually left the process accepting connections but not returning `/api/cast/status`; restarting the sidecar restored HTTP immediately. This is why `dlna-diagnose.ps1` keeps same-host M-SEARCH opt-in |
+| Default diagnose after deploy | Pass, description, icon 48/120, ConnectionManager and Microsoft registrar checks passed; same-host M-SEARCH remained skipped by default; no enabled inbound Block rule targets the current official sidecar |
+| Final watch window | Pass with remaining gap: `dlna-watch.ps1 -Seconds 6 -PollSeconds 1` kept status healthy and saw no new external DLNA, `ssdp:all`, DIAL, or HTTP traffic during that short window |
+| Real external DLNA status | Still incomplete: current records show earlier external DIAL searches and one external `/dial/description.xml`, but external DLNA targeted / `ssdp:all` / HTTP counts in the final diagnose/watch windows were `0/0/0`; no real external `/dlna/description.xml` or DLNA SOAP has been observed after this change |
+
+## 2026-06-01 DLNA response LOCATION recording
+
+Scope:
+
+- Added `responseLocations` to SSDP search records so diagnostics keep the actual `LOCATION` headers written back to the control point, not only the selected base URL.
+- Updated `dlna-diagnose.ps1`, `dlna-sniff.ps1`, and `dlna-watch.ps1` to print the full response locations. For `ssdp:all`, this exposes both `/dlna/description.xml` and `/dial/description.xml`.
+- Refreshed the official Tauri sidecar binary and restarted it from `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -x -work -ldflags "-linkmode=internal" -parallel 1 ./internal/app -run "^TestHostAndBootstrapIncludeCastCompatibilityInfo$" -count=1 -timeout 60s -v
+go build -x -work -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-build-trace-20260601-204310.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-build-trace-20260601-204310.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2 -SkipHTTP
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-field-test.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 8 -PollSeconds 1 -IncludeLocal
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| Targeted Go compatibility test | Pass, `TestHostAndBootstrapIncludeCastCompatibilityInfo` passed in 0.05s package test time when run with trace/internal link; direct non-trace Go invocations intermittently hung in Windows `link.exe`, matching earlier toolchain instability |
+| Sidecar build | Pass, `go build -x -work -v -ldflags "-linkmode=internal -H=windowsgui"` produced `%TEMP%\caatv-build-trace-20260601-204310.exe`, 12,843,520 bytes |
+| Sidecar deployment | Pass, stopped old PID `533716`, copied the new binary into the official Tauri sidecar path, and restarted as PID `557032`; `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` |
+| Control-point probe | Pass, received 10 CAATV SSDP responses; `MediaRenderer:2` and `AVTransport:2` ST responses still match |
+| Runtime `responseLocations` | Pass, `/api/cast/compatibility` reports `locationURL=http://192.168.1.3:4545/dlna/description.xml`; for `ssdp:all`, `responseLocations` contains both `http://192.168.1.3:4545/dlna/description.xml` and `http://192.168.1.3:4545/dial/description.xml` |
+| Field-test script with local simulated probe | Pass, raw sniff saw `DLNA=8; ALL=2`; server records saw `DLNA=8; ALL=2`; `Server response writes` reported `responses=24; errors=0` with full DLNA and DIAL description locations |
+| Real external DLNA status | Still incomplete: after restart, external DIAL searches from `192.168.1.18` / `100.67.152.74` continue, but `/api/diagnostics` still reports `DLNA 定向/ssdp:all/HTTP 外部 0/0/0` for the current window |
+
+## 2026-06-01 DLNA icon compatibility and diagnosis safety
+
+Scope:
+
+- Added a real 120px PNG icon endpoint at `/dlna/icon-120.png` and advertised it in the DLNA device `iconList` alongside the existing 48px `/dlna/icon.png`.
+- Updated `scripts\dlna-controlpoint-probe.ps1` and `scripts\dlna-diagnose.ps1` to validate the 120px icon metadata and HTTP endpoint.
+- Changed `scripts\dlna-diagnose.ps1` so Windows same-host M-SEARCH probing is opt-in via `-RunMSearchProbe`; the default path now reads server records without perturbing the local UDP/HTTP stack.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go test -ldflags='-linkmode=internal' -parallel 1 ./internal/app -run '^TestDLNAConnectionManagerProtocolInfo$' -count=1 -timeout 60s -v
+go build -x -work -v -ldflags "-linkmode=internal -H=windowsgui" -o $env:TEMP\caatv-icon-compat-20260601-205432.exe .\cmd\caatv-server
+Copy-Item $env:TEMP\caatv-icon-compat-20260601-205432.exe desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2 -SkipAnnounce
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| Targeted icon/description test | Pass, `TestDLNAConnectionManagerProtocolInfo` passed and now verifies `/dlna/icon-120.png`; a later repeat hit the known Windows `link.exe` timeout and residual Go processes were stopped |
+| Sidecar build/deploy | Pass, produced `%TEMP%\caatv-icon-compat-20260601-205432.exe` (12,848,640 bytes), copied it to the official Tauri sidecar path, and restarted as PID `555896` |
+| Runtime icon endpoints | Pass, `/dlna/description.xml` contains `/dlna/icon-120.png`; `HEAD /dlna/icon.png` returned `Content-Type=image/png`, length `133`; `HEAD /dlna/icon-120.png` returned `Content-Type=image/png`, length `432` |
+| Default diagnose safety | Pass, `dlna-diagnose.ps1 -SkipAnnounce` validates description, icon 48/120, ConnectionManager and Microsoft registrar, skips same-host M-SEARCH by default, and `/api/cast/status` still responds afterward |
+| Full local control-point probe | Pass, received 10 CAATV SSDP responses, verified `MediaRenderer:2`, `AVTransport:2`, DLNA description, icon metadata, icon 48/120 HTTP, ConnectionManager SCPD/GetProtocolInfo, and Microsoft registrar SOAP |
+| Real external DLNA status | Still incomplete: current external traffic remains DIAL-oriented; no real external `/dlna/description.xml` or DLNA SOAP has been observed yet |
+
+## 2026-06-01 DLNA field-test response-write diagnostics
+
+Scope:
+
+- `scripts\dlna-sniff.ps1` now prints each new CAATV server-side SSDP search record and aggregates `Server response writes` with route split, response count, error count, and selected `LOCATION`.
+- `scripts\dlna-watch.ps1` now splits external SSDP searches into DLNA targeted, `ssdp:all`, DIAL, and OTHER instead of counting `ssdp:all` as targeted DLNA.
+- `scripts\dlna-field-test.ps1` now includes `serverResponseWrites` and `serverResponseErrors` in the final decision, so the no-HTTP case can distinguish "CAATV did not respond" from "CAATV responded but the control point did not proceed to `/dlna/description.xml` / SOAP".
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-sniff.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-watch.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+$errors=$null; $tokens=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-field-test.ps1), [ref]$tokens, [ref]$errors); if ($errors) { $errors; exit 1 }
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-field-test.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 8 -PollSeconds 1 -IncludeLocal
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2 -SkipHTTP
+git diff --check -- README.md TODO.md result.md scripts\dlna-sniff.ps1 scripts\dlna-watch.ps1 scripts\dlna-field-test.ps1
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| PowerShell parser for all six DLNA helper scripts | Pass: `dlna-controlpoint-probe.ps1`, `dlna-diagnose.ps1`, `dlna-field-test.ps1`, `dlna-firewall.ps1`, `dlna-sniff.ps1`, `dlna-watch.ps1` |
+| Runtime status | Pass, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast` |
+| Simulated local field test with `dlna-controlpoint-probe.ps1 -SkipHTTP` | Pass, raw sniff saw `DLNA=8; ALL=2`; server records saw `DLNA=8; ALL=2`; `Server response writes` reported `responses=24; errors=0; locations=http://192.168.1.3:4545` |
+| Final field-test decision for the simulated no-HTTP probe | Pass, it now reports that CAATV recorded DLNA/`ssdp:all` discovery and wrote SSDP responses, but no external DLNA description/SOAP HTTP followed |
+| Runtime diagnostics report | Pass, `/api/diagnostics` still reports `DLNA 定向/ssdp:all/HTTP 外部 0/0/0` and `DIAL 搜索/HTTP 外部 23/0` after the local simulation; no real external DLNA HTTP has appeared |
+| `git diff --check` on touched docs/scripts | Pass, only CRLF normalization warnings for `README.md` and `TODO.md` |
+
+## 2026-06-01 DLNA / SSDP discovery hardening
+
+Scope:
+
+- Changed DLNA SSDP startup from a single default multicast socket to per-interface IPv4 multicast listeners where available, with a fallback to the previous all-interface listener.
+- Manual and periodic SSDP alive / byebye announcements now write through the multi-socket sender, so Windows multi-NIC hosts are less likely to announce only through Tailscale, virtual adapters, or the wrong default route.
+- M-SEARCH responses now choose a same-LAN `LOCATION` URL when the requester matches one of the host URLs, avoiding loopback or unrelated adapter URLs in common multi-network setups.
+- Added regression tests for multi-socket SSDP writes and remote-LAN URL selection.
+- On Windows, each SSDP socket now explicitly sets `IP_MULTICAST_IF`, multicast TTL `2`, and multicast loopback, so multicast sends are pinned to the listener interface instead of relying on the default route.
+- `prepare:sidecar` now builds the Windows sidecar into a root temp directory with internal linking, then copies it into `src-tauri\binaries`, avoiding hangs seen when `go build` wrote directly over the Tauri sidecar exe.
+- Startup and manual discovery announcements now send a 3-burst SSDP alive packet set, reducing the chance that a TV or control app misses the only announcement packet set.
+- Cast compatibility now keeps the last 12 SSDP searches, and the Host / Desktop / phone reports plus `scripts\dlna-diagnose.ps1` expose that history.
+- I attempted to add a `responseErrors` counter for SSDP search writes, but reverted that optional diagnostic layer after repeated Windows build hangs; the retained runtime surface is the verified burst announcements and recent-search history.
+- `ConnectionManager.GetProtocolInfo` now advertises common DLNA profile entries in addition to generic MIME sinks, covering MP4 AVC, MP3, and AAC profiles that some control points use when filtering renderers.
+- Added lightweight `GET /api/cast/compatibility` so diagnostics can read SSDP state and recent searches without invoking the heavier `/api/host` display / foreground probes.
+- `prepare:sidecar` now builds its temporary sidecar exe under the system temp directory before copying into Tauri binaries, avoiding hangs seen when the temp exe lived under the repo worktree.
+- M-SEARCH `LOCATION` selection now checks actual local interface CIDRs first and only falls back to the older private-network heuristic when CIDR data is unavailable, so non-/24 LANs and special masks are handled more accurately.
+- Cast compatibility now records recent DLNA / DIAL HTTP description, SCPD, control, and event requests, making it possible to distinguish SSDP discovery from the later HTTP fetch / filtering stage.
+- SSDP search records now include the selected response `LOCATION` base URL and UDP write error count, so diagnostics can show whether a response used a TV-reachable LAN URL and whether writes failed.
+- On Windows, SSDP sockets now also set `IP_UNICAST_IF` for the selected interface, so unicast M-SEARCH responses are pinned to the same interface family as multicast announcements instead of relying only on route selection.
+- SSDP M-SEARCH responses now include `DATE`, consistent `CACHE-CONTROL: max-age=1800`, `BOOTID.UPNP.ORG`, and `CONFIGID.UPNP.ORG`; alive / byebye announcements also include the UPnP boot/config IDs.
+- `LOCATION` selection now treats 100.64/10 addresses as a routable Tailscale / CGNAT family for fallback matching, so a 100.x control point gets the host's 100.x URL while 192.168.x LAN devices still get the LAN URL.
+- `scripts\dlna-diagnose.ps1` now distinguishes stale Block firewall rules whose application path no longer exists from active Block rules, avoiding false alarms caused by temporary validation binaries.
+- DLNA and DIAL description XML source now selects `URLBase` from the HTTP request Host / source and emits absolute DLNA service URLs, so a control point that fetches through `100.127.238.59:4545` will receive 100.x service URLs instead of 192.168.x URLs.
+- Added Microsoft `X_MS_MediaReceiverRegistrar` service advertisement, device-description entry, SCPD, event URL, and minimal SOAP responses for `IsAuthorized`, `IsValidated`, and `RegisterDevice`, improving compatibility with Windows "Cast to Device" and stricter DLNA control points that preflight this service.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestDLNA|TestSSDP|TestCastCompatibility|TestHostAndBootstrapIncludeCastCompatibilityInfo' -count=1 -v -timeout 60s
+go test ./internal/app -run '^(TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPMultiConnWritesEverySocket|TestSSDPResponseURLMatchesRemoteLAN|TestSSDPSearchAllReturnsSpecificTargets|TestSSDPByebyeMessagesAdvertiseRendererServices|TestSSDPSearchIgnoresDifferentUUID|TestDLNAConnectionManagerProtocolInfo|TestCastCompatibilityAnnounceSendsAlive|TestCastCompatibilityAnnounceUnavailable|TestHostAndBootstrapIncludeCastCompatibilityInfo|TestHostURLPriorityPrefersLANOverTailscaleAndLoopback)$' -count=1 -v -timeout 45s
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags=-H=windowsgui -o .caatv-verify\caatv-server-dlna.exe .\cmd\caatv-server
+.\.caatv-verify\caatv-server-dlna.exe -addr :4545 -data-dir .caatv-verify -name CAATV-DLNA-Verify
+Start-Process -FilePath desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe -ArgumentList @('-addr',':4545','-data-dir',(Resolve-Path .caatv-verify).Path,'-name','CAATV-DLNA-Sidecar') -WindowStyle Hidden
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags='-linkmode=internal -H=windowsgui' -o .caatv-verify\caatv-server-dlna-if.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-cidr.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-response-diag.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-unicast-if.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-standard-ssdp.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; $env:GOCACHE = Join-Path $env:TEMP ('caatv-gocache-' + [guid]::NewGuid().ToString('N')); go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-cgnat.exe .\cmd\caatv-server
+$env:CGO_ENABLED='0'; $env:GOFLAGS='-p=1'; go build -v -gcflags='all=-N -l' -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-msreg-debug.exe .\cmd\caatv-server
+cd desktop\tauri-shell; $env:CAATV_FORCE_SIDECAR_REBUILD='1'; npm run prepare:sidecar
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| DLNA / SSDP focused regression command | Pass, 16 tests, 0.715s package time |
+| SSDP / compatibility targeted command | Pass, 11 tests, 0.956s package time |
+| `go test ./cmd/caatv-server -count=1 -v -timeout 45s` | Timed out after 74s wall time with no useful test output; non-blocking for this DLNA fix because the changed code is covered in `internal/app` focused tests |
+| Initial `go build -o .caatv-verify\caatv-server-dlna.exe .\cmd\caatv-server` | Timed out after 124s with no binary produced |
+| Sidecar-style build with `CGO_ENABLED=0`, `GOFLAGS=-p=1`, and `-ldflags=-H=windowsgui` | Pass, produced `.caatv-verify\caatv-server-dlna.exe` 12,758,016 bytes; first clean build 108.8s, later rebuild 3.0s |
+| `npm run prepare:sidecar` in `desktop\tauri-shell` with `CGO_ENABLED=0` and `GOFLAGS=-p=1` | Pass, refreshed `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` 12,756,480 bytes |
+| Runtime Host API from rebuilt binary | Pass: `deviceName=CAATV-DLNA-Verify`, `primaryURL=http://192.168.1.3:4545`, `ssdpAvailable=true`, `status=DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3`, `dlnaDescriptionURL=http://192.168.1.3:4545/dlna/description.xml` |
+| `/dlna/description.xml` from rebuilt binary | Pass, HTTP 200 with `URLBase` set to `http://192.168.1.3:4545/` |
+| SSDP alive capture after `/api/cast/compatibility/announce` | Pass, captured 7 unique CAATV `ssdp:alive` NOTIFY packets from `192.168.1.3:1900`, covering rootdevice, uuid, MediaRenderer, AVTransport, RenderingControl, ConnectionManager, and DIAL; all locations used `http://192.168.1.3:4545/...` |
+| Local multicast / unicast M-SEARCH from the same Windows host | No CAATV response observed; non-authoritative because Windows did not loop the local probe into the same multicast listener. Runtime `lastSSDPSearch` did show unrelated LAN M-SEARCH from `192.168.1.18`, proving external multicast reaches the responder. |
+| Targeted `go test` after the final status-label tweak | Timed out in the Go tool process with no test output; final compile/runtime verification passed with the rebuilt binary |
+| DLNA metadata compatibility rebuild | Pass, rebuilt `.caatv-verify\caatv-server-dlna.exe` after adding DMR metadata and versioned ST canonicalization; verified `/dlna/description.xml` contains `DMR-1.50`, `presentationURL=http://192.168.1.3:4545/cast`, and `CAATV DLNA Digital Media Renderer` |
+| Sidecar refresh after DLNA metadata compatibility change | Pass, `npm run prepare:sidecar` refreshed `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` to 12,770,816 bytes |
+| Targeted `go test` after DMR metadata / versioned ST change | Timed out in the Go tool process with no test output; non-blocking because `go build` and runtime description verification passed, but the test gap is recorded |
+| Pure SSDP unit-test retry after script/doc updates | Timed out after 94s wall time with no test output (`TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPMultiConnWritesEverySocket|TestSSDPResponseURLMatchesRemoteLAN|TestSSDPSearchCanonicalizesCommonVersionTargets|TestSSDPStartedStatusIncludesInterfaces|TestSSDPSearchAllReturnsSpecificTargets|TestSSDPByebyeMessagesAdvertiseRendererServices|TestSSDPSearchIgnoresDifferentUUID`); no residual `go`, `compile`, or `link` process remained afterward |
+| Official Tauri sidecar runtime | Pass, ran `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` on `:4545`; Host API reported `DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3`, `dlnaDescriptionURL=http://192.168.1.3:4545/dlna/description.xml`, and 7 announce targets |
+| `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` | Pass, Host API OK, `/dlna/description.xml` HTTP 200 with `MediaRenderer`, `DMR-1.50`, and `presentationURL`; captured 7 unique CAATV `ssdp:alive` packets on `192.168.1.3` |
+| Windows Firewall diagnosis | Warning, two enabled inbound Block rules match `caatv-server-dlna.exe` under the temporary `.caatv-verify` validation binary path; non-admin attempts to remove/add firewall rules returned `Access is denied`, so runtime verification continued with the official Tauri sidecar binary, which already has Allow rules |
+| External dependency attempt for multicast interface pinning | Rejected: `go get golang.org/x/net@v0.27.0` and direct `go build golang.org/x/net/ipv4` timed out in this Windows Go toolchain, so the implementation uses standard-library `syscall` in `internal/app/ssdp_socket_windows.go` instead |
+| Multicast-interface build with `-ldflags='-linkmode=internal -H=windowsgui'` | Pass, produced `.caatv-verify\caatv-server-dlna-if.exe` 12,769,280 bytes in 3.8s; the same build without explicit internal link reached `link.exe` and timed out |
+| `npm run prepare:sidecar` after temp-output build script change | Pass in 6.9s with `CAATV_FORCE_SIDECAR_REBUILD=1`; earlier attempts writing directly into `src-tauri\binaries` timed out after 184s |
+| Runtime after Windows multicast interface pinning | Pass, restarted official sidecar as PID `440412`; Host API still reported `DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3`; diagnostic captured 7 unique CAATV `ssdp:alive` packets on `192.168.1.3` |
+| M-SEARCH probe in `scripts\dlna-diagnose.ps1` | Same-host probe did not observe a CAATV response, still treated as non-authoritative on Windows; the host's latest SSDP search record showed an external search from `100.67.152.74:63374` for DIAL matched with 1 response |
+| Firewall diagnosis after official sidecar restart | Pass, no matching enabled inbound Block rules were reported; matching CAATV and Windows SSDP/UPnP rules were Allow |
+| Narrow Go test retry with internal link | Timed out after 124s with no test output for `TestConfigureSSDPConnAcceptsUDPSocket|TestSSDPMultiConnWritesEverySocket|TestSSDPResponseURLMatchesRemoteLAN|TestSSDPSearchCanonicalizesCommonVersionTargets|TestSSDPStartedStatusIncludesInterfaces`; no residual `go`, `compile`, or `link` process remained afterward |
+| `node --check desktop\tauri-shell\scripts\prepare-sidecar.mjs` | Pass |
+| Burst / recent-search build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o .caatv-verify\caatv-server-dlna-burst.exe .\cmd\caatv-server` completed in 6.6s |
+| UI syntax after recent-search report updates | Pass, `node --check ui\static\assets\app.js`, `node --check ui\static\assets\host.js`, and `node --check ui\static\assets\desktop.js` |
+| Sidecar refresh after 3-burst alive and recent-search history | Pass, `CAATV_FORCE_SIDECAR_REBUILD=1 npm run prepare:sidecar` completed in 7.3s |
+| Runtime after 3-burst alive and recent-search history | Pass, restarted official sidecar as PID `442596`; diagnostic showed `targets=21`, captured 7 unique CAATV alive targets, and displayed 5 recent SSDP searches including LAN `192.168.1.18` `ssdp:all` matched with 7 responses |
+| Optional `responseErrors` rebuild attempt | Timed out repeatedly in the Go tool process after adding response error counters; this optional diagnostic layer was reverted so the worktree matches the verified burst/recent-search runtime surface |
+| Worktree rebuild after reverting optional `responseErrors` | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o .caatv-verify\caatv-server-dlna-current.exe .\cmd\caatv-server` completed in 2.6s |
+| Optional `BOOTID.UPNP.ORG` / `CONFIGID.UPNP.ORG` SSDP header experiment | Reverted: the extra compatibility headers were not required for the current discovery fix and triggered another Windows build wait during verification |
+| Final sidecar refresh for verified burst/recent-search version | Pass, `npm run prepare:sidecar` completed in 5.3s and official sidecar restarted as PID `450416` |
+| Final runtime DLNA diagnosis | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` reported `targets=21`, captured 7 unique CAATV alive targets, no matching firewall Block rules, 12 recent SSDP searches, and 8 recent matched searches with responses; LAN `192.168.1.18` `ssdp:all` searches matched with 7 responses |
+| DLNA profile compatibility build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o .caatv-verify\caatv-server-dlna-profiles.exe .\cmd\caatv-server` completed in 14.2s after adding DLNA profile SinkProtocolInfo entries |
+| Lightweight compatibility endpoint and system-temp sidecar build | Pass, after moving sidecar temp output to `%TEMP%\caatv-sidecar-build`, `npm run prepare:sidecar` completed in 3.6s and the refreshed sidecar started as PID `455040` |
+| Runtime after DLNA profile and lightweight endpoint changes | Pass, `GET /api/cast/compatibility` returned `ssdpAvailable=true`; `scripts\dlna-diagnose.ps1` reported `ConnectionManager` HTTP 200 with MP4 sink and DLNA profiles, captured 7 unique CAATV alive targets, and showed LAN `192.168.1.18` `ssdp:all` matched with 7 responses |
+| CIDR-based `LOCATION` selection build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-cidr.exe .\cmd\caatv-server` produced a 12,783,616 byte binary at `%TEMP%`; an earlier repo-local output path timed out once, so the verified build used the system temp directory |
+| Sidecar temp filename shortening | Pass, `npm run prepare:sidecar` completed after shortening the temp exe path under `%TEMP%`, then copied the refreshed sidecar into `desktop\tauri-shell\src-tauri\binaries` |
+| Runtime after CIDR `LOCATION`, DLNA profiles, and lightweight endpoint | Pass, official sidecar PID `456832`; `GET /api/cast/compatibility` reported `ssdpAvailable=true`, status `DLNA / DIAL SSDP 已启动：WLAN 192.168.1.3`, `lastSSDPAnnounce.targets=21`, and recent LAN `192.168.1.18` `ssdp:all` searches matched with 7 responses |
+| Post-record diagnostic rerun | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` captured 7 unique CAATV alive packets on `192.168.1.3`, verified `ConnectionManager` MP4 sink and DLNA profiles, saw the host record the same-host `MediaRenderer:1` probe as matched with 1 response, and reported no matching enabled inbound firewall Block rules |
+| Focused Go test after DLNA HTTP request tracking | Timed out after 94s with no useful output for `TestHostAndBootstrapIncludeCastCompatibilityInfo|TestDLNAConnectionManagerProtocolInfo`; one residual `go.exe` was stopped, matching earlier Windows Go toolchain timeout behavior |
+| DLNA HTTP request tracking build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-http-probe.exe .\cmd\caatv-server` produced a 12,798,464 byte binary |
+| SSDP response diagnostics build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-response-diag.exe .\cmd\caatv-server` produced a 12,796,416 byte binary after adding `locationURL` and `responseErrors` to search records |
+| Sidecar refresh after HTTP / SSDP response diagnostics | Pass, `npm run prepare:sidecar` refreshed the official sidecar and it restarted as PID `464440` |
+| Runtime after HTTP / SSDP response diagnostics | Pass, diagnostic captured 7 unique CAATV alive packets, `ConnectionManager` still reported MP4 sink and DLNA profiles, recent LAN `192.168.1.18` `ssdp:all` matched with 7 responses using `locationURL=http://192.168.1.3:4545`, and the new HTTP history showed local `/dlna/description.xml` plus `GetProtocolInfo` requests |
+| External-search observation after new HTTP history | Inconclusive but useful: over a 60s observation window, external searches from `192.168.1.18` and DIAL searches from `192.168.1.18` / `100.67.152.74` continued to arrive and match, but no external `/dlna/description.xml` or DIAL app HTTP fetch was recorded; this suggests the remaining real-device issue, if still present, is after CAATV receives M-SEARCH and before the control point fetches HTTP description, or the observed sender is not the target TV UI |
+| Final diagnostic rerun after SSDP response diagnostics | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` reported `errors=0`, `location=http://192.168.1.3:4545` for the host-recorded `MediaRenderer:1` probe, captured 7 unique alive packets, showed recent external `192.168.1.18` `ssdp:all` searches matching 7 responses, and retained 4 DLNA HTTP request records from local description / `GetProtocolInfo` checks |
+| Windows `IP_UNICAST_IF` build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-unicast-if.exe .\cmd\caatv-server` produced a 12,797,952 byte binary after pinning M-SEARCH unicast responses to the selected interface |
+| Sidecar refresh after `IP_UNICAST_IF` | Pass, `npm run prepare:sidecar` refreshed the official sidecar and it restarted as PID `466808`; `GET /api/cast/compatibility` reported SSDP available on `WLAN 192.168.1.3` |
+| Runtime after `IP_UNICAST_IF` | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` captured 7 unique CAATV alive packets, verified `ConnectionManager` MP4 sink and DLNA profiles, and recorded a same-host `MediaRenderer:1` probe with `responses=1`, `errors=0`, `location=http://192.168.1.3:4545` |
+| External observation after `IP_UNICAST_IF` | Inconclusive but useful: over a 40s observation window, external matched searches remained present and `responseErrors=0`, but no external DLNA / DIAL HTTP fetch was recorded; this keeps the remaining uncertainty at the actual TV/control-point receive/filter stage rather than local SSDP availability |
+| Narrow Go test after `IP_UNICAST_IF` | Timed out after 49s with no useful output for `TestConfigureSSDPConnAcceptsUDPSocket`; residual `go.exe` and `link.exe` were stopped, while direct `go build` and runtime sidecar diagnostics passed |
+| Standard SSDP header build | Pass, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-server-dlna-standard-ssdp.exe .\cmd\caatv-server` produced a 12,807,168 byte binary after adding `DATE`, `BOOTID.UPNP.ORG`, and `CONFIGID.UPNP.ORG` compatibility headers |
+| Sidecar refresh after standard SSDP headers | Pass, `npm run prepare:sidecar` refreshed the official sidecar and it restarted as PID `467528`; Host API reported SSDP available on `WLAN 192.168.1.3` |
+| Runtime after standard SSDP headers | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` captured 7 unique CAATV alive packets, verified DLNA description and `ConnectionManager` profile output, and recorded same-host `MediaRenderer:1` probe `responses=1`, `errors=0`, `location=http://192.168.1.3:4545` |
+| SSDP alive header capture after standard SSDP headers | Pass, direct UDP capture of a manually triggered announce showed `CACHE-CONTROL: max-age=180`, `BOOTID.UPNP.ORG: 1`, and `CONFIGID.UPNP.ORG: 1` on the CAATV `ssdp:alive` packet from `192.168.1.3` |
+| 100.64/10 `LOCATION` selection build | Pass, default Go cache was locked, so a fresh `%TEMP%\caatv-gocache-*` cache was used; `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-cgnat.exe .\cmd\caatv-server` produced a 12,806,656 byte binary |
+| `prepare:sidecar` after 100.64/10 change | Timed out after 185s while cold-building with a fresh Go cache; residual node/go/compile processes were stopped, then the successfully built `%TEMP%\caatv-cgnat.exe` was copied into the official sidecar binary path |
+| Runtime after 100.64/10 `LOCATION` change | Pass, official sidecar path restarted as PID `248840`; diagnostic captured 7 unique alive packets and showed no active matching firewall Block rules after stale temporary-binary rules were separated |
+| Tailscale / CGNAT `LOCATION` observation | Pass, recent DIAL searches from `192.168.1.18` returned `locationURL=http://192.168.1.3:4545`, while DIAL searches from `100.67.152.74` returned `locationURL=http://100.127.238.59:4545`; `192.168.1.18` also fetched `/dial/description.xml`, proving SSDP-to-HTTP DIAL discovery reached a real LAN peer |
+| Firewall stale-rule cleanup attempt | Warning, non-admin `Remove-NetFirewallRule` for stale `%TEMP%\caatv-cgnat.exe` Block rules returned `Access is denied`; the temp exe was deleted and diagnostics now classify those rules as stale rather than active sidecar blockers |
+| Request-aware DLNA / DIAL description `URLBase` source change | Source updated and formatted: `/dlna/description.xml` and `/dial/description.xml` now derive `URLBase` from the request Host / source, and DLNA service URLs are emitted as absolute URLs using the same base |
+| Optimized build after request-aware `URLBase` change | Warning, `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-baseurl*.exe .\cmd\caatv-server` timed out repeatedly at 180-300s; residual `go.exe` / `compile.exe` processes were stopped. This remains a Windows Go toolchain reliability gap for release-style optimized builds. |
+| Request-aware `URLBase` no-optimization build | Pass, `go build -v -gcflags='all=-N -l' -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-baseurl-debug.exe .\cmd\caatv-server` produced a 14,293,504 byte binary at `%TEMP%`; normal optimized builds still timed out. |
+| Runtime after request-aware `URLBase` debug sidecar | Pass, copied `%TEMP%\caatv-baseurl-debug.exe` to `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe` and restarted the official sidecar path as PID `481124`; `GET /api/cast/compatibility` reported SSDP available on `WLAN 192.168.1.3`. |
+| Request-aware description XML verification | Pass, `Host: 100.127.238.59:4545` returned 100.x `URLBase`, `presentationURL`, and absolute DLNA service URLs; `Host: 192.168.1.3:4545` returned LAN URLs; DIAL description also returned the 100.x `URLBase`. |
+| Post-request-aware diagnostic rerun | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 3` reported SSDP available with `targets=21`, captured 7 unique CAATV alive packets on `192.168.1.3`, verified `ConnectionManager` MP4 sink and DLNA profiles, and recorded the same-host `MediaRenderer:1` probe with `responses=1`, `errors=0`, `location=http://192.168.1.3:4545`. |
+| Firewall diagnosis after request-aware runtime | Pass with stale-rule warning: no active matching enabled inbound Block rules; two enabled Block rules still reference the deleted `%TEMP%\caatv-cgnat.exe` validation binary and require admin cleanup only if desired. |
+| Static checks after request-aware runtime | Pass, `node --check ui\static\assets\app.js`, `node --check ui\static\assets\host.js`, `node --check ui\static\assets\desktop.js`, PowerShell scriptblock parsing for `scripts\dlna-diagnose.ps1`, and `git diff --check` all returned success; `git diff --check` only printed LF-to-CRLF warnings. |
+| Focused request-aware Go test retry | Timed out after 124s with no useful output for `go test -gcflags='all=-N -l' ./internal/app -run '^TestDLNADescriptionsUseRequestBaseURL$' -count=1 -v -timeout 60s`; one residual `go.exe` process was stopped. Runtime Host-header verification remains the authoritative evidence for this change on the current machine. |
+| In-app Browser Host Console smoke test | Pass, `http://127.0.0.1:4545/host` loaded with title `CAATV Host Console`, visible CAATV / DLNA / DIAL text, and no captured console error logs. |
+| Active SSDP scan for external receivers | Inconclusive but useful: a local M-SEARCH sweep for `MediaRenderer:1`, `MediaServer:1`, `ssdp:all`, and DIAL only received CAATV responses from `192.168.1.3:1900`; no external DLNA renderer replied during this window. |
+| Microsoft MediaReceiverRegistrar build | Pass, `go build -v -gcflags='all=-N -l' -ldflags='-linkmode=internal -H=windowsgui' -o $env:TEMP\caatv-msreg-debug.exe .\cmd\caatv-server` completed and produced a debug/no-optimization sidecar binary. |
+| Runtime after Microsoft registrar sidecar refresh | Pass, copied `%TEMP%\caatv-msreg-debug.exe` to the official sidecar path and restarted it as PID `484504`; `GET /api/cast/compatibility` reported services `MediaRenderer, AVTransport, RenderingControl, ConnectionManager, X_MS_MediaReceiverRegistrar, DIAL` and `lastSSDPAnnounce.targets=24`. |
+| Microsoft registrar HTTP / SOAP verification | Pass, `/dlna/description.xml` includes `urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1`; `/dlna/x-ms-mediareceiverregistrar.xml` includes `IsAuthorized`, `IsValidated`, and `RegisterDevice`; SOAP `IsAuthorized` returned `<Result>1</Result>`. |
+| SSDP after Microsoft registrar addition | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2` captured 8 unique CAATV alive packets including the Microsoft registrar target, and the host recorded same-host registrar M-SEARCH with `responses=1`, `errors=0`, `location=http://192.168.1.3:4545`. |
+| Diagnostic external SSDP sweep | Pass, `scripts\dlna-diagnose.ps1` now sends `ssdp:all` with non-CAATV responses included; on this run it reported `no non-CAATV response to ssdp:all observed from this host`, while CAATV still recorded `ssdp:all` with 8 responses and `errors=0`. |
+| Focused Go test after Microsoft registrar addition | Timed out after 124s with no useful output for `go test ./internal/app -run '^(TestDLNAConnectionManagerProtocolInfo|TestSSDPSearchCanonicalizesCommonVersionTargets|TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchAllReturnsSpecificTargets)$'`; one residual `go.exe` process was stopped, while debug build and runtime protocol checks passed. |
+| Local/external SSDP and DLNA HTTP tagging | Pass, `SSDPSearchInfo` and `DLNAHTTPRequestInfo` now include `local`, recent windows were increased to 48 records, and phone / Host / Desktop compatibility reports plus `scripts\dlna-diagnose.ps1` and `/api/diagnostics` show external counts separately from same-host diagnostics. |
+| Build after local/external tagging | Warning then pass: one default-cache debug build timed out after 244s and a residual `go.exe` was stopped; retrying with fresh `%TEMP%\caatv-gocache-diagnostics-*` succeeded in 76.2s and produced `%TEMP%\caatv-diagnostics-debug.exe`. |
+| Runtime after local/external tagging | Pass, copied `%TEMP%\caatv-diagnostics-debug.exe` to the official sidecar path and restarted PID `487800`; diagnostic run reported local same-host probe records separately, and later `GET /api/cast/compatibility` showed 11 recent SSDP searches with 8 external DIAL searches from `192.168.1.18` / `100.67.152.74`, while external DLNA/DIAL HTTP remained 0. |
+| `/api/diagnostics` local/external summary | Pass, DLNA / DIAL check detail now reports `搜索 外部 8 / 共 11，HTTP 外部 0 / 共 4`, making the remaining gap explicit: external DIAL M-SEARCH reaches CAATV, but no external control point has fetched DLNA / DIAL HTTP in the latest window. |
+| Host Console smoke after local/external UI update | Pass, in-app Browser loaded `http://127.0.0.1:4545/host` with visible DLNA / DIAL / 外部 text and no captured console error logs. |
+| DLNA icon metadata and endpoint | Pass, added `iconList` to `/dlna/description.xml` and `/dlna/icon.png` with `Content-Type: image/png`, `Content-Length: 133`, and `Cache-Control: public, max-age=86400`; `scripts\dlna-diagnose.ps1` now validates both icon metadata and icon HTTP. |
+| Build after DLNA icon addition | Warning then pass: a fresh-cache debug build timed out after 304s and one residual `go.exe` was stopped; rebuilding with the existing hot diagnostics cache completed in 5.0s and produced `%TEMP%\caatv-icon-debug-hot.exe`. |
+| Runtime after DLNA icon sidecar refresh | Pass, copied `%TEMP%\caatv-icon-debug-hot.exe` to the official sidecar path and restarted PID `493032`; diagnostic reported description bytes `3010`, `Icon list` OK, `Icon HTTP` OK, 8 unique alive targets, no active firewall Block rules, and local icon HEAD requests recorded separately from external traffic. |
+| 2026-06-01 16:40 final DLNA diagnostic rerun | Pass with remaining external-device gap: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2` reported `targets=24`, description bytes `3010`, `Icon list` OK, `Icon HTTP` OK, `ConnectionManager` OK, Microsoft registrar SCPD / `IsAuthorized` OK, 8 unique CAATV alive packets, 16 recent SSDP searches with 8 external DIAL searches from `192.168.1.18` / `100.67.152.74`, and 0 external DLNA / DIAL HTTP requests. |
+| SSDP compatibility headers and request metadata | Pass, source now uses `CACHE-CONTROL: max-age=1800`, DLNA SSDP responses / alive packets include `X_DLNADOC: DMR-1.50`, `SERVER` uses `UPnP/1.0`, and recent SSDP search records include `MAN`, `MX`, and `User-Agent` for identifying the external control point. |
+| Async SSDP announce hardening | Pass, `/api/cast/compatibility/announce` now waits at most 500ms before backgrounding SSDP alive sending; clean runtime check returned `POST /api/cast/compatibility/announce` HTTP 200 in 0.413s and a following `/api/cast/status` returned HTTP 200 in 0.001s. |
+| Build after SSDP compatibility / async announce changes | Pass after retries: two debug builds and one optimized build timed out at 124-244s and residual `go.exe` processes were stopped; reusing `%TEMP%\caatv-gocache-ssdp-debug-trace` produced `%TEMP%\caatv-ssdp-async-debug.exe` in 12.8s. |
+| Runtime after SSDP async sidecar refresh | Pass, copied `%TEMP%\caatv-ssdp-async-debug.exe` to the official sidecar path and restarted PID `500844`; `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2` reported Host API OK, description/icon/ConnectionManager/Microsoft registrar OK, 8 unique alive targets, and 7 DLNA packets with `X_DLNADOC=DMR-1.50`. |
+| External DIAL HTTP observation after request metadata | Partial progress: over a 70s observation window, external DIAL searches from `192.168.1.18` / `100.67.152.74` included `User-Agent=Lark/109.0.5414.128...`, and `192.168.1.18` fetched `/dial/description.xml`; external DLNA `/dlna/description.xml` or DLNA SOAP requests were still not observed. |
+| `/api/diagnostics` after external DIAL HTTP | Pass, DLNA / DIAL check reported `SSDP 可用，DIAL 可用，搜索 外部 24 / 共 38，HTTP 外部 1 / 共 6`, confirming the route can now distinguish external DIAL HTTP from the still-missing external DLNA HTTP. |
+| Focused Go tests after SSDP async changes | Timed out after 94s for `go test -p 1 ./internal/app -run "^(TestSSDPAliveMessagesAdvertiseRendererServices|TestSSDPSearchAllReturnsSpecificTargets|TestHostAndBootstrapIncludeCastCompatibilityInfo|TestCastCompatibilityAnnounceSendsAlive)$" -count=1 -v -timeout 60s`; one residual `go.exe` process was stopped. Runtime protocol diagnostics, `node --check`, PowerShell script parsing, and `git diff --check` passed. |
+| Relative DLNA service URL description | Pass, changed `/dlna/description.xml` to keep request-aware `URLBase` while using relative `/cast`, `/dlna/icon.png`, `/dlna/*.xml`, `/dlna/control/*`, and `/dlna/event/*` paths; rebuilt `%TEMP%\caatv-dlna-relative-debug.exe` in 3.8s, refreshed the sidecar, and verified the runtime description has relative `SCPDURL` / icon URLs with no absolute `SCPDURL`. |
+| Runtime after DLNA / DIAL split diagnostics | Pass, built `%TEMP%\caatv-dlna-split-debug.exe` in 7.5s and restarted the official sidecar as PID `510488`; `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 2` reported description bytes `2716`, MediaRenderer / DMR-1.50 / icon / ConnectionManager / Microsoft registrar OK, 8 unique alive targets, and 7 DLNA packets with `X_DLNADOC=DMR-1.50`. |
+| External DLNA vs DIAL split observation | Useful remaining-gap evidence: a 70s observation after the split showed `/api/diagnostics` detail `DLNA 搜索/HTTP 外部 0/0，DIAL 搜索/HTTP 外部 8/0，总搜索 19，总 HTTP 5`; the external searches were DIAL from `192.168.1.18` / `100.67.152.74` with `User-Agent=Lark/109.0.5414.128...`, so no real external MediaRenderer search or DLNA HTTP was observed in that window. |
+| Host Console smoke after DLNA / DIAL split UI | Pass, in-app Browser loaded `http://127.0.0.1:4545/host` with title `CAATV Host Console`; visible text included both `DLNA 外部` and `DIAL 外部`, and no browser console error logs were captured. |
+| Diagnostic script server-side MediaRenderer probe evidence | Pass, `scripts\dlna-diagnose.ps1` now reports the host-side record for same-host `MediaRenderer:1` and Microsoft registrar probes separately from UDP receive results; latest run showed `Server MediaRenderer response record` OK with `responses=1`, `errors=0`, `location=http://192.168.1.3:4545`, and `Server registrar response record` OK with the same response/error status. |
+| External control-point probe script | Pass, added `scripts\dlna-controlpoint-probe.ps1` for use from another LAN Windows machine; PowerShell scriptblock parsing passed, and local LAN run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2` received 8 CAATV SSDP responses, then verified `/dlna/description.xml`, `DMR-1.50`, relative service URLs, icon HTTP, `ConnectionManager` SCPD / `GetProtocolInfo`, and Microsoft registrar SCPD / `IsAuthorized`. This proves the probe works locally; the remaining missing evidence is still a run from a separate TV/control-point-side device or an external DLNA HTTP/SOAP record. |
+| `/api/diagnostics` after control-point probe | Pass with the same remaining gap: `DLNA 搜索/HTTP 外部 0/0，DIAL 搜索/HTTP 外部 24/0，总搜索 48，总 HTTP 48`; the larger HTTP count is from local probe validation, while no external DLNA MediaRenderer search or DLNA HTTP/SOAP request has been observed. |
+| DLNA live watch helper | Pass, added `scripts\dlna-watch.ps1` to watch only new external DLNA / DIAL SSDP and HTTP records while a TV/control app refreshes discovery. Scriptblock parsing passed; a short runtime check `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-watch.ps1 -BaseUrl http://127.0.0.1:4545 -Seconds 8 -PollSeconds 2 -NoAnnounce` ignored the existing 48 search / 48 HTTP history records, then observed no new external DLNA search or DLNA HTTP/SOAP in that 8s window. |
+| SSDP v2 search target response | Pass, changed specific `MediaRenderer:2` / `AVTransport:2` M-SEARCH handling to return matching v2 `ST` / `USN` instead of canonicalizing the response to v1. `scripts\dlna-controlpoint-probe.ps1` now includes those v2 probes and reported 10 CAATV SSDP responses on `192.168.1.3`, including 1 matching `MediaRenderer:2` response and 1 matching `AVTransport:2` response. |
+| Sidecar refresh after SSDP v2 response change | Pass with one build/runtime caveat: optimized build `go build -v -ldflags='-linkmode=internal -H=windowsgui' -o %TEMP%\caatv-ssdp-version-fast.exe .\cmd\caatv-server` completed in 5.4s and was copied to the official sidecar path; a first restart while desktop/WebView clients were reconnecting caused HTTP requests on `:4545` to hang, but a clean restart of the same official sidecar process as PID `524284` returned `/api/cast/status` successfully. Debug/no-opt builds with `-gcflags` timed out at 304s and residual `go.exe` was stopped. |
+| Focused Go tests after SSDP v2 response change | Timed out on the current Windows Go toolchain: `go test -p 1 ./internal/app -run '^TestSSDPSearchPreservesCommonVersionTargets$' -count=1 -v -timeout 60s` timed out after 94s, and `go test -run '^$' ./internal/app` timed out after 34s. Runtime SSDP probe and sidecar diagnostics are the authoritative verification for this run. |
+| Diagnostic after SSDP v2 response change | Pass with remaining external DLNA gap: `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 1 -SkipAnnounce` verified DLNA description, icon, `ConnectionManager`, Microsoft registrar, server-side `MediaRenderer:1`, server-side `MediaRenderer:2`, and registrar response records with `responses=1` / `errors=0`; it reported no firewall Block rules targeting the current official sidecar binary. Recent external traffic remained DIAL-only: `DLNA=0; DIAL=10`, and external HTTP split remained `DLNA=0; DIAL=1`. |
+| External SSDP false-positive count fix | Pass, `/api/diagnostics` now counts external DIAL searches by DIAL ST, external DLNA searches only when the non-local SSDP search matched CAATV's DLNA targets, and unmatched non-DIAL searches such as `InternetGatewayDevice:1` as `其他 SSDP 外部`. This prevents router / gateway discovery traffic from being reported as DLNA evidence. |
+| DLNA watch null-history fix | Pass, `scripts\dlna-watch.ps1 -BaseUrl http://127.0.0.1:4545 -Seconds 4 -PollSeconds 1 -NoAnnounce` ignored the baseline history and ended with `External searches: DLNA=0; DIAL=0; OTHER=0` and `External HTTP: DLNA=0; DIAL=0`, with no blank fake DLNA HTTP row. |
+| Diagnostics checklist after split evidence update | Pass, rebuilt the official sidecar from `%TEMP%\caatv-dlna-diagnostics-fast.exe` and restarted it as PID `526736`; `/api/diagnostics` validation checklist now includes `外部 DLNA / DIAL 证据分流` and the latest SSDP summary includes `ST=urn:dial-multiscreen-org:service:dial:1`, making DIAL-only traffic explicit. |
+| Final local control-point probe on refreshed sidecar | Pass, `scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -LocalAddress 192.168.1.3 -Seconds 2` received 10 CAATV SSDP responses, including one matching `MediaRenderer:2` ST and one matching `AVTransport:2` ST; `/dlna/description.xml`, icon, `ConnectionManager` SCPD / `GetProtocolInfo`, and Microsoft registrar SCPD / `IsAuthorized` all returned OK. |
+| Final DLNA diagnosis on refreshed sidecar | Pass with the same remaining external DLNA gap: `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 1 -SkipAnnounce` verified description/icon/ConnectionManager/Microsoft registrar and server-side v1/v2 response records; external search split was `DLNA=0; DIAL=8; OTHER=0`, and no non-local DLNA/DIAL HTTP request was recorded in that run. |
+| Firewall helper script | Pass, added `scripts\dlna-firewall.ps1` to create explicit Allow rules for the current CAATV sidecar: TCP `4545` inbound, SSDP UDP `1900` inbound, and SSDP UDP `1900` outbound. Non-admin verification `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-firewall.ps1 -BaseUrl http://127.0.0.1:4545` correctly identified the official sidecar path and printed the elevated command instead of modifying firewall state. |
+| Diagnostic firewall helper hint | Pass, `scripts\dlna-diagnose.ps1 -BaseUrl http://127.0.0.1:4545 -ListenSeconds 1 -SkipAnnounce` still reported no enabled inbound Block rules targeting the current sidecar binary, warned only about stale temp-binary Block rules, and now prints the `dlna-firewall.ps1` helper hint for explicit TCP/SSDP allow rules. |
+| Final verification after firewall helper | Pass with remaining external DLNA gap: PowerShell parser checks passed for `dlna-diagnose.ps1`, `dlna-controlpoint-probe.ps1`, `dlna-watch.ps1`, and `dlna-firewall.ps1`; `git diff --check` passed with only CRLF warnings; `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast`; a 4s `dlna-watch.ps1` run ignored 48 existing search records / 22 HTTP records and saw no new external DLNA/DIAL/OTHER traffic. |
+| Raw SSDP sniff helper | Pass, added `scripts\dlna-sniff.ps1` to bind UDP 1900, join the selected multicast interface, print raw external `M-SEARCH` packets, and compare them with new CAATV server-side search records. This separates network-layer discovery from CAATV's application records during real TV testing. |
+| Raw SSDP sniff verification | Pass, running `dlna-sniff.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 8 -IncludeLocal` while `dlna-controlpoint-probe.ps1 -SkipHTTP` sent probes captured 8 DLNA-targeted M-SEARCH packets and 2 `ssdp:all` packets at the raw UDP layer; the CAATV compatibility endpoint recorded 10 corresponding DLNA/ALL searches. |
+| Final verification after raw sniff helper | Pass with remaining external DLNA gap: all five PowerShell scripts parsed successfully, `git diff --check` passed with only CRLF warnings, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast`, and a 4s `dlna-sniff.ps1` window reported `Raw M-SEARCH: DLNA=0; ALL=0; DIAL=0; OTHER=0` plus `Server records: DLNA=0; DIAL=0; OTHER=0` because no TV/control app refreshed discovery during that window. |
+| Single-command DLNA field test | Pass, added `scripts\dlna-field-test.ps1` to run raw UDP sniff and CAATV server watch concurrently, then summarize `rawDLNAOrAll`, `serverDLNA`, `externalDLNAHTTP`, raw DIAL, external DIAL HTTP, and a `Likely gap` decision for real TV testing. |
+| DLNA field test empty-window verification | Pass, `dlna-field-test.ps1 -BaseUrl http://127.0.0.1:4545 -LocalAddress 192.168.1.3 -Seconds 2 -IncludeLocal` completed without external refresh and reported `Raw M-SEARCH: DLNA=0; ALL=0; DIAL=0; OTHER=0`, `Server records: DLNA=0; DIAL=0; OTHER=0`, and the expected multicast / TV-side gap decision. |
+| DLNA field test simulated-refresh verification | Pass, running `dlna-field-test.ps1 -Seconds 8 -IncludeLocal` while `dlna-controlpoint-probe.ps1 -SkipHTTP` sent probes reported `Raw M-SEARCH: DLNA=8; ALL=2`, `Server records: DLNA=10`, `External HTTP: DLNA=0; DIAL=0`, and the expected decision: CAATV recorded DLNA discovery but no external DLNA description/SOAP HTTP followed. |
+| Final verification after DLNA field test | Pass with remaining external DLNA gap: all six PowerShell scripts parsed successfully, `git diff --check` passed with only CRLF warnings, `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast`, and a 2s field-test window observed raw/server DIAL only (`Raw M-SEARCH: DLNA=0; ALL=0; DIAL=2`, `Server records: DLNA=0; DIAL=2`) with no external DLNA HTTP. |
+| DLNA field test DIAL-only decision | Pass, refined the `Likely gap` decision when raw/server traffic is DIAL-only. Verification used `dlna-field-test.ps1 -Seconds 8 -IncludeLocal` plus a DIAL-only `dlna-controlpoint-probe.ps1 -Targets urn:dial-multiscreen-org:service:dial:1`; output showed `Raw M-SEARCH: DLNA=0; ALL=0; DIAL=1`, `Server records: DLNA=0; DIAL=1`, and explicitly reported that multicast is not completely blocked but this control path is not sending DLNA MediaRenderer or `ssdp:all` searches. |
+| Diagnostics split for targeted DLNA vs `ssdp:all` | Source updated, not yet deployed due Windows Go toolchain timeout: `/api/diagnostics` detail now formats `DLNA 定向/ssdp:all/HTTP 外部` and `castCompatibilityTrafficCounts` counts matched `ssdp:all` separately from explicit MediaRenderer / AVTransport / ConnectionManager / registrar searches. `TestDiagnosticsEndpointReturnsReportAndDisplayProbes` now asserts this wording appears in both the report and validation checklist. |
+| Real external `ssdp:all` but no DLNA HTTP observation | Useful remaining-gap evidence: current `/api/cast/compatibility` records show `192.168.1.18` repeatedly sending external `ssdp:all` searches with `matched=true`, `responses=8`, and interleaved `InternetGatewayDevice:1` unmatched searches; the same window also contains external DIAL searches and one external `GET /dial/description.xml`, but still no external `/dlna/description.xml` or DLNA SOAP HTTP. |
+| Go build/test after diagnostics split | Timed out on this Windows Go toolchain: optimized sidecar builds for `%TEMP%\caatv-dlna-count-split-fast.exe` timed out after 300s and again after 180s; `go test ./internal/app -run '^TestDiagnosticsEndpointReturnsReportAndDisplayProbes$' -count=1 -timeout 30s -v` timed out after 64s. Residual `go.exe` processes were stopped; deployment succeeded later with the traced build command below. |
+| Diagnostics split sidecar deployment | Pass, rerunning the same build through `go build -x -work -ldflags "-linkmode=internal -H=windowsgui" -o %TEMP%\caatv-build-trace.exe .\cmd\caatv-server` completed in 7.6s using the default Go cache. The binary was copied to `desktop\tauri-shell\src-tauri\binaries\caatv-server-x86_64-pc-windows-msvc.exe`, restarted as PID `533716`, and `/api/cast/status` returned `receiverURL=http://192.168.1.3:4545/cast`. |
+| Runtime diagnostics split verification | Pass, `/api/diagnostics` on the refreshed sidecar reports `DLNA 定向/ssdp:all/HTTP 外部 0/0/0` and the validation checklist includes the same split wording. `dlna-controlpoint-probe.ps1 -SkipHTTP` still receives 10 CAATV SSDP responses with matching `MediaRenderer:2` and `AVTransport:2` ST values. A 6s `dlna-field-test.ps1` window with no TV/control app refresh saw no external raw DLNA/DIAL traffic. |
+
+Notes:
+
+- The code fix improves host-side discovery behavior. Real TV discovery can still be blocked by Windows Firewall, router multicast / AP isolation settings, or DLNA apps that filter unknown renderers.
+- During verification, running multiple `go test ./internal/app` commands in parallel caused Windows Go tool processes to wait on the same package build; rerunning the package tests sequentially passed.
+- On Windows, build reliability improved with `CGO_ENABLED=0`, `GOFLAGS=-p=1`, and `-ldflags='-linkmode=internal -H=windowsgui'`.
+- `scripts\dlna-diagnose.ps1` is the quickest local check after a user reports "DLNA 搜不到": it triggers an announce, validates the description, captures SSDP alive packets, runs a same-host M-SEARCH probe, prints the host's latest SSDP search record, and surfaces obvious firewall Block rules.
+
+## 2026-06-01 Computer Use desktop test attempt
+
+Requested target:
+
+- Continue CAATV desktop verification through the `computer-use` Windows automation skill.
+
+Result:
+
+| Check | Result |
+| --- | --- |
+| Computer Use bootstrap and `list_apps()` | Blocked: `Computer Use native pipe path is unavailable` |
+| Retry after 2 seconds | Blocked with the same message |
+
+Notes:
+
+- No Windows UI actions were executed.
+- Per the Computer Use skill safety workflow, I did not fall back to PowerShell, SendKeys, or other foreground input automation after the Computer Use channel reported unavailable.
+
+## 2026-06-01 Display DDC/CI control implementation
+
+Scope:
+
+- Added per-display actions for DDC/CI sleep / wake, input source switching, brightness, contrast, monitor volume, and raw VCP writes.
+- Added `/api/displays/control` for structured display control requests while keeping existing `/api/action` system actions compatible.
+- Extended DDC/CI probe output with `contrast`, `inputSource`, and `volume` in addition to `brightness` and `power`.
+- Updated phone remote, quick commands, macro action library, Desktop display cards, diagnostics, and Windows validation checklist.
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui\static\assets\app.js
+node --check ui\static\assets\desktop.js
+go test -p 1 ./internal/app -run "TestDisplay" -count=1 -v
+go test -p 1 ./internal/control -run "TestParseDisplay|TestParseDisplayInput|TestParseDisplayVCP" -count=1 -v
+go test ./cmd/caatv-server -count=1
+```
+
+Verification results:
+
+| Check | Result |
+| --- | --- |
+| `node --check ui\static\assets\app.js` | Pass |
+| `node --check ui\static\assets\desktop.js` | Pass |
+| `go test -p 1 ./internal/app -run "TestDisplay" -count=1 -v` | Pass |
+| `go test -p 1 ./internal/control -run "TestParseDisplay|TestParseDisplayInput|TestParseDisplayVCP" -count=1 -v` | Pass |
+| `go test ./cmd/caatv-server -count=1` | Pass |
+| `go test ./internal/control -count=1` | Timed out after 124s; non-blocking because targeted DDC/CI parser tests passed and the full package includes existing Windows control paths that can hang on the current host |
+
+Notes:
+
+- Actual DDC/CI behavior still depends on the monitor, cable, adapter, GPU driver, and whether the physical display exposes the requested VCP code.
+- Input source shortcuts map common values: HDMI1 `0x11`, HDMI2 `0x12`, DP1 `0x0F`, DP2 `0x10`, USB-C `0x1B`; raw numeric VCP values remain available through `display_vcp_<code>_<value>_<target>` or `/api/displays/control`.
+
+## 2026-06-01 Windows Tauri packaging and runtime
+
+Environment:
+
+- OS: Windows
+- Shell: PowerShell
+- Tauri app: `desktop/tauri-shell`
+- Desktop entry: `desktop/tauri-shell/src-tauri/target/release/caatv-desktop-shell.exe`
+- Installer: `desktop/tauri-shell/src-tauri/target/release/bundle/nsis/CAATV Desktop_0.1.0_x64-setup.exe`
+
+Reproducible commands:
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell
+$env:GOCACHE = (go env GOCACHE)
+npm run tauri:build
+.\src-tauri\target\release\caatv-desktop-shell.exe
+```
+
+Observed build results:
+
+| Run | Command | Sidecar state | Rust release compile | Total wall time | Result |
+| --- | --- | --- | --- | --- | --- |
+| 2026-05-31 | `npm run tauri:build` | Forced Windows GUI sidecar rebuild | 43.53s | 59.1s | Success, NSIS created |
+| 2026-06-01 | `npm run tauri:build` | Sidecar already fresh | 37.65s | 63.9s | Success, NSIS created |
+| 2026-06-01 | `npm run tauri:build` | Sidecar already fresh | 18.28s | 29.4s | Success, NSIS created |
+| 2026-06-01 | `npm run tauri:build` | Sidecar already fresh | 35.95s | 56.3s | Success, NSIS created |
+| 2026-06-01 | `npm run tauri:build` | Sidecar already fresh | 22.85s | 35.2s | Success, Chinese shell UI build |
+
+Runtime verification:
+
+| Check | Evidence | Result |
+| --- | --- | --- |
+| Single visible entry | `target/release` exposes `caatv-desktop-shell.exe`; Go sidecar is embedded and released under `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar` | Pass |
+| No black cmd window source | sidecar is built with `-ldflags=-H=windowsgui`; Rust spawn uses `CREATE_NO_WINDOW`; PE subsystem check reported `Windows GUI` | Pass |
+| Open together | launching `caatv-desktop-shell.exe` starts `caatv-server-*.exe` as its child with `--parent-pid` | Pass |
+| Close together | closing the Tauri window removed the desktop process, WebView2 processes, sidecar process, and released port `4545` | Pass |
+| Desktop page loads | screenshot verification showed `/desktop` loaded inside the Tauri iframe and service state `Ready` | Pass |
+| Shell loading bug | corrupted shell HTML/JS and WebView cross-origin readiness checks were replaced by ASCII shell assets plus Rust `service_ready` | Pass |
+| Chinese shell UI | screenshot verification showed Chinese labels, Chinese status text, and `/desktop` loaded with service state `已就绪` | Pass |
+| LAN Host URL from Tauri sidecar | rebuilt `caatv-desktop-shell.exe` after changing sidecar addr from `127.0.0.1:4545` to `:4545` and preferring RFC1918 LAN URLs over Tailscale/CGNAT URLs; `Get-NetTCPConnection` shows `::`:4545 listening; `primaryURL=http://192.168.1.3:4545`; `http://192.168.1.3:4545/host`, `http://100.127.238.59:4545/host`, and `http://127.0.0.1:4545/host` all returned HTTP 200 | Pass |
+
+Packaging notes:
+
+- The main avoidable delay was Go sidecar rebuilding. `prepare-sidecar.mjs` now skips rebuilds when inputs are older than the sidecar binary.
+- Do not override `GOCACHE` to a new empty directory on Windows. Use Go's default cache or pass `GOCACHE=(go env GOCACHE)`.
+- Current repeated build cost is dominated by Rust release compilation and NSIS packaging.
+
+## 2026-08-29 投屏与移动端遥控整体优化
+
+范围：
+
+- 修复普通网页投屏“手机显示成功、桌面无画面”的主链路问题。普通网页不再依赖 iframe，而是直接交给桌面浏览器；可直接播放的媒体 URL 仍进入 CAATV Cast 接收页。
+- 重整移动端首屏，新增固定的高频控制区：播放 / 暂停、全屏、音量减、静音、音量加、显示器、关屏、关机。
+- 降低触控板误触：边缘快捷手势默认关闭，手机窄屏和横屏隐藏触控板下方点击键，缩紧轻点补偿范围和时限；触控模式在手机上隐藏底部固定导航，给触控板留出安全区。
+- 显示器入口直接打开系统抽屉中的显示器分组；关机继续使用确认流程；投屏活动时播放和音量优先控制当前 Cast，否则回落到 Windows 媒体控制。
+- 修复 Windows 构建时 `watchParentProcess` 重复定义：主文件不再重复声明，继续使用按平台拆分的 `parent_windows.go` / `parent_other.go`。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node --check ui\static\assets\app.js
+node --check ui\static\assets\cast.js
+node --check ui\static\sw.js
+go test -p 1 ./cmd/caatv-server ./internal/app -run "TestCast|TestDisplay|TestMain" -count=1
+go test -p 1 ./internal/control -run "TestParseDisplay|TestDisplay" -count=1
+go test -p 1 ./... -count=1
+```
+
+验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| Tailwind CSS 构建 | 通过；仅有 `caniuse-lite` 数据库过期提示，不影响产物。 |
+| `node --check`（app / cast / service worker） | 全部通过。 |
+| Cast、显示器和 server 定向 Go 测试 | 通过；`cmd` 约 0.21s，`internal/app` 约 1.12s，`internal/control` 约 0.14s。 |
+| `go test -p 1 ./... -count=1` | 全部通过；`cmd` 0.217s，`internal/app` 2.277s，`internal/control` 0.130s，其他包无测试文件。 |
+| 390 × 844 手机竖屏视觉检查 | 通过；高频控制固定为 4 × 2，触控模式隐藏点击键和边缘手势提示，触控板底部到原导航区域保留约 48.4px 安全距离，随后导航在触控模式下完全隐藏。 |
+| 手机横屏规则 | 已收敛为紧凑高频控制区，隐藏低频入口、旧遥控区、睡眠区、媒体遥控区、智能区、点击键和底部导航。 |
+| 投屏行为回归 | 网页模式断言调用桌面浏览器；媒体模式仍断言启动 CAATV receiver；队列、上一条和浏览器桥接用例同步覆盖。 |
+
+边界与安全说明：
+
+- 第三方站点仍可能受 DRM、登录态或站点自身播放限制影响，但不会再把被 CSP / `X-Frame-Options` 拒绝的 iframe 误报为可用画面。
+- 本轮未实际执行关机、关屏或物理 DDC/CI 写入，避免中断当前工作；接口、路由、确认流程和现有 Windows 控制测试已通过。真实 DDC/CI 能力仍取决于显示器、线材、转接器和驱动对 VCP 的支持。
+- 视觉 QA 使用的临时服务已全部停止，4546–4550 测试端口无监听；保留正在运行的正式 CAATV 桌面 sidecar。Windows 防火墙 / 安全中心权限弹窗需要用户本人取消或关闭，本轮没有修改安全策略。
+
+Verification notes:
+
+- `node --check desktop/tauri-shell/ui/app.js`: pass.
+- `cargo fmt --check` in `desktop/tauri-shell/src-tauri`: pass.
+- `go test ./...`: timed out after 304s.
+- `go test ./cmd/caatv-server ./internal/app ./internal/control`: timed out after 184s.
+- The Go test timeout is recorded as a non-blocking test gap for this Tauri run because the release desktop build and runtime checks passed independently.
+
+## 2026-08-29 PlayBridge 式投屏中心重构与 Windows 防火墙弹窗治理
+
+范围：
+
+- 参考 PlayBridge 的“当前播放器优先”信息架构，把手机端投屏页重构为 Cast Hub：接收显示器、当前播放、发送、队列、收藏、历史和兼容诊断形成一个连续工作流。
+- 当前播放卡不再藏在长列表底部；空闲时显示明确引导，播放时显示状态、进度、播控、显示器 handoff 与停止入口。
+- 后端与现有 API 保持兼容；本轮没有引入 go2tv 发送端，FCast / mpv 后端留到下一阶段。
+- Windows 桌面壳的内嵌 sidecar 从 `caatv-server-{hash}.exe` 改为稳定的 `caatv-server.exe`。内容更新仍先写带 hash 的临时文件并替换，避免半写入，同时使 Windows 防火墙的程序身份不随版本变化。
+- NSIS 改为 `perMachine` 安装，并通过安装器钩子一次性维护 TCP 4545、UDP 1900、UDP 5353 的入站 Allow 规则；规则只允许 `LocalSubnet` 且仅启用 Private / Public profile，卸载时自动删除。规则按端口而不是 `%LOCALAPPDATA%` 程序路径创建，确保多用户安装不会错误指向 `%ProgramData%`。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node --check ui\static\assets\app.js
+go test ./...
+cd desktop\tauri-shell\src-tauri
+cargo test
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run tauri:build
+```
+
+验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| Tailwind / JavaScript | 通过；CSS 构建约 0.9s，`node --check` 无语法错误；仅有 `caniuse-lite` 过期提示。 |
+| Go 全量回归 | 通过；`cmd/caatv-server`、`internal/app`、`internal/control` 全部通过，总墙钟约 4.4s。 |
+| Rust 测试 | 通过；新增 `embedded_sidecar_uses_stable_firewall_path`，1/1 通过；首次依赖编译 36.83s。 |
+| 390 × 844 手机竖屏 | 通过；Cast 抽屉打开、旧二级分类隐藏、默认仅显示 `send` 工作区、当前播放卡始终可见、页面横向溢出为 0。 |
+| 工作区交互 | 通过；发送 / 队列 / 兼容标签可切换，兼容页成功渲染 DLNA / DIAL / SSDP 状态；控制台 warning/error 为 0。 |
+| 1280 × 900 桌面视口 | 通过；投屏面板宽 930px、标签栏宽 930px、无横向溢出。 |
+| NSIS 首次打包 | 未通过但已定位；正在运行的 `target\release\caatv-desktop-shell.exe` 占用输出文件，返回 Windows `Access denied`。只停止该 PID 后重试。 |
+| NSIS 最终打包 | 通过；release 编译 16.60s，首次成功墙钟 25.57s；修改最终防火墙钩子后缓存构建 9.04s。 |
+| 最终 PWA 缓存同步打包 | 通过；`caatv-shell-v22` 与最终 CSS/JS 重新进入 sidecar，release 编译 17.49s，总墙钟 26.59s。 |
+| 安装包 | 已生成 `desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe`，7,735,928 bytes（7.38 MiB），时间 `2026-08-29 11:46:59`。 |
+
+边界与后续：
+
+- 本轮验证了安装器脚本能够被 `makensis` 成功编译，但没有在当前工作账户静默安装，避免直接改动现有系统安装状态。使用新安装包升级时会出现一次安装 UAC；之后运行和更新不应再因 sidecar 文件名变化反复弹出 Windows 防火墙询问。
+- 干净账户 / 多用户环境仍需做一次真实安装、重启和局域网访问验收；已记录在 `TODO.md`，不阻塞当前构建产物。

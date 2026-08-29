@@ -1733,7 +1733,7 @@ func TestCastOpenExternalLaunchesCurrentURL(t *testing.T) {
 	if status.Command != "open_external" || status.URL != "https://video.example.com/watch/abc" {
 		t.Fatalf("unexpected open external status: %+v", status)
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver", "launch:cast-external"})
+	executor.assertCalls(t, []string{"launch:cast-external", "launch:cast-external"})
 }
 
 func TestCastStartLaunchesReceiverWhenNoReceiverPresent(t *testing.T) {
@@ -1869,7 +1869,7 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 	if control.Code != http.StatusOK {
 		t.Fatalf("control status=%d body=%s", control.Code, control.Body.String())
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver"})
+	executor.assertCalls(t, []string{"launch:cast-external"})
 
 	poll := doCastTestRequest(t, handler, http.MethodGet, "/api/cast/browser-source?since=0", nil)
 	if poll.Code != http.StatusOK {
@@ -1900,7 +1900,7 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 	if episode.Code != http.StatusOK {
 		t.Fatalf("episode control status=%d body=%s", episode.Code, episode.Body.String())
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver"})
+	executor.assertCalls(t, []string{"launch:cast-external"})
 
 	episodePoll := doCastTestRequest(t, handler, http.MethodGet, fmt.Sprintf("/api/cast/browser-source?since=%d", seekSeq), nil)
 	if episodePoll.Code != http.StatusOK {
@@ -1945,7 +1945,7 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "quality_menu" {
 		t.Fatalf("missing quality browser command: %+v", payload.BrowserCommand)
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver"})
+	executor.assertCalls(t, []string{"launch:cast-external"})
 }
 
 func TestCastQueuePlayNextAndAutoAdvance(t *testing.T) {

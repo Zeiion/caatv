@@ -89,17 +89,22 @@ fn extract_embedded_sidecar() -> Result<std::path::PathBuf, String> {
     fs::create_dir_all(&sidecar_dir).map_err(to_message)?;
 
     let hash = fnv1a64(SIDECAR_BYTES);
-    let sidecar_path = sidecar_dir.join(format!("caatv-server-{hash:016x}.exe"));
+    // Keep the executable path stable across upgrades. Windows Defender
+    // Firewall keys application rules by path, so the previous content-hash
+    // filename made every CAATV build look like a brand-new network program.
+    let sidecar_path = sidecar_dir.join("caatv-server.exe");
     let needs_write = match fs::read(&sidecar_path) {
         Ok(existing) => existing != SIDECAR_BYTES,
         Err(_) => true,
     };
 
     if needs_write {
-        let temp_path = sidecar_dir.join(format!("caatv-server-{hash:016x}.tmp"));
+        let temp_path = sidecar_dir.join(format!("caatv-server-update-{hash:016x}.tmp"));
         fs::write(&temp_path, SIDECAR_BYTES).map_err(to_message)?;
         if sidecar_path.exists() {
-            let _ = fs::remove_file(&sidecar_path);
+            fs::remove_file(&sidecar_path).map_err(|error| {
+                format!("无法更新内置服务，请先退出仍在运行的 CAATV：{}", error)
+            })?;
         }
         fs::rename(&temp_path, &sidecar_path).map_err(to_message)?;
     }
@@ -456,4 +461,22 @@ fn run_reg<const N: usize>(args: [&str; N]) -> Result<(), String> {
 
 fn to_message(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_sidecar_uses_stable_firewall_path() {
+        let path = local_app_data_dir()
+            .join("com.zeiion.caatv.desktop")
+            .join("sidecar")
+            .join("caatv-server.exe");
+        assert_eq!(
+            path.file_name().and_then(|value| value.to_str()),
+            Some("caatv-server.exe")
+        );
+        assert!(!path.to_string_lossy().contains("caatv-server-update-"));
+    }
 }

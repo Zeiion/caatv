@@ -27,6 +27,12 @@
     "active": true,
     "targets": [
       "app"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "./windows/installer-hooks.nsh"
+      }
+    }
   }
 }

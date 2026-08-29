@@ -285,7 +285,10 @@ function loadCastTarget(status) {
   clearCastFrameFallback();
   const isMedia = status.mode === "media";
   castUI.video.classList.toggle("hidden", !isMedia);
-  castUI.frame.classList.toggle("hidden", isMedia);
+  // Page casts run in the signed-in desktop browser. Embedding arbitrary video
+  // sites here is unreliable because most of them reject iframes; keeping the
+  // receiver as a status/control surface avoids a false blank "cast" screen.
+  castUI.frame.classList.add("hidden");
   castUI.externalPanel?.classList.add("hidden");
 
   if (isMedia) {
@@ -305,11 +308,13 @@ function loadCastTarget(status) {
   } else {
     castUI.video.pause();
     castUI.video.removeAttribute("src");
+    castUI.frame.removeAttribute("src");
     castFrameLoadedForID = "";
     hideCastGate();
-    castUI.frame.src = status.url;
-    reportReceiverState("loading", true);
-    scheduleCastFrameFallback(status);
+    clearCastFrameFallback();
+    castExternalOpenedForID = status.id || "";
+    castUI.externalPanel?.classList.remove("hidden");
+    reportReceiverState("loaded", true);
   }
 }
 
