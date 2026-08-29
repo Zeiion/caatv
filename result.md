@@ -737,3 +737,25 @@ npm run tauri:build
 
 - 本轮验证了安装器脚本能够被 `makensis` 成功编译，但没有在当前工作账户静默安装，避免直接改动现有系统安装状态。使用新安装包升级时会出现一次安装 UAC；之后运行和更新不应再因 sidecar 文件名变化反复弹出 Windows 防火墙询问。
 - 干净账户 / 多用户环境仍需做一次真实安装、重启和局域网访问验收；已记录在 `TODO.md`，不阻塞当前构建产物。
+
+## 2026-08-29 Windows 覆盖安装与启动验收
+
+执行过程：
+
+- 使用最终 NSIS 以 `/S` 和管理员权限安装，退出码为 `0`，注册表安装位置为 `C:\Program Files\CAATV Desktop`。
+- 首次真实启动仍出现 Windows 安全中心应用访问提示，证明只有 LocalSubnet 端口规则不足以阻止第一次应用提示。
+- 安装器继续补充三条绑定当前用户稳定路径 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe` 的程序规则。由于 per-machine NSIS 默认 all-users shell context 会把 `$LOCALAPPDATA` 解析到 ProgramData，钩子临时切换到 current context 取得实际用户路径，再恢复 all-users context。
+- 重新构建和覆盖安装均成功；六条规则全部启用，协议 / 端口分别为 TCP 4545、UDP 1900、UDP 5353，RemoteAddress 均为 `LocalSubnet`。
+
+运行验收：
+
+| 检查 | 结果 |
+| --- | --- |
+| 安装进程 | 通过；两次覆盖安装均 `InstallerExitCode=0`。 |
+| 安装位置 | 通过；`C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe`。 |
+| 主进程 / sidecar | 通过；主进程来自 Program Files，子进程来自稳定的 AppData `sidecar\caatv-server.exe`。 |
+| sidecar 一致性 | 通过；运行文件与打包输入 SHA-256 均为 `BFA6A00E2BA002AA19F67DE176FEC682EFCF766923E73B98E48AAD1E38B1DB14`。 |
+| HTTP / Cast | 通过；`/desktop` HTTP 200，`/api/cast/status` 返回接收页 `http://192.168.1.9:4545/cast`。 |
+| 发现能力 | 通过；`ssdpAvailable=true`、`dialAvailable=true`，TCP 4545 在 `::` 监听。 |
+| 桌面界面 | 通过；Computer Use 读取到“本地服务已就绪，桌面视图已加载”，显示器枚举、Cast 接收页、DLNA / DIAL、Bonjour 均为正常。 |
+| 安全中心最终复核 | 待完成；第一次启动产生的 Windows 安全中心窗口在停止应用后仍由系统保留。按安全约束不自动操作安全中心，需要用户手动点“取消”，随后再重启确认新程序规则是否阻止新的提示。 |

@@ -204,7 +204,7 @@ DLNA 搜不到时优先看分项计数：`DLNA 定向/ssdp:all/HTTP 外部 0/0/0
 
 如果 Windows 防火墙规则不明确，可在管理员 PowerShell 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-firewall.ps1 -BaseUrl http://127.0.0.1:4545`。脚本会定位当前监听 `4545` 的 CAATV sidecar，并创建显式 TCP `4545`、SSDP UDP `1900` 入站和 SSDP UDP `1900` 出站 Allow 规则；普通权限运行时只会打印需要提升执行的命令，不会修改系统防火墙。
 
-从 `0.1.0` 当前安装包开始，Windows NSIS 会在安装时一次性请求管理员权限，并自动维护仅允许 `LocalSubnet` 的 TCP 4545、UDP 1900 和 UDP 5353 入站规则；卸载时删除这些规则。桌面壳释放的 sidecar 固定为 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe`，更新不再改变可执行文件路径。开发模式或旧安装仍可使用上面的 helper 补规则。
+从 `0.1.0` 当前安装包开始，Windows NSIS 会在安装时一次性请求管理员权限，并自动维护仅允许 `LocalSubnet` 的 TCP 4545、UDP 1900 和 UDP 5353 端口规则，以及绑定当前用户稳定 sidecar 路径的对应程序规则；卸载时删除这些规则。桌面壳释放的 sidecar 固定为 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe`，更新不再改变可执行文件路径。开发模式或旧安装仍可使用上面的 helper 补规则。
 
 要排除“本机服务正常但电视同侧网络收不到”的情况，可把 `scripts\dlna-controlpoint-probe.ps1` 放到另一台同局域网 Windows 机器上运行：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dlna-controlpoint-probe.ps1 -BaseUrl http://192.168.1.3:4545 -Seconds 6`。它会像 DLNA 控制端一样发送 MediaRenderer v1/v2、AVTransport v2、Microsoft registrar 和 `ssdp:all` M-SEARCH，并继续拉取 DLNA 描述、ConnectionManager 和 Microsoft registrar SOAP；如果这台机器能看到 CAATV，而电视仍搜不到，优先排查电视端应用过滤、路由器 AP 隔离 / IGMP snooping 或电视所在 VLAN。
 
