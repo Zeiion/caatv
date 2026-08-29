@@ -1587,11 +1587,66 @@ function renderCastHelper(data) {
   const candidates = source.candidates || [];
   hostUI.castHelperStatus.textContent = `${source.source || "桌面浏览器"} · ${formatTime(source.updatedAt)} · ${candidates.length} 个候选 · 助手 ${helperStatus}`;
   renderStack(hostUI.castSourceList, [source], () => {
-    return createStackItem(source.title || source.url, [
-      source.url,
-      candidates.length ? candidates.map((item) => item.title || item.url).slice(0, 3).join(" / ") : "仅当前页",
-    ]);
+    return createHostBrowserSourceItem(source, candidates);
   }, "暂无浏览器来源");
+}
+
+function createHostBrowserSourceItem(source, candidates) {
+  const item = createStackItem(source.title || source.url, [
+    source.url,
+    candidates.length ? candidates.map((entry) => entry.title || entry.url).slice(0, 3).join(" / ") : "仅当前页",
+  ]);
+  const player = source.player;
+  const updatedAt = new Date(source.updatedAt || 0).getTime();
+  if (!source.pageId || !player?.present || !updatedAt || Date.now() - updatedAt > 25000) {
+    return item;
+  }
+
+  const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+  const meta = [`${Number(rate.toFixed(2))}×`, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
+  const details = document.createElement("details");
+  details.className = "host-browser-player-settings";
+  const summary = document.createElement("summary");
+  summary.textContent = `播放设置 · ${meta || "网页播放器"}`;
+  details.appendChild(summary);
+
+  const actions = document.createElement("div");
+  actions.className = "device-actions host-browser-player-actions";
+  const definitions = [
+    ["video_speed_down", "速度 −"],
+    ["video_speed_reset", "恢复 1×"],
+    ["video_speed_up", "速度 +"],
+    ["video_page_mute", player.muted ? "取消静音" : "页面静音"],
+  ];
+  if (player.captionsAvailable) definitions.push(["video_captions_toggle", player.captionsEnabled ? "关闭字幕" : "开启字幕"]);
+  if (player.qualityAvailable) definitions.push(["video_quality_menu", player.qualityLabel ? `清晰度 · ${player.qualityLabel}` : "清晰度"]);
+  definitions.forEach(([action, label]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "action-button";
+    button.textContent = label;
+    button.addEventListener("click", () => controlHostBrowserPlayer(source, action, button));
+    actions.appendChild(button);
+  });
+  details.appendChild(actions);
+  item.appendChild(details);
+  return item;
+}
+
+async function controlHostBrowserPlayer(source, action, button) {
+  button.disabled = true;
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "video", action, targetId: source.pageId },
+    });
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function castHelperBaseURLs(data) {

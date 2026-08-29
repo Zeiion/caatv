@@ -10,6 +10,7 @@
   let endpointIndex = 0;
   let endpoint = endpointCandidates[endpointIndex] || "";
   let lastCommandSeq = Number(window.CAATVCastHelperCommandSeq || 0) || 0;
+  const pageID = stablePageID();
   const commandPollMs = 1000;
   const stateReportMs = 5000;
   const timers = [];
@@ -62,6 +63,7 @@
     collectCandidateSnapshot();
     const body = JSON.stringify({
       url: location.href,
+      pageId: pageID,
       title: document.title,
       source: "CAATV Helper",
       player: getPlayerState(),
@@ -208,6 +210,22 @@
     return String(value || "").replace(/\s+/g, " ").trim().slice(0, 120);
   }
 
+  function stablePageID() {
+    const key = "caatv.cast-helper.page-id";
+    try {
+      let value = window.sessionStorage.getItem(key);
+      if (!value) {
+        value = typeof window.crypto?.randomUUID === "function"
+          ? window.crypto.randomUUID()
+          : `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        window.sessionStorage.setItem(key, value);
+      }
+      return value;
+    } catch {
+      return `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+  }
+
   function inferMode(url, contentType) {
     if (/mpegurl|dash|video|audio/i.test(contentType) || mediaURLPattern.test(url)) {
       return "media";
@@ -222,6 +240,8 @@
     }
     const duration = finiteSeconds(element.duration);
     const position = finiteSeconds(element.currentTime);
+    const captions = captionState(element);
+    const quality = qualityState(element);
     return {
       present: true,
       status: playerStatus(element),
@@ -230,9 +250,54 @@
       muted: Boolean(element.muted),
       volume: finiteVolume(element.volume),
       playbackRate: finitePlaybackRate(element.playbackRate),
+      captionsAvailable: captions.available,
+      captionsEnabled: captions.enabled,
+      qualityAvailable: quality.available,
+      qualityLabel: quality.label,
       poster: absoluteHTTPURL(element.poster || ""),
       element: String(element.tagName || "").toLowerCase(),
     };
+  }
+
+  function captionState(element) {
+    const tracks = Array.from(element?.textTracks || []);
+    const control = findPlayerControl(element, [
+      ".bpx-player-ctrl-subtitle",
+      ".bilibili-player-video-btn-subtitle",
+      ".ytp-subtitles-button",
+      "[aria-label*='字幕']",
+      "[aria-label*='Captions']",
+      "[aria-label*='Subtitles']",
+      "[title*='字幕']",
+      "[title*='Captions']",
+      "[title*='Subtitles']",
+    ], ["字幕", "captions", "subtitles", "cc"]);
+    const pressed = String(control?.getAttribute?.("aria-pressed") || "").toLowerCase() === "true";
+    const controlText = cleanText(`${control?.className || ""} ${control?.getAttribute?.("aria-label") || ""} ${control?.getAttribute?.("title") || ""}`).toLowerCase();
+    const enabled = tracks.some((track) => track.mode === "showing") || pressed || /关闭字幕|caption.*on|subtitle.*on|active|enabled/.test(controlText);
+    return { available: tracks.length > 0 || Boolean(control), enabled };
+  }
+
+  function qualityState(element) {
+    const control = findPlayerControl(element, [
+      ".bpx-player-ctrl-quality",
+      ".bilibili-player-video-btn-quality",
+      ".vjs-quality-selector",
+      "[aria-label*='清晰度']",
+      "[aria-label*='画质']",
+      "[aria-label*='Quality']",
+      "[aria-label*='Resolution']",
+      "[title*='清晰度']",
+      "[title*='画质']",
+      "[title*='Quality']",
+      "[title*='Resolution']",
+    ], ["清晰度", "画质", "quality", "resolution"]);
+    if (!control) {
+      return { available: false, label: "" };
+    }
+    const raw = cleanText(control.querySelector?.(".bpx-player-ctrl-quality-result, .quality-label, [data-quality]")?.textContent || control.textContent || control.getAttribute?.("aria-label") || "");
+    const label = raw.match(/(?:4K|2K|1080P?|720P?|480P?|360P?|高清|超清|蓝光|自动)/i)?.[0] || "";
+    return { available: true, label };
   }
 
   function bestMediaElement() {
@@ -306,6 +371,12 @@
     if (!Number.isFinite(seq) || seq <= lastCommandSeq) {
       return;
     }
+    if (command.pageId && String(command.pageId) !== pageID) {
+      return;
+    }
+    if (!command.pageId && command.url && !samePageURL(command.url, location.href)) {
+      return;
+    }
     lastCommandSeq = seq;
     window.CAATVCastHelperCommandSeq = seq;
     const action = cleanText(command.action).toLowerCase();
@@ -377,6 +448,9 @@
       case "speed_up":
         setPlaybackRate(element, finitePlaybackRate(element.playbackRate) + 0.25);
         break;
+      case "captions_toggle":
+        toggleCaptions(element);
+        break;
       default:
         if (!applyKeyboardFallback(action)) {
           return;
@@ -424,6 +498,45 @@
 
   function setPlaybackRate(element, rate) {
     element.playbackRate = Math.max(0.25, Math.min(4, Number(rate) || 1));
+  }
+
+  function samePageURL(left, right) {
+    try {
+      const a = new URL(String(left), location.href);
+      const b = new URL(String(right), location.href);
+      a.hash = "";
+      b.hash = "";
+      return a.toString() === b.toString();
+    } catch {
+      return false;
+    }
+  }
+
+  function toggleCaptions(element) {
+    const control = findPlayerControl(element, [
+      ".bpx-player-ctrl-subtitle",
+      ".bilibili-player-video-btn-subtitle",
+      ".ytp-subtitles-button",
+      "[aria-label*='字幕']",
+      "[aria-label*='Captions']",
+      "[aria-label*='Subtitles']",
+      "[title*='字幕']",
+      "[title*='Captions']",
+      "[title*='Subtitles']",
+    ], ["字幕", "captions", "subtitles", "cc"]);
+    if (control) {
+      control.click();
+      return true;
+    }
+    const tracks = Array.from(element?.textTracks || []);
+    if (!tracks.length) {
+      return false;
+    }
+    const shouldEnable = !tracks.some((track) => track.mode === "showing");
+    tracks.forEach((track, index) => {
+      track.mode = shouldEnable && index === 0 ? "showing" : "disabled";
+    });
+    return true;
   }
 
   function toggleQualityMenu(element) {

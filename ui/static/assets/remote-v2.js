@@ -22,6 +22,7 @@
     refreshTimer: 0,
     initialIntentConsumed: false,
     mediaSessionId: "",
+    playbackSettingsOpen: false,
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -268,6 +269,31 @@
     return null;
   }
 
+  function browserPlayerForForegroundVideo() {
+    const source = state.data?.browserSource;
+    const player = source?.player;
+    if (!source?.pageId || !player?.present) return null;
+    const updatedAt = new Date(source.updatedAt || 0).getTime();
+    if (!updatedAt || Date.now() - updatedAt > 25000) return null;
+    const windowTitle = String(state.data?.currentPlayback?.window?.title || state.data?.foregroundWindow?.title || "").toLowerCase();
+    const sourceTitle = String(source.title || "").toLowerCase();
+    if (!windowTitle || !sourceTitle || (!windowTitle.includes(sourceTitle) && !sourceTitle.includes(windowTitle))) return null;
+    return { source, player };
+  }
+
+  function browserPlaybackSettingsHTML() {
+    const info = browserPlayerForForegroundVideo();
+    if (!info) return "";
+    const { source, player } = info;
+    const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+    const rateLabel = `${Number(rate.toFixed(2))}×`;
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
+    const target = escapeHTML(source.pageId);
+    const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
+    const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button><button data-action-type="video" data-action="video_page_mute" data-target-id="${target}" data-refresh="true">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div></details>`;
+  }
+
   function mediaSessionLabel(session = {}) {
     const id = String(session.appId || session.id || "");
     const text = id.toLowerCase();
@@ -315,7 +341,7 @@
       const extra = video.bilibili
         ? `<button data-action-type="video" data-action="video_prev_episode">上一集</button><button data-action-type="video" data-action="video_danmaku_toggle">弹幕</button><button data-action-type="video" data-action="video_next_episode">下一集</button><button data-action-type="video" data-action="video_web_fullscreen">网页全屏</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button>`
         : `<button data-action-type="media" data-action="mute">静音</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button><button data-action-type="video" data-action="browser_fullscreen">窗口全屏</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-actions">${common}${extra}</div></article>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-actions">${common}${extra}</div>${browserPlaybackSettingsHTML()}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -697,6 +723,12 @@
       bootstrap();
     }
   });
+
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.(".playback-settings")) {
+      state.playbackSettingsOpen = event.target.open;
+    }
+  }, true);
 
   $("#pairForm").addEventListener("submit", async (event) => {
     event.preventDefault();

@@ -2037,7 +2037,7 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 	case "shortcut":
 		return a.runShortcut(ctx, req.Action)
 	case "video":
-		return a.performVideoAction(ctx, req.Action)
+		return a.performVideoAction(ctx, req.Action, req.TargetID)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "media_session":
@@ -2145,10 +2145,23 @@ func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {
 	}
 }
 
-func (a *App) performVideoAction(ctx context.Context, action string) error {
+func (a *App) performVideoAction(ctx context.Context, action, targetID string) error {
+	command := browserCommandForVideoAction(action)
+	if command != "" && strings.TrimSpace(targetID) != "" {
+		if a.queueBrowserSourcePageCommand(command, 0, targetID) {
+			return nil
+		}
+		return errors.New("浏览器助手页面已离线或目标不匹配")
+	}
 	window, err := a.playbackTarget(ctx, false)
 	if err != nil {
 		return err
+	}
+	if command != "" {
+		if a.queueCurrentBrowserSourceCommand(command, 0, window) {
+			return nil
+		}
+		return errors.New("浏览器助手尚未连接当前播放页面")
 	}
 	if targeter, ok := a.executor.(control.WindowTargetExecutor); ok {
 		if err := targeter.FocusWindow(ctx, window); err != nil {
@@ -2156,6 +2169,25 @@ func (a *App) performVideoAction(ctx context.Context, action string) error {
 		}
 	}
 	return a.runShortcut(ctx, action)
+}
+
+func browserCommandForVideoAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "video_speed_down":
+		return "speed_down"
+	case "video_speed_reset":
+		return "speed_reset"
+	case "video_speed_up":
+		return "speed_up"
+	case "video_captions_toggle":
+		return "captions_toggle"
+	case "video_quality_menu":
+		return "quality_menu"
+	case "video_page_mute":
+		return "mute"
+	default:
+		return ""
+	}
 }
 
 func (a *App) playbackTarget(ctx context.Context, allowBrowser bool) (control.ForegroundWindowInfo, error) {

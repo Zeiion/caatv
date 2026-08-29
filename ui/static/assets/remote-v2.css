@@ -120,6 +120,13 @@ button:active { opacity: .72; }
 .context-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: auto; }
 .context-actions button { min-height: 54px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 650; }
 .context-actions button.primary-action { background: var(--text); color: var(--bg); }
+.playback-settings { margin-top: 12px; border-top: 1px solid var(--border); }
+.playback-settings summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; color: var(--text); font-weight: 680; }
+.playback-settings summary::-webkit-details-marker { display: none; }
+.playback-settings summary::after { content: "+"; flex: 0 0 auto; color: var(--muted); font-size: 18px; font-weight: 500; }
+.playback-settings[open] summary::after { content: "−"; }
+.playback-settings summary em { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.playback-setting-actions { margin-top: 4px; padding-bottom: 2px; }
 .common-controls { display: grid; gap: 14px; margin-top: 14px; }
 .remote-control-group { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .remote-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

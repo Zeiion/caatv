@@ -1784,18 +1784,23 @@ func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
 	handler := application.Routes()
 	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
 		"url":    "https://www.bilibili.com/video/BV1xx411c7mD",
+		"pageId": "page-bilibili-1",
 		"title":  "Bilibili Video",
 		"source": "CAATV Bookmarklet",
 		"player": map[string]any{
-			"present":         true,
-			"status":          "playing",
-			"positionSeconds": 95.5,
-			"durationSeconds": 3600,
-			"muted":           true,
-			"volume":          2,
-			"playbackRate":    1.25,
-			"poster":          "/poster.jpg",
-			"element":         "video",
+			"present":           true,
+			"status":            "playing",
+			"positionSeconds":   95.5,
+			"durationSeconds":   3600,
+			"muted":             true,
+			"volume":            2,
+			"playbackRate":      1.25,
+			"captionsAvailable": true,
+			"captionsEnabled":   true,
+			"qualityAvailable":  true,
+			"qualityLabel":      "1080P 高清",
+			"poster":            "/poster.jpg",
+			"element":           "video",
 		},
 		"candidates": []map[string]any{
 			{"url": "/video.mp4", "title": "Relative Media", "type": "video", "contentType": "video/mp4"},
@@ -1816,7 +1821,7 @@ func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
 	}
 	var info bootstrapResponse
 	decodeCastTestJSON(t, bootstrap.Body, &info)
-	if info.BrowserSource == nil || info.BrowserSource.Title != "Bilibili Video" || info.BrowserSource.Source != "CAATV Bookmarklet" {
+	if info.BrowserSource == nil || info.BrowserSource.PageID != "page-bilibili-1" || info.BrowserSource.Title != "Bilibili Video" || info.BrowserSource.Source != "CAATV Bookmarklet" {
 		t.Fatalf("missing browser source in bootstrap: %+v", info.BrowserSource)
 	}
 	if info.BrowserSource.Player == nil || info.BrowserSource.Player.Status != "playing" || info.BrowserSource.Player.PositionSeconds != 95.5 {
@@ -1824,6 +1829,9 @@ func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
 	}
 	if info.BrowserSource.Player.Poster != "https://www.bilibili.com/poster.jpg" || info.BrowserSource.Player.Volume != 1 || info.BrowserSource.Player.PlaybackRate != 1.25 || !info.BrowserSource.Player.Muted {
 		t.Fatalf("browser player state not sanitized: %+v", info.BrowserSource.Player)
+	}
+	if !info.BrowserSource.Player.CaptionsAvailable || !info.BrowserSource.Player.CaptionsEnabled || !info.BrowserSource.Player.QualityAvailable || info.BrowserSource.Player.QualityLabel != "1080P 高清" {
+		t.Fatalf("browser player capabilities not sanitized: %+v", info.BrowserSource.Player)
 	}
 	if len(info.BrowserSource.Candidates) != 2 {
 		t.Fatalf("unexpected browser source candidates: %+v", info.BrowserSource.Candidates)
@@ -1842,8 +1850,9 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 	pageURL := "https://www.bilibili.com/video/BV1xx411c7mD"
 
 	report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
-		"url":   pageURL,
-		"title": "Bilibili Video",
+		"url":    pageURL,
+		"pageId": "page-command-target",
+		"title":  "Bilibili Video",
 		"player": map[string]any{
 			"present":         true,
 			"status":          "playing",
@@ -1880,7 +1889,7 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 		BrowserCommand *BrowserCommand `json:"browserCommand"`
 	}
 	decodeCastTestJSON(t, poll.Body, &payload)
-	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "seek" || payload.BrowserCommand.Value != 88 {
+	if payload.BrowserCommand == nil || payload.BrowserCommand.Action != "seek" || payload.BrowserCommand.Value != 88 || payload.BrowserCommand.PageID != "page-command-target" {
 		t.Fatalf("missing browser command: %+v", payload.BrowserCommand)
 	}
 	seekSeq := payload.BrowserCommand.Seq

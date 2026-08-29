@@ -8,16 +8,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"caatv/internal/control"
 )
 
 const (
 	maxBrowserSourceCandidates = 12
 	browserSourceTTL           = 30 * time.Minute
+	browserSourceControlTTL    = 20 * time.Second
 	browserCommandTTL          = 2 * time.Minute
 )
 
 type BrowserSource struct {
 	URL        string                  `json:"url"`
+	PageID     string                  `json:"pageId,omitempty"`
 	Title      string                  `json:"title,omitempty"`
 	Source     string                  `json:"source,omitempty"`
 	Player     *BrowserPlayerState     `json:"player,omitempty"`
@@ -26,15 +30,19 @@ type BrowserSource struct {
 }
 
 type BrowserPlayerState struct {
-	Present         bool    `json:"present"`
-	Status          string  `json:"status,omitempty"`
-	PositionSeconds float64 `json:"positionSeconds,omitempty"`
-	DurationSeconds float64 `json:"durationSeconds,omitempty"`
-	Muted           bool    `json:"muted,omitempty"`
-	Volume          float64 `json:"volume,omitempty"`
-	PlaybackRate    float64 `json:"playbackRate,omitempty"`
-	Poster          string  `json:"poster,omitempty"`
-	Element         string  `json:"element,omitempty"`
+	Present           bool    `json:"present"`
+	Status            string  `json:"status,omitempty"`
+	PositionSeconds   float64 `json:"positionSeconds,omitempty"`
+	DurationSeconds   float64 `json:"durationSeconds,omitempty"`
+	Muted             bool    `json:"muted,omitempty"`
+	Volume            float64 `json:"volume,omitempty"`
+	PlaybackRate      float64 `json:"playbackRate,omitempty"`
+	CaptionsAvailable bool    `json:"captionsAvailable,omitempty"`
+	CaptionsEnabled   bool    `json:"captionsEnabled,omitempty"`
+	QualityAvailable  bool    `json:"qualityAvailable,omitempty"`
+	QualityLabel      string  `json:"qualityLabel,omitempty"`
+	Poster            string  `json:"poster,omitempty"`
+	Element           string  `json:"element,omitempty"`
 }
 
 type BrowserMediaCandidate struct {
@@ -50,6 +58,7 @@ type BrowserCommand struct {
 	Action    string    `json:"action"`
 	Value     float64   `json:"value,omitempty"`
 	CastID    string    `json:"castId,omitempty"`
+	PageID    string    `json:"pageId,omitempty"`
 	URL       string    `json:"url,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
@@ -159,10 +168,75 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 		Action:    action,
 		Value:     normalizeBrowserCommandValue(action, value),
 		CastID:    status.ID,
+		PageID:    a.browserSource.PageID,
 		URL:       status.URL,
 		UpdatedAt: time.Now(),
 	}
 	return true
+}
+
+func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, window control.ForegroundWindowInfo) bool {
+	action = strings.ToLower(strings.TrimSpace(action))
+	if !isBrowserSourceCommandAction(action) {
+		return false
+	}
+	a.browserMu.Lock()
+	defer a.browserMu.Unlock()
+	if a.browserSource.URL == "" || a.browserSource.Player == nil || time.Since(a.browserSource.UpdatedAt) > browserSourceControlTTL {
+		return false
+	}
+	if !browserSourceMatchesWindow(a.browserSource, window) {
+		return false
+	}
+	seq := a.browserCommand.Seq + 1
+	if seq <= 0 {
+		seq = 1
+	}
+	a.browserCommand = BrowserCommand{
+		Seq:       seq,
+		Action:    action,
+		Value:     normalizeBrowserCommandValue(action, value),
+		PageID:    a.browserSource.PageID,
+		URL:       a.browserSource.URL,
+		UpdatedAt: time.Now(),
+	}
+	return true
+}
+
+func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID string) bool {
+	action = strings.ToLower(strings.TrimSpace(action))
+	pageID = sanitizeBrowserPageID(pageID)
+	if !isBrowserSourceCommandAction(action) || pageID == "" {
+		return false
+	}
+	a.browserMu.Lock()
+	defer a.browserMu.Unlock()
+	if a.browserSource.PageID != pageID || a.browserSource.Player == nil || time.Since(a.browserSource.UpdatedAt) > browserSourceControlTTL {
+		return false
+	}
+	seq := a.browserCommand.Seq + 1
+	if seq <= 0 {
+		seq = 1
+	}
+	a.browserCommand = BrowserCommand{
+		Seq:       seq,
+		Action:    action,
+		Value:     normalizeBrowserCommandValue(action, value),
+		PageID:    a.browserSource.PageID,
+		URL:       a.browserSource.URL,
+		UpdatedAt: time.Now(),
+	}
+	return true
+}
+
+func browserSourceMatchesWindow(source BrowserSource, window control.ForegroundWindowInfo) bool {
+	process := strings.ToLower(strings.TrimSpace(window.Process))
+	if !strings.Contains(process, "chrome") && !strings.Contains(process, "edge") && !strings.Contains(process, "firefox") && !strings.Contains(process, "browser") {
+		return false
+	}
+	sourceTitle := strings.ToLower(strings.TrimSpace(source.Title))
+	windowTitle := strings.ToLower(strings.TrimSpace(window.Title))
+	return sourceTitle != "" && windowTitle != "" && (strings.Contains(windowTitle, sourceTitle) || strings.Contains(sourceTitle, windowTitle))
 }
 
 func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, bool) {
@@ -219,6 +293,7 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 	}
 	source := BrowserSource{
 		URL:       normalizedURL,
+		PageID:    sanitizeBrowserPageID(input.PageID),
 		Title:     trimBrowserSourceText(input.Title, 120),
 		Source:    trimBrowserSourceText(input.Source, 32),
 		UpdatedAt: time.Now(),
@@ -296,16 +371,34 @@ func sanitizeBrowserPlayerState(input *BrowserPlayerState, base string) *Browser
 		element = ""
 	}
 	return &BrowserPlayerState{
-		Present:         true,
-		Status:          status,
-		PositionSeconds: position,
-		DurationSeconds: duration,
-		Muted:           input.Muted,
-		Volume:          volume,
-		PlaybackRate:    clampBrowserPlaybackRate(input.PlaybackRate),
-		Poster:          poster,
-		Element:         element,
+		Present:           true,
+		Status:            status,
+		PositionSeconds:   position,
+		DurationSeconds:   duration,
+		Muted:             input.Muted,
+		Volume:            volume,
+		PlaybackRate:      clampBrowserPlaybackRate(input.PlaybackRate),
+		CaptionsAvailable: input.CaptionsAvailable,
+		CaptionsEnabled:   input.CaptionsAvailable && input.CaptionsEnabled,
+		QualityAvailable:  input.QualityAvailable,
+		QualityLabel:      trimBrowserSourceText(input.QualityLabel, 32),
+		Poster:            poster,
+		Element:           element,
 	}
+}
+
+func sanitizeBrowserPageID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return ""
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_' {
+			continue
+		}
+		return ""
+	}
+	return value
 }
 
 func clampBrowserPlaybackRate(value float64) float64 {
@@ -343,7 +436,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "volume_up", "volume_down":
 		return true
 	default:
 		return false

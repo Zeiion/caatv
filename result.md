@@ -1281,3 +1281,44 @@ npm run tauri:build
 
 - 本轮真实验收仅枚举会话与检查 UI，没有自动触发播放 / 暂停 / 上一首 / 下一首，避免干扰用户正在使用的播放器；动作路由由 Host API 自动化测试和 Windows action contract 覆盖。
 - GSMTC 能控制播放器公开给 Windows 的标准媒体能力，但 Bilibili 的弹幕、网页全屏、清晰度等页面语义仍由浏览器视频助手负责；这正是保留两层控制模型的原因。
+
+## 2026-08-29 网页播放器精确控制与播放设置（v43）
+
+实现内容：
+
+- 浏览器助手为每个标签页在 `sessionStorage` 中生成独立 `pageId`，上报时与 URL、标题和播放器状态一起发送。服务端下发命令时携带该 ID；非目标标签不会确认或执行命令。
+- 播放器状态新增字幕可用 / 已开启、清晰度可用 / 当前标签。助手优先读取原生 `textTracks`，同时兼容 Bilibili、YouTube 与通用播放器的可见控制按钮。
+- 新增目标页速度减、恢复 1×、速度加、页面静音、字幕切换和清晰度菜单动作。命令只接受 20 秒内仍在上报的页面，过期或 ID 不匹配时返回明确错误。
+- Remote、Desktop 和 Host Web 都使用折叠“播放设置”：摘要展示 `1.25× · 字幕开 · 1080P` 等实时状态；高频快进、播放、选集和全屏不进入折叠层。三端刷新后保持用户的展开状态。
+- `ui-ux-pro-max` 的渐进披露、紧凑标签截断、44px 触控尺寸规则直接用于本轮信息密度和响应式实现。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test ./... -count=1
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；最终 `cmd` 0.396s、`internal/app` 1.731s、`internal/control` 0.273s |
+| 前端 contract | 通过；18 组，Remote 23 项、Desktop 12 项、Host 7 项、Helper 5 项、SW 7 项，四份 JS 语法通过 |
+| 双标签倍速隔离 | 通过；初始均为 1×，向第 2 页下发后第 1 页保持 1×、第 2 页变为 1.25× |
+| 双标签字幕隔离 | 通过；向第 2 页下发后第 1 页 `aria-pressed=false`、第 2 页为 `true` |
+| Helper 状态上报 | 通过；页面 ID、1.25×、字幕开、清晰度 1080P 均通过 API 返回 |
+| Mobile 390×844 | 折叠摘要与 6 个设置动作正常；展开后无横向溢出、无小于 44px 的可见按钮，自动刷新后仍保持展开 |
+| Desktop 1440×900 | 6 个设置动作、无横向溢出；黑灰蓝体系不变 |
+| Host Web 1440×900 | 6 个设置动作、无横向溢出；新增动作最小高度 44px |
+| 正式 NSIS 构建 | 通过；Rust release 45.51s，安装包 8,045,462 bytes，SHA-256 `A79B67242EE712DB48568A1A4CEC5607FE42018F6DB58CC52AAD42C76F506D67` |
+| 覆盖安装 / 启动 | 通过；桌面 PID 131884，sidecar PID 129508；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 / sidecar | Remote、Desktop、Host、SW 均为 v43；打包与运行 sidecar SHA-256 均为 `4ECC26A66A91F85BED688072F164F4CB7DA48B08159C675C728740858DD53BF9` |
+
+边界：
+
+- 服务端当前仍只保留最后一次上报的浏览器来源，因此本轮解决的是“多个助手标签不会误响应同一命令”，还不是完整的多标签来源选择器。下一轮需要把来源存储升级为按 `pageId` 管理的列表。
+- 已经打开的旧版助手脚本不会被安装程序强制注入新代码；用户下一次点击 Host Web 的 `CAATV 投屏` 书签按钮时会带时间戳加载 v43 助手。

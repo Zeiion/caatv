@@ -111,6 +111,34 @@ func TestVideoActionTargetsRememberedPlaybackAfterDesktopTakesFocus(t *testing.T
 	executor.assertCalls(t, []string{"focus:42", "key:right"})
 }
 
+func TestVideoPlaybackSettingsTargetFreshBrowserHelperPage(t *testing.T) {
+	desktop := control.ForegroundWindowInfo{Title: "CAATV Receiver", Process: "caatv-desktop-shell.exe", PID: 7}
+	executor := &recordingExecutor{foreground: &desktop}
+	application := newMacroTestApp(t, executor)
+	video := control.ForegroundWindowInfo{Title: "Some Video - Bilibili - Google Chrome", Process: "chrome.exe", PID: 42}
+	application.rememberPlaybackWindow(video, inferSceneSuggestion(video))
+
+	report := doCastTestRequest(t, application.Routes(), http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url":    "https://www.bilibili.com/video/BV1xx411c7mD",
+		"pageId": "page-video-settings",
+		"title":  "Some Video - Bilibili",
+		"player": map[string]any{"present": true, "status": "playing", "playbackRate": 1.25, "element": "video"},
+	})
+	if report.Code != http.StatusOK {
+		t.Fatalf("browser source report status=%d body=%s", report.Code, report.Body.String())
+	}
+
+	err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_speed_up", TargetID: "page-video-settings"})
+	if err != nil {
+		t.Fatalf("video speed action: %v", err)
+	}
+	command := application.currentBrowserCommandSince("0")
+	if command == nil || command.Action != "speed_up" || command.PageID != "page-video-settings" {
+		t.Fatalf("unexpected targeted browser command: %+v", command)
+	}
+	executor.assertCalls(t, nil)
+}
+
 func TestHostExposesRememberedCurrentPlayback(t *testing.T) {
 	desktop := control.ForegroundWindowInfo{Title: "CAATV Receiver", Process: "caatv-desktop-shell.exe", PID: 7}
 	executor := &recordingExecutor{foreground: &desktop}

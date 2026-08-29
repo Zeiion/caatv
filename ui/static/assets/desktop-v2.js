@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "" };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -26,6 +26,31 @@
     if (/douyin|抖音/.test(text)) return { site: "抖音", title: window.title || "抖音当前播放" };
     if (/netflix/.test(text)) return { site: "Netflix", title: window.title || "Netflix 当前播放" };
     return null;
+  }
+
+  function browserPlayerForForegroundVideo() {
+    const source = state.data?.browserSource;
+    const player = source?.player;
+    if (!source?.pageId || !player?.present) return null;
+    const updatedAt = new Date(source.updatedAt || 0).getTime();
+    if (!updatedAt || Date.now() - updatedAt > 25000) return null;
+    const windowTitle = String(state.data?.currentPlayback?.window?.title || state.data?.foregroundWindow?.title || "").toLowerCase();
+    const sourceTitle = String(source.title || "").toLowerCase();
+    if (!windowTitle || !sourceTitle || (!windowTitle.includes(sourceTitle) && !sourceTitle.includes(windowTitle))) return null;
+    return { source, player };
+  }
+
+  function desktopPlaybackSettingsHTML() {
+    const info = browserPlayerForForegroundVideo();
+    if (!info) return "";
+    const { source, player } = info;
+    const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+    const rateLabel = `${Number(rate.toFixed(2))}×`;
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
+    const target = escapeHTML(source.pageId);
+    const captions = player.captionsAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_captions_toggle" data-desktop-target-id="${target}">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
+    const quality = player.qualityAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_quality_menu" data-desktop-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
+    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button><button data-desktop-action-type="video" data-desktop-action="video_page_mute" data-desktop-target-id="${target}">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div></details>`;
   }
 
   function mediaSessionLabel(session = {}) {
@@ -114,7 +139,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSource, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -161,7 +186,7 @@
     const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
       return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
     }).join("");
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}${destinations}</div></article></section>`;
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
   }
 
   function mediaSessionsHTML() {
@@ -257,6 +282,10 @@
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId }) });
       toast("已执行");
+      if (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_captions_toggle"].includes(action)) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1100));
+        await refresh({ quiet: true });
+      }
     } catch (error) { toast(error.message); }
   }
 
@@ -313,6 +342,12 @@
     }
     if (event.target.closest("[data-refresh-desktop]")) refresh();
   });
+
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.(".desktop-playback-settings")) {
+      state.playbackSettingsOpen = event.target.open;
+    }
+  }, true);
 
   $("#refreshDesktop").addEventListener("click", () => refresh());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh({ quiet: true }); });

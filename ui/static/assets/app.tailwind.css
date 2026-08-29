@@ -1598,6 +1598,26 @@
     @apply grid-cols-3;
   }
 
+  .host-browser-player-settings {
+    @apply border-t border-caa-line pt-1;
+  }
+
+  .host-browser-player-settings summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center text-sm font-semibold text-caa-text;
+  }
+
+  .host-browser-player-settings summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .host-browser-player-actions {
+    @apply grid-cols-3;
+  }
+
+  .host-browser-player-actions .action-button {
+    @apply min-h-11;
+  }
+
   .launch-tile {
     @apply min-h-[104px] cursor-pointer content-between gap-3 overflow-hidden p-3.5 text-left transition hover:-translate-y-px hover:border-caa-lineStrong;
   }

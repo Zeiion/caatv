@@ -79,6 +79,14 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-video-actions { display: grid; grid-template-columns: repeat(4,minmax(88px,1fr)); gap: 8px; }
 .desktop-video-actions button { min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 700; }
 .desktop-video-actions button.primary-video-action { background: var(--text); color: var(--bg); }
+.desktop-playback-settings { grid-column: 1 / -1; border-top: 1px solid var(--border); }
+.desktop-playback-settings summary { min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; list-style: none; font-weight: 700; }
+.desktop-playback-settings summary::-webkit-details-marker { display: none; }
+.desktop-playback-settings summary::after { content: "+"; color: var(--muted); font-size: 20px; font-weight: 500; }
+.desktop-playback-settings[open] summary::after { content: "−"; }
+.desktop-playback-settings summary em { margin-left: auto; color: var(--muted); font-size: 13px; font-style: normal; font-weight: 500; }
+.desktop-playback-setting-actions { display: grid; grid-template-columns: repeat(6,minmax(96px,1fr)); gap: 8px; padding-bottom: 4px; }
+.desktop-playback-setting-actions button { min-height: 46px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 700; }
 .desktop-session-list { display: grid; gap: 8px; }
 .desktop-session-row { min-width: 0; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items: center; gap: 12px; }
 .desktop-session-row.active { border-color: rgba(10,132,255,.45); }
@@ -140,6 +148,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .now-card { min-height: 600px; }
   .qr-card { min-height: 330px; }
   .desktop-video-card { grid-template-columns: 1fr; }
+  .desktop-playback-setting-actions { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .desktop-session-row { grid-template-columns: 42px minmax(0,1fr); }
   .desktop-session-actions { grid-column: 1 / -1; }
 }

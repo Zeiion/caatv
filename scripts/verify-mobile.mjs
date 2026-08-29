@@ -90,6 +90,10 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action-type="media_session"',
   "data-media-session-select",
   "播放来源",
+  "function browserPlaybackSettingsHTML",
+  'data-action="video_speed_up"',
+  'data-action="video_captions_toggle"',
+  'data-action="video_quality_menu"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -111,6 +115,8 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-action-type="scene"',
   "function mediaSessionsHTML",
   'data-desktop-action-type="media_session"',
+  "function desktopPlaybackSettingsHTML",
+  'data-desktop-action="video_speed_up"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -118,20 +124,29 @@ includes("ui/static/assets/host.js", [
   'present.textContent = "移屏播放"',
   "function renderHostMediaSessions",
   'type: "media_session", targetId: session.id, action',
+  "function createHostBrowserSourceItem",
+  'body: { type: "video", action, targetId: source.pageId }',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
   "--primary: #0a84ff",
   ".desktop-video-card",
 ]);
+includes("ui/static/assets/cast-helper.js", [
+  "const pageID = stablePageID()",
+  "captionsAvailable: captions.available",
+  "qualityAvailable: quality.available",
+  'case "captions_toggle"',
+  "command.pageId",
+]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v42',
-  'remote-v2.css?v=42',
-  'remote-v2.js?v=42',
-  'app.css?v=42',
-  'host.js?v=42',
-  'desktop-v2.css?v=42',
-  'desktop-v2.js?v=42',
+  'caatv-shell-v43',
+  'remote-v2.css?v=43',
+  'remote-v2.js?v=43',
+  'app.css?v=43',
+  'host.js?v=43',
+  'desktop-v2.css?v=43',
+  'desktop-v2.js?v=43',
 ]);
 
 const syntax = spawnSync(
