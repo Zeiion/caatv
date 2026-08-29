@@ -2516,6 +2516,8 @@ func (a *App) runShortcut(ctx context.Context, action string) error {
 		return a.executor.KeyTap(ctx, "t", []string{"ctrl"})
 	case "browser_close_tab":
 		return a.executor.KeyTap(ctx, "w", []string{"ctrl"})
+	case "browser_reopen_tab":
+		return a.executor.KeyTap(ctx, "t", []string{"ctrl", "shift"})
 	case "browser_next_tab":
 		return a.executor.KeyTap(ctx, "tab", []string{"ctrl"})
 	case "browser_prev_tab":

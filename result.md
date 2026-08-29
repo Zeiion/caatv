@@ -1121,3 +1121,40 @@ npm run tauri:build
 | 覆盖安装 / 启动 | 通过；桌面 PID 82224，sidecar PID 88640；监听 `[::]:4545` / `[::]:46899` |
 | 安装版资源 | `/remote` 引用 v36，`/sw.js` 为 `caatv-shell-v36` |
 | sidecar 一致性 | 打包输入和安装文件 SHA-256 均为 `6609ED46CF96FB8EC6D18EDD4FF690321B5D149847B4857618ECB864708EEF9E` |
+
+## 2026-08-29 手机常用屏幕 / 浏览器 / 多内容控制
+
+实现内容：
+
+- 复用已有 Windows `DisplaySwitch.exe` 与窗口移屏能力，在手机智能遥控中增加“移到 Ex”、扩展、复制、仅电脑和仅外接。显示拓扑操作执行时按钮进入 busy/disabled 状态，成功后提示并延迟刷新显示器列表。
+- 浏览器上下文改为后退 / 刷新 / 前进、上一个 / 新建 / 下一个标签、关闭 / 恢复标签和全屏；新增 `Ctrl+Shift+T` 后端快捷键及修饰键顺序测试。
+- 修复前端读取 `foregroundWindow.processName` 而后端实际返回 `process` 的字段错配，Chrome / Edge / Firefox 场景识别不再只依赖标题猜测。
+- 增加系统媒体控制区，覆盖上一项、播放暂停、下一项、音量减、静音和音量加，可控制支持 Windows 媒体键的浏览器与应用。
+- 待播队列最多展示前 6 条并可直接选择播放；完整队列仍在首页 / 投屏页管理。这里的“多内容”是多条内容排队与直接切换，不是多个视频同时混播。
+- 真实 Chrome 长标题在安装版超过十行，最终用两行 clamp 收敛，避免把屏幕和媒体控制推出首屏。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run mobile:verify
+go test ./... -count=1 -timeout 120s
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Browser shortcut unit | 通过；验证 Ctrl+Shift+Tab、Ctrl+Tab、Ctrl+T、Ctrl+W、Ctrl+Shift+T |
+| Mobile contract | 通过；12 组，Remote V2 JS 8 项、CSS 7 项、v38 cache contract |
+| Go 全量回归 | 通过；总墙钟 4.08s |
+| 正式安装版 390×844 | 自动识别当前 Chrome 和 2 个显示器；浏览器 9 个动作、移到 E2、四种投影模式和 6 个媒体动作均可见 |
+| 正式安装版 320×568 | 所有新增按钮正常换行，无横向溢出；长标题只显示两行 |
+| 375×812 / 812×375 | 竖屏控制分组正常滚动；横屏侧栏、标题、上下文卡无互相覆盖 |
+| 最终 NSIS 构建 | 通过；28.39s，Rust release 19.14s，安装包 8,020,352 bytes |
+| 覆盖安装 / 启动 | 通过；桌面 PID 76092，sidecar PID 75128；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 | `/remote` 引用 v38，`/sw.js` 为 `caatv-shell-v38` |
+| sidecar 一致性 | 打包输入和安装文件 SHA-256 均为 `7BBDC0E0BA27FE1AF24B8F828C4E36CD01E3AD9419B522A03BEF423CB68D74FB` |
+
+验收边界：没有在真实桌面上自动点击复制 / 仅外接或移动当前窗口，以免打乱用户正在使用的显示拓扑；命令映射由已有 Windows 实现、Go 回归和安装版 DOM contract 覆盖。

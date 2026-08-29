@@ -75,18 +75,24 @@ includes("ui/static/assets/remote-v2.js", [
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
   'aria-label="向上"',
+  'data-action="display_mode_extend"',
+  'data-action="browser_reopen_tab"',
+  'class="remote-queue"',
+  'foregroundWindow?.process',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
   "min-height: 44px",
   "border-top: 1px solid var(--border)",
   ".dpad .dpad-ok",
+  ".remote-control-group",
+  "-webkit-line-clamp: 2",
   "@media (prefers-reduced-motion: reduce)",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v36',
-  'remote-v2.css?v=36',
-  'remote-v2.js?v=36',
+  'caatv-shell-v38',
+  'remote-v2.css?v=38',
+  'remote-v2.js?v=38',
 ]);
 
 const syntax = spawnSync(
