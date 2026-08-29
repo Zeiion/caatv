@@ -391,6 +391,7 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 			"RenderingControl",
 			"ConnectionManager",
 			msMediaReceiverRegistrarName,
+			"Bilibili NirvanaControl / NVA",
 			"DIAL",
 		},
 		Routes: []CastRouteInfo{
@@ -414,6 +415,13 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 				Status:   boolCastRouteStatus(ssdpAvailable, "compatible", "unavailable"),
 				UseCase:  "兼容电视、盒子或第三方控制端的发现、设定媒体、播控、进度和队列基础动作。",
 				Boundary: "走局域网 SSDP 组播和 HTTP 接口；控制端预检、网络组播和防火墙会影响发现。",
+			},
+			{
+				ID:       "bilibili-nva",
+				Label:    "哔哩必连 Nirvana / NVA",
+				Status:   boolCastRouteStatus(ssdpAvailable, "compatible", "unavailable"),
+				UseCase:  "Bilibili 手机 App 识别接收端后建立 NVA 长连接，并下发视频、暂停、恢复、拖动、音量和停止命令。",
+				Boundary: "依赖 Bilibili 手机端携带的授权参数和其 TV 取流接口；会员清晰度仍受手机账号权限约束。",
 			},
 			{
 				ID:       "dial",
@@ -1119,6 +1127,11 @@ func (a *App) handleDLNADescription(w http.ResponseWriter, r *http.Request) {
     <UDN>uuid:%[4]s</UDN>
     <dlna:X_DLNADOC>%[5]s</dlna:X_DLNADOC>
     <dlna:X_DLNACAP></dlna:X_DLNACAP>
+    <X_brandName>CAATV</X_brandName>
+    <hostVersion>25</hostVersion>
+    <ottVersion>106400</ottVersion>
+    <channelName>stable</channelName>
+    <capability>254</capability>
     <presentationURL>/cast</presentationURL>
     <iconList>
       <icon>
@@ -1145,22 +1158,8 @@ func (a *App) handleDLNADescription(w http.ResponseWriter, r *http.Request) {
         <eventSubURL>/dlna/event/avtransport</eventSubURL>
       </service>
       <service>
-        <serviceType>%[7]s</serviceType>
-        <serviceId>urn:upnp-org:serviceId:AVTransport2</serviceId>
-        <SCPDURL>/dlna/avtransport.xml</SCPDURL>
-        <controlURL>/dlna/control/avtransport</controlURL>
-        <eventSubURL>/dlna/event/avtransport</eventSubURL>
-      </service>
-      <service>
         <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
         <serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId>
-        <SCPDURL>/dlna/renderingcontrol.xml</SCPDURL>
-        <controlURL>/dlna/control/renderingcontrol</controlURL>
-        <eventSubURL>/dlna/event/renderingcontrol</eventSubURL>
-      </service>
-      <service>
-        <serviceType>%[8]s</serviceType>
-        <serviceId>urn:upnp-org:serviceId:RenderingControl2</serviceId>
         <SCPDURL>/dlna/renderingcontrol.xml</SCPDURL>
         <controlURL>/dlna/control/renderingcontrol</controlURL>
         <eventSubURL>/dlna/event/renderingcontrol</eventSubURL>
@@ -1173,22 +1172,22 @@ func (a *App) handleDLNADescription(w http.ResponseWriter, r *http.Request) {
         <eventSubURL>/dlna/event/connectionmanager</eventSubURL>
       </service>
       <service>
-        <serviceType>%[9]s</serviceType>
-        <serviceId>urn:upnp-org:serviceId:ConnectionManager2</serviceId>
-        <SCPDURL>/dlna/connectionmanager.xml</SCPDURL>
-        <controlURL>/dlna/control/connectionmanager</controlURL>
-        <eventSubURL>/dlna/event/connectionmanager</eventSubURL>
-      </service>
-      <service>
         <serviceType>urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1</serviceType>
         <serviceId>urn:microsoft.com:serviceId:X_MS_MediaReceiverRegistrar</serviceId>
         <SCPDURL>/dlna/x-ms-mediareceiverregistrar.xml</SCPDURL>
         <controlURL>/dlna/control/x-ms-mediareceiverregistrar</controlURL>
         <eventSubURL>/dlna/event/x-ms-mediareceiverregistrar</eventSubURL>
       </service>
+      <service>
+        <serviceType>urn:app-bilibili-com:service:NirvanaControl:3</serviceType>
+        <serviceId>urn:app-bilibili-com:serviceId:NirvanaControl</serviceId>
+        <SCPDURL>/dlna/NirvanaControl.xml</SCPDURL>
+        <controlURL>/NirvanaControl/action</controlURL>
+        <eventSubURL>/NirvanaControl/event</eventSubURL>
+      </service>
     </serviceList>
   </device>
-</root>`, xmlText(baseURL), xmlText(a.deviceName+" Cast"), xmlText(strings.ReplaceAll(a.dlnaUUID, "-", "")), xmlText(a.dlnaUUID), xmlText(dlnaDeviceClass), xmlText(dlnaMediaRendererDeviceType), xmlText(dlnaAVTransportServiceType), xmlText(dlnaRenderingControlServiceType), xmlText(dlnaConnectionManagerType))
+</root>`, xmlText(baseURL), xmlText(a.deviceName+" Cast"), xmlText(strings.ReplaceAll(a.dlnaUUID, "-", "")), xmlText(a.dlnaUUID), xmlText(dlnaDeviceClass), xmlText(dlnaMediaRendererDeviceTypeV1))
 	writeStringResponse(w, "text/xml; charset=utf-8", body)
 }
 

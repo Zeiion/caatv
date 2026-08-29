@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -87,7 +88,12 @@ func main() {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		listener, err := net.Listen("tcp", *addr)
+		if err == nil {
+			listener = app.WrapNVAListener(listener)
+			err = server.Serve(listener)
+		}
+		if err != nil && err != http.ErrServerClosed {
 			serveErr <- err
 		}
 	}()

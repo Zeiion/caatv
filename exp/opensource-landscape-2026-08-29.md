@@ -144,3 +144,21 @@ CAATV:   Phone PWA     ──意图──>  Windows PC（播放 + 系统控制�
 - [Kodi 官方仓库](https://github.com/xbmc/xbmc)、[UPnP/DLNA 设置文档](https://kodi.wiki/view/Settings/Services/UPnP_DLNA) 与 [Chorus2 Web UI](https://github.com/xbmc/chorus2)
 - [Sunshine 官方仓库](https://github.com/LizardByte/Sunshine)
 - [Immortal 手机遥控设计](https://github.com/starbrightlab/immortal/blob/main/docs/features/remote.md)
+## 2026-08-29 Bilibili / 抖音原生手机 App 接收端补充
+
+现场请求的 User-Agent 为 `Linux/3.0.0 UPnP/1.0 Platinum/1.0.5.13`。手机已经完成 SSDP `upnp:rootdevice` 搜索，并依次读取 CAATV 的 device description、AVTransport、RenderingControl、ConnectionManager 和 Microsoft registrar SCPD，但没有继续发送 `SetAVTransportURI`。因此瓶颈不在“手机和电脑不通”，而在手机端对接收器描述的兼容筛选以及 Bilibili 私有能力缺失。
+
+对照项目：
+
+| 项目 | 与本任务相关的能力 | 本轮采用方式 |
+| --- | --- | --- |
+| [Macast-plugins / Nirvana](https://github.com/xfangfang/Macast-plugins/tree/main/nirvana) | 公开实现 Bilibili “哔哩必连” `NirvanaControl:3` 服务、`NVA/1.0` 握手和二进制命令帧 | 作为协议行为参考；CAATV 用 Go 独立实现 listener、握手、帧解析和播放控制，没有引入 Python/CherryPy 运行时 |
+| [MiracastReceiver](https://github.com/weekdayjast/MiracastReceiver) | Android TV 接收端，README 明确列出 Bilibili 等 Android App 的 DLNA 接收 | 用于确认标准 DMR 路径仍需保留；CAATV 同时提供标准 DLNA 与 Bilibili NVA 两条路径 |
+| [Platinum](https://github.com/plutinosoft/Platinum) | 手机现场 User-Agent 对应的 UPnP SDK | 用于判断真实手机已进入 UPnP 设备预检，而不是 CAATV 自检流量 |
+
+实现结论：
+
+- 标准设备描述改为最通用的 `MediaRenderer:1`，只声明一组 AVTransport / RenderingControl / ConnectionManager v1 服务，避免重复 v1/v2 service 让旧版 Platinum 控制端筛选失败。
+- 新增 Bilibili `urn:app-bilibili-com:service:NirvanaControl:3`、设备能力字段、SCPD、SOAP 预检，以及同端口 `NVA/1.0` 长连接。
+- NVA 实现覆盖 `Play`、`PlayUrl`、`Pause`、`Resume`、`Seek`、`SetVolume`、`Stop` 和心跳；`Play` 使用手机下发的账号授权参数请求 Bilibili TV 播放地址。
+- 抖音没有公开、稳定的官方私有投屏协议资料，因此不伪造专有能力；它继续使用标准 DLNA MediaRenderer 路径。真实 App 版本是否额外过滤设备仍以现场请求为准。

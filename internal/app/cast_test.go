@@ -276,16 +276,17 @@ func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
 	}
 	for _, required := range []string{
 		`xmlns:dlna="urn:schemas-dlna-org:device-1-0"`,
-		"<deviceType>urn:schemas-upnp-org:device:MediaRenderer:2</deviceType>",
+		"<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>",
 		"<modelDescription>CAATV DLNA Digital Media Renderer</modelDescription>",
 		"<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>",
 		"<presentationURL>/cast</presentationURL>",
 		"<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>",
-		"<serviceType>urn:schemas-upnp-org:service:AVTransport:2</serviceType>",
 		"<serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>",
-		"<serviceType>urn:schemas-upnp-org:service:RenderingControl:2</serviceType>",
 		"<serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>",
-		"<serviceType>urn:schemas-upnp-org:service:ConnectionManager:2</serviceType>",
+		"<serviceType>urn:app-bilibili-com:service:NirvanaControl:3</serviceType>",
+		"<SCPDURL>/dlna/NirvanaControl.xml</SCPDURL>",
+		"<X_brandName>CAATV</X_brandName>",
+		"<capability>254</capability>",
 		"<mimetype>image/png</mimetype>",
 		"<url>/dlna/icon.png</url>",
 		"<width>120</width>",
@@ -311,7 +312,7 @@ func TestDLNAConnectionManagerProtocolInfo(t *testing.T) {
 		t.Fatalf("SSDP should support ConnectionManager search target")
 	}
 	if !supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:2") || supportsSSDPType("urn:schemas-upnp-org:service:ConnectionManager:3") {
-		t.Fatalf("SSDP should support ConnectionManager v2 but not overclaim v3")
+		t.Fatalf("SSDP compatibility response should support ConnectionManager v2 but not overclaim v3")
 	}
 	if !supportsSSDPType(msMediaReceiverRegistrarType) {
 		t.Fatalf("SSDP should support Microsoft MediaReceiverRegistrar search target")
@@ -2333,10 +2334,10 @@ func assertCastCompatibilityInfo(t *testing.T, application *App, info CastCompat
 	if info.DIALDescriptionURL != application.primaryURL+"/dial/description.xml" || info.DIALAppURL != application.primaryURL+"/dial/apps/CAATV" {
 		t.Fatalf("unexpected DIAL URLs: %+v", info)
 	}
-	if !stringSliceContains(info.Services, "MediaRenderer") || !stringSliceContains(info.Services, "DIAL") {
+	if !stringSliceContains(info.Services, "MediaRenderer") || !stringSliceContains(info.Services, "Bilibili NirvanaControl / NVA") || !stringSliceContains(info.Services, "DIAL") {
 		t.Fatalf("missing advertised services: %+v", info.Services)
 	}
-	if !castRouteExists(info.Routes, "caatv-cast") || !castRouteExists(info.Routes, "browser-helper") || !castRouteExists(info.Routes, "dlna") || !castRouteExists(info.Routes, "dial") {
+	if !castRouteExists(info.Routes, "caatv-cast") || !castRouteExists(info.Routes, "browser-helper") || !castRouteExists(info.Routes, "dlna") || !castRouteExists(info.Routes, "bilibili-nva") || !castRouteExists(info.Routes, "dial") {
 		t.Fatalf("missing cast compatibility routes: %+v", info.Routes)
 	}
 	if info.LastSSDPSearch == nil || info.LastSSDPSearch.ST != "ssdp:all" || !info.LastSSDPSearch.Matched || info.LastSSDPSearch.Responses == 0 || info.LastSSDPSearch.RemoteAddr == "" {

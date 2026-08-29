@@ -9933,6 +9933,10 @@ function castCompatibilityRows(info) {
   const recentHTTP = Array.isArray(info.recentDLNAHTTPRequests) ? info.recentDLNAHTTPRequests : [];
   const externalSearches = recentSearches.filter((item) => !item.local);
   const externalHTTP = recentHTTP.filter((item) => !item.local);
+  const externalDIALSearches = externalSearches.filter((item) => item.st === "urn:dial-multiscreen-org:service:dial:1");
+  const externalDLNASearches = externalSearches.filter((item) => item.st !== "urn:dial-multiscreen-org:service:dial:1");
+  const externalDIALHTTP = externalHTTP.filter((item) => String(item.path || "").startsWith("/dial/"));
+  const externalDLNAHTTP = externalHTTP.filter((item) => !String(item.path || "").startsWith("/dial/"));
   const lastAnnounce = info.lastSSDPAnnounce || null;
   return [
     ...castCompatibilityRouteRows(routes),

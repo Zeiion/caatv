@@ -75,10 +75,10 @@ type App struct {
 	castBackStack          []CastQueueItem
 	castReceiverRelaunchAt time.Time
 	browserMu              sync.RWMutex
-	browserSource  BrowserSource
-	browserCommand BrowserCommand
-	dlnaUUID       string
-	dialUUID       string
+	browserSource          BrowserSource
+	browserCommand         BrowserCommand
+	dlnaUUID               string
+	dialUUID               string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -577,6 +577,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/dlna/renderingcontrol.xml", a.handleDLNARenderingControlSCPD)
 	mux.HandleFunc("/dlna/connectionmanager.xml", a.handleDLNAConnectionManagerSCPD)
 	mux.HandleFunc("/dlna/x-ms-mediareceiverregistrar.xml", a.handleDLNAMediaReceiverRegistrarSCPD)
+	mux.HandleFunc("/dlna/NirvanaControl.xml", a.handleNVASCPD)
 	mux.HandleFunc("/dlna/control/avtransport", a.handleDLNAAVTransportControl)
 	mux.HandleFunc("/dlna/control/renderingcontrol", a.handleDLNARenderingControl)
 	mux.HandleFunc("/dlna/control/connectionmanager", a.handleDLNAConnectionManager)
@@ -585,6 +586,9 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/dlna/event/renderingcontrol", a.handleDLNAEvent("RenderingControl"))
 	mux.HandleFunc("/dlna/event/connectionmanager", a.handleDLNAEvent("ConnectionManager"))
 	mux.HandleFunc("/dlna/event/x-ms-mediareceiverregistrar", a.handleDLNAEvent(msMediaReceiverRegistrarName))
+	mux.HandleFunc("/NirvanaControl/action", a.handleNVAControl)
+	mux.HandleFunc("/NirvanaControl/event", a.handleNVAEvent)
+	mux.HandleFunc("/projection", a.handleNVAProjection)
 	mux.HandleFunc("/dial/description.xml", a.handleDIALDescription)
 	mux.HandleFunc("/dial/apps", a.handleDIALApps)
 	mux.HandleFunc("/dial/apps/", a.handleDIALApp)

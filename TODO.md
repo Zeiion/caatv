@@ -433,3 +433,13 @@
 - [x] 陀螺仪空鼠 H5 实验模式
 - [ ] 连续远程桌面串流
 - [ ] 原生移动端直发 Wake-on-LAN
+## 2026-08-29 手机 Bilibili / 抖音投屏兼容
+
+- [x] 修复 Cast 兼容面板 `externalDLNASearches is not defined` 运行时异常
+- [x] 根据手机 `Platinum/1.0.5.13` 现场请求确认：SSDP 与描述拉取已通，失败点在控制端兼容筛选 / 哔哩必连能力缺失
+- [x] 将设备描述收敛为手机 App 兼容性最高的标准 `MediaRenderer:1`，去掉重复 v2 service 声明
+- [x] 增加哔哩必连 NirvanaControl 服务描述、SOAP 预检与 NVA/1.0 长连接握手
+- [x] 增加 NVA 二进制播放、暂停、恢复、拖动、音量与停止命令，并支持 Bilibili TV 取流
+- [x] 增加 NVA listener / frame codec / 服务描述与直链播放自动化测试
+- [x] 重新构建 NSIS、覆盖安装并启动正式桌面端
+- [ ] 用真实手机分别复核 Bilibili 与抖音设备列表、下发播放与电脑端出画

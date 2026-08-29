@@ -759,3 +759,54 @@ npm run tauri:build
 | 发现能力 | 通过；`ssdpAvailable=true`、`dialAvailable=true`，TCP 4545 在 `::` 监听。 |
 | 桌面界面 | 通过；Computer Use 读取到“本地服务已就绪，桌面视图已加载”，显示器枚举、Cast 接收页、DLNA / DIAL、Bonjour 均为正常。 |
 | 安全中心最终复核 | 待完成；第一次启动产生的 Windows 安全中心窗口在停止应用后仍由系统保留。按安全约束不自动操作安全中心，需要用户手动点“取消”，随后再重启确认新程序规则是否阻止新的提示。 |
+## 2026-08-29 手机 Bilibili / 抖音原生投屏兼容修复
+
+问题与现场证据：
+
+- Cast 兼容面板报 `externalDLNASearches is not defined`。原因是 `castCompatibilityRows()` 使用四个外部流量分类变量，却只在报告文本函数中声明。
+- 正式 sidecar 的兼容 API 保留了来自手机 `192.168.1.14` 的真实记录：User-Agent 为 `Linux/3.0.0 UPnP/1.0 Platinum/1.0.5.13`，先发送 `ST: upnp:rootdevice`，再读取 `/dlna/description.xml`、AVTransport、RenderingControl、ConnectionManager 和 Microsoft registrar SCPD，但没有发送 `SetAVTransportURI`。
+- 结论：SSDP 响应和局域网 HTTP 已经到达手机；失败发生在手机读取描述后的接收端筛选 / Bilibili 私有能力阶段。
+
+实现：
+
+- 补齐前端四个外部 DLNA / DIAL 搜索与 HTTP 分类变量，并把 PWA cache 升到 `caatv-shell-v23`。
+- DLNA description 收敛为 `MediaRenderer:1` 和单组 v1 服务，保留 ConnectionManager、Microsoft registrar、DLNA profile/icon 和标准 AVTransport SOAP。
+- 新增 Bilibili `NirvanaControl:3` 服务描述、`GetAppInfo` 等 SOAP 预检、`NVA/1.0` 请求行适配与长连接握手。
+- 新增 NVA 二进制帧解析、响应、心跳、播放状态通知，以及 Play / PlayUrl / Pause / Resume / Seek / SetVolume / Stop；Play 根据手机下发的授权参数调用 Bilibili TV 取流接口，再交给现有 CAATV Cast receiver 播放。
+- 兼容 API 新增 `Bilibili NirvanaControl / NVA` 服务和 `bilibili-nva` 技术路线，便于手机端诊断页直接确认能力已进入正式版本。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui\static\assets\app.js
+node --check ui\static\sw.js
+go test ./...
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| JavaScript 语法 | 通过；`app.js` 和 `sw.js` 均通过 `node --check` |
+| Go 全量回归 | 通过；`cmd/caatv-server`、`internal/app`、`internal/control` 全部通过 |
+| NVA 自动化 | 通过；覆盖服务/SOAP、直链、帧 codec 和真实 TCP listener 上的 `SETUP /projection NVA/1.0` |
+| NSIS 构建 | 通过；最终 release 编译 18.40s；安装包 7,761,469 bytes，生成时间 `2026-08-29 12:44:34` |
+| 覆盖安装 / 启动 | 通过；正式进程来自 `C:\Program Files\CAATV Desktop`，sidecar 来自稳定 AppData 路径 |
+| sidecar 一致性 | 通过；打包输入与已安装文件 SHA-256 均为 `1FFE3ED19AD8E0272B3D9FB3AD691605642388A8BAC3076CD114A908826515D3` |
+| 正式 HTTP / 发现 | 通过；`/desktop` HTTP 200，`ssdpAvailable=true`、`dialAvailable=true` |
+| 正式 DLNA description | 通过；包含 `MediaRenderer:1`、CAATV/Bilibili 能力字段和 `NirvanaControl:3`，不再重复声明 AVTransport v2 |
+| 正式 NVA 原始握手 | 通过；返回 `NVA/1.0 200 OK`，Session 原样返回，模拟 Pause counter=7 收到 `C0 00 00 00 00 07` ACK |
+| 前端修复进入安装版 | 通过；已安装 `/assets/app.js` 中两处函数各自都有四个外部流量变量声明，`sw.js` 为 v23 |
+| 浏览器实际渲染 | 通过；首次打开命中旧 v22 Service Worker 缓存并复现旧报错，刷新一次切换到 v23 后兼容面板完整显示 DLNA、哔哩必连 NVA、DIAL，浏览器 error 日志为 0 |
+| 45 秒真实流量观察 | 未收到新的外部手机请求；窗口内 DLNA / ssdp:all / DIAL / HTTP 均为 0，因此不能把“真实 Bilibili 和抖音都已出画”标成通过 |
+
+边界：
+
+- Bilibili 会员清晰度和可播放性仍受手机账号授权、视频版权区域及 Bilibili TV 取流接口约束。
+- 抖音继续走标准 DLNA；由于没有公开稳定的官方专有接收协议，最终兼容性需要用户在当前手机 App 版本上点一次投屏，用新日志判断它是否发送 `SetAVTransportURI`。
+- 观察窗口没有手机流量不是服务端失败证据；正式端已保持运行，下一次手机点击投屏会继续记录在 `/api/cast/compatibility`。
+- 已安装过旧 PWA 的手机可能在升级后的第一次打开仍命中 v22 静态缓存；刷新页面或完全关闭后重开一次即可切到 v23，之后不再出现 `externalDLNASearches` 报错。
