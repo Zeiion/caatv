@@ -1,5 +1,38 @@
 # CAATV Results
 
+## 2026-08-29 PowerShell 后台执行无闪窗
+
+实现内容：
+
+- 定位到闪烁来源不是 PowerShell 自身异常，而是 CAATV 的媒体会话、应用声音路由、屏幕预览、文字输入、亮度调整等后台路径周期性启动 `powershell.exe`，桌面 GUI 进程没有控制台时会短暂创建可见窗口。
+- 新增统一 Windows PowerShell 启动器，同时设置 `HideWindow` 和 Windows `CREATE_NO_WINDOW`；调用仍保留标准输出、错误输出、超时取消和显式 WinForms 窗口能力。
+- Tailwind 开发监听器与 CAATV 后台服务的 `Start-Process` 增加 `-WindowStyle Hidden`。主动打开 Host Console 浏览器以及“识别显示器”的编号浮层继续可见。
+- 增加启动参数与无窗口标志回归测试，并以真实双输出设备完成应用音频枚举、临时提示音路由及恢复验证。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -count=1 -p 1 ./...
+go build ./cmd/caatv-server
+$tokens = $null; $errors = $null
+[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts\caatv.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+$env:CAATV_AUDIO_ROUTING_INTEGRATION='1'
+$env:CAATV_AUDIO_ROUTING_ROUTE_INTEGRATION='1'
+go test -count=1 -run TestAudioRoutingLiveEnumeration -v ./internal/control
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| PowerShell 无窗口合约 | 通过；统一启动器同时断言 `HideWindow=true` 和 `CREATE_NO_WINDOW`，所有运行时 PowerShell 路径均改用该启动器 |
+| 后台启动脚本 | 通过；Tailwind watcher 与 CAATV server 均使用 `-WindowStyle Hidden`，`caatv.ps1` PowerShell AST 解析无错误 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.298s、`internal/app` 2.261s、`internal/control` 0.248s、`internal/store` 0.243s |
+| Go 发布构建 | 通过；`go build ./cmd/caatv-server` 成功 |
+| 真实音频路由 | 通过；识别 2 个输出设备、3 个活动应用，隔离提示音进程的路由写入与恢复共 3.09s，测试进程随后退出 |
+| 工作树检查 | 通过；`git diff --check` 无空白错误，只有 Windows 工作树既有的 LF→CRLF 提示 |
+
+边界：Codex 应用内折叠 / 展开的命令执行卡片属于 Codex 界面反馈，本修改只消除 Windows 桌面上实际弹出或闪烁的 PowerShell 黑窗。
+
 ## 2026-06-05 Cast receiver embedding and auto-advance
 
 Scope:
@@ -1761,3 +1794,41 @@ npm run tauri:build
 | 安装版缓存与最终状态 | `/remote`、`/desktop`、`/host`、Service Worker 均为 v57；最终 Chrome `playing` 100%、PlayBridge `paused` 100%、恢复计数 0 |
 
 详细语义、安全边界和后续功能候选见 `exp/media-volume-focus-2026-08-29.md`。
+
+## 2026-08-29 可解释自动播放规则与 v59 安装
+
+实现内容：
+
+- 新增结构化 `AutomaticAction`，把浏览器助手实际改变的倍速 / 字幕与 Windows 自动移屏 / 播放器全屏合并为同一条站点规则记录；保存实际效果、触发原因、时间和部分失败，内存最多 12 条。
+- 助手回执必须匹配当前规则站点及精确 `updatedAt`；只有页面状态确实改变才发送，普通心跳不会制造“已完成”假记录。未配对远程端不接收网页操作历史。
+- Windows 自动化返回逐步效果；已经移屏但全屏失败会显示“部分完成”，相同规则后续成功可清除旧错误并补齐效果。
+- Remote、Desktop 和 Host 只在现有播放设置内显示最近两条。五分钟内的摘要提示“刚刚自动调整 / 自动设置未完成”；纯黑配色和既有信息层级不变。
+- Host 长应用标题与长日志路径改为可收缩、任意长 token 换行，修复 375px 下页面被撑宽；后台 PowerShell 统一使用 `HideWindow`，减少桌面壳运行时控制台闪窗。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestPlaybackRuleAPIAndBrowserHelperResponse|TestPlaybackRuleAutomationMovesAndFullscreensMatchingWindow|TestAutomaticActionMergesPageAndWindowEffectsAndPreservesPartialFailure' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 自动操作定向测试 | 3 组通过，0.163s；覆盖助手真实回执、移屏 / 全屏效果、同规则合并、部分失败保留与后续成功清错 |
+| Go 全量回归 | 通过；`cmd/caatv-server`、`internal/app`、`internal/control`、`internal/store` 全绿；后台 PowerShell 隐藏窗口合约一并通过 |
+| CSS 与前端契约 | Tailwind 0.994s；23 组通过，App 13、浏览器来源 4、Remote 62、Desktop 39、Host 30、Helper 10 项，三份主 JavaScript 语法通过 |
+| Remote 375×812 | 纯黑 `rgb(11, 11, 12)`；最近自动操作显示“倍速设为 1.25× · 开启字幕 / 根据 Bilibili 的本站默认”，文档 360 / 360，无横向溢出，播放设置控件最小 44px |
+| Remote 812×375 | v59、纯黑；文档 797 / 797，无横向溢出；记录区域 610×96px，播放设置控件最小 44px |
+| Desktop 1280×720 | v59、纯黑 `rgb(11, 11, 12)`；文档 1265 / 1265；记录区域 835×98px，播放设置控件最小 44px |
+| Host 375×812 | v59；长应用标题与日志路径修复后文档 360 / 360；记录区域 307×111px，播放设置控件最小 44px |
+| Tauri release | 最终 Rust release 19.28s；NSIS 8,162,017 bytes，SHA-256 `549A5CAFB6DA4D664C7A5E8948BAFAFEEBA2A4B79D33AE0E090B4ED9D6BC4646` |
+| 静默覆盖安装 | 先精确停止旧桌面壳与 sidecar，再静默覆盖；退出码 0，3.54s；桌面壳 PID 127588、sidecar PID 150840；TCP 4545 / 46899 均正常监听 |
+| 已安装 sidecar | 13,960,704 bytes；SHA-256 `54EE349F6D06863EC9C098834F6D2F8D05F521A1EEB980386C684B8C6B0110B1`，与打包输入一致 |
+| 安装版资源 / 能力 | `/remote`、`/desktop`、`/host`、Service Worker 均为 v59；Host API 返回 `executor=windows`、`fcastAvailable=true`、mpv 可用 |
+
+详细交互语义、撤销边界和后续规则冲突方向见 `exp/explainable-playback-automation-2026-08-29.md`。

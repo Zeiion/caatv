@@ -1899,7 +1899,8 @@ function createHostBrowserSourceItem(source, candidates) {
   const details = document.createElement("details");
   details.className = "host-browser-player-settings";
   const summary = document.createElement("summary");
-  summary.textContent = `播放设置 · ${meta || "网页播放器"}`;
+  const automationHint = hostRecentAutomaticActionHint(source);
+  summary.textContent = `播放设置 · ${[meta || "网页播放器", automationHint].filter(Boolean).join(" · ")}`;
   details.appendChild(summary);
 
   const actions = document.createElement("div");
@@ -1921,6 +1922,8 @@ function createHostBrowserSourceItem(source, candidates) {
   });
   details.appendChild(actions);
   details.appendChild(createHostBrowserVolume(source));
+  const automaticActions = createHostPlaybackAutomaticActions(source);
+  if (automaticActions) details.appendChild(automaticActions);
   details.appendChild(createHostPlaybackRuleForm(source));
   item.appendChild(details);
   return item;
@@ -1974,6 +1977,48 @@ function hostPlaybackSiteKey(source = {}) {
 function hostPlaybackRuleForSource(source) {
   const site = hostPlaybackSiteKey(source);
   return (lastHostInfo?.playbackRules || []).find((rule) => rule.site === site) || null;
+}
+
+function hostAutomaticActionsForSource(source) {
+  const site = hostPlaybackSiteKey(source);
+  return site ? (lastHostInfo?.automaticActions || []).filter((action) => action.site === site) : [];
+}
+
+function hostRecentAutomaticActionHint(source) {
+  const action = hostAutomaticActionsForSource(source)[0];
+  const at = new Date(action?.at || 0).getTime();
+  if (!at || Date.now() - at > 5 * 60 * 1000) return "";
+  return action.error ? "自动设置未完成" : "刚刚自动调整";
+}
+
+function createHostPlaybackAutomaticActions(source) {
+  const actions = hostAutomaticActionsForSource(source).slice(0, 2);
+  if (!actions.length) return null;
+  const section = document.createElement("section");
+  section.className = "host-playback-automation";
+  section.setAttribute("aria-label", "最近自动操作");
+  const head = document.createElement("div");
+  head.className = "host-playback-automation-head";
+  const title = document.createElement("strong");
+  title.textContent = "最近自动操作";
+  const time = document.createElement("span");
+  time.textContent = formatTime(actions[0].at);
+  head.append(title, time);
+  section.appendChild(head);
+  actions.forEach((action) => {
+    const effects = Array.isArray(action.effects) ? action.effects.filter(Boolean) : [];
+    const item = document.createElement("div");
+    item.className = "host-playback-automation-item";
+    const status = document.createElement("span");
+    status.textContent = action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
+    const summary = document.createElement("strong");
+    summary.textContent = effects.length ? effects.join(" · ") : action.error || "没有改变当前播放";
+    const detail = document.createElement("small");
+    detail.textContent = [action.reason, action.error && effects.length ? action.error : ""].filter(Boolean).join(" · ");
+    item.append(status, summary, detail);
+    section.appendChild(item);
+  });
+  return section;
 }
 
 function createHostPlaybackRuleForm(source) {

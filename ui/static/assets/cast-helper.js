@@ -30,6 +30,7 @@
   const maxCandidates = 32;
   const mediaURLPattern = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|flac|m3u8|mpd)(\?|#|$)/i;
   let candidateSnapshotCount = 0;
+  let pendingRuleApplication = null;
 
   const add = (rawURL, element, hint = {}) => {
     try {
@@ -61,6 +62,7 @@
 
   async function reportSource(announce) {
     collectCandidateSnapshot();
+    const reportedRuleApplication = pendingRuleApplication;
     const body = JSON.stringify({
       url: location.href,
       pageId: pageID,
@@ -68,6 +70,7 @@
       source: "CAATV Helper",
       player: getPlayerState(),
       candidates,
+      ...(reportedRuleApplication ? { ruleApplication: reportedRuleApplication } : {}),
     });
     const response = await requestWithEndpointFallback((target) => fetch(target, {
       method: "POST",
@@ -76,8 +79,12 @@
       body,
     }));
     const data = await response.json().catch(() => ({}));
+    if (reportedRuleApplication && pendingRuleApplication === reportedRuleApplication) {
+      pendingRuleApplication = null;
+    }
     if (data?.playbackRule) {
-      applyPlaybackRule(data.playbackRule);
+      const application = applyPlaybackRule(data.playbackRule);
+      if (application) pendingRuleApplication = application;
     }
     if (announce) {
       notify(`CAATV 已上报：${candidates.length} 个候选`);
@@ -510,21 +517,30 @@
   function applyPlaybackRule(rule) {
     const element = bestMediaElement();
     if (!element) {
-      return;
+      return null;
     }
+    const application = {
+      site: cleanText(rule.site).toLowerCase(),
+      ruleUpdatedAt: rule.updatedAt,
+    };
+    let changed = false;
     const rate = Number(rule.playbackRate || 0);
     if (Number.isFinite(rate) && rate >= 0.25 && rate <= 4 && Math.abs(finitePlaybackRate(element.playbackRate) - rate) > 0.01) {
       setPlaybackRate(element, rate);
+      application.playbackRate = rate;
+      changed = true;
     }
     const desiredCaptions = cleanText(rule.captions).toLowerCase();
     if (desiredCaptions !== "on" && desiredCaptions !== "off") {
-      return;
+      return changed && application.site && application.ruleUpdatedAt ? application : null;
     }
     const captions = captionState(element);
     const shouldEnable = desiredCaptions === "on";
-    if (captions.available && captions.enabled !== shouldEnable) {
-      toggleCaptions(element);
+    if (captions.available && captions.enabled !== shouldEnable && toggleCaptions(element)) {
+      application.captions = desiredCaptions;
+      changed = true;
     }
+    return changed && application.site && application.ruleUpdatedAt ? application : null;
   }
 
   function samePageURL(left, right) {

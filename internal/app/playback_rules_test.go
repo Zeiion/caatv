@@ -43,6 +43,22 @@ func TestPlaybackRuleAPIAndBrowserHelperResponse(t *testing.T) {
 		t.Fatalf("unexpected helper rule: %+v", response.PlaybackRule)
 	}
 
+	acknowledged := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url":    "https://m.bilibili.com/video/BV1rule",
+		"pageId": "page-rule",
+		"title":  "Rule Video - Bilibili",
+		"player": map[string]any{"present": true, "status": "paused", "playbackRate": 1.25, "captionsAvailable": true, "captionsEnabled": true},
+		"ruleApplication": map[string]any{
+			"site":          response.PlaybackRule.Site,
+			"ruleUpdatedAt": response.PlaybackRule.UpdatedAt,
+			"playbackRate":  response.PlaybackRule.PlaybackRate,
+			"captions":      response.PlaybackRule.Captions,
+		},
+	})
+	if acknowledged.Code != http.StatusOK {
+		t.Fatalf("browser rule acknowledgement status=%d body=%s", acknowledged.Code, acknowledged.Body.String())
+	}
+
 	device, err := application.store.PairDevice("Rule Phone")
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +68,13 @@ func TestPlaybackRuleAPIAndBrowserHelperResponse(t *testing.T) {
 	decodeCastTestJSON(t, bootstrap.Body, &info)
 	if len(info.PlaybackRules) != 1 || info.PlaybackRules[0].Site != "bilibili.com" {
 		t.Fatalf("playback rules missing from bootstrap: %+v", info.PlaybackRules)
+	}
+	if len(info.AutomaticActions) != 1 {
+		t.Fatalf("automatic actions = %+v, want one", info.AutomaticActions)
+	}
+	action := info.AutomaticActions[0]
+	if action.Site != "bilibili.com" || action.Reason != "根据 Bilibili 的本站默认" || len(action.Effects) != 2 || action.Effects[0] != "倍速设为 1.25×" || action.Effects[1] != "开启字幕" {
+		t.Fatalf("unexpected automatic action: %+v", action)
 	}
 }
 
@@ -63,8 +86,39 @@ func TestPlaybackRuleAutomationMovesAndFullscreensMatchingWindow(t *testing.T) {
 	source := BrowserSource{URL: "https://www.bilibili.com/video/BV1rule", PageID: "page-rule", Title: "Rule Video - Bilibili", Player: &BrowserPlayerState{Present: true, Status: "playing"}, UpdatedAt: time.Now()}
 	rule := store.PlaybackRule{Site: "bilibili.com", Label: "Bilibili", TargetDisplayID: "display-2", AutoFullscreen: true, UpdatedAt: time.Now()}
 
-	if err := application.applyBrowserRuleAutomation(context.Background(), source, rule); err != nil {
+	effects, err := application.applyBrowserRuleAutomation(context.Background(), source, rule)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if len(effects) != 2 || effects[0] != "移到 E2" || effects[1] != "进入播放器全屏" {
+		t.Fatalf("automation effects = %v", effects)
+	}
 	executor.assertCalls(t, []string{"move-window:42:display-2", "focus:42", "key:f"})
+}
+
+func TestAutomaticActionMergesPageAndWindowEffectsAndPreservesPartialFailure(t *testing.T) {
+	application := newMacroTestApp(t, &recordingExecutor{})
+	now := time.Now()
+	source := BrowserSource{URL: "https://www.bilibili.com/video/BV1merge", PageID: "page-merge", Title: "Merge Video"}
+	rule := store.PlaybackRule{Site: "bilibili.com", Label: "Bilibili", PlaybackRate: 1.5, TargetDisplayID: "display-2", AutoFullscreen: true, UpdatedAt: now}
+
+	application.recordAutomaticWindowResult(source, rule, nil, nil)
+	if actions := application.listAutomaticActions(); len(actions) != 0 {
+		t.Fatalf("empty successful automation must not create history: %+v", actions)
+	}
+	application.recordBrowserRuleApplication(source, &rule, &BrowserRuleApplication{Site: rule.Site, RuleUpdatedAt: now, PlaybackRate: 1.5})
+	application.recordAutomaticWindowResult(source, rule, []string{"移到 E2"}, context.DeadlineExceeded)
+	actions := application.listAutomaticActions()
+	if len(actions) != 1 {
+		t.Fatalf("actions = %+v, want one merged entry", actions)
+	}
+	if len(actions[0].Effects) != 2 || actions[0].Effects[0] != "倍速设为 1.5×" || actions[0].Effects[1] != "移到 E2" || actions[0].Error == "" {
+		t.Fatalf("merged action = %+v", actions[0])
+	}
+
+	application.recordAutomaticWindowResult(source, rule, []string{"移到 E2", "进入播放器全屏"}, nil)
+	actions = application.listAutomaticActions()
+	if len(actions) != 1 || len(actions[0].Effects) != 3 || actions[0].Error != "" {
+		t.Fatalf("recovered action = %+v", actions)
+	}
 }

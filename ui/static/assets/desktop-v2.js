@@ -72,6 +72,36 @@
     return (state.data?.playbackRules || []).find((rule) => rule.site === site) || null;
   }
 
+  function desktopAutomaticActionTime(value) {
+    const date = new Date(value || 0);
+    if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return "刚刚";
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function desktopAutomaticActionsForSource(source = {}) {
+    const site = playbackSiteKey(source);
+    return site ? (state.data?.automaticActions || []).filter((action) => action.site === site) : [];
+  }
+
+  function desktopRecentAutomaticActionHint(source = {}) {
+    const action = desktopAutomaticActionsForSource(source)[0];
+    const at = new Date(action?.at || 0).getTime();
+    if (!at || Date.now() - at > 5 * 60 * 1000) return "";
+    return action.error ? "自动设置未完成" : "刚刚自动调整";
+  }
+
+  function desktopPlaybackAutomaticActionsHTML(source = {}) {
+    const actions = desktopAutomaticActionsForSource(source).slice(0, 2);
+    if (!actions.length) return "";
+    return `<section class="desktop-playback-automation" aria-label="最近自动操作"><div class="desktop-automation-head"><strong>最近自动操作</strong><small>${escapeHTML(desktopAutomaticActionTime(actions[0].at))}</small></div>${actions.map((action) => {
+      const effects = Array.isArray(action.effects) ? action.effects.filter(Boolean) : [];
+      const stateLabel = action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
+      const summary = effects.length ? effects.join(" · ") : action.error || "没有改变当前播放";
+      const detail = [action.reason, action.error && effects.length ? action.error : ""].filter(Boolean).join(" · ");
+      return `<div class="desktop-automation-item"><span>${escapeHTML(stateLabel)}</span><strong>${escapeHTML(summary)}</strong><small>${escapeHTML(detail)}</small></div>`;
+    }).join("")}</section>`;
+  }
+
   function desktopPlaybackRuleEditorHTML(source = {}) {
     const rule = playbackRuleForSource(source);
     const player = source.player || {};
@@ -92,11 +122,11 @@
     const { source, player } = info;
     const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
     const rateLabel = `${Number(rate.toFixed(2))}×`;
-    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", desktopRecentAutomaticActionHint(source)].filter(Boolean).join(" · ");
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_captions_toggle" data-desktop-target-id="${target}">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_quality_menu" data-desktop-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button>${captions}${quality}</div>${desktopSourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${desktopPlaybackRuleEditorHTML(source)}</details>`;
+    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button>${captions}${quality}</div>${desktopSourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details>`;
   }
 
   function mediaSessionLabel(session = {}) {
@@ -253,7 +283,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.automaticActions, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -388,7 +418,8 @@
       const target = escapeHTML(source.pageId);
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${rule ? " · 已启用" : ""}</summary>${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      const automationHint = desktopRecentAutomaticActionHint(source);
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${automationHint ? ` · ${escapeHTML(automationHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 

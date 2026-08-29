@@ -101,6 +101,14 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-rule-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .desktop-rule-actions button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
 .desktop-rule-actions button.primary-video-action { background: var(--primary); color: var(--primary-ink); }
+.desktop-playback-automation { margin-top: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,.025); }
+.desktop-automation-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
+.desktop-automation-head small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.desktop-automation-item { min-width: 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 2px 9px; padding: 7px 0; border-top: 1px solid var(--border); }
+.desktop-automation-head + .desktop-automation-item { border-top: 0; }
+.desktop-automation-item > span { color: var(--primary); font-size: 11px; font-weight: 700; }
+.desktop-automation-item > strong { min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.desktop-automation-item > small { grid-column: 1 / -1; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .desktop-source-rule { grid-column: 1 / -1; border-top: 1px solid var(--border); }
 .desktop-source-rule > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 700; list-style: none; }
 .desktop-source-rule > summary::-webkit-details-marker { display: none; }

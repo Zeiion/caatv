@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -148,45 +149,171 @@ func (a *App) scheduleBrowserRuleAutomation(source BrowserSource, rule store.Pla
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		if err := a.applyBrowserRuleAutomation(ctx, source, rule); err != nil {
+		effects, err := a.applyBrowserRuleAutomation(ctx, source, rule)
+		if err != nil {
 			a.browserAutomationMu.Lock()
 			if a.browserAutomationState[source.PageID] == fingerprint {
 				delete(a.browserAutomationState, source.PageID)
 			}
 			a.browserAutomationMu.Unlock()
+			a.recordAutomaticWindowResult(source, rule, effects, err)
+			a.logEvent("自动应用 %s 播放规则失败：%v", rule.Label, err)
 			return
 		}
+		a.recordAutomaticWindowResult(source, rule, effects, nil)
 		a.logEvent("已自动应用 %s 播放规则", rule.Label)
 	}()
 }
 
-func (a *App) applyBrowserRuleAutomation(ctx context.Context, source BrowserSource, rule store.PlaybackRule) error {
+func (a *App) applyBrowserRuleAutomation(ctx context.Context, source BrowserSource, rule store.PlaybackRule) ([]string, error) {
+	effects := []string{}
+	if rule.TargetDisplayID == "" && !rule.AutoFullscreen {
+		return effects, nil
+	}
 	window := control.ForegroundWindowInfo{}
 	if current := a.currentPlaybackSnapshot(); current != nil && browserSourceMatchesWindow(source, current.Window) {
 		window = current.Window
 	} else {
 		foreground, err := a.executor.ForegroundWindow(ctx)
 		if err != nil || !browserSourceMatchesWindow(source, foreground) {
-			return errors.New("播放网页当前不在可定位窗口中")
+			return effects, errors.New("播放网页当前不在可定位窗口中")
 		}
 		window = foreground
 	}
 	targeter, ok := a.executor.(control.WindowTargetExecutor)
 	if !ok {
-		return errors.New("当前平台不支持精确窗口自动化")
+		return effects, errors.New("当前平台不支持精确窗口自动化")
 	}
 	if rule.TargetDisplayID != "" {
 		if err := targeter.MoveWindowToDisplay(ctx, window, rule.TargetDisplayID); err != nil {
-			return err
+			return effects, err
 		}
+		effects = append(effects, playbackDisplayEffect(rule.TargetDisplayID))
 	}
 	if err := targeter.FocusWindow(ctx, window); err != nil {
-		return err
+		return effects, err
 	}
 	if rule.AutoFullscreen {
-		return a.runShortcut(ctx, "video_player_fullscreen")
+		if err := a.runShortcut(ctx, "video_player_fullscreen"); err != nil {
+			return effects, err
+		}
+		effects = append(effects, "进入播放器全屏")
 	}
-	return nil
+	return effects, nil
+}
+
+func playbackDisplayEffect(target string) string {
+	normalized := strings.ToLower(strings.TrimSpace(target))
+	for _, prefix := range []string{"display-", "display", "e"} {
+		if !strings.HasPrefix(normalized, prefix) {
+			continue
+		}
+		if index, err := strconv.Atoi(strings.TrimPrefix(normalized, prefix)); err == nil && index > 0 {
+			return fmt.Sprintf("移到 E%d", index)
+		}
+	}
+	return "移到指定屏幕"
+}
+
+func playbackAutomaticActionID(source BrowserSource, rule store.PlaybackRule) string {
+	pageID := firstNonEmpty(strings.TrimSpace(source.PageID), "page")
+	return fmt.Sprintf("%s:%s:%d", rule.Site, pageID, rule.UpdatedAt.UnixNano())
+}
+
+func (a *App) mergeAutomaticAction(source BrowserSource, rule store.PlaybackRule, effects []string, errorMessage string, replaceError bool) {
+	if len(effects) == 0 && !replaceError {
+		return
+	}
+	action := AutomaticAction{
+		ID:      playbackAutomaticActionID(source, rule),
+		At:      time.Now(),
+		Site:    rule.Site,
+		Label:   firstNonEmpty(strings.TrimSpace(rule.Label), playbackSiteLabel(rule.Site)),
+		PageID:  strings.TrimSpace(source.PageID),
+		Title:   trimBrowserSourceText(source.Title, 120),
+		Reason:  fmt.Sprintf("根据 %s 的本站默认", firstNonEmpty(strings.TrimSpace(rule.Label), playbackSiteLabel(rule.Site))),
+		Effects: []string{},
+	}
+	a.automaticActionMu.Lock()
+	defer a.automaticActionMu.Unlock()
+	for index, existing := range a.automaticActions {
+		if existing.ID != action.ID {
+			continue
+		}
+		action = existing
+		action.At = time.Now()
+		if action.Title == "" {
+			action.Title = trimBrowserSourceText(source.Title, 120)
+		}
+		a.automaticActions = append(a.automaticActions[:index], a.automaticActions[index+1:]...)
+		break
+	}
+	seen := make(map[string]bool, len(action.Effects)+len(effects))
+	for _, effect := range action.Effects {
+		seen[effect] = true
+	}
+	for _, effect := range effects {
+		effect = strings.TrimSpace(effect)
+		if effect == "" || seen[effect] {
+			continue
+		}
+		seen[effect] = true
+		action.Effects = append(action.Effects, effect)
+	}
+	if replaceError {
+		action.Error = trimBrowserSourceText(errorMessage, 180)
+	}
+	a.automaticActions = append([]AutomaticAction{action}, a.automaticActions...)
+	if len(a.automaticActions) > 12 {
+		a.automaticActions = a.automaticActions[:12]
+	}
+}
+
+func (a *App) recordAutomaticWindowResult(source BrowserSource, rule store.PlaybackRule, effects []string, resultErr error) {
+	if len(effects) == 0 && resultErr == nil {
+		return
+	}
+	errorMessage := ""
+	if resultErr != nil {
+		errorMessage = resultErr.Error()
+	}
+	a.mergeAutomaticAction(source, rule, effects, errorMessage, true)
+}
+
+func (a *App) recordBrowserRuleApplication(source BrowserSource, rule *store.PlaybackRule, report *BrowserRuleApplication) {
+	if rule == nil || report == nil || report.Site != rule.Site || !report.RuleUpdatedAt.Equal(rule.UpdatedAt) {
+		return
+	}
+	effects := []string{}
+	if rule.PlaybackRate > 0 && mathAbs(report.PlaybackRate-rule.PlaybackRate) <= 0.01 {
+		effects = append(effects, fmt.Sprintf("倍速设为 %s×", strconv.FormatFloat(rule.PlaybackRate, 'f', -1, 64)))
+	}
+	if (report.Captions == "on" || report.Captions == "off") && report.Captions == rule.Captions {
+		if report.Captions == "on" {
+			effects = append(effects, "开启字幕")
+		} else {
+			effects = append(effects, "关闭字幕")
+		}
+	}
+	a.mergeAutomaticAction(source, *rule, effects, "", false)
+}
+
+func mathAbs(value float64) float64 {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
+func (a *App) listAutomaticActions() []AutomaticAction {
+	a.automaticActionMu.RLock()
+	defer a.automaticActionMu.RUnlock()
+	out := make([]AutomaticAction, len(a.automaticActions))
+	for index, action := range a.automaticActions {
+		out[index] = action
+		out[index].Effects = append([]string(nil), action.Effects...)
+	}
+	return out
 }
 
 func (a *App) clearBrowserAutomationForSite(site string) {

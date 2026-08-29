@@ -39,6 +39,15 @@ includes("internal/app/app.go", [
   "mediaGroupDuckedSnapshot",
   "mediaGroupState",
   "mediaGroupPausedSnapshot",
+  "type AutomaticAction struct",
+  "AutomaticActions",
+]);
+
+includes("internal/app/cast_browser_source.go", [
+  "type BrowserRuleApplication struct",
+  'json:"ruleApplication,omitempty"',
+  "sanitizeBrowserRuleApplication",
+  "recordBrowserRuleApplication",
 ]);
 
 includes("mobile/android/app/src/main/AndroidManifest.xml", [
@@ -111,6 +120,9 @@ includes("ui/static/assets/remote-v2.js", [
   'kind: "browser_player"',
   "data-browser-source-select",
   "function playbackRuleEditorHTML",
+  "function playbackAutomaticActionsHTML",
+  'aria-label="最近自动操作"',
+  "recentAutomaticActionHint",
   'data-playback-rule-form',
   'autoFullscreen',
   "function sourceVolumeHTML",
@@ -159,6 +171,7 @@ includes("ui/static/assets/remote-v2.css", [
   ".watch-mode-nav button",
   "min-width: 44px",
   ".media-group-actions",
+  ".playback-automation",
   'button[aria-pressed="true"]',
   "@media (prefers-reduced-motion: reduce)",
 ]);
@@ -167,8 +180,8 @@ includes("ui/static/index.html", [
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=57',
-  'remote-v2.js?v=57',
+  'remote-v2.css?v=59',
+  'remote-v2.js?v=59',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -186,6 +199,8 @@ includes("ui/static/assets/desktop-v2.js", [
   "function browserSourcesHTML",
   "state.data.browserSources",
   "function desktopPlaybackRuleEditorHTML",
+  "function desktopPlaybackAutomaticActionsHTML",
+  "desktopRecentAutomaticActionHint",
   'data-desktop-playback-rule-form',
   "function desktopSourceVolumeHTML",
   "function desktopMediaSessionTimelineHTML",
@@ -230,6 +245,8 @@ includes("ui/static/assets/host.js", [
   "function createHostBrowserVolume",
   "data.browserSources?.length",
   "function createHostPlaybackRuleForm",
+  "function createHostPlaybackAutomaticActions",
+  "hostRecentAutomaticActionHint",
   '"/api/playback/rules"',
   "function renderHostAudioRouting",
   "function createHostAudioRoutingItem",
@@ -259,6 +276,7 @@ includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
   ".display-head-actions.host-media-group-actions .action-button",
   '.action-button[aria-pressed="true"]',
+  ".host-playback-automation",
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -269,16 +287,18 @@ includes("ui/static/assets/cast-helper.js", [
   "command.pageId",
   "function applyPlaybackRule",
   "data?.playbackRule",
+  "pendingRuleApplication",
+  "ruleApplication: reportedRuleApplication",
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v57',
-  'remote-v2.css?v=57',
-  'remote-v2.js?v=57',
-  'app.css?v=57',
-  'host.js?v=57',
-  'desktop-v2.css?v=57',
-  'desktop-v2.js?v=57',
+  'caatv-shell-v59',
+  'remote-v2.css?v=59',
+  'remote-v2.js?v=59',
+  'app.css?v=59',
+  'host.js?v=59',
+  'desktop-v2.css?v=59',
+  'desktop-v2.js?v=59',
 ]);
 
 const syntax = spawnSync(

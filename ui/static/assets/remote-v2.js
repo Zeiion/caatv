@@ -409,6 +409,36 @@
     return (state.data?.playbackRules || []).find((rule) => rule.site === site) || null;
   }
 
+  function automaticActionTime(value) {
+    const date = new Date(value || 0);
+    if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return "刚刚";
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function automaticActionsForSource(source = {}) {
+    const site = playbackSiteKey(source);
+    return site ? (state.data?.automaticActions || []).filter((action) => action.site === site) : [];
+  }
+
+  function recentAutomaticActionHint(source = {}) {
+    const action = automaticActionsForSource(source)[0];
+    const at = new Date(action?.at || 0).getTime();
+    if (!at || Date.now() - at > 5 * 60 * 1000) return "";
+    return action.error ? "自动设置未完成" : "刚刚自动调整";
+  }
+
+  function playbackAutomaticActionsHTML(source = {}) {
+    const actions = automaticActionsForSource(source).slice(0, 2);
+    if (!actions.length) return "";
+    return `<section class="playback-automation" aria-label="最近自动操作"><div class="playback-automation-head"><strong>最近自动操作</strong><small>${escapeHTML(automaticActionTime(actions[0].at))}</small></div>${actions.map((action) => {
+      const effects = Array.isArray(action.effects) ? action.effects.filter(Boolean) : [];
+      const stateLabel = action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
+      const summary = effects.length ? effects.join(" · ") : action.error || "没有改变当前播放";
+      const detail = [action.reason, action.error && effects.length ? action.error : ""].filter(Boolean).join(" · ");
+      return `<div class="playback-automation-item"><span>${escapeHTML(stateLabel)}</span><strong>${escapeHTML(summary)}</strong><small>${escapeHTML(detail)}</small></div>`;
+    }).join("")}</section>`;
+  }
+
   function playbackRuleEditorHTML(source = {}) {
     const rule = playbackRuleForSource(source);
     const player = source.player || {};
@@ -429,11 +459,11 @@
     const { source, player } = info;
     const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
     const rateLabel = `${Number(rate.toFixed(2))}×`;
-    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", recentAutomaticActionHint(source)].filter(Boolean).join(" · ");
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackRuleEditorHTML(source)}</details>`;
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackAutomaticActionsHTML(source)}${playbackRuleEditorHTML(source)}</details>`;
   }
 
   async function savePlaybackRule(form) {

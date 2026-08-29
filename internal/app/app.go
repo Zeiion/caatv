@@ -64,6 +64,8 @@ type App struct {
 
 	eventMu                sync.Mutex
 	events                 []Event
+	automaticActionMu      sync.RWMutex
+	automaticActions       []AutomaticAction
 	playbackMu             sync.RWMutex
 	currentPlayback        *CurrentPlaybackInfo
 	mediaSessionMu         sync.Mutex
@@ -143,6 +145,22 @@ type App struct {
 type Event struct {
 	At      time.Time `json:"at"`
 	Message string    `json:"message"`
+}
+
+// AutomaticAction is a compact, user-facing explanation of a playback rule
+// that CAATV applied (or tried to apply). It is intentionally separate from
+// the verbose host event log so every controller can explain unexpected
+// movement, fullscreen, speed, and caption changes without exposing logs.
+type AutomaticAction struct {
+	ID      string    `json:"id"`
+	At      time.Time `json:"at"`
+	Site    string    `json:"site"`
+	Label   string    `json:"label"`
+	PageID  string    `json:"pageId,omitempty"`
+	Title   string    `json:"title,omitempty"`
+	Reason  string    `json:"reason"`
+	Effects []string  `json:"effects"`
+	Error   string    `json:"error,omitempty"`
 }
 
 type LogSnapshot struct {
@@ -238,6 +256,7 @@ type bootstrapResponse struct {
 	BrowserSource       *BrowserSource                   `json:"browserSource,omitempty"`
 	BrowserSources      []BrowserSource                  `json:"browserSources,omitempty"`
 	PlaybackRules       []store.PlaybackRule             `json:"playbackRules,omitempty"`
+	AutomaticActions    []AutomaticAction                `json:"automaticActions,omitempty"`
 	CastCompatibility   CastCompatibilityInfo            `json:"castCompatibility"`
 	Discovery           DiscoveryInfo                    `json:"discovery"`
 }
@@ -285,6 +304,7 @@ type hostResponse struct {
 	BrowserSource       *BrowserSource                   `json:"browserSource,omitempty"`
 	BrowserSources      []BrowserSource                  `json:"browserSources,omitempty"`
 	PlaybackRules       []store.PlaybackRule             `json:"playbackRules,omitempty"`
+	AutomaticActions    []AutomaticAction                `json:"automaticActions,omitempty"`
 	CastCompatibility   CastCompatibilityInfo            `json:"castCompatibility"`
 	Discovery           DiscoveryInfo                    `json:"discovery"`
 }
@@ -873,6 +893,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	mediaGroup := MediaGroupState{}
 	audioRouting, audioRoutingError := control.AudioRoutingSnapshot{Devices: []control.AudioDeviceInfo{}, Applications: []control.AudioApplicationInfo{}, Status: "当前平台不支持应用音频路由"}, ""
 	runningApplications, applicationError := []control.RunningApplicationInfo{}, ""
+	automaticActions := []AutomaticAction(nil)
 	wakeTargets := []store.WakeTarget{}
 	wakeAdapters := []WakeAdapter{}
 	files := []SharedFile{}
@@ -889,6 +910,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		audioRouting, audioRoutingError = a.audioRoutingSnapshot(r.Context())
 		runningApplications, applicationError = a.runningApplicationsSnapshot(r.Context())
+		automaticActions = a.listAutomaticActions()
 	}
 
 	resp := bootstrapResponse{
@@ -936,6 +958,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		BrowserSource:       a.currentBrowserSource(),
 		BrowserSources:      a.currentBrowserSources(),
 		PlaybackRules:       a.store.PlaybackRules(),
+		AutomaticActions:    automaticActions,
 		CastCompatibility:   a.currentCastCompatibility(),
 		Discovery:           a.currentDiscovery(),
 	}
@@ -1004,6 +1027,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		BrowserSource:       a.currentBrowserSource(),
 		BrowserSources:      a.currentBrowserSources(),
 		PlaybackRules:       a.store.PlaybackRules(),
+		AutomaticActions:    a.listAutomaticActions(),
 		CastCompatibility:   a.currentCastCompatibility(),
 		Discovery:           a.currentDiscovery(),
 	}

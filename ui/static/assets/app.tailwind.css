@@ -1682,6 +1682,50 @@
     @apply mt-3 border-t border-caa-line pt-3;
   }
 
+  .host-playback-automation {
+    @apply mt-3 rounded-xl border border-caa-line bg-white/[0.025] p-3;
+  }
+
+  .host-playback-automation-head {
+    @apply mb-2 flex min-w-0 items-baseline justify-between gap-3;
+  }
+
+  .host-playback-automation-head span {
+    @apply text-xs tabular-nums text-caa-muted;
+  }
+
+  .host-playback-automation-item {
+    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 border-t border-caa-line py-2;
+  }
+
+  .host-playback-automation-head + .host-playback-automation-item {
+    @apply border-t-0;
+  }
+
+  .host-playback-automation-item > span {
+    @apply text-xs font-semibold text-caa-cool;
+  }
+
+  .host-playback-automation-item > strong {
+    @apply min-w-0 text-xs [overflow-wrap:anywhere];
+  }
+
+  .host-playback-automation-item > small {
+    @apply col-span-2 text-xs leading-relaxed text-caa-muted;
+  }
+
+  .host-log-panel .panel-header > div {
+    @apply min-w-0 overflow-hidden;
+  }
+
+  .host-log-panel .panel-header > .action-button {
+    @apply min-h-11 shrink-0;
+  }
+
+  .host-log-panel #hostLogStatus {
+    @apply min-w-0 [overflow-wrap:anywhere];
+  }
+
   .host-playback-rule-head {
     @apply mb-2 flex min-w-0 items-baseline justify-between gap-3;
   }
@@ -4216,7 +4260,13 @@
   }
 
   .host-application-item {
-    @apply grid gap-3;
+    @apply grid min-w-0 max-w-full gap-3;
+  }
+
+  .host-application-item > strong,
+  .host-application-item > .inline-note,
+  .host-application-actions {
+    @apply min-w-0 max-w-full [overflow-wrap:anywhere];
   }
 
   .host-application-item.is-protected {

@@ -21,13 +21,24 @@ const (
 )
 
 type BrowserSource struct {
-	URL        string                  `json:"url"`
-	PageID     string                  `json:"pageId,omitempty"`
-	Title      string                  `json:"title,omitempty"`
-	Source     string                  `json:"source,omitempty"`
-	Player     *BrowserPlayerState     `json:"player,omitempty"`
-	Candidates []BrowserMediaCandidate `json:"candidates,omitempty"`
-	UpdatedAt  time.Time               `json:"updatedAt"`
+	URL             string                  `json:"url"`
+	PageID          string                  `json:"pageId,omitempty"`
+	Title           string                  `json:"title,omitempty"`
+	Source          string                  `json:"source,omitempty"`
+	Player          *BrowserPlayerState     `json:"player,omitempty"`
+	Candidates      []BrowserMediaCandidate `json:"candidates,omitempty"`
+	RuleApplication *BrowserRuleApplication `json:"ruleApplication,omitempty"`
+	UpdatedAt       time.Time               `json:"updatedAt"`
+}
+
+// BrowserRuleApplication is the browser helper's acknowledgement that it
+// actually changed a page-level setting. The server validates it against the
+// current rule before turning it into a user-visible AutomaticAction.
+type BrowserRuleApplication struct {
+	Site          string    `json:"site"`
+	RuleUpdatedAt time.Time `json:"ruleUpdatedAt"`
+	PlaybackRate  float64   `json:"playbackRate,omitempty"`
+	Captions      string    `json:"captions,omitempty"`
 }
 
 type BrowserPlayerState struct {
@@ -97,6 +108,8 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		ruleApplication := source.RuleApplication
+		source.RuleApplication = nil
 		a.browserMu.Lock()
 		a.browserSource = source
 		if a.browserSources == nil {
@@ -107,6 +120,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.browserMu.Unlock()
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
 		rule := a.playbackRuleForSource(source)
+		a.recordBrowserRuleApplication(source, rule, ruleApplication)
 		if rule != nil {
 			a.scheduleBrowserRuleAutomation(source, *rule)
 		}
@@ -381,6 +395,7 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 		source.Source = "桌面浏览器"
 	}
 	source.Player = sanitizeBrowserPlayerState(input.Player, source.URL)
+	source.RuleApplication = sanitizeBrowserRuleApplication(input.RuleApplication)
 
 	seen := map[string]bool{source.URL: true}
 	for _, candidate := range input.Candidates {
@@ -395,6 +410,25 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 		}
 	}
 	return source, nil
+}
+
+func sanitizeBrowserRuleApplication(input *BrowserRuleApplication) *BrowserRuleApplication {
+	if input == nil || input.RuleUpdatedAt.IsZero() {
+		return nil
+	}
+	application := &BrowserRuleApplication{
+		Site:          normalizePlaybackSite(trimBrowserSourceText(input.Site, 120)),
+		RuleUpdatedAt: input.RuleUpdatedAt,
+		PlaybackRate:  clampBrowserPlaybackRate(input.PlaybackRate),
+		Captions:      strings.ToLower(trimBrowserSourceText(input.Captions, 8)),
+	}
+	if application.Captions != "on" && application.Captions != "off" {
+		application.Captions = ""
+	}
+	if application.Site == "" || (application.PlaybackRate == 0 && application.Captions == "") {
+		return nil
+	}
+	return application
 }
 
 func sanitizeBrowserMediaCandidate(input BrowserMediaCandidate, base string) (BrowserMediaCandidate, bool) {
