@@ -957,3 +957,48 @@ npm run tauri:build
 
 - 浏览器安全模型不允许无用户手势的网页直接调用 Fullscreen API，因此 HTML5 / 网页路径使用桌面 TV Mode 的 F11，而不是依赖 `requestFullscreen()` 假成功。
 - 用户仍可通过手机“全屏”按钮或电脑 F11 退出 / 再次进入全屏；自动全屏只在投屏目标启动时执行一次，不会在暂停、恢复或状态轮询时反复切换。
+
+## 2026-08-29 PlayBridge 式桌面 / 手机交互完全重构
+
+实现内容：
+
+- 参考 PlayBridge 官方 Desktop destinations、动态 Now Playing 和手机 Context / D-pad / Touchpad / Keyboard 模型，重新定义 CAATV 日常信息架构。
+- Desktop 从超长运维面板重写为“接收 / 动态正在播放 / 媒体库 / 设备 / 设置”；高级诊断、显示器、文件和配置继续由 Host Console 承担。
+- 手机端从多套互相冲突的导航重写为“首页 / 遥控 / 投屏 / 更多”；空闲首页只呈现投屏和遥控，播放首页呈现标题、来源、进度、播放、前后项、音量、全屏和停止。
+- 智能遥控根据当前投屏或前台浏览器自动呈现上下文控制；方向键、触控板和键盘成为遥控内部模式。触控板支持移动、单击、双击、双指滚动、长按拖动和右键。
+- 投屏页保留链接立即播放、加入待播、显示器选择、队列、收藏、历史，并补回本地音视频上传播放及 PWA 分享链接 / 多媒体自动投屏。
+- 投屏开始只在 `cast.active` 上升沿跳回首页；轮询不会持续抢走用户当前 tab，也不会在触控板手势中重建节点。
+- Service Worker 升级为 v28：HTML 导航网络优先，V2 CSS / JS 使用 `?v=28` 指纹，解决旧 PWA cache-first 在覆盖安装后回放旧 UI / 旧脚本的问题。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui\static\assets\remote-v2.js
+node --check ui\static\assets\desktop-v2.js
+node --check ui\static\sw.js
+go test ./... -count=1 -timeout 120s
+go run ./cmd/caatv-server -addr 127.0.0.1:4555 -assets-dir ui -data-dir .tmp-ux-v28 -name "CAATV UX v28"
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| JavaScript / Service Worker 语法 | 通过；Remote V2、Desktop V2、sw.js 全部通过 `node --check` |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.309s、`internal/app` 1.384s、`internal/control` 0.190s |
+| Desktop 1440×900 | 通过；接收 hero、配对码、TV Mode 和目的地侧栏在首屏完成，无旧运维面板 |
+| Mobile 390×844 | 通过；配对、空闲首页、智能遥控、投屏和窄屏 Desktop 设备页均无横向溢出 |
+| 浏览器真实交互 | 通过；实际配对、智能识别 Chrome、加入待播、`?panel=cast` 直达和本地文件入口可用，console error 为 0 |
+| 最终 NSIS 构建 | 通过；v28 总墙钟 29.26s，release 编译 19.57s，安装包 8,018,390 bytes |
+| 覆盖安装 / 启动 | 通过；silent install exit 0，3.89s；桌面 PID 80212，sidecar PID 81700 |
+| 安装版资源 | 通过；`/remote` 和 `/desktop` 均引用 v28 指纹资源，`sw.js` 为 `caatv-shell-v28` |
+| 安装版端口 | 通过；正式 sidecar 监听 `[::]:4545` 和 `[::]:46899` |
+| sidecar 一致性 | 通过；打包输入与安装文件 SHA-256 均为 `F2E85263EEEF3337642B7F9E122E84962499EB7093B2BF7292BEF653B99B5022` |
+
+边界与迁移说明：
+
+- 已经被 v25 等旧 Service Worker 控制的某个打开中页面，升级发生的那一刻仍可能保留旧文档；v28 激活后再次打开 / 刷新会使用网络 HTML 和带版本指纹的静态资源，以后的升级不再重复同名资源回放问题。
+- 手机主界面有意不再承载完整文件管理、显示器 DDC、配置迁移和协议诊断；这些能力没有从后端删除，统一在 Host Console 中继续使用。
+- PlayBridge 只作为成熟交互模型参考，CAATV 保留自己的投屏协议、mpv、DLNA / NVA / FCast、多设备协同和 Windows 控制边界。完整设计记录见 `exp/ux-playbridge-refactor-2026-08-29.md`。

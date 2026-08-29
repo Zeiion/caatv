@@ -1,4 +1,4 @@
-const CACHE_NAME = "caatv-shell-v25";
+const CACHE_NAME = "caatv-shell-v28";
 const STATIC_ASSETS = [
   "/",
   "/remote",
@@ -6,10 +6,11 @@ const STATIC_ASSETS = [
   "/desktop",
   "/cast",
   "/manifest.webmanifest",
-  "/assets/app.css",
-  "/assets/app.js",
+  "/assets/remote-v2.css?v=28",
+  "/assets/remote-v2.js?v=28",
   "/assets/host.js",
-  "/assets/desktop.js",
+  "/assets/desktop-v2.css?v=28",
+  "/assets/desktop-v2.js?v=28",
   "/assets/cast.js",
   "/assets/icon.svg"
 ];
@@ -46,9 +47,20 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (event.request.mode === "navigate" && ["/", "/remote"].includes(url.pathname) && url.search) {
+  // HTML must be network-first. A cache-first document kept the entire old
+  // interface alive for one launch after an upgrade, even though the new
+  // service worker and assets were already installed.
+  if (event.request.mode === "navigate") {
     event.respondWith(
-      caches.match(url.pathname).then((cached) => cached || fetch(url.pathname))
+      fetch(event.request).then((response) => {
+        const clone = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        return response;
+      }).catch(() =>
+        caches.match(event.request).then((cached) =>
+          cached || caches.match(url.pathname)
+        )
+      )
     );
     return;
   }

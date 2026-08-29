@@ -1,0 +1,614 @@
+(() => {
+  "use strict";
+
+  const TOKEN_KEY = "caatv.token";
+  const LABEL_KEY = "caatv.deviceLabel";
+  const TAB_KEY = "caatv.v2.tab";
+  const MODE_KEY = "caatv.v2.remoteMode";
+  const HAPTIC_KEY = "caatv.v2.haptics";
+
+  const initialParams = new URLSearchParams(location.search);
+  const state = {
+    data: null,
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    tab: initialParams.get("panel") === "cast" || initialParams.get("cast") || initialParams.get("url")
+      ? "cast"
+      : (localStorage.getItem(TAB_KEY) || "home"),
+    mode: localStorage.getItem(MODE_KEY) || "context",
+    online: true,
+    wasCasting: false,
+    ws: null,
+    haptics: localStorage.getItem(HAPTIC_KEY) !== "off",
+    refreshTimer: 0,
+    initialIntentConsumed: false,
+  };
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
+  })[char]);
+  const shortURL = (value = "") => {
+    try { return new URL(value).hostname.replace(/^www\./, ""); } catch { return value || "未知来源"; }
+  };
+  const formatTime = (seconds) => {
+    if (!Number.isFinite(Number(seconds)) || seconds < 0) return "0:00";
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = String(total % 60).padStart(2, "0");
+    return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+  };
+  const vibrate = (pattern = 8) => {
+    if (state.haptics && navigator.vibrate) navigator.vibrate(pattern);
+  };
+
+  async function request(path, options = {}, allowUnauthed = false) {
+    const headers = new Headers(options.headers || {});
+    if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    if (state.token && !allowUnauthed) headers.set("X-CAATV-Token", state.token);
+    const response = await fetch(path, { ...options, headers, cache: "no-store" });
+    const type = response.headers.get("content-type") || "";
+    const body = type.includes("application/json") ? await response.json() : await response.text();
+    if (!response.ok) {
+      const error = new Error(body?.error || body || `请求失败 (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function showToast(message) {
+    const toast = $("#toast");
+    toast.textContent = message;
+    toast.classList.remove("hidden");
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => toast.classList.add("hidden"), 2200);
+  }
+
+  function showPair(data = {}) {
+    $("#loadingScreen").classList.add("hidden");
+    $("#remoteScreen").classList.add("hidden");
+    $("#pairScreen").classList.remove("hidden");
+    $("#pairReceiverName").textContent = data.deviceName || "附近的电脑";
+    const params = new URLSearchParams(location.search);
+    const code = params.get("code") || data.pairCode || "";
+    if (code) $("#pairCodeInput").value = code;
+    if (!$("#deviceLabelInput").value) {
+      $("#deviceLabelInput").value = localStorage.getItem(LABEL_KEY) || defaultDeviceLabel();
+    }
+  }
+
+  function defaultDeviceLabel() {
+    const platform = navigator.userAgent.match(/iPhone|iPad|Android/i)?.[0] || "手机";
+    return `我的 ${platform}`;
+  }
+
+  async function bootstrap({ quiet = false } = {}) {
+    try {
+      const headers = state.token ? { "X-CAATV-Token": state.token } : {};
+      const response = await fetch("/api/bootstrap", { headers, cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw Object.assign(new Error(data.error || "连接失败"), { status: response.status });
+      state.online = true;
+      if (!data.paired) {
+        if (state.token) {
+          state.token = "";
+          localStorage.removeItem(TOKEN_KEY);
+        }
+        state.data = data;
+        showPair(data);
+        return;
+      }
+      const risingCast = Boolean(data.cast?.active) && !state.wasCasting;
+      state.wasCasting = Boolean(data.cast?.active);
+      state.data = data;
+      if (risingCast) setTab("home", { scroll: false, render: false });
+      showRemote();
+      render();
+      connectWS();
+      consumeInitialIntent();
+    } catch (error) {
+      state.online = false;
+      updateConnection();
+      if (!quiet && !state.data) {
+        $("#loadingScreen p").textContent = "暂时找不到接收器，请确认电脑端已启动";
+      }
+    }
+  }
+
+  function showRemote() {
+    $("#loadingScreen").classList.add("hidden");
+    $("#pairScreen").classList.add("hidden");
+    $("#remoteScreen").classList.remove("hidden");
+  }
+
+  function updateConnection() {
+    const dot = $("#connectionDot");
+    if (!dot) return;
+    dot.classList.toggle("offline", !state.online);
+    $("#receiverName").textContent = state.data?.deviceName || "CAATV";
+  }
+
+  function setTab(tab, options = {}) {
+    if (!["home", "remote", "cast", "more"].includes(tab)) tab = "home";
+    state.tab = tab;
+    localStorage.setItem(TAB_KEY, tab);
+    $$(".tab-panel").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.tab !== tab));
+    $$("[data-tab-target]", $("#bottomNav")).forEach((button) => button.classList.toggle("active", button.dataset.tabTarget === tab));
+    if (options.scroll !== false) scrollTo({ top: 0, behavior: "smooth" });
+    if (options.render !== false) renderCurrentTab();
+  }
+
+  function render() {
+    updateConnection();
+    setTab(state.tab, { scroll: false, render: false });
+    renderHome();
+    // Replacing the touchpad node while a pointer gesture is active cancels
+    // browser pointer capture. Status polling therefore leaves this one
+    // interaction surface mounted until the user changes mode or tab.
+    if (!(state.tab === "remote" && state.mode === "touchpad" && $("#touchpad"))) {
+      renderRemote();
+    }
+    renderCast();
+    renderMore();
+  }
+
+  function renderCurrentTab() {
+    if (state.tab === "home") renderHome();
+    if (state.tab === "remote") renderRemote();
+    if (state.tab === "cast") renderCast();
+    if (state.tab === "more") renderMore();
+  }
+
+  function renderHome() {
+    const root = $("#tab-home");
+    const cast = state.data?.cast || {};
+    const queue = state.data?.castQueue?.items || [];
+    const recent = state.data?.castHistory || [];
+    if (cast.active) {
+      const duration = Number(cast.durationSeconds) || 0;
+      const position = Number(cast.positionSeconds) || 0;
+      const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+      const paused = cast.status === "paused";
+      root.innerHTML = `
+        <div class="section-heading"><div><p class="overline">NOW PLAYING</p><h1>正在播放</h1></div><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
+        <article class="hero now-playing">
+          <div class="source-line"><span class="live-dot"></span>${escapeHTML(cast.source || shortURL(cast.url))}</div>
+          <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
+          <p class="now-meta">${escapeHTML(cast.receiverDisplayName || "电脑主显示器")} · ${escapeHTML(statusLabel(cast.status))}</p>
+          <div class="progress"><span style="width:${progress}%"></span></div>
+          <div class="time-row"><span>${formatTime(position)}</span><span>${duration ? formatTime(duration) : "直播 / 未知"}</span></div>
+          <div class="transport">
+            <button class="media-button" data-cast-control="previous" aria-label="上一条">↶</button>
+            <button class="media-button" data-cast-control="seek_back" aria-label="后退">−10</button>
+            <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${paused ? "播放" : "暂停"}">${paused ? "▶" : "Ⅱ"}</button>
+            <button class="media-button" data-cast-control="seek_forward" aria-label="快进">+10</button>
+            <button class="media-button" data-cast-control="queue_next" aria-label="下一条">→</button>
+          </div>
+        </article>
+        <section class="home-section">
+          <div class="section-row"><h2>播放控制</h2><button data-tab-target="remote">完整遥控</button></div>
+          <div class="quick-grid">
+            ${actionTile("音量 −", "降低电脑音量", "−", "cast", "volume_down")}
+            ${actionTile("音量 +", "提高电脑音量", "+", "cast", "volume_up")}
+            ${actionTile("全屏", "切换播放窗口", "⛶", "cast", "fullscreen")}
+            ${actionTile("停止播放", "返回待机画面", "■", "cast", "stop")}
+          </div>
+        </section>
+        ${queue.length ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
+    } else {
+      const launcherTiles = (state.data?.tvProfiles || []).slice(0, 4).map((item) =>
+        actionTile(item.name, "全屏启动", "▶", "tv", item.id)
+      ).join("");
+      root.innerHTML = `
+        <div class="section-heading"><div><p class="overline">CONNECTED</p><h1>你好，${escapeHTML(state.data?.deviceLabel || "遥控器")}</h1></div></div>
+        <article class="hero idle">
+          <div><span class="soft-badge">电脑已就绪</span><h1>想在电脑上做什么？</h1><p>直接投一个视频，或把手机变成遥控器。</p></div>
+          <div class="hero-actions">
+            <button class="primary" data-tab-target="cast">投到电脑</button>
+            <button class="secondary" data-tab-target="remote">打开遥控</button>
+          </div>
+        </article>
+        ${launcherTiles ? `<section class="home-section"><div class="section-row"><h2>电视模式</h2><button data-tab-target="more">查看全部</button></div><div class="quick-grid">${launcherTiles}</div></section>` : ""}
+        ${recent.length ? collectionHTML("最近投过", recent.slice(0, 3), "history") : ""}`;
+    }
+  }
+
+  function statusLabel(value = "") {
+    return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[value] || "已连接";
+  }
+
+  function actionTile(title, subtitle, icon, type, action) {
+    const attr = ["launcher", "tv", "macro"].includes(type)
+      ? `data-action-type="${type}" data-target-id="${escapeHTML(action)}"`
+      : type === "cast" ? `data-cast-control="${action}"` : `data-action-type="${type}" data-action="${action}"`;
+    return `<button class="action-tile" ${attr}><span class="tile-icon">${icon}</span><span><strong>${escapeHTML(title)}</strong><br><small>${escapeHTML(subtitle)}</small></span></button>`;
+  }
+
+  function renderRemote() {
+    const context = contextKind();
+    $("#remoteContextLabel").textContent = context.label;
+    $$("[data-mode]", $("#remoteModeTabs")).forEach((button) => button.classList.toggle("active", button.dataset.mode === state.mode));
+    const stage = $("#remoteStage");
+    if (state.mode === "dpad") stage.innerHTML = dpadHTML();
+    else if (state.mode === "touchpad") {
+      stage.innerHTML = `<div id="touchpad" class="touchpad"><div class="touchpad-hint">单指移动 · 轻点单击 · 双指滚动 · 长按拖动</div></div>`;
+      setupTouchpad($("#touchpad"));
+    } else if (state.mode === "keyboard") stage.innerHTML = keyboardHTML();
+    else stage.innerHTML = contextHTML(context.kind);
+  }
+
+  function contextKind() {
+    if (state.data?.cast?.active) return { kind: "player", label: "正在播放" };
+    const text = `${state.data?.foregroundWindow?.processName || ""} ${state.data?.foregroundWindow?.title || ""}`.toLowerCase();
+    if (/chrome|edge|firefox|browser|bilibili|youtube|douyin/.test(text)) return { kind: "browser", label: "浏览器" };
+    return { kind: "desktop", label: "电脑" };
+  }
+
+  function contextHTML(kind) {
+    if (kind === "player") {
+      const paused = state.data?.cast?.status === "paused";
+      return `<article class="context-card"><p class="overline">PLAYER CONTROLS</p><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>这里只显示当前播放真正需要的控制。</p><div class="context-actions"><button data-cast-control="previous">上一条</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一条</button><button data-cast-control="seek_back">后退</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="seek_forward">快进</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="mute">静音</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+    }
+    if (kind === "browser") {
+      return `<article class="context-card"><p class="overline">BROWSER CONTROLS</p><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>根据电脑当前窗口，自动给出网页浏览常用动作。</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button class="primary-action" data-action-type="key" data-key="enter">确定</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_page_up">向上</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button><button data-action-type="shortcut" data-action="browser_page_down">向下</button></div></article>`;
+    }
+    return `<article class="context-card"><p class="overline">PC CONTROLS</p><h2>控制电脑</h2><p>当前没有播放内容。你可以切换窗口、回到桌面或调节媒体。</p><div class="context-actions"><button data-action-type="shortcut" data-action="alt_tab">切换窗口</button><button class="primary-action" data-action-type="shortcut" data-action="desktop">显示桌面</button><button data-action-type="key" data-key="escape">返回</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></article>`;
+  }
+
+  function dpadHTML() {
+    return `<div class="dpad-wrap"><div class="dpad-top"><button data-action-type="key" data-key="escape">返回</button><button data-action-type="shortcut" data-action="desktop">主页</button><button data-action-type="shortcut" data-action="alt_tab">窗口</button></div><div class="dpad"><span></span><button data-action-type="key" data-key="up">↑</button><span></span><button data-action-type="key" data-key="left">←</button><button class="ok" data-action-type="key" data-key="enter">OK</button><button data-action-type="key" data-key="right">→</button><span></span><button data-action-type="key" data-key="down">↓</button><span></span></div></div>`;
+  }
+
+  function keyboardHTML() {
+    return `<div class="keyboard-card"><label>输入到电脑<textarea id="keyboardText" placeholder="在这里输入，然后发送到电脑"></textarea></label><button id="sendTextButton" class="primary wide" type="button">发送文字</button><div class="key-grid"><button data-action-type="key" data-key="escape">Esc</button><button data-action-type="key" data-key="tab">Tab</button><button data-action-type="key" data-key="enter">Enter</button><button data-action-type="key" data-key="backspace">⌫</button><button data-action-type="key" data-key="left">←</button><button data-action-type="key" data-key="up">↑</button><button data-action-type="key" data-key="down">↓</button><button data-action-type="key" data-key="right">→</button></div></div>`;
+  }
+
+  function renderCast() {
+    const displays = state.data?.displays || [];
+    const selectedDisplay = $("#castDisplay").value;
+    $("#castDisplayField").classList.toggle("hidden", displays.length < 2);
+    $("#castDisplay").innerHTML = `<option value="">自动选择</option>${displays.map((display) => `<option value="${escapeHTML(display.id)}">${escapeHTML(display.alias || display.name || display.id)}</option>`).join("")}`;
+    if ([...$("#castDisplay").options].some((option) => option.value === selectedDisplay)) {
+      $("#castDisplay").value = selectedDisplay;
+    }
+    const queue = state.data?.castQueue?.items || [];
+    const favorites = state.data?.castFavorites || [];
+    const history = state.data?.castHistory || [];
+    $("#castCollections").innerHTML = `
+      ${queue.length ? collectionHTML("待播队列", queue, "queue") : ""}
+      ${favorites.length ? collectionHTML("收藏", favorites, "favorite") : ""}
+      ${history.length ? collectionHTML("最近投过", history.slice(0, 8), "history") : `<section class="collection"><div class="section-row"><h2>最近投过</h2></div><div class="empty-state">投过的内容会出现在这里</div></section>`}`;
+  }
+
+  function collectionHTML(title, items, kind) {
+    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2></div><div class="collection-list">${items.map((item, index) => `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span><button class="list-action" data-cast-item-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}">${kind === "queue" ? "播放" : "再播"}</button></article>`).join("")}</div></section>`;
+  }
+
+  function renderMore() {
+    const launchers = state.data?.launchers || [];
+    const profiles = state.data?.tvProfiles || [];
+    const macros = state.data?.macros || [];
+    $("#moreContent").innerHTML = `
+      ${profiles.length ? `<section class="more-group"><h2>电视模式</h2><div class="launcher-grid">${profiles.map((item) => `<button data-action-type="tv" data-target-id="${escapeHTML(item.id)}">▶<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
+      ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
+      ${macros.length ? `<section class="more-group"><h2>自动化</h2><div class="settings-list">${macros.slice(0, 8).map((item) => `<button class="setting-row" data-action-type="macro" data-target-id="${escapeHTML(item.id)}"><span><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.description || "执行一组动作")}</small></span><em>运行</em></button>`).join("")}</div></section>` : ""}
+      <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
+        <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
+        <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
+        <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
+        <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
+      </div></section>`;
+  }
+
+  async function performAction(payload) {
+    vibrate();
+    try {
+      await request("/api/action", { method: "POST", body: JSON.stringify(payload) });
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  async function castControl(action) {
+    vibrate();
+    try {
+      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  function castPayload(item = {}) {
+    return {
+      url: item.url || $("#castUrl")?.value.trim() || "",
+      title: item.title || $("#castTitle")?.value.trim() || "",
+      source: item.source || state.data?.deviceLabel || "手机",
+      mode: item.mode || "",
+      receiverDisplayId: item.receiverDisplayId || $("#castDisplay")?.value || "",
+    };
+  }
+
+  async function startCast(payload) {
+    if (!payload.url) return showToast("请先粘贴投屏链接");
+    try {
+      await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
+      showToast("已发送到电脑");
+      await bootstrap({ quiet: true });
+      setTab("home");
+    } catch (error) { showToast(error.message); }
+  }
+
+  async function addQueue(payload) {
+    if (!payload.url) return showToast("请先粘贴投屏链接");
+    try {
+      await request("/api/cast/queue", { method: "POST", body: JSON.stringify(payload) });
+      showToast("已加入待播");
+      await bootstrap({ quiet: true });
+    } catch (error) { showToast(error.message); }
+  }
+
+  async function uploadAndCastFiles() {
+    const files = [...($("#castFileInput")?.files || [])].slice(0, 12);
+    if (!files.length) return showToast("请先选择音视频文件");
+    const form = new FormData();
+    files.forEach((file) => form.append("file", file, file.name));
+    try {
+      const uploaded = await request("/api/files/batch", { method: "POST", body: form });
+      const castable = (uploaded.files || []).filter((file) => file.castable && file.streamUrl);
+      if (!castable.length) return showToast("文件已上传，但没有可播放的音视频");
+      const payloadFor = (file) => ({
+        url: new URL(file.streamUrl, location.href).toString(),
+        title: file.name || "本地媒体",
+        source: state.data?.deviceLabel || "手机文件",
+        mode: "media",
+      });
+      await request("/api/cast/start", { method: "POST", body: JSON.stringify(payloadFor(castable[0])) });
+      for (const file of castable.slice(1)) {
+        await request("/api/cast/queue", { method: "POST", body: JSON.stringify(payloadFor(file)) });
+      }
+      showToast(castable.length > 1 ? `已播放首个文件，另有 ${castable.length - 1} 个加入待播` : "已上传并播放");
+      $("#castFileInput").value = "";
+      await bootstrap({ quiet: true });
+      setTab("home");
+    } catch (error) { showToast(error.message); }
+  }
+
+  async function consumeInitialIntent() {
+    if (state.initialIntentConsumed || !state.data?.paired) return;
+    state.initialIntentConsumed = true;
+    const sharedURL = initialParams.get("cast") || initialParams.get("url");
+    if (sharedURL) {
+      $("#castUrl").value = sharedURL;
+      $("#castTitle").value = initialParams.get("title") || "";
+      setTab("cast", { scroll: false });
+    }
+    const ids = (initialParams.get("sharedFiles") || initialParams.get("sharedFile") || "").split(",").filter(Boolean);
+    if (initialParams.get("castSharedFile") === "1" && ids.length) {
+      const files = ids.map((id) => (state.data.files || []).find((file) => file.id === id)).filter((file) => file?.castable && file.streamUrl);
+      if (files.length) {
+        const payloadFor = (file) => ({
+          url: new URL(file.streamUrl, location.href).toString(),
+          title: file.name || "分享媒体",
+          source: "手机分享",
+          mode: "media",
+        });
+        try {
+          await request("/api/cast/start", { method: "POST", body: JSON.stringify(payloadFor(files[0])) });
+          for (const file of files.slice(1)) {
+            await request("/api/cast/queue", { method: "POST", body: JSON.stringify(payloadFor(file)) });
+          }
+          showToast("已自动播放分享的媒体");
+          await bootstrap({ quiet: true });
+          setTab("home");
+        } catch (error) { showToast(error.message); }
+      }
+    }
+    const shareError = initialParams.get("shareError");
+    if (shareError) showToast(shareError);
+  }
+
+  function findCastItem(kind, id, url) {
+    const source = kind === "favorite" ? state.data?.castFavorites : state.data?.castHistory;
+    return (source || []).find((item) => item.id === id || item.url === url);
+  }
+
+  async function playCollectionItem(button) {
+    const kind = button.dataset.castItemKind;
+    if (kind === "queue") {
+      try {
+        await request("/api/cast/queue/play", { method: "POST", body: JSON.stringify({ id: button.dataset.itemId }) });
+        await bootstrap({ quiet: true });
+        setTab("home");
+      } catch (error) { showToast(error.message); }
+      return;
+    }
+    const item = findCastItem(kind, button.dataset.itemId, button.dataset.itemUrl);
+    if (item) startCast(castPayload(item));
+  }
+
+  function connectWS() {
+    if (!state.token || state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) return;
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${protocol}//${location.host}/ws?token=${encodeURIComponent(state.token)}`);
+    state.ws = ws;
+    ws.addEventListener("open", () => { state.online = true; updateConnection(); });
+    ws.addEventListener("close", () => {
+      if (state.ws === ws) state.ws = null;
+      setTimeout(connectWS, 1800);
+    });
+    ws.addEventListener("message", (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "device_removed") {
+          localStorage.removeItem(TOKEN_KEY);
+          state.token = "";
+          bootstrap();
+        }
+      } catch {}
+    });
+  }
+
+  function wsSend(message) {
+    if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(message));
+  }
+
+  function setupTouchpad(element) {
+    let pointers = new Map();
+    let lastCenter = null;
+    let startPoint = null;
+    let moved = false;
+    let downTimer = 0;
+    let dragging = false;
+    let lastTapAt = 0;
+    let singleTapTimer = 0;
+    const sensitivity = 1.55;
+
+    element.addEventListener("pointerdown", (event) => {
+      element.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      startPoint = { x: event.clientX, y: event.clientY, at: performance.now() };
+      moved = false;
+      if (pointers.size === 1) {
+        downTimer = setTimeout(() => {
+          dragging = true;
+          wsSend({ type: "pointer.down", button: "left" });
+          vibrate(15);
+        }, 520);
+      }
+    });
+    element.addEventListener("pointermove", (event) => {
+      const previous = pointers.get(event.pointerId);
+      if (!previous) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size >= 2) {
+        clearTimeout(downTimer);
+        const values = [...pointers.values()];
+        const center = { x: (values[0].x + values[1].x) / 2, y: (values[0].y + values[1].y) / 2 };
+        if (lastCenter) {
+          const delta = Math.round((center.y - lastCenter.y) * 1.4);
+          if (delta) wsSend({ type: "pointer.scroll", delta: -delta });
+        }
+        lastCenter = center;
+      } else {
+        const dx = (event.clientX - previous.x) * sensitivity;
+        const dy = (event.clientY - previous.y) * sensitivity;
+        if (Math.abs(dx) + Math.abs(dy) > 1) {
+          moved = true;
+          clearTimeout(downTimer);
+          wsSend({ type: "pointer.move", dx, dy });
+        }
+      }
+    });
+    const end = (event) => {
+      clearTimeout(downTimer);
+      const point = pointers.get(event.pointerId);
+      pointers.delete(event.pointerId);
+      lastCenter = null;
+      if (dragging) {
+        wsSend({ type: "pointer.up", button: "left" });
+        dragging = false;
+      } else if (!moved && pointers.size === 0 && point && startPoint && performance.now() - startPoint.at < 420) {
+        const now = performance.now();
+        if (now - lastTapAt < 300) {
+          clearTimeout(singleTapTimer);
+          lastTapAt = 0;
+          wsSend({ type: "pointer.double_click", button: "left" });
+          vibrate([8, 35, 8]);
+        } else {
+          lastTapAt = now;
+          singleTapTimer = setTimeout(() => {
+            wsSend({ type: "pointer.click", button: "left" });
+            vibrate();
+          }, 260);
+        }
+      }
+    };
+    element.addEventListener("pointerup", end);
+    element.addEventListener("pointercancel", end);
+    element.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      wsSend({ type: "pointer.click", button: "right" });
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const tabButton = event.target.closest("[data-tab-target]");
+    if (tabButton) return setTab(tabButton.dataset.tabTarget);
+    const modeButton = event.target.closest("[data-mode]");
+    if (modeButton) {
+      state.mode = modeButton.dataset.mode;
+      localStorage.setItem(MODE_KEY, state.mode);
+      vibrate();
+      return renderRemote();
+    }
+    const castButton = event.target.closest("[data-cast-control]");
+    if (castButton) return castControl(castButton.dataset.castControl);
+    const itemButton = event.target.closest("[data-cast-item-kind]");
+    if (itemButton) return playCollectionItem(itemButton);
+    const actionButton = event.target.closest("[data-action-type]");
+    if (actionButton) {
+      const type = actionButton.dataset.actionType;
+      const payload = { type };
+      if (actionButton.dataset.action) payload.action = actionButton.dataset.action;
+      if (actionButton.dataset.key) payload.key = actionButton.dataset.key;
+      if (actionButton.dataset.targetId) payload.targetId = actionButton.dataset.targetId;
+      return performAction(payload);
+    }
+    if (event.target.closest("#sendTextButton")) {
+      const text = $("#keyboardText")?.value.trim();
+      if (!text) return showToast("请输入要发送的文字");
+      performAction({ type: "text", text });
+      $("#keyboardText").value = "";
+    }
+    if (event.target.closest("#hapticToggle")) {
+      state.haptics = !state.haptics;
+      localStorage.setItem(HAPTIC_KEY, state.haptics ? "on" : "off");
+      renderMore();
+      vibrate();
+    }
+    if (event.target.closest("#forgetButton")) {
+      localStorage.removeItem(TOKEN_KEY);
+      state.token = "";
+      state.ws?.close();
+      bootstrap();
+    }
+  });
+
+  $("#pairForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = $("#pairCodeInput").value.trim();
+    const label = $("#deviceLabelInput").value.trim() || defaultDeviceLabel();
+    $("#pairButton").disabled = true;
+    $("#pairError").classList.add("hidden");
+    try {
+      const result = await request("/api/pair", { method: "POST", body: JSON.stringify({ code, label }) }, true);
+      state.token = result.token;
+      localStorage.setItem(TOKEN_KEY, result.token);
+      localStorage.setItem(LABEL_KEY, result.label || label);
+      await bootstrap();
+    } catch (error) {
+      $("#pairError").textContent = error.message;
+      $("#pairError").classList.remove("hidden");
+    } finally { $("#pairButton").disabled = false; }
+  });
+
+  $("#castForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    startCast(castPayload());
+  });
+  $("#queueCastButton").addEventListener("click", () => addQueue(castPayload()));
+  $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
+  $("#refreshButton").addEventListener("click", () => bootstrap());
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) bootstrap({ quiet: true });
+  });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  state.refreshTimer = setInterval(() => {
+    if (!document.hidden) bootstrap({ quiet: true });
+  }, 3500);
+  bootstrap();
+})();

@@ -1,0 +1,259 @@
+(() => {
+  "use strict";
+
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "" };
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
+  })[char]);
+  const hostFromURL = (value = "") => {
+    try { return new URL(value).hostname.replace(/^www\./, ""); } catch { return value || "未知来源"; }
+  };
+  const time = (value) => {
+    const seconds = Math.max(0, Math.floor(Number(value) || 0));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const rest = String(seconds % 60).padStart(2, "0");
+    return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+  };
+
+  async function request(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (options.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(path, { ...options, headers, cache: "no-store" });
+    const type = response.headers.get("content-type") || "";
+    const body = type.includes("application/json") ? await response.json() : await response.text();
+    if (!response.ok) throw new Error(body?.error || body || `请求失败 (${response.status})`);
+    return body;
+  }
+
+  function toast(message) {
+    const node = $("#desktopToast");
+    node.textContent = message;
+    node.classList.remove("hidden");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => node.classList.add("hidden"), 2300);
+  }
+
+  async function refresh({ quiet = false } = {}) {
+    try {
+      const data = await request("/api/host");
+      const castStarted = Boolean(data.cast?.active) && !state.wasCasting;
+      state.wasCasting = Boolean(data.cast?.active);
+      state.data = data;
+      state.online = true;
+      if (castStarted) state.view = "playing";
+      if (!data.cast?.active && state.view === "playing") state.view = "receive";
+      renderChrome();
+      render();
+    } catch (error) {
+      state.online = false;
+      renderChrome();
+      if (!quiet) toast(error.message);
+    }
+  }
+
+  function setView(view) {
+    if (view === "playing" && !state.data?.cast?.active) view = "receive";
+    state.view = view;
+    state.renderKey = "";
+    renderChrome();
+    render();
+  }
+
+  function renderChrome() {
+    const meta = {
+      receive: ["RECEIVER", "接收"],
+      playing: ["NOW PLAYING", "正在播放"],
+      library: ["LIBRARY", "媒体库"],
+      devices: ["DEVICES", "设备"],
+      settings: ["SETTINGS", "设置"],
+    }[state.view] || ["RECEIVER", "接收"];
+    $("#viewOverline").textContent = meta[0];
+    $("#viewTitle").textContent = meta[1];
+    $$("[data-view]", $("#desktopNav")).forEach((button) => button.classList.toggle("active", button.dataset.view === state.view));
+    $("#nowPlayingNav").classList.toggle("hidden", !state.data?.cast?.active);
+    $("#serviceDot").classList.toggle("offline", !state.online);
+    $("#serviceLabel").textContent = state.online ? "服务运行中" : "服务已断开";
+    const protocols = state.data?.castCompatibility;
+    $("#serviceMeta").textContent = state.online
+      ? `DLNA ${protocols?.SSDPAvailable ? "✓" : "—"} · FCast ${protocols?.FCastAvailable ? "✓" : "—"}`
+      : "正在重新连接";
+    const controller = state.data?.activeController;
+    const devices = (state.data?.pairedDevices || []).filter((item) => item.active);
+    $("#controllerPill").textContent = controller || (devices.length ? `${devices.length} 台手机在线` : "暂无手机在线");
+  }
+
+  function render() {
+    const root = $("#desktopContent");
+    if (!state.data) return;
+    const renderKey = JSON.stringify([
+      state.view,
+      state.view === "playing" ? state.data.cast : null,
+      state.data.castQueue,
+      state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
+      state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers] : null,
+      state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
+    ]);
+    if (renderKey === state.renderKey) return;
+    state.renderKey = renderKey;
+    if (state.view === "playing") root.innerHTML = playingHTML();
+    else if (state.view === "library") root.innerHTML = libraryHTML();
+    else if (state.view === "devices") root.innerHTML = devicesHTML();
+    else if (state.view === "settings") root.innerHTML = settingsHTML();
+    else root.innerHTML = receiveHTML();
+  }
+
+  function receiveHTML() {
+    const data = state.data;
+    const profiles = data.tvProfiles || [];
+    const launchers = data.launchers || [];
+    return `
+      <article class="receiver-hero">
+        <div><p class="eyebrow">READY TO CAST</p><h2>随时可以投到这台电脑。</h2><p class="hero-sub">在 Bilibili、抖音或支持 DLNA 的应用中选择「${escapeHTML(data.deviceName)}」，也可以用手机 CAATV 直接发送链接。</p></div>
+        <div class="hero-footer">
+          <div class="pair-code"><small>新手机配对码</small><strong>${escapeHTML(data.pairCode || "------")}</strong></div>
+          <div class="hero-buttons"><button class="primary" data-view-action="devices">连接手机</button><a class="secondary link-button" href="/remote">打开手机端</a></div>
+        </div>
+      </article>
+      ${profiles.length ? `<section class="section"><div class="section-heading"><div><h2>电视模式</h2><p>一键启动并进入全屏</p></div></div><div class="cards">${profiles.slice(0, 6).map((item) => `<button class="card" data-host-action="tv" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">▶</span><h3>${escapeHTML(item.name)}</h3><p>全屏启动</p></button>`).join("")}</div></section>` : ""}
+      ${!profiles.length && launchers.length ? `<section class="section"><div class="section-heading"><div><h2>快速打开</h2><p>从电脑继续</p></div></div><div class="cards">${launchers.slice(0, 5).map((item) => `<button class="card" data-host-action="launcher" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">↗</span><h3>${escapeHTML(item.name)}</h3><p>${escapeHTML(item.description || item.category || "启动器")}</p></button>`).join("")}</div></section>` : ""}`;
+  }
+
+  function playingHTML() {
+    const cast = state.data.cast || {};
+    const queue = state.data.castQueue?.items || [];
+    const position = Number(cast.positionSeconds) || 0;
+    const duration = Number(cast.durationSeconds) || 0;
+    const progress = duration ? Math.min(100, position / duration * 100) : 0;
+    const paused = cast.status === "paused";
+    return `
+      <div class="playing-layout">
+        <article class="now-card">
+          <div class="playing-source"><span></span>${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
+          <h2>${escapeHTML(cast.title || "未命名内容")}</h2>
+          <div class="playing-meta">${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
+          <div class="progress"><span style="width:${progress}%"></span></div>
+          <div class="time-row"><span>${time(position)}</span><span>${duration ? time(duration) : "直播 / 未知"}</span></div>
+          <div class="transport">
+            <button class="media-control" data-cast-control="previous" title="上一条">↶</button>
+            <button class="media-control" data-cast-control="seek_back" title="后退">−10</button>
+            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "▶" : "Ⅱ"}</button>
+            <button class="media-control" data-cast-control="seek_forward" title="快进">+10</button>
+            <button class="media-control" data-cast-control="queue_next" title="下一条">→</button>
+          </div>
+        </article>
+        <aside class="side-stack">
+          <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
+          <section class="side-panel"><h3>接下来</h3>${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue")).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
+        </aside>
+      </div>`;
+  }
+
+  function statusLabel(status) {
+    return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[status] || "已连接";
+  }
+
+  function rowHTML(item, index, kind) {
+    return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(item.source || hostFromURL(item.url))}</small></span><button class="list-button" data-library-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}">${kind === "queue" ? "播放" : "再播"}</button></article>`;
+  }
+
+  function libraryHTML() {
+    const queue = state.data.castQueue?.items || [];
+    const favorites = state.data.castFavorites || [];
+    const history = state.data.castHistory || [];
+    return `
+      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div></div>${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue")).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
+  }
+
+  function devicesHTML() {
+    const data = state.data;
+    const devices = data.pairedDevices || [];
+    return `
+      <div class="qr-layout">
+        <article class="device-hero"><div><p class="eyebrow">PAIR A PHONE</p><h2>${escapeHTML(data.pairCode || "------")}</h2><p>手机与电脑连接同一个 Wi-Fi，扫描右侧二维码或打开 ${escapeHTML(data.primaryURL || data.pairURL || "")}。多个已配对手机可以同时控制，不会互相抢占。</p></div><button class="primary" data-refresh-code="1">换一个配对码</button></article>
+        <article class="qr-card"><img src="/api/pair/qr.png?t=${Date.now()}" alt="CAATV 手机配对二维码"><strong>用手机相机扫描</strong></article>
+      </div>
+      <section class="section"><div class="section-heading"><div><h2>已连接设备</h2><p>${devices.length} 台手机已配对</p></div></div>${devices.length ? `<div class="list">${devices.map((item, i) => `<article class="list-row"><span>${item.active ? "●" : String(i+1).padStart(2,"0")}</span><span class="list-copy"><strong>${escapeHTML(item.label)}</strong><small>${item.active ? "当前在线" : "已配对 · 当前离线"}</small></span></article>`).join("")}</div>` : `<div class="empty">扫描二维码连接第一台手机</div>`}</section>`;
+  }
+
+  function settingsHTML() {
+    const compat = state.data.castCompatibility || {};
+    const discovery = state.data.discovery || {};
+    return `
+      <div class="settings-grid">
+        <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.SSDPAvailable ? "已就绪" : "不可用"} · FCast ${compat.FCastAvailable ? `已就绪，端口 ${compat.FCastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
+        <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
+        <article class="settings-card"><h3>高级管理</h3><p>启动器、宏、显示器、文件、日志和协议诊断仍在 Host Console 中，避免干扰日常投屏。</p><a href="/host">打开 Host Console</a></article>
+        <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
+      </div>`;
+  }
+
+  async function hostAction(type, targetId) {
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, targetId }) });
+      toast("已在电脑上执行");
+    } catch (error) { toast(error.message); }
+  }
+
+  async function castControl(action) {
+    try {
+      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
+      await refresh({ quiet: true });
+    } catch (error) { toast(error.message); }
+  }
+
+  function libraryItem(kind, id, url) {
+    const source = kind === "favorite" ? state.data.castFavorites : state.data.castHistory;
+    return (source || []).find((item) => item.id === id || item.url === url);
+  }
+
+  async function playLibrary(button) {
+    try {
+      if (button.dataset.libraryKind === "queue") {
+        await request("/api/cast/queue/play", { method: "POST", body: JSON.stringify({ id: button.dataset.itemId }) });
+      } else {
+        const item = libraryItem(button.dataset.libraryKind, button.dataset.itemId, button.dataset.itemUrl);
+        if (!item) throw new Error("播放记录已不存在");
+        await request("/api/cast/start", { method: "POST", body: JSON.stringify(item) });
+      }
+      await refresh({ quiet: true });
+      setView("playing");
+    } catch (error) { toast(error.message); }
+  }
+
+  document.addEventListener("click", async (event) => {
+    const viewButton = event.target.closest("[data-view], [data-view-action]");
+    if (viewButton) return setView(viewButton.dataset.view || viewButton.dataset.viewAction);
+    const actionButton = event.target.closest("[data-host-action]");
+    if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
+    const castButton = event.target.closest("[data-cast-control]");
+    if (castButton) return castControl(castButton.dataset.castControl);
+    const itemButton = event.target.closest("[data-library-kind]");
+    if (itemButton) return playLibrary(itemButton);
+    if (event.target.closest("[data-save-favorite]")) {
+      const cast = state.data.cast;
+      try {
+        await request("/api/cast/favorites/save", { method: "POST", body: JSON.stringify(cast) });
+        toast("已加入收藏");
+        await refresh({ quiet: true });
+      } catch (error) { toast(error.message); }
+    }
+    if (event.target.closest("[data-refresh-code]")) {
+      try {
+        await request("/api/pair/refresh", { method: "POST" });
+        await refresh({ quiet: true });
+      } catch (error) { toast(error.message); }
+    }
+    if (event.target.closest("[data-refresh-desktop]")) refresh();
+  });
+
+  $("#refreshDesktop").addEventListener("click", () => refresh());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh({ quiet: true }); });
+  state.timer = setInterval(() => { if (!document.hidden) refresh({ quiet: true }); }, 3000);
+  refresh();
+})();
