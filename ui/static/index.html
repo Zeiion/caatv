@@ -7,7 +7,7 @@
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/remote-v2.css?v=63">
+  <link rel="stylesheet" href="/assets/remote-v2.css?v=64">
 </head>
 <body>
   <div id="app" class="app">
@@ -56,9 +56,14 @@
           <span><small>正在控制</small><strong id="receiverName">CAATV</strong></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
         </button>
-        <button id="refreshButton" class="icon-button" type="button" aria-label="刷新状态">
-          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg>
-        </button>
+        <div class="receiver-actions">
+          <button id="playbackTimerButton" class="icon-button playback-timer-button hidden" type="button" aria-label="播放定时" aria-expanded="false" aria-controls="playbackTimerPopover">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg><span class="playback-timer-count hidden"></span>
+          </button>
+          <button id="refreshButton" class="icon-button" type="button" aria-label="刷新状态">
+            <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg>
+          </button>
+        </div>
       </header>
 
       <main id="page" class="page">
@@ -104,6 +109,7 @@
       </main>
 
       <aside id="miniPlayer" class="mini-player hidden" aria-label="正在播放"></aside>
+      <aside id="playbackTimerPopover" class="playback-timer-popover hidden" aria-label="播放定时"></aside>
 
       <nav id="bottomNav" class="bottom-nav" aria-label="主导航">
         <button class="active" type="button" data-tab-target="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V21h-6v-6H9v6H3Z"/></svg><span>首页</span></button>
@@ -115,6 +121,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/remote-v2.js?v=63" defer></script>
+  <script src="/assets/remote-v2.js?v=64" defer></script>
 </body>
 </html>

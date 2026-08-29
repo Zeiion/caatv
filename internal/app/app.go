@@ -68,6 +68,10 @@ type App struct {
 	automaticActions       []AutomaticAction
 	playbackMu             sync.RWMutex
 	currentPlayback        *CurrentPlaybackInfo
+	playbackTimerMu        sync.Mutex
+	playbackTimer          *time.Timer
+	playbackTimerSeq       uint64
+	playbackTimerState     PlaybackTimerInfo
 	mediaSessionMu         sync.Mutex
 	mediaSessions          []control.MediaSessionInfo
 	mediaSessionError      string
@@ -250,6 +254,7 @@ type bootstrapResponse struct {
 	SupportsHaptics     bool                             `json:"supportsHaptics"`
 	DefaultTouchMode    string                           `json:"defaultTouchMode"`
 	ScheduledShutdown   ScheduledShutdownInfo            `json:"scheduledShutdown"`
+	PlaybackTimer       PlaybackTimerInfo                `json:"playbackTimer"`
 	Cast                CastStatus                       `json:"cast"`
 	CastQueue           CastQueueResponse                `json:"castQueue"`
 	CastHistory         []store.CastHistoryItem          `json:"castHistory"`
@@ -298,6 +303,7 @@ type hostResponse struct {
 	ForegroundError     string                           `json:"foregroundError,omitempty"`
 	Events              []Event                          `json:"events"`
 	ScheduledShutdown   ScheduledShutdownInfo            `json:"scheduledShutdown"`
+	PlaybackTimer       PlaybackTimerInfo                `json:"playbackTimer"`
 	Cast                CastStatus                       `json:"cast"`
 	CastQueue           CastQueueResponse                `json:"castQueue"`
 	CastHistory         []store.CastHistoryItem          `json:"castHistory"`
@@ -581,6 +587,7 @@ func New(opts Options) (*App, error) {
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		close(a.done)
+		a.stopPlaybackTimer()
 		a.closeFCastReceiver()
 		if a.mpv != nil {
 			a.mpv.Close()
@@ -954,6 +961,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		SupportsHaptics:     true,
 		DefaultTouchMode:    "button",
 		ScheduledShutdown:   a.currentScheduledShutdown(),
+		PlaybackTimer:       a.currentPlaybackTimer(),
 		Cast:                a.currentCastStatus(),
 		CastQueue:           a.currentCastQueue(),
 		CastHistory:         a.store.CastHistory(),
@@ -1023,6 +1031,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		ForegroundError:     foregroundError,
 		Events:              a.listEvents(),
 		ScheduledShutdown:   a.currentScheduledShutdown(),
+		PlaybackTimer:       a.currentPlaybackTimer(),
 		Cast:                a.currentCastStatus(),
 		CastQueue:           a.currentCastQueue(),
 		CastHistory:         a.store.CastHistory(),
@@ -2498,6 +2507,8 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.performVideoAction(ctx, req.Action, req.TargetID, req.Value)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
+	case "playback_timer":
+		return a.performPlaybackTimerAction(ctx, req)
 	case "media_group":
 		return a.performMediaGroupAction(ctx, req)
 	case "media_session":

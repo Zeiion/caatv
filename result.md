@@ -1947,3 +1947,42 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 安装版资源 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部确认加载 v63；PWA manifest 背景 / 主题色为 `#0B0B0C` |
 
 设计语义、来源优先级、Bilibili 能力边界和下一批高价值功能见 `exp/persistent-now-playing-2026-08-29.md`。
+
+## 2026-08-30 多设备共享播放定时与 v64 安装
+
+实现内容：
+
+- 新增主机级 `PlaybackTimerInfo` 和 `playback_timer schedule / cancel` 动作；所有控制端读取同一份剩余时间，覆盖设置会替换旧定时，不产生设备独占。
+- 定时优先使用 UI 当前展示的精确目标；兼容旧调用时按 Cast、精确浏览器助手、Windows 媒体会话顺序选择。15 / 30 / 60 分钟后只暂停被绑定来源。
+- Cast 绑定会话 ID，网页绑定 `pageId + URL`，系统媒体绑定 session ID + 内容指纹。同一 Chrome / PlayBridge 会话换了标题时不会误停新内容；目标离线或结束也不会退化成“全部暂停”。
+- Remote / Desktop 顶部增加紧凑时钟按钮、剩余分钟角标和原位预设弹层；播放条只在目标一致时显示倒计时。保持 `#0B0B0C` 原黑色、系统蓝和 44px 以上触控目标。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestPlaybackTimer' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 播放定时定向回归 | 5 组通过，包内 0.182s；覆盖共享 / 取消、浏览器助手优先、显式暂停来源、同一 session 换内容保护、只暂停绑定来源和过期结果清理 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.330s、`internal/app` 2.047s、`internal/control` 0.235s、`internal/store` 0.244s；发布态总墙钟 3.788s |
+| CSS 与前端契约 | Tailwind 1.006s、墙钟 1.925s；26 组契约通过，Remote 79、Remote CSS 26、Desktop 49、Desktop CSS 14、Service Worker 7 项；发布态契约墙钟 0.444s |
+| 多设备共享闭环 | Remote 设置 15 分钟后角标显示 `15`；Desktop 同时显示相同目标与剩余时间；Desktop 取消后 Remote 角标消失，未暂停任何媒体 |
+| Remote 320×640 | 原黑色；时钟按钮 44×44px、预设 54px 高；弹层在窄窗内保留左右间距，播放条与底部导航不重叠，无横向溢出 |
+| 安装版 Remote 375×812 | v64；更多页、播放条和定时弹层同时显示仍无横向溢出，三项预设完整可点，黑色 / 灰色 / 蓝色视觉不变 |
+| Desktop 1280×800 | 顶部定时入口与接收页系统媒体共存；弹层未遮挡媒体控制，15 / 30 / 60 和取消状态文字可见 |
+| 安装态 API 闭环 | 对 PlayBridge 精确 session 设置 15 分钟后返回 `active=true`、`targetId=com.playbridge.playbridgeDesktop`；立即取消后 `active=false`、`status=cancelled` |
+| Tauri / NSIS | 最终 Rust release 18.39s，总墙钟 27.934s；NSIS 8,190,572 bytes，SHA-256 `646CF7CFA17D6DB85AF41E58691B2B67D4DC166D5C80BB728965F858AFB0754B` |
+| 静默覆盖安装 | 最终精确停止桌面壳 PID 133048、sidecar PID 164376；安装退出码 0，3.283s；新桌面壳 PID 154864、sidecar PID 159072 |
+| 已安装服务 | TCP 4545 / 46899 正常监听；Windows 执行器、FCast v3 与 mpv 均可用；sidecar 14,057,472 bytes，SHA-256 `79E732CFB635129A69E88AC151B43833EB901CAEFABFF85C888E56AA4EBA2AF7`，与最终 `windowsgui` 打包输入一致 |
+| 安装版资源 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部加载 v64；空闲 `playbackTimer` 不输出零时间戳 |
+
+详细语义、安全边界和下一批功能候选见 `exp/shared-playback-timer-2026-08-30.md`。

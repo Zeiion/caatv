@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0b0c">
   <title>CAATV Receiver</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/desktop-v2.css?v=63">
+  <link rel="stylesheet" href="/assets/desktop-v2.css?v=64">
 </head>
 <body>
   <div class="desktop-app">
@@ -27,14 +27,16 @@
         <div><p id="viewOverline">RECEIVER</p><h1 id="viewTitle">接收</h1></div>
         <div class="top-actions">
           <span id="controllerPill" class="controller-pill">暂无手机在线</span>
+          <button id="desktopPlaybackTimerButton" class="icon-button playback-timer-button hidden" aria-label="播放定时" aria-expanded="false" aria-controls="desktopPlaybackTimerPopover">◷<span class="playback-timer-count hidden"></span></button>
           <button id="refreshDesktop" class="icon-button" aria-label="刷新">↻</button>
         </div>
       </header>
       <aside id="desktopMiniPlayer" class="desktop-mini-player hidden" aria-label="正在播放"></aside>
       <section id="desktopContent" class="content"><div class="loading">正在准备接收器…</div></section>
     </main>
+    <aside id="desktopPlaybackTimerPopover" class="playback-timer-popover hidden" aria-label="播放定时"></aside>
     <div id="desktopToast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/desktop-v2.js?v=63" defer></script>
+  <script src="/assets/desktop-v2.js?v=64" defer></script>
 </body>
 </html>

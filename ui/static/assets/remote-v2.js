@@ -30,6 +30,7 @@
     mediaSessionId: "",
     browserSourcePageId: "",
     playbackSettingsOpen: false,
+    playbackTimerOpen: false,
     bootstrapSeq: 0,
   };
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
@@ -173,6 +174,7 @@
     renderCast();
     renderMore();
     renderMiniPlayer();
+    renderPlaybackTimerControl();
   }
 
   function renderCurrentTab() {
@@ -682,6 +684,7 @@
       const paused = cast.status === "paused";
       return {
         kind: "cast",
+        targetId: cast.id || "",
         title: cast.title || "正在投屏",
         meta: [cast.source || shortURL(cast.url), statusLabel(cast.status)].filter(Boolean).join(" · "),
         position: Number(cast.positionSeconds) || 0,
@@ -764,14 +767,71 @@
 
     const progress = model.duration > 0 ? Math.min(100, Math.max(0, (model.position / model.duration) * 100)) : 0;
     const timeMeta = model.duration > 0 ? `${formatTime(model.position)} / ${formatTime(model.duration)}` : "";
+    const timerMeta = playbackTimerMetaForModel(model);
     const toggleLabel = model.playing === null ? "播放或暂停" : (model.playing ? "暂停" : "播放");
     root.innerHTML = `
       <span class="mini-player-progress ${model.duration > 0 ? "" : "hidden"}" aria-hidden="true"><i style="width:${progress}%"></i></span>
       <button class="mini-player-copy" type="button" data-mini-player-open="${model.kind}" data-mini-target-id="${escapeHTML(model.targetId || "")}" aria-label="打开完整控制：${escapeHTML(model.title)}">
         <strong>${escapeHTML(model.title)}</strong>
-        <span>${escapeHTML([model.meta, timeMeta].filter(Boolean).join(" · "))}</span>
+        <span>${escapeHTML([model.meta, timeMeta, timerMeta].filter(Boolean).join(" · "))}</span>
       </button>
       <button class="mini-player-toggle" type="button" ${model.toggleAttributes} aria-label="${toggleLabel}" ${model.canToggle ? "" : "disabled"}>${iconSVG(model.playing ? "pause" : "play")}</button>`;
+  }
+
+  function playbackTimerMetaForModel(model = {}) {
+    const timer = state.data?.playbackTimer || {};
+    if (!timer.active) return "";
+    const expectedType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind];
+    if (!expectedType || timer.targetType !== expectedType || (timer.targetId && model.targetId && timer.targetId !== model.targetId)) return "";
+    const minutes = Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60));
+    return `${minutes} 分钟后暂停`;
+  }
+
+  function renderPlaybackTimerControl() {
+    const button = $("#playbackTimerButton");
+    const popover = $("#playbackTimerPopover");
+    if (!button || !popover) return;
+    const timer = state.data?.playbackTimer || {};
+    const model = miniPlaybackModel();
+    const timerFailed = timer.status === "error" && Boolean(timer.error);
+    const available = Boolean(model) || Boolean(timer.active) || timerFailed;
+    if (!available) state.playbackTimerOpen = false;
+    button.classList.toggle("hidden", !available);
+    button.classList.toggle("active", Boolean(timer.active));
+    button.classList.toggle("error", timerFailed);
+    button.setAttribute("aria-expanded", state.playbackTimerOpen ? "true" : "false");
+    const count = button.querySelector(".playback-timer-count");
+    const remainingMinutes = timer.active ? Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60)) : 0;
+    if (count) {
+      count.textContent = timerFailed ? "!" : (remainingMinutes > 99 ? "99+" : String(remainingMinutes || ""));
+      count.classList.toggle("hidden", !timer.active && !timerFailed);
+    }
+    popover.classList.toggle("hidden", !state.playbackTimerOpen || !available);
+    if (!state.playbackTimerOpen || !available) {
+      popover.replaceChildren();
+      return;
+    }
+    const title = timer.active ? `${remainingMinutes} 分钟后暂停` : (timerFailed ? "定时未执行" : "播放定时");
+    const detail = timer.active
+      ? `只暂停“${timer.targetTitle || "当前播放"}”，切换内容不会误停`
+      : (timerFailed ? timer.error : "绑定当前播放，不会暂停之后打开的其他内容");
+    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-playback-timer-close aria-label="关闭">×</button></div><div class="playback-timer-presets">${[15, 30, 60].map((minutes) => `<button type="button" data-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}</div>${timer.active ? '<button class="playback-timer-cancel" type="button" data-playback-timer-cancel>取消定时</button>' : ""}`;
+  }
+
+  async function setPlaybackTimer(minutes, button) {
+    const model = miniPlaybackModel() || {};
+    const targetType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind] || "";
+    state.playbackTimerOpen = false;
+    renderPlaybackTimerControl();
+    const ok = await performAction({ type: "playback_timer", action: "schedule", value: minutes, targetId: model.targetId || "", text: targetType }, { button, success: `已设置 ${minutes} 分钟后暂停` });
+    if (ok) await bootstrap({ quiet: true });
+  }
+
+  async function cancelPlaybackTimer(button) {
+    state.playbackTimerOpen = false;
+    renderPlaybackTimerControl();
+    const ok = await performAction({ type: "playback_timer", action: "cancel" }, { button, success: "播放定时已取消" });
+    if (ok) await bootstrap({ quiet: true });
   }
 
   function openMiniPlayer(kind, targetId = "") {
@@ -1162,6 +1222,23 @@
   }
 
   document.addEventListener("click", (event) => {
+    const timerPreset = event.target.closest("[data-playback-timer-minutes]");
+    if (timerPreset) return setPlaybackTimer(Number(timerPreset.dataset.playbackTimerMinutes), timerPreset);
+    const timerCancel = event.target.closest("[data-playback-timer-cancel]");
+    if (timerCancel) return cancelPlaybackTimer(timerCancel);
+    if (event.target.closest("[data-playback-timer-close]")) {
+      state.playbackTimerOpen = false;
+      return renderPlaybackTimerControl();
+    }
+    if (event.target.closest("#playbackTimerButton")) {
+      state.playbackTimerOpen = !state.playbackTimerOpen;
+      vibrate();
+      return renderPlaybackTimerControl();
+    }
+    if (state.playbackTimerOpen && !event.target.closest("#playbackTimerPopover")) {
+      state.playbackTimerOpen = false;
+      renderPlaybackTimerControl();
+    }
     const miniPlayerButton = event.target.closest("[data-mini-player-open]");
     if (miniPlayerButton) return openMiniPlayer(miniPlayerButton.dataset.miniPlayerOpen, miniPlayerButton.dataset.miniTargetId || "");
     const watchDisableButton = event.target.closest("[data-watch-mode-disable]");

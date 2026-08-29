@@ -76,8 +76,25 @@ button:active { opacity: .72; }
 .receiver-chip strong { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .receiver-chip svg { width: 17px; stroke: var(--faint); stroke-width: 2; fill: none; }
 .status-dot.offline { background: var(--red); }
+.receiver-actions { display: flex; align-items: center; gap: 2px; }
 .icon-button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 11px; background: transparent; }
 .icon-button svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.playback-timer-button { position: relative; color: var(--muted); }
+.playback-timer-button.active { color: var(--primary); background: rgba(10,132,255,.09); }
+.playback-timer-button.error { color: var(--red); background: rgba(255,69,58,.08); }
+.playback-timer-count { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--bg); border-radius: 99px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 9px; font-weight: 800; line-height: 1; }
+.playback-timer-popover { position: fixed; z-index: 55; top: calc(66px + env(safe-area-inset-top)); right: 12px; width: min(320px, calc(100vw - 40px)); padding: 15px; border: 1px solid var(--border); border-radius: 15px; background: rgba(28,28,30,.99); box-shadow: 0 22px 60px rgba(0,0,0,.48); }
+.playback-timer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.playback-timer-head > span { min-width: 0; display: grid; gap: 5px; }
+.playback-timer-head strong { font-size: 15px; letter-spacing: -.01em; }
+.playback-timer-head small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.playback-timer-head > button { width: 44px; height: 44px; flex: none; margin: -10px -10px 0 0; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-size: 22px; }
+.playback-timer-presets { margin-top: 14px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.playback-timer-presets button { min-height: 54px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-2); display: grid; place-content: center; justify-items: center; gap: 1px; }
+.playback-timer-presets button[aria-pressed="true"] { border-color: rgba(10,132,255,.56); background: rgba(10,132,255,.14); color: var(--primary); }
+.playback-timer-presets strong { font-size: 16px; }
+.playback-timer-presets span { color: var(--muted); font-size: 10px; }
+.playback-timer-cancel { width: 100%; min-height: 44px; margin-top: 9px; border: 0; border-radius: 10px; background: transparent; color: var(--red); font-weight: 700; }
 .page { width: min(100%, 680px); margin: 0 auto; padding: 14px 16px 30px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 16px; }
 .section-heading h1 { margin: 0; font-size: 25px; letter-spacing: -.025em; }
@@ -325,6 +342,7 @@ button:active { opacity: .72; }
   .mini-player { left: calc(50% + 53px); bottom: 20px; width: min(calc(100% - 146px), 680px); }
   .remote-shell.has-mini-player + .toast { bottom: 98px; }
   .bottom-nav { left: 18px; right: auto; top: 50%; bottom: auto; width: 72px; height: 300px; transform: translateY(-50%); grid-template: repeat(4, 1fr)/1fr; border: 1px solid var(--border); border-radius: 16px; padding: 6px; }
+  .playback-timer-popover { right: 30px; }
 }
 
 @media (max-width: 380px) {
@@ -347,6 +365,7 @@ button:active { opacity: .72; }
   .remote-shell { min-height: 0; height: 100dvh; padding: 0; overflow: hidden; overscroll-behavior: none; }
   .remote-shell > .receiver-bar, .remote-shell > .page, .remote-shell > .bottom-nav { display: none; }
   html:not(.watch-mode-disabled) .remote-shell > .mini-player { display: none !important; }
+  html:not(.watch-mode-disabled) .playback-timer-popover { display: none !important; }
   .watch-remote {
     height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) 48px; overflow: hidden;
     padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
