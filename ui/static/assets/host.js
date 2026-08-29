@@ -865,21 +865,54 @@ function createHostMediaSessionItem(session) {
     actions.appendChild(button);
   });
   item.appendChild(actions);
+  if (session.volumeAvailable) {
+    item.appendChild(createHostMediaSessionVolume(session));
+  }
   return item;
 }
 
-async function controlHostMediaSession(session, action, button) {
-  button.disabled = true;
+function createHostMediaSessionVolume(session) {
+  const control = document.createElement("div");
+  control.className = `host-source-volume${session.muted ? " is-muted" : ""}`;
+  const mute = document.createElement("button");
+  mute.type = "button";
+  mute.className = "action-button";
+  mute.textContent = session.muted ? "已静音" : "静音";
+  mute.setAttribute("aria-pressed", session.muted ? "true" : "false");
+  mute.addEventListener("click", () => controlHostMediaSession(session, "toggle_mute", mute));
+  const label = document.createElement("label");
+  const value = Math.round(Math.max(0, Math.min(1, Number(session.volume) || 0)) * 100);
+  const title = document.createElement("span");
+  title.textContent = `${hostMediaSessionAppLabel(session.appId)} 应用音量`;
+  const output = document.createElement("output");
+  output.textContent = `${value}%`;
+  title.appendChild(output);
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "100";
+  slider.step = "1";
+  slider.value = String(value);
+  slider.setAttribute("aria-label", `${hostMediaSessionAppLabel(session.appId)} 应用音量`);
+  slider.addEventListener("input", () => { output.textContent = `${slider.value}%`; });
+  slider.addEventListener("change", () => controlHostMediaSession(session, "set_volume", slider, Number(slider.value) / 100));
+  label.append(title, slider);
+  control.append(mute, label);
+  return control;
+}
+
+async function controlHostMediaSession(session, action, control, value = 0) {
+  control.disabled = true;
   try {
     await hostRequest("/api/host/action", {
       method: "POST",
-      body: { type: "media_session", targetId: session.id, action },
+      body: { type: "media_session", targetId: session.id, action, value },
     });
     await refreshHostInfo({ force: true });
   } catch (error) {
     hostUI.mediaSessionStatus.textContent = error.message;
   } finally {
-    button.disabled = false;
+    control.disabled = false;
   }
 }
 
@@ -1617,7 +1650,6 @@ function createHostBrowserSourceItem(source, candidates) {
     ["video_speed_down", "速度 −"],
     ["video_speed_reset", "恢复 1×"],
     ["video_speed_up", "速度 +"],
-    ["video_page_mute", player.muted ? "取消静音" : "页面静音"],
   ];
   if (player.captionsAvailable) definitions.push(["video_captions_toggle", player.captionsEnabled ? "关闭字幕" : "开启字幕"]);
   if (player.qualityAvailable) definitions.push(["video_quality_menu", player.qualityLabel ? `清晰度 · ${player.qualityLabel}` : "清晰度"]);
@@ -1630,9 +1662,41 @@ function createHostBrowserSourceItem(source, candidates) {
     actions.appendChild(button);
   });
   details.appendChild(actions);
+  details.appendChild(createHostBrowserVolume(source));
   details.appendChild(createHostPlaybackRuleForm(source));
   item.appendChild(details);
   return item;
+}
+
+function createHostBrowserVolume(source) {
+  const player = source.player || {};
+  const control = document.createElement("div");
+  control.className = `host-source-volume${player.muted ? " is-muted" : ""}`;
+  const mute = document.createElement("button");
+  mute.type = "button";
+  mute.className = "action-button";
+  mute.textContent = player.muted ? "已静音" : "静音";
+  mute.setAttribute("aria-pressed", player.muted ? "true" : "false");
+  mute.addEventListener("click", () => controlHostBrowserPlayer(source, "video_page_mute", mute));
+  const label = document.createElement("label");
+  const value = Math.round(Math.max(0, Math.min(1, Number(player.volume) || 0)) * 100);
+  const title = document.createElement("span");
+  title.textContent = "当前网页音量";
+  const output = document.createElement("output");
+  output.textContent = `${value}%`;
+  title.appendChild(output);
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "100";
+  slider.step = "1";
+  slider.value = String(value);
+  slider.setAttribute("aria-label", "当前网页音量");
+  slider.addEventListener("input", () => { output.textContent = `${slider.value}%`; });
+  slider.addEventListener("change", () => controlHostBrowserPlayer(source, "video_set_volume", slider, Number(slider.value) / 100));
+  label.append(title, slider);
+  control.append(mute, label);
+  return control;
 }
 
 function hostPlaybackSiteKey(source = {}) {
@@ -1773,19 +1837,19 @@ function browserSourceLabel(source = {}) {
   return site || "网页";
 }
 
-async function controlHostBrowserPlayer(source, action, button) {
-  button.disabled = true;
+async function controlHostBrowserPlayer(source, action, control, value = 0) {
+  control.disabled = true;
   try {
     await hostRequest("/api/host/action", {
       method: "POST",
-      body: { type: "video", action, targetId: source.pageId },
+      body: { type: "video", action, targetId: source.pageId, value },
     });
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     await refreshHostInfo({ force: true });
   } catch (error) {
     hostUI.castHelperStatus.textContent = error.message;
   } finally {
-    button.disabled = false;
+    control.disabled = false;
   }
 }
 

@@ -114,6 +114,13 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-session-actions button { min-width: 72px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
 .desktop-session-actions button.primary-video-action { background: var(--text); color: var(--bg); }
 .desktop-session-actions button:disabled { opacity: .38; cursor: default; }
+.desktop-source-volume { grid-column: 2 / -1; min-width: 0; display: grid; grid-template-columns: auto minmax(180px,1fr); align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.desktop-source-volume > button { min-width: 72px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
+.desktop-source-volume.is-muted > button { color: var(--primary); background: rgba(10,132,255,.12); }
+.desktop-source-volume label { min-width: 0; min-height: 44px; display: grid; align-content: center; gap: 3px; color: var(--muted); font-size: 11px; }
+.desktop-source-volume label > span { display: flex; justify-content: space-between; gap: 10px; }
+.desktop-source-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
+.desktop-source-volume input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .playing-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr); gap: 16px; }
 .now-card { min-height: calc(100vh - 220px); padding: clamp(34px, 5vw, 60px); border: 1px solid var(--border); border-radius: 20px; background: var(--surface); display: flex; flex-direction: column; }
 .playing-source { display: flex; align-items: center; gap: 10px; color: var(--primary); font-size: 12px; font-weight: 750; }
@@ -168,6 +175,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .desktop-rule-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .desktop-session-row { grid-template-columns: 42px minmax(0,1fr); }
   .desktop-session-actions { grid-column: 1 / -1; }
+  .desktop-source-volume { grid-column: 1 / -1; }
 }
 
 @media (max-width: 680px) {
@@ -182,4 +190,5 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .receiver-hero { min-height: 500px; padding: 29px; }
   .hero-footer { align-items: start; flex-direction: column; }
   .settings-grid { grid-template-columns: 1fr; }
+  .desktop-source-volume { grid-template-columns: auto minmax(0,1fr); }
 }

@@ -140,6 +140,13 @@ button:active { opacity: .72; }
 .playback-rule-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
 .playback-rule-actions button { min-height: 44px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 680; }
 .playback-rule-actions button.primary-action { background: var(--primary); color: var(--primary-ink); }
+.source-volume { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; margin-top: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255,255,255,.025); }
+.source-volume > button { min-width: 64px; min-height: 44px; padding: 0 11px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
+.source-volume.is-muted > button { color: var(--primary); background: rgba(10,132,255,.12); }
+.source-volume label { min-width: 0; min-height: 44px; display: grid; align-content: center; gap: 3px; }
+.source-volume label > span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; }
+.source-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
+.source-volume input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .common-controls { display: grid; gap: 14px; margin-top: 14px; }
 .remote-control-group { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .remote-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

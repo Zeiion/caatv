@@ -2051,10 +2051,21 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 	case "shortcut":
 		return a.runShortcut(ctx, req.Action)
 	case "video":
-		return a.performVideoAction(ctx, req.Action, req.TargetID)
+		return a.performVideoAction(ctx, req.Action, req.TargetID, req.Value)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "media_session":
+		if isMediaSessionVolumeAction(req.Action) {
+			executor, ok := a.executor.(control.MediaSessionVolumeExecutor)
+			if !ok {
+				return errors.New("应用独立音量不可用")
+			}
+			if err := executor.ControlMediaSessionVolume(ctx, strings.TrimSpace(req.TargetID), req.Action, req.Value); err != nil {
+				return err
+			}
+			a.invalidateMediaSessions()
+			return nil
+		}
 		executor, ok := a.executor.(control.MediaSessionExecutor)
 		if !ok {
 			return errors.New("系统媒体会话不可用")
@@ -2115,6 +2126,15 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 	}
 }
 
+func isMediaSessionVolumeAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "set_volume", "toggle_mute", "mute", "unmute":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {
 	switch req.Action {
 	case "present_display":
@@ -2159,10 +2179,10 @@ func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {
 	}
 }
 
-func (a *App) performVideoAction(ctx context.Context, action, targetID string) error {
+func (a *App) performVideoAction(ctx context.Context, action, targetID string, value float64) error {
 	command := browserCommandForVideoAction(action)
 	if command != "" && strings.TrimSpace(targetID) != "" {
-		if a.queueBrowserSourcePageCommand(command, 0, targetID) {
+		if a.queueBrowserSourcePageCommand(command, value, targetID) {
 			return nil
 		}
 		return errors.New("浏览器助手页面已离线或目标不匹配")
@@ -2172,7 +2192,7 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string) e
 		return err
 	}
 	if command != "" {
-		if a.queueCurrentBrowserSourceCommand(command, 0, window) {
+		if a.queueCurrentBrowserSourceCommand(command, value, window) {
 			return nil
 		}
 		if browserCommandRequiredForVideoAction(action) {
@@ -2211,6 +2231,8 @@ func browserCommandForVideoAction(action string) string {
 		return "quality_menu"
 	case "video_page_mute":
 		return "mute"
+	case "video_set_volume":
+		return "set_volume"
 	case "video_helper_fullscreen":
 		return "fullscreen"
 	default:
@@ -2220,7 +2242,7 @@ func browserCommandForVideoAction(action string) string {
 
 func browserCommandRequiredForVideoAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_helper_fullscreen":
+	case "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
 		return true
 	default:
 		return false

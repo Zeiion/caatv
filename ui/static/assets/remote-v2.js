@@ -349,7 +349,7 @@
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button><button data-action-type="video" data-action="video_page_mute" data-target-id="${target}" data-refresh="true">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div>${playbackRuleEditorHTML(source)}</details>`;
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackRuleEditorHTML(source)}</details>`;
   }
 
   async function savePlaybackRule(form) {
@@ -393,6 +393,19 @@
     if (text.includes("edge")) return "Edge";
     if (text.includes("firefox")) return "Firefox";
     return id.split(/[.!]/).filter(Boolean).pop() || "媒体应用";
+  }
+
+  function volumePercent(value) {
+    return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+  }
+
+  function sourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
+    const value = volumePercent(volume);
+    const target = escapeHTML(targetId || "");
+    const session = kind === "media_session";
+    const actionType = session ? "media_session" : "video";
+    const muteAction = session ? "toggle_mute" : "video_page_mute";
+    return `<div class="source-volume ${muted ? "is-muted" : ""}"><button type="button" aria-label="${muted ? "取消静音" : "静音"}" aria-pressed="${muted ? "true" : "false"}" data-action-type="${actionType}" data-action="${muteAction}" data-target-id="${target}" data-refresh="true">${muted ? "已静音" : "静音"}</button><label><span><span>${escapeHTML(label)}</span><output data-volume-output>${value}%</output></span><input type="range" min="0" max="100" step="1" value="${value}" aria-label="${escapeHTML(label)}" data-source-volume="${session ? "media_session" : "browser"}" data-volume-target-id="${target}"></label></div>`;
   }
 
   function selectedMediaSession() {
@@ -451,7 +464,8 @@
       const canToggle = playing ? session.canPause : session.canPlay;
       const hasTimeline = Number(session.durationSeconds) > 0;
       const meta = [session.artist, mediaSessionLabel(session), `${formatTime(session.positionSeconds)} / ${formatTime(session.durationSeconds)}`].filter(Boolean).join(" · ");
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button></div></article>`;
+      const volume = session.volumeAvailable ? sourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button></div>${volume}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
@@ -476,7 +490,7 @@
     const screenSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>屏幕</h3><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div></section>`;
     const sessions = state.data?.mediaSessions || [];
     const activeSession = selectedMediaSession();
-    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div><div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
+    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div><div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
     const browserSources = freshBrowserSources();
     const activeBrowserSource = selectedBrowserSource();
     const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
@@ -837,6 +851,25 @@
       state.ws?.close();
       bootstrap();
     }
+  });
+
+  document.addEventListener("input", (event) => {
+    const slider = event.target.closest?.("[data-source-volume]");
+    if (!slider) return;
+    const output = slider.closest(".source-volume")?.querySelector("[data-volume-output]");
+    if (output) output.textContent = `${slider.value}%`;
+  });
+
+  document.addEventListener("change", (event) => {
+    const slider = event.target.closest?.("[data-source-volume]");
+    if (!slider) return;
+    const mediaSession = slider.dataset.sourceVolume === "media_session";
+    performAction({
+      type: mediaSession ? "media_session" : "video",
+      action: mediaSession ? "set_volume" : "video_set_volume",
+      targetId: slider.dataset.volumeTargetId || "",
+      value: Number(slider.value) / 100,
+    }, { success: `音量 ${slider.value}%`, refresh: true });
   });
 
   document.addEventListener("submit", (event) => {

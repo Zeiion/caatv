@@ -1408,3 +1408,52 @@ npm run tauri:build
 - 浏览器安全策略通常不允许无用户手势的网页 JavaScript 直接进入全屏，因此自动全屏由 Windows 对精确匹配的播放窗口发送站点播放器快捷键，而不是假装调用浏览器 Fullscreen API 一定成功。
 - 目标显示器规则移动的是包含页面的浏览器窗口，不是浏览器内部标签。若页面在后台标签且无法和窗口标题匹配，CAATV 不会移动窗口；切到该页面并开始播放后，后续上报会再次尝试。
 - 规则不会自动改变 Windows 的复制 / 扩展拓扑；目标屏幕需要已经处于可用拓扑中。复制、扩展、仅电脑和仅外接仍由现有屏幕控制区显式执行。
+
+## 2026-08-29 多内容独立音量（v48）
+
+实现内容：
+
+- Windows 控制层新增 Core Audio 会话枚举与控制：从默认播放设备激活 `IAudioSessionManager2`，通过会话枚举器和进程 ID 将音频流关联到 GSMTC 播放来源，再用 `ISimpleAudioVolume` 精确读取 / 写入应用音量和静音状态。
+- 应用匹配同时兼容 AUMID、可执行文件名和紧凑规范化名称。例如 GSMTC 的 `com.playbridge.playbridgeDesktop` 可稳定关联 `playbridge_desktop.exe`，不会因为点号、下划线和产品前缀不同而丢失音量能力。
+- 媒体会话 API 新增 `set_volume`、`toggle_mute`、`mute` 和 `unmute`。动作绑定明确的 session ID；执行后使缓存失效，下一次刷新返回真实 Core Audio 状态，不改系统总音量。
+- 浏览器助手新增精确 `set_volume`，命令继续携带目标 `pageId`，只修改对应标签页的 HTML 媒体元素。Bilibili / 抖音等网页可单独调节，不会让所有助手标签同时响应。
+- Remote、Desktop V2 和 Host Console 将控件直接放进现有来源卡片：网页来源显示“网页音量”，Windows 媒体来源显示“应用音量”；静音按钮、滑杆和实时百分比保持紧凑，所有触控区域至少 44px。
+- 桌面与手机继续使用原有 `#0B0B0C` 黑底、灰色 surface、`#0A84FF` 主操作和绿色在线状态。`ui-ux-pro-max` 的当前状态、渐进披露、滑杆标签、触控尺寸和窄屏规则用于本轮三端校准。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+node --check ui/static/assets/cast-helper.js
+npm run mobile:verify
+go test ./... -count=1
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Core Audio 真实枚举 | 通过；识别 PlayBridge、Chrome 和游戏音频会话，完整探针约 684ms |
+| PlayBridge 关联 | 通过；`com.playbridge.playbridgeDesktop` 关联 `playbridge_desktop`，返回音量 100% |
+| 浏览器精确写入 | 通过；目标页 35% → 57%，助手回报同步为 57%，随后恢复并确认 35% |
+| 前端 contract | 通过；18 组，Remote 32 项、Desktop 19 项、Host 12 项、Helper 8 项、SW 7 项，四份 JS 语法通过 |
+| Go 全量回归 | 通过；`cmd` 0.364s、`internal/app` 2.135s、`internal/control` 0.247s、`internal/store` 0.292s |
+| Mobile 375×812 | Chrome 来源音量条与静音按钮均为 44px，无横向溢出；黑灰蓝视觉保持 |
+| Host 375×812 | PlayBridge / Chrome 两套应用音量正常换行，按钮和滑杆均为 44px，无横向溢出 |
+| Desktop 1280×900 | 两个应用来源与 Bilibili 网页来源同时显示，网页 / 应用音量层级清晰，无横向溢出 |
+| 安装版 Desktop 812×375 | 2 个真实来源控件；内容宽 797px / 滚动宽 797px，按钮和滑杆均为 44px；背景 `rgb(11,11,12)`、无渐变 |
+| 正式 NSIS 构建 | 通过；Rust release 22.30s，安装包 8,086,677 bytes，SHA-256 `552BBDD047C11CC4D4D40CA93EFEB77E4A356589F73EF7C1022D06AD008DBB52` |
+| 覆盖安装 / 启动 | 通过；silent install exit 0；桌面 PID 137620，sidecar PID 128148；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 / sidecar | Remote、Desktop、Host、SW 均为 v48；打包与运行 sidecar SHA-256 均为 `696E3C0C8FFFCFE99B0510CCD7166B19E752070170E0140DE5FE4115959C2180` |
+| 安装版只读状态 | 通过；正式服务识别 1 个浏览器来源和 2 个 Windows 媒体会话；PlayBridge / Chrome 均返回 `volumeAvailable=true` |
+
+边界：
+
+- 网页音量和应用音量是两层能力。网页滑杆只影响目标标签的媒体元素；Chrome 应用音量可能覆盖该进程创建的多个 Core Audio 会话，因此界面不会把它描述成“当前网页音量”。
+- 未创建音频流的应用不会出现在 Core Audio 枚举器中。它仍可作为 GSMTC 来源播放 / 暂停，但要在开始输出声音并刷新后才出现应用音量条。
+- 本轮没有默认启用自动压低其他来源。后续若增加音量聚焦，应作为显式偏好，记录触发原因并提供一键撤销，继续满足多设备共同控制时“不抢占”的产品原则。

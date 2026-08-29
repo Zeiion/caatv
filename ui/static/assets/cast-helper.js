@@ -431,6 +431,9 @@
       case "mute":
         element.muted = !element.muted;
         break;
+      case "set_volume":
+        element.volume = Math.max(0, Math.min(1, Number(command.value || 0)));
+        break;
       case "volume_up":
         element.volume = Math.min(1, finiteVolume(element.volume) + 0.1);
         element.muted = false;

@@ -1598,6 +1598,34 @@
     @apply grid-cols-3;
   }
 
+  .host-source-volume {
+    @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-caa-line pt-2;
+  }
+
+  .host-source-volume > button {
+    @apply min-h-11 min-w-[4.5rem] justify-center;
+  }
+
+  .host-source-volume.is-muted > button {
+    @apply border-caa-cool/35 bg-caa-cool/10 text-caa-cool;
+  }
+
+  .host-source-volume label {
+    @apply grid min-h-11 min-w-0 content-center gap-1 text-xs text-caa-muted;
+  }
+
+  .host-source-volume label > span {
+    @apply flex items-center justify-between gap-3;
+  }
+
+  .host-source-volume output {
+    @apply text-caa-text tabular-nums;
+  }
+
+  .host-source-volume input[type="range"] {
+    @apply min-h-11 w-full cursor-pointer accent-caa-cool;
+  }
+
   .host-browser-player-settings {
     @apply border-t border-caa-line pt-1;
   }

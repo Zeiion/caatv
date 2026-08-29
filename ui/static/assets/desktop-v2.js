@@ -96,7 +96,7 @@
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_captions_toggle" data-desktop-target-id="${target}">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_quality_menu" data-desktop-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button><button data-desktop-action-type="video" data-desktop-action="video_page_mute" data-desktop-target-id="${target}">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div>${desktopPlaybackRuleEditorHTML(source)}</details>`;
+    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button>${captions}${quality}</div>${desktopSourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${desktopPlaybackRuleEditorHTML(source)}</details>`;
   }
 
   function mediaSessionLabel(session = {}) {
@@ -107,6 +107,17 @@
     if (text.includes("chrome")) return "Chrome";
     if (text.includes("edge")) return "Edge";
     return id.split(/[.!]/).filter(Boolean).pop() || "媒体应用";
+  }
+
+  function volumePercent(value) {
+    return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+  }
+
+  function desktopSourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
+    const value = volumePercent(volume);
+    const target = escapeHTML(targetId || "");
+    const session = kind === "media_session";
+    return `<div class="desktop-source-volume ${muted ? "is-muted" : ""}"><button type="button" aria-label="${muted ? "取消静音" : "静音"}" aria-pressed="${muted ? "true" : "false"}" data-desktop-action-type="${session ? "media_session" : "video"}" data-desktop-action="${session ? "toggle_mute" : "video_page_mute"}" data-desktop-target-id="${target}">${muted ? "已静音" : "静音"}</button><label><span>${escapeHTML(label)} <output data-desktop-volume-output>${value}%</output></span><input type="range" min="0" max="100" step="1" value="${value}" aria-label="${escapeHTML(label)}" data-desktop-source-volume="${session ? "media_session" : "browser"}" data-desktop-volume-target-id="${target}"></label></div>`;
   }
 
   async function request(path, options = {}) {
@@ -243,7 +254,8 @@
       const playing = session.status === "playing";
       const canToggle = playing ? session.canPause : session.canPlay;
       const meta = [session.artist, mediaSessionLabel(session), Number(session.durationSeconds) > 0 ? `${time(session.positionSeconds)} / ${time(session.durationSeconds)}` : ""].filter(Boolean).join(" · ");
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span></article>`;
+      const volume = session.volumeAvailable ? desktopSourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span>${volume}</article>`;
     }).join("")}</div></section>`;
   }
 
@@ -256,7 +268,8 @@
       const meta = [browserSourceSite(source), `${Number(rate.toFixed(2))}×`, source.player?.captionsAvailable ? `字幕${source.player.captionsEnabled ? "开" : "关"}` : "", source.player?.qualityLabel || ""].filter(Boolean).join(" · ");
       const target = escapeHTML(source.pageId);
       const rule = playbackRuleForSource(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span><details class="desktop-source-rule"><summary>本站默认${rule ? " · 已启用" : ""}</summary>${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${rule ? " · 已启用" : ""}</summary>${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -338,11 +351,11 @@
     } catch (error) { toast(error.message); }
   }
 
-  async function desktopAction(type, action, targetId = "") {
+  async function desktopAction(type, action, targetId = "", value = 0) {
     try {
-      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId }) });
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId, value }) });
       toast("已执行");
-      if (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_captions_toggle"].includes(action)) {
+      if (type === "media_session" || (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_set_volume", "video_captions_toggle"].includes(action))) {
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
         await refresh({ quiet: true });
       }
@@ -434,6 +447,20 @@
       } catch (error) { toast(error.message); }
     }
     if (event.target.closest("[data-refresh-desktop]")) refresh();
+  });
+
+  document.addEventListener("input", (event) => {
+    const slider = event.target.closest?.("[data-desktop-source-volume]");
+    if (!slider) return;
+    const output = slider.closest(".desktop-source-volume")?.querySelector("[data-desktop-volume-output]");
+    if (output) output.textContent = `${slider.value}%`;
+  });
+
+  document.addEventListener("change", (event) => {
+    const slider = event.target.closest?.("[data-desktop-source-volume]");
+    if (!slider) return;
+    const session = slider.dataset.desktopSourceVolume === "media_session";
+    desktopAction(session ? "media_session" : "video", session ? "set_volume" : "video_set_volume", slider.dataset.desktopVolumeTargetId || "", Number(slider.value) / 100);
   });
 
   document.addEventListener("submit", (event) => {

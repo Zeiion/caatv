@@ -511,7 +511,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
 		return true
 	default:
 		return false
@@ -522,6 +522,8 @@ func normalizeBrowserCommandValue(action string, value float64) float64 {
 	switch action {
 	case "seek":
 		return clampSeconds(value)
+	case "set_volume":
+		return clampUnit(value)
 	default:
 		return value
 	}

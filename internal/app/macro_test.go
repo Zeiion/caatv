@@ -670,6 +670,12 @@ func (r *recordingExecutor) ControlMediaSession(_ context.Context, sessionID, ac
 	return r.errFor(call)
 }
 
+func (r *recordingExecutor) ControlMediaSessionVolume(_ context.Context, sessionID, action string, value float64) error {
+	call := fmt.Sprintf("media-session-volume:%s:%s:%.2f", sessionID, action, value)
+	r.record(call)
+	return r.errFor(call)
+}
+
 func (r *recordingExecutor) SystemCommand(_ context.Context, action string) error {
 	call := "system:" + action
 	r.record(call)

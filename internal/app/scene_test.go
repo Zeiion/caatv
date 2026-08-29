@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"caatv/internal/control"
@@ -137,6 +138,15 @@ func TestVideoPlaybackSettingsTargetFreshBrowserHelperPage(t *testing.T) {
 		t.Fatalf("unexpected targeted browser command: %+v", command)
 	}
 	executor.assertCalls(t, nil)
+
+	err = application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_set_volume", TargetID: "page-video-settings", Value: 0.37})
+	if err != nil {
+		t.Fatalf("video volume action: %v", err)
+	}
+	command = application.currentBrowserCommandSince(strconv.Itoa(command.Seq))
+	if command == nil || command.Action != "set_volume" || command.PageID != "page-video-settings" || command.Value != 0.37 {
+		t.Fatalf("unexpected targeted browser volume command: %+v", command)
+	}
 }
 
 func TestHostExposesRememberedCurrentPlayback(t *testing.T) {
@@ -179,6 +189,12 @@ func TestHostExposesAndControlsMediaSessions(t *testing.T) {
 		t.Fatalf("control media session: %v", err)
 	}
 	executor.assertCalls(t, []string{"media-session:Spotify:play_pause"})
+
+	err = application.performAction(context.Background(), actionRequest{Type: "media_session", TargetID: "Spotify", Action: "set_volume", Value: 0.42})
+	if err != nil {
+		t.Fatalf("control media session volume: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Spotify:play_pause", "media-session-volume:Spotify:set_volume:0.42"})
 }
 
 func TestPresentDisplaySceneRequiresTarget(t *testing.T) {

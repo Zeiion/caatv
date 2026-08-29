@@ -73,11 +73,19 @@ type MediaSessionInfo struct {
 	CanNext         bool    `json:"canNext,omitempty"`
 	CanPrevious     bool    `json:"canPrevious,omitempty"`
 	Active          bool    `json:"active,omitempty"`
+	VolumeAvailable bool    `json:"volumeAvailable,omitempty"`
+	Volume          float64 `json:"volume,omitempty"`
+	Muted           bool    `json:"muted,omitempty"`
+	AudioProcess    string  `json:"audioProcess,omitempty"`
 }
 
 type MediaSessionExecutor interface {
 	MediaSessions(ctx context.Context) ([]MediaSessionInfo, error)
 	ControlMediaSession(ctx context.Context, sessionID, action string) error
+}
+
+type MediaSessionVolumeExecutor interface {
+	ControlMediaSessionVolume(ctx context.Context, sessionID, action string, value float64) error
 }
 
 type ForegroundWindowInfo struct {

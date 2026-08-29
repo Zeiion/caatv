@@ -100,6 +100,9 @@ includes("ui/static/assets/remote-v2.js", [
   "function playbackRuleEditorHTML",
   'data-playback-rule-form',
   'autoFullscreen',
+  "function sourceVolumeHTML",
+  'data-source-volume="${session ? "media_session" : "browser"}"',
+  'action: mediaSession ? "set_volume" : "video_set_volume"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -127,15 +130,20 @@ includes("ui/static/assets/desktop-v2.js", [
   "state.data.browserSources",
   "function desktopPlaybackRuleEditorHTML",
   'data-desktop-playback-rule-form',
+  "function desktopSourceVolumeHTML",
+  'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
+  'session ? "set_volume" : "video_set_volume"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
   'type: "scene", action: "present_display", targetId',
   'present.textContent = "移屏播放"',
   "function renderHostMediaSessions",
-  'type: "media_session", targetId: session.id, action',
+  'type: "media_session", targetId: session.id, action, value',
+  "function createHostMediaSessionVolume",
   "function createHostBrowserSourceItem",
-  'body: { type: "video", action, targetId: source.pageId }',
+  'body: { type: "video", action, targetId: source.pageId, value }',
+  "function createHostBrowserVolume",
   "data.browserSources?.length",
   "function createHostPlaybackRuleForm",
   '"/api/playback/rules"',
@@ -153,15 +161,16 @@ includes("ui/static/assets/cast-helper.js", [
   "command.pageId",
   "function applyPlaybackRule",
   "data?.playbackRule",
+  'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v47',
-  'remote-v2.css?v=47',
-  'remote-v2.js?v=47',
-  'app.css?v=47',
-  'host.js?v=47',
-  'desktop-v2.css?v=47',
-  'desktop-v2.js?v=47',
+  'caatv-shell-v48',
+  'remote-v2.css?v=48',
+  'remote-v2.js?v=48',
+  'app.css?v=48',
+  'host.js?v=48',
+  'desktop-v2.css?v=48',
+  'desktop-v2.js?v=48',
 ]);
 
 const syntax = spawnSync(

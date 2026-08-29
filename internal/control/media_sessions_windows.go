@@ -27,9 +27,10 @@ function Await-Operation($operation, [Type]$resultType) {
 $manager = Await-Operation ($managerType::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 `
 
-const listMediaSessionsPowerShell = mediaSessionPowerShellPrelude + `
+const listMediaSessionsPowerShell = mediaSessionPowerShellPrelude + coreAudioPowerShellPrelude + `
 $current = $manager.GetCurrentSession()
 $currentID = if ($null -ne $current) { $current.SourceAppUserModelId } else { "" }
+$audioSessions = @([CAATV.CoreAudio]::List())
 $result = @()
 foreach ($session in $manager.GetSessions()) {
   try {
@@ -39,6 +40,11 @@ foreach ($session in $manager.GetSessions()) {
     $controls = $playback.Controls
     $duration = ($timeline.EndTime - $timeline.StartTime).TotalSeconds
     if ($duration -lt 0) { $duration = 0 }
+    $audioMatches = @($audioSessions | Where-Object { [CAATV.CoreAudio]::Matches($session.SourceAppUserModelId, [string]$_.ProcessName) })
+    $volumeAvailable = $audioMatches.Count -gt 0
+    $volume = if ($volumeAvailable) { [math]::Round([double](($audioMatches | Measure-Object -Property Volume -Average).Average), 3) } else { 0 }
+    $muted = if ($volumeAvailable) { @($audioMatches | Where-Object { -not $_.Muted }).Count -eq 0 } else { $false }
+    $audioProcess = if ($volumeAvailable) { @($audioMatches | Select-Object -ExpandProperty ProcessName -Unique) -join "," } else { "" }
     $result += [pscustomobject]@{
       id = $session.SourceAppUserModelId
       appId = $session.SourceAppUserModelId
@@ -54,6 +60,10 @@ foreach ($session in $manager.GetSessions()) {
       canNext = [bool]$controls.IsNextEnabled
       canPrevious = [bool]$controls.IsPreviousEnabled
       active = ($session.SourceAppUserModelId -eq $currentID)
+      volumeAvailable = [bool]$volumeAvailable
+      volume = $volume
+      muted = [bool]$muted
+      audioProcess = $audioProcess
     }
   } catch {
     continue
@@ -98,6 +108,16 @@ if (-not $ok) { throw "media session rejected action" }
 Write-Output "ok"
 `
 
+const controlMediaSessionVolumePowerShell = `$ErrorActionPreference = "Stop"
+` + coreAudioPowerShellPrelude + `
+$sessionID = [string]$env:CAATV_MEDIA_SESSION_ID
+$action = ([string]$env:CAATV_MEDIA_SESSION_ACTION).ToLowerInvariant()
+$value = [single]::Parse(([string]$env:CAATV_MEDIA_SESSION_VALUE), [Globalization.CultureInfo]::InvariantCulture)
+$count = [CAATV.CoreAudio]::Control($sessionID, $action, $value)
+if ($count -lt 1) { throw "matching audio session not found" }
+Write-Output "ok"
+`
+
 func (w *WindowsExecutor) MediaSessions(ctx context.Context) ([]MediaSessionInfo, error) {
 	output, err := runMediaSessionPowerShell(ctx, listMediaSessionsPowerShell, nil)
 	if err != nil {
@@ -130,9 +150,41 @@ func (w *WindowsExecutor) ControlMediaSession(ctx context.Context, sessionID, ac
 	return err
 }
 
+func (w *WindowsExecutor) ControlMediaSessionVolume(ctx context.Context, sessionID, action string, value float64) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return errors.New("media session ID is required")
+	}
+	action = strings.ToLower(strings.TrimSpace(action))
+	if !supportedMediaSessionVolumeAction(action) {
+		return fmt.Errorf("unsupported media session volume action: %s", action)
+	}
+	if value < 0 {
+		value = 0
+	}
+	if value > 1 {
+		value = 1
+	}
+	_, err := runMediaSessionPowerShell(ctx, controlMediaSessionVolumePowerShell, map[string]string{
+		"CAATV_MEDIA_SESSION_ID":     sessionID,
+		"CAATV_MEDIA_SESSION_ACTION": action,
+		"CAATV_MEDIA_SESSION_VALUE":  fmt.Sprintf("%.4f", value),
+	})
+	return err
+}
+
 func supportedMediaSessionAction(action string) bool {
 	switch action {
 	case "play_pause", "play", "resume", "pause", "stop", "next", "previous", "seek_back", "seek_forward":
+		return true
+	default:
+		return false
+	}
+}
+
+func supportedMediaSessionVolumeAction(action string) bool {
+	switch action {
+	case "set_volume", "toggle_mute", "mute", "unmute":
 		return true
 	default:
 		return false
