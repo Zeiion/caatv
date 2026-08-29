@@ -294,6 +294,11 @@
           </div>
         </section>
         ${queue.length || state.data?.castQueue?.lastChange ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
+    } else if (miniPlaybackModel()) {
+      const context = contextKind();
+      root.innerHTML = `
+        <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(context.label || "当前内容")}</span></div>
+        ${contextHTML(context)}`;
     } else {
       const launcherTiles = (state.data?.tvProfiles || []).slice(0, 4).map((item) =>
         actionTile(item.name, "全屏启动", "play", "tv", item.id)
@@ -883,7 +888,7 @@
     const model = miniPlaybackModel();
     const fullControlVisible = model?.kind === "cast"
       ? state.tab === "home" || (state.tab === "remote" && state.mode === "context")
-      : state.tab === "remote" && state.mode === "context";
+      : state.tab === "home" || (state.tab === "remote" && state.mode === "context");
     const compactWatchActive = state.watchEnabled && compactWatchViewport.matches;
     const shouldShow = Boolean(model) && !fullControlVisible && !compactWatchActive;
     root.classList.toggle("hidden", !shouldShow);
@@ -1011,7 +1016,7 @@
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
-      const common = `<button data-action-type="video" data-action="video_seek_back">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space">播放 / 暂停</button><button data-action-type="video" data-action="video_seek_forward">快进 10 秒</button>`;
+      const common = `<button data-action-type="video" data-action="video_seek_back">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space">播放 / 暂停</button><button data-action-type="video" data-action="video_seek_forward">快进 10 秒</button><button data-action-type="video" data-action="video_seek_back_30">快退 30 秒</button><button data-action-type="video" data-action="video_seek_forward_30">快进 30 秒</button>`;
       const extra = video.bilibili
         ? `<button data-action-type="video" data-action="video_prev_episode">上一集</button><button data-action-type="video" data-action="video_danmaku_toggle">弹幕</button><button data-action-type="video" data-action="video_next_episode">下一集</button><button data-action-type="video" data-action="video_web_fullscreen">网页全屏</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button>`
         : `<button data-action-type="media" data-action="mute">静音</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button><button data-action-type="video" data-action="browser_fullscreen">窗口全屏</button>`;
@@ -1025,7 +1030,7 @@
       const duration = Number(source.player?.durationSeconds) || 0;
       const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}">快进 10 秒</button>`;
       const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}">快进 30 秒</button>`;
-      const episodes = site.bilibili ? `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}">上一集</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}">下一集</button>` : "";
+      const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}">${site.bilibili ? "下一集" : "下一项"}</button>`;
       return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}">播放器全屏</button></div>${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
@@ -1036,7 +1041,11 @@
       const meta = [session.artist, mediaSessionLabel(session), `${formatTime(session.positionSeconds)} / ${formatTime(session.durationSeconds)}`].filter(Boolean).join(" · ");
       const timeline = mediaSessionTimelineHTML(session);
       const volume = session.volumeAvailable ? sourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button></div>${timeline}${volume}</article>`;
+      const position = Math.max(0, Number(session.positionSeconds) || 0);
+      const duration = Math.max(0, Number(session.durationSeconds) || 0);
+      const back30 = Math.max(0, position - 30);
+      const forward30 = duration ? Math.min(duration, position + 30) : position + 30;
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 30 秒</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 30 秒</button></div>${timeline}${volume}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;

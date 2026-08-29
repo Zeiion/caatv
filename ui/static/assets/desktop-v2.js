@@ -134,7 +134,9 @@
     const root = $("#desktopMiniPlayer");
     if (!root) return;
     const model = desktopMiniPlaybackModel();
-    const fullControlVisible = model?.kind === "cast" ? state.view === "playing" : state.view === "receive";
+    const fullControlVisible = model?.kind === "cast"
+      ? state.view === "playing"
+      : state.view === "receive" || state.view === "playing";
     const shouldShow = Boolean(model) && !fullControlVisible;
     root.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) {
@@ -449,7 +451,7 @@
       observeDesktopCastRecovery(data.cast);
       state.online = true;
       if (castStarted) state.view = "playing";
-      if (!data.cast?.active && state.view === "playing") state.view = "receive";
+      if (state.view === "playing" && !desktopMiniPlaybackModel()) state.view = "receive";
       renderChrome();
       render();
       syncOpenDesktopQueueManager(data.castQueue);
@@ -509,7 +511,7 @@
   }
 
   function setView(view) {
-    if (view === "playing" && !state.data?.cast?.active) view = "receive";
+    if (view === "playing" && !desktopMiniPlaybackModel()) view = "receive";
     state.view = view;
     state.renderKey = "";
     renderChrome();
@@ -527,7 +529,7 @@
     $("#viewOverline").textContent = meta[0];
     $("#viewTitle").textContent = meta[1];
     $$("[data-view]", $("#desktopNav")).forEach((button) => button.classList.toggle("active", button.dataset.view === state.view));
-    $("#nowPlayingNav").classList.toggle("hidden", !state.data?.cast?.active);
+    $("#nowPlayingNav").classList.toggle("hidden", !desktopMiniPlaybackModel());
     $("#serviceDot").classList.toggle("offline", !state.online);
     $("#serviceLabel").textContent = state.online ? "服务运行中" : "服务已断开";
     const protocols = state.data?.castCompatibility;
@@ -546,7 +548,7 @@
     if (!state.data) return;
     const renderKey = JSON.stringify([
       state.view,
-      state.view === "playing" ? [state.data.cast, state.data.audioRouting?.devices] : null,
+      state.view === "playing" ? [state.data.cast, state.data.currentPlayback, state.data.foregroundWindow, state.data.browserSources, state.data.browserSource, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.playbackRules, state.data.automaticActions, state.data.displays] : null,
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
@@ -595,9 +597,11 @@
       <button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space">播放 / 暂停</button>
       <button data-desktop-action-type="video" data-desktop-action="video_seek_forward">快进 10 秒</button>
       <button data-desktop-action-type="video" data-desktop-action="video_player_fullscreen">播放器全屏</button>`;
-    const precise = foregroundPlayer ? `
+    const thirtySecond = foregroundPlayer ? `
       <button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-target-id="${playerTarget}" data-desktop-value="${Math.max(0, playerPosition - 30)}">快退 30 秒</button>
-      <button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-target-id="${playerTarget}" data-desktop-value="${playerDuration ? Math.min(playerDuration, playerPosition + 30) : playerPosition + 30}">快进 30 秒</button>` : "";
+      <button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-target-id="${playerTarget}" data-desktop-value="${playerDuration ? Math.min(playerDuration, playerPosition + 30) : playerPosition + 30}">快进 30 秒</button>` : `
+      <button data-desktop-action-type="video" data-desktop-action="video_seek_back_30">快退 30 秒</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_seek_forward_30">快进 30 秒</button>`;
     const bilibili = video.bilibili ? `
       <button data-desktop-action-type="video" data-desktop-action="video_danmaku_toggle">弹幕</button>
       <button data-desktop-action-type="video" data-desktop-action="video_prev_episode">上一集</button>
@@ -607,7 +611,7 @@
     const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
       return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
     }).join("");
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${precise}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>${foregroundPlayer ? "浏览器助手精确控制" : "由当前前台窗口控制"}</span></div><div class="desktop-video-actions">${common}${thirtySecond}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
   }
 
   function mediaSessionsHTML() {
@@ -623,7 +627,11 @@
       const audioFocused = state.data?.mediaGroup?.audioFocusTargetId === session.id && Number(state.data?.mediaGroup?.audioRestoreCount) > 0;
       const duckUseful = desktopCanDuckOtherMedia(sessions, session);
       const duckLabel = audioFocused && !duckUseful ? "声音已突出" : "压低其他";
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button><button data-desktop-action-type="media_group" data-desktop-action="duck_others" data-desktop-target-id="${escapeHTML(session.id)}" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></span>${timeline}${volume}</article>`;
+      const position = Math.max(0, Number(session.positionSeconds) || 0);
+      const duration = Math.max(0, Number(session.durationSeconds) || 0);
+      const seekable = Boolean(session.canSeek) && duration > 0;
+      const seekActions = `<button data-desktop-action-type="media_session" data-desktop-action="set_position" data-desktop-target-id="${escapeHTML(session.id)}" data-desktop-value="${Math.max(0, position - 30)}" ${seekable ? "" : "disabled"}>快退 30s</button><button data-desktop-action-type="media_session" data-desktop-action="seek_back" data-desktop-target-id="${escapeHTML(session.id)}" ${seekable ? "" : "disabled"}>快退 10s</button><button data-desktop-action-type="media_session" data-desktop-action="seek_forward" data-desktop-target-id="${escapeHTML(session.id)}" ${seekable ? "" : "disabled"}>快进 10s</button><button data-desktop-action-type="media_session" data-desktop-action="set_position" data-desktop-target-id="${escapeHTML(session.id)}" data-desktop-value="${Math.min(duration, position + 30)}" ${seekable ? "" : "disabled"}>快进 30s</button>`;
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button>${seekActions}<button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button><button data-desktop-action-type="media_group" data-desktop-action="duck_others" data-desktop-target-id="${escapeHTML(session.id)}" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></span>${timeline}${volume}</article>`;
     }).join("")}</div></section>`;
   }
 
@@ -695,12 +703,23 @@
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
   function playingHTML() {
     const cast = state.data.cast || {};
+    if (!cast.active) {
+      const model = desktopMiniPlaybackModel();
+      const content = model?.kind === "video"
+        ? foregroundVideoHTML()
+        : model?.kind === "browser"
+          ? browserSourcesHTML()
+          : model?.kind === "media"
+            ? mediaSessionsHTML()
+            : "";
+      return content || '<div class="empty">当前没有可控制的播放内容</div>';
+    }
     const queue = state.data.castQueue?.items || [];
     const position = Number(cast.positionSeconds) || 0;
     const duration = Number(cast.durationSeconds) || 0;
@@ -1337,7 +1356,7 @@
       renderDesktopPlaybackTimerControl();
     }
     const miniPlayerButton = event.target.closest("[data-desktop-mini-open]");
-    if (miniPlayerButton) return setView(miniPlayerButton.dataset.desktopMiniOpen === "cast" ? "playing" : "receive");
+    if (miniPlayerButton) return setView("playing");
     const viewButton = event.target.closest("[data-view], [data-view-action]");
     if (viewButton) return setView(viewButton.dataset.view || viewButton.dataset.viewAction);
     const actionButton = event.target.closest("[data-host-action]");

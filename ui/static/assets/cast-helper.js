@@ -438,8 +438,14 @@
       case "seek_back":
         setElementTime(element, finiteSeconds(element.currentTime) - 10);
         break;
+      case "seek_back_30":
+        setElementTime(element, finiteSeconds(element.currentTime) - 30);
+        break;
       case "seek_forward":
         setElementTime(element, finiteSeconds(element.currentTime) + 10);
+        break;
+      case "seek_forward_30":
+        setElementTime(element, finiteSeconds(element.currentTime) + 30);
         break;
       case "mute":
         element.muted = !element.muted;
@@ -732,8 +738,12 @@
         return { key: " ", code: "Space", keyCode: 32 };
       case "seek_back":
         return { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 };
+      case "seek_back_30":
+        return { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37, repeat: 3 };
       case "seek_forward":
         return { key: "ArrowRight", code: "ArrowRight", keyCode: 39 };
+      case "seek_forward_30":
+        return { key: "ArrowRight", code: "ArrowRight", keyCode: 39, repeat: 3 };
       case "volume_up":
         return { key: "ArrowUp", code: "ArrowUp", keyCode: 38 };
       case "volume_down":
@@ -753,22 +763,25 @@
 
   function dispatchKeyboardShortcut(detail, preferredTarget) {
     const targets = keyboardShortcutTargets(preferredTarget);
-    ["keydown", "keyup"].forEach((type) => {
-      const options = {
-        key: detail.key,
-        code: detail.code,
-        keyCode: detail.keyCode,
-        which: detail.keyCode,
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        altKey: Boolean(detail.altKey),
-        ctrlKey: Boolean(detail.ctrlKey),
-        metaKey: Boolean(detail.metaKey),
-        shiftKey: Boolean(detail.shiftKey),
-      };
-      targets.forEach((target) => target.dispatchEvent(new KeyboardEvent(type, options)));
-    });
+    const repeat = Math.max(1, Math.min(3, Number(detail.repeat) || 1));
+    for (let index = 0; index < repeat; index += 1) {
+      ["keydown", "keyup"].forEach((type) => {
+        const options = {
+          key: detail.key,
+          code: detail.code,
+          keyCode: detail.keyCode,
+          which: detail.keyCode,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          altKey: Boolean(detail.altKey),
+          ctrlKey: Boolean(detail.ctrlKey),
+          metaKey: Boolean(detail.metaKey),
+          shiftKey: Boolean(detail.shiftKey),
+        };
+        targets.forEach((target) => target.dispatchEvent(new KeyboardEvent(type, options)));
+      });
+    }
   }
 
   function keyboardShortcutTargets(preferredTarget) {

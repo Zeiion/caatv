@@ -15,8 +15,10 @@ func TestVideoWebsiteShortcuts(t *testing.T) {
 
 	for _, action := range []string{
 		"video_seek_back",
+		"video_seek_back_30",
 		"space",
 		"video_seek_forward",
+		"video_seek_forward_30",
 		"video_danmaku_toggle",
 		"video_web_fullscreen",
 		"video_player_fullscreen",
@@ -30,7 +32,13 @@ func TestVideoWebsiteShortcuts(t *testing.T) {
 
 	executor.assertCalls(t, []string{
 		"key:left",
+		"key:left",
+		"key:left",
+		"key:left",
 		"key:space",
+		"key:right",
+		"key:right",
+		"key:right",
 		"key:right",
 		"key:d",
 		"key:w",
@@ -38,6 +46,22 @@ func TestVideoWebsiteShortcuts(t *testing.T) {
 		"key:bracketleft",
 		"key:bracketright",
 	})
+}
+
+func TestThirtySecondVideoActionsMapToBrowserCommands(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		action  string
+		command string
+	}{
+		{action: "video_seek_back_30", command: "seek_back_30"},
+		{action: "video_seek_forward_30", command: "seek_forward_30"},
+	} {
+		if got := browserCommandForVideoAction(test.action); got != test.command {
+			t.Errorf("browser command for %s = %q, want %q", test.action, got, test.command)
+		}
+	}
 }
 
 type shortcutRecordingExecutor struct {

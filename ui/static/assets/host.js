@@ -1149,17 +1149,24 @@ function createHostMediaSessionItem(session, sessions = [], group = {}) {
 
   const actions = document.createElement("div");
   actions.className = "device-actions host-media-session-actions";
+  const position = Math.max(0, Number(session.positionSeconds) || 0);
+  const duration = Math.max(0, Number(session.durationSeconds) || 0);
+  const seekable = Boolean(session.canSeek) && duration > 0;
   [
-    ["previous", "上一首", session.canPrevious],
-    ["play_pause", String(session.status).toLowerCase() === "playing" ? "暂停" : "播放", session.canPlay || session.canPause],
-    ["next", "下一首", session.canNext],
-  ].forEach(([action, label, enabled]) => {
+    ["previous", "上一项", session.canPrevious, 0],
+    ["set_position", "快退 30s", seekable, Math.max(0, position - 30)],
+    ["seek_back", "快退 10s", seekable, 0],
+    ["play_pause", String(session.status).toLowerCase() === "playing" ? "暂停" : "播放", session.canPlay || session.canPause, 0],
+    ["seek_forward", "快进 10s", seekable, 0],
+    ["set_position", "快进 30s", seekable, Math.min(duration, position + 30)],
+    ["next", "下一项", session.canNext, 0],
+  ].forEach(([action, label, enabled, value]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "action-button";
     button.textContent = label;
     button.disabled = !enabled;
-    button.addEventListener("click", () => controlHostMediaSession(session, action, button));
+    button.addEventListener("click", () => controlHostMediaSession(session, action, button, value));
     actions.appendChild(button);
   });
   if (sessions.length > 1) {
@@ -2141,6 +2148,29 @@ function createHostBrowserSourceItem(source, candidates) {
   if (!source.pageId || !player?.present || !updatedAt || Date.now() - updatedAt > 25000) {
     return item;
   }
+
+  const position = Math.max(0, Number(player.positionSeconds) || 0);
+  const duration = Math.max(0, Number(player.durationSeconds) || 0);
+  const transport = document.createElement("div");
+  transport.className = "device-actions host-browser-player-transport";
+  [
+    ["video_prev_episode", "上一项", 0],
+    ["video_seek", "快退 30s", Math.max(0, position - 30)],
+    ["video_seek_back", "快退 10s", 0],
+    ["space", String(player.status).toLowerCase() === "playing" ? "暂停" : "播放", 0],
+    ["video_seek_forward", "快进 10s", 0],
+    ["video_seek", "快进 30s", duration ? Math.min(duration, position + 30) : position + 30],
+    ["video_next_episode", "下一项", 0],
+    ["video_helper_fullscreen", "播放器全屏", 0],
+  ].forEach(([action, label, value]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = action === "space" ? "action-button primary" : "action-button";
+    button.textContent = label;
+    button.addEventListener("click", () => controlHostBrowserPlayer(source, action, button, value));
+    transport.appendChild(button);
+  });
+  item.appendChild(transport);
 
   const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
   const meta = [`${Number(rate.toFixed(2))}×`, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");

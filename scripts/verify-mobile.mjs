@@ -133,6 +133,9 @@ includes("ui/static/assets/remote-v2.js", [
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
+  "else if (miniPlaybackModel())",
+  'data-action="video_seek_back_30"',
+  'data-action="video_seek_forward_30"',
   'aria-label="向上"',
   'data-action="display_mode_extend"',
   'data-action="browser_reopen_tab"',
@@ -317,12 +320,15 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=81',
-	'remote-v2.js?v=81',
+	'remote-v2.css?v=82',
+	'remote-v2.js?v=82',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
   "function foregroundVideoHTML",
+  '$("#nowPlayingNav").classList.toggle("hidden", !desktopMiniPlaybackModel())',
+  'data-desktop-action="video_seek_back_30"',
+  'data-desktop-action="video_seek_forward_30"',
   "currentPlayback?.window",
   'data-desktop-action-type="video"',
   'data-desktop-action="video_seek_forward"',
@@ -430,6 +436,8 @@ includes("ui/static/assets/host.js", [
   "hostCanDuckOtherMedia",
   'controlHostMediaGroup("duck_others"',
   'controlHostMediaGroup("restore_ducked"',
+  "host-browser-player-transport",
+  '["set_position", "快退 30s"',
   "hostRefreshSequence",
   "sequence !== hostRefreshSequence",
   'type: "media_group"',
@@ -511,8 +519,8 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=81',
-	'desktop-v2.js?v=81',
+	'desktop-v2.css?v=82',
+	'desktop-v2.js?v=82',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -559,6 +567,9 @@ includes("ui/static/assets/cast-helper.js", [
   "ruleApplication: reportedRuleApplication",
   'case "set_volume"',
 	'case "restart"',
+	'case "seek_back_30"',
+	'case "seek_forward_30"',
+	"Number(detail.repeat)",
 ]);
 includes("ui/static/assets/cast.js", [
   "const CAST_MEDIA_MAX_RETRY = 1",
@@ -566,18 +577,18 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-  'app.css?v=81',
-  'cast.js?v=81',
+  'app.css?v=82',
+  'cast.js?v=82',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v81',
-	'remote-v2.css?v=81',
-	'remote-v2.js?v=81',
-	'app.css?v=81',
-	'host.js?v=81',
-	'desktop-v2.css?v=81',
-	'desktop-v2.js?v=81',
-	'cast.js?v=81',
+	'caatv-shell-v82',
+	'remote-v2.css?v=82',
+	'remote-v2.js?v=82',
+	'app.css?v=82',
+	'host.js?v=82',
+	'desktop-v2.css?v=82',
+	'desktop-v2.js?v=82',
+	'cast.js?v=82',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

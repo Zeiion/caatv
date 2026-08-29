@@ -1678,6 +1678,14 @@
     @apply min-h-11;
   }
 
+  .host-browser-player-transport {
+    @apply mt-3 grid-cols-2 sm:grid-cols-4;
+  }
+
+  .host-browser-player-transport .action-button {
+    @apply min-h-11;
+  }
+
   .host-playback-rule-form {
     @apply mt-3 border-t border-caa-line pt-3;
   }

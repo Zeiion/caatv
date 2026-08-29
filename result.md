@@ -2465,3 +2465,46 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、Bilibili NVA、FCast v3、mpv 可用；Remote、Desktop、Host 与 Service Worker 均加载 v81。 |
 
 协议依据、状态机、安全边界、失败记录和浏览器验收见 `exp/bilibili-source-refresh-2026-08-30.md`。
+
+## 2026-08-30 统一当前播放常用遥控、v82 / Desktop 0.1.12
+
+实现内容：
+
+- 手机首页现在把 Cast、浏览器助手、前台 Bilibili / 抖音视频和 Windows 系统媒体统一视为当前播放；存在可控内容时直接展示完整遥控板，不再显示“电脑已就绪”。
+- 三端按来源能力提供上一项 / 下一项、播放暂停、快退 / 快进 10 秒与 30 秒；浏览器和视频来源提供播放器全屏，通用音频会话不显示虚假的全屏动作。
+- 浏览器助手的 30 秒动作直接修改媒体元素 `currentTime`；页面键控和 Windows 前台窗口降级为三次方向键。Windows 系统媒体则使用 GSMTC 精确 `set_position`。
+- Desktop 的动态“正在播放”导航和完整播放页覆盖浏览器标签、前台视频与系统媒体；Host 的浏览器标签与媒体会话也补齐相同的常见控制。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+node --check ui/static/assets/cast-helper.js
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.12_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过，约 0.95s；30 组契约通过，Remote JS 132、Desktop JS 99、Host JS 54、Cast helper 14；四份主 JavaScript 语法通过。 |
+| Go 全量回归 | 最终通过；`cmd/caatv-server` 0.305s、`internal/app` 2.506s、`internal/control` 0.223s、`internal/store` 0.258s。首次运行一个 SSDP alive 测试未在时限内收到 UDP，单测连续 3 次与随后全量均通过，确认为本机网络时序抖动。 |
+| Rust / release | Desktop 0.1.12 的 1 项 Rust 测试通过；release 编译 20.89s，完整 NSIS 构建成功。 |
+| 手机实页 | 375×812、390×844 与 844×390 当前播放卡无横向溢出；±10 / ±30、上下集、暂停与播放器全屏均可见，按钮 54px。 |
+| Desktop / Host 实页 | Desktop 1280×800 无横向溢出，8 个动作均 44px；Host 390×844（内容区 375px）使用 2 列 44px 网格，无横向溢出。三端控制台 0 warning / error。 |
+| 端到端快进 | Host 对 `qa-bilibili` 点击快进 30s 后，助手命令队列生成 `action=seek`、`value=270`、目标 `pageId=qa-bilibili`；原上报位置为 240s。 |
+| Tauri / NSIS | 0.1.12；8,286,337 bytes；SHA-256 `94412E5B2D2E1D8756842A860B58442700FE15CE90CBCB26C616A6A58A031244`；静默安装 exit 0，3.341s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.12，23,382,016 bytes；PID 210184，已启动。 |
+| 已安装服务 | PID 219880；14,379,008 bytes；SHA-256 `AFF21E00D146CA8DE6C4BF8C28290FFDEE4160B27DD18C9EBD58E404825E62D5`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、FCast v3、mpv 可用；Remote、Desktop 与 Service Worker 均加载 v82。 |
+
+来源能力矩阵、交互取舍、端到端步骤、响应式数据与后续候选见 `exp/current-playback-controls-2026-08-30.md`。

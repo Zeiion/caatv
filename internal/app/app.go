@@ -3013,12 +3013,16 @@ func browserCommandForVideoAction(action string) string {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "video_seek_back":
 		return "seek_back"
+	case "video_seek_back_30":
+		return "seek_back_30"
 	case "video_seek":
 		return "seek"
 	case "space":
 		return "play_pause"
 	case "video_seek_forward":
 		return "seek_forward"
+	case "video_seek_forward_30":
+		return "seek_forward_30"
 	case "video_prev_episode":
 		return "prev_episode"
 	case "video_next_episode":
@@ -3680,8 +3684,22 @@ func (a *App) runShortcut(ctx context.Context, action string) error {
 		return a.executor.KeyTap(ctx, "pagedown", nil)
 	case "video_seek_back":
 		return a.executor.KeyTap(ctx, "left", nil)
+	case "video_seek_back_30":
+		for range 3 {
+			if err := a.executor.KeyTap(ctx, "left", nil); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "video_seek_forward":
 		return a.executor.KeyTap(ctx, "right", nil)
+	case "video_seek_forward_30":
+		for range 3 {
+			if err := a.executor.KeyTap(ctx, "right", nil); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "video_danmaku_toggle":
 		return a.executor.KeyTap(ctx, "d", nil)
 	case "video_web_fullscreen":
