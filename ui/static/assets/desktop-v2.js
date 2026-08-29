@@ -57,6 +57,35 @@
     return hostFromURL(source.url) || "网页";
   }
 
+  function playbackSiteKey(source = {}) {
+    let host = "";
+    try { host = new URL(source.url || "").hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
+    if (host === "bilibili.com" || host.endsWith(".bilibili.com")) return "bilibili.com";
+    if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "youtube.com";
+    if (host === "douyin.com" || host.endsWith(".douyin.com")) return "douyin.com";
+    if (host === "netflix.com" || host.endsWith(".netflix.com")) return "netflix.com";
+    return host;
+  }
+
+  function playbackRuleForSource(source = {}) {
+    const site = playbackSiteKey(source);
+    return (state.data?.playbackRules || []).find((rule) => rule.site === site) || null;
+  }
+
+  function desktopPlaybackRuleEditorHTML(source = {}) {
+    const rule = playbackRuleForSource(source);
+    const player = source.player || {};
+    const displays = state.data?.displays || [];
+    const initialRate = rule ? Number(rule.playbackRate || 0) : Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+    const standardRates = [0, .75, 1, 1.25, 1.5, 1.75, 2];
+    const rates = standardRates.includes(initialRate) ? standardRates : [...standardRates, initialRate].sort((a, b) => a - b);
+    const captions = rule?.captions || (player.captionsAvailable ? (player.captionsEnabled ? "on" : "off") : "keep");
+    const rateOptions = rates.map((rate) => `<option value="${rate}" ${Math.abs(rate - initialRate) < .01 ? "selected" : ""}>${rate ? `${Number(rate.toFixed(2))}×` : "不指定"}</option>`).join("");
+    const displayOptions = [`<option value="">不自动移屏</option>`, ...displays.map((display) => `<option value="${escapeHTML(display.id)}" ${rule?.targetDisplayId === display.id ? "selected" : ""}>E${escapeHTML(display.index)} · ${escapeHTML(display.alias || display.name || "显示器")}</option>`)].join("");
+    const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${escapeHTML(displays.find((display) => display.id === rule.targetDisplayId)?.index || "?")}` : "", rule.autoFullscreen ? "自动全屏" : ""].filter(Boolean).join(" · ") : "未设置";
+    return `<form class="desktop-playback-rule-form" data-desktop-playback-rule-form data-url="${escapeHTML(source.url || "")}" data-label="${escapeHTML(browserSourceSite(source))}"><div class="desktop-rule-head"><strong>本站默认</strong><small>${escapeHTML(summary)}</small></div><div class="desktop-rule-fields"><label><span>倍速</span><select name="playbackRate">${rateOptions}</select></label><label><span>字幕</span><select name="captions"><option value="keep" ${captions === "keep" ? "selected" : ""}>不指定</option><option value="on" ${captions === "on" ? "selected" : ""}>自动开启</option><option value="off" ${captions === "off" ? "selected" : ""}>自动关闭</option></select></label><label><span>播放屏幕</span><select name="targetDisplayId">${displayOptions}</select></label><label class="desktop-rule-toggle"><input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span></label></div><div class="desktop-rule-actions"><button class="primary-video-action" type="submit">保存本站默认</button>${rule ? `<button type="button" data-desktop-playback-rule-delete="${escapeHTML(rule.site)}">清除</button>` : ""}</div></form>`;
+  }
+
   function desktopPlaybackSettingsHTML() {
     const info = browserPlayerForForegroundVideo();
     if (!info) return "";
@@ -67,7 +96,7 @@
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_captions_toggle" data-desktop-target-id="${target}">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_quality_menu" data-desktop-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button><button data-desktop-action-type="video" data-desktop-action="video_page_mute" data-desktop-target-id="${target}">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div></details>`;
+    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button><button data-desktop-action-type="video" data-desktop-action="video_page_mute" data-desktop-target-id="${target}">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div>${desktopPlaybackRuleEditorHTML(source)}</details>`;
   }
 
   function mediaSessionLabel(session = {}) {
@@ -156,7 +185,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSources, state.data.browserSource, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -226,7 +255,8 @@
       const rate = Math.max(.25, Math.min(4, Number(source.player?.playbackRate) || 1));
       const meta = [browserSourceSite(source), `${Number(rate.toFixed(2))}×`, source.player?.captionsAvailable ? `字幕${source.player.captionsEnabled ? "开" : "关"}` : "", source.player?.qualityLabel || ""].filter(Boolean).join(" · ");
       const target = escapeHTML(source.pageId);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span></article>`;
+      const rule = playbackRuleForSource(source);
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span><details class="desktop-source-rule"><summary>本站默认${rule ? " · 已启用" : ""}</summary>${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -319,6 +349,37 @@
     } catch (error) { toast(error.message); }
   }
 
+  async function saveDesktopPlaybackRule(form) {
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      const values = new FormData(form);
+      const result = await request("/api/playback/rules", { method: "POST", body: JSON.stringify({
+        url: form.dataset.url,
+        label: form.dataset.label,
+        playbackRate: Number(values.get("playbackRate") || 0),
+        captions: values.get("captions") || "keep",
+        targetDisplayId: values.get("targetDisplayId") || "",
+        autoFullscreen: values.get("autoFullscreen") === "on",
+      }) });
+      state.data.playbackRules = result.playbackRules || [];
+      state.renderKey = "";
+      toast("已保存本站播放习惯");
+      render();
+    } catch (error) { toast(error.message); }
+    finally { submit.disabled = false; }
+  }
+
+  async function deleteDesktopPlaybackRule(site) {
+    try {
+      const result = await request(`/api/playback/rules?site=${encodeURIComponent(site)}`, { method: "DELETE" });
+      state.data.playbackRules = result.playbackRules || [];
+      state.renderKey = "";
+      toast("已清除本站默认");
+      render();
+    } catch (error) { toast(error.message); }
+  }
+
   async function castControl(action) {
     try {
       await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
@@ -352,6 +413,8 @@
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
     if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId);
+    const deleteRuleButton = event.target.closest("[data-desktop-playback-rule-delete]");
+    if (deleteRuleButton) return deleteDesktopPlaybackRule(deleteRuleButton.dataset.desktopPlaybackRuleDelete);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl);
     const itemButton = event.target.closest("[data-library-kind]");
@@ -371,6 +434,13 @@
       } catch (error) { toast(error.message); }
     }
     if (event.target.closest("[data-refresh-desktop]")) refresh();
+  });
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest?.("[data-desktop-playback-rule-form]");
+    if (!form) return;
+    event.preventDefault();
+    saveDesktopPlaybackRule(form);
   });
 
   document.addEventListener("toggle", (event) => {

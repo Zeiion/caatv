@@ -28,6 +28,7 @@ type HostConfigBackupResponse struct {
 	WakeTargets    []store.WakeTarget       `json:"wakeTargets"`
 	CastFavorites  []store.CastFavoriteItem `json:"castFavorites"`
 	CastHistory    []store.CastHistoryItem  `json:"castHistory"`
+	PlaybackRules  []store.PlaybackRule     `json:"playbackRules,omitempty"`
 	DisplayAliases map[string]string        `json:"displayAliases,omitempty"`
 	Counts         map[string]int           `json:"counts"`
 }
@@ -95,6 +96,7 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 	wakeTargets := a.store.WakeTargets()
 	castFavorites := a.store.CastFavorites()
 	castHistory := a.store.CastHistory()
+	playbackRules := a.store.PlaybackRules()
 	displayAliases := a.store.DisplayAliases()
 	return HostConfigBackupResponse{
 		Schema:         "caatv.host-config.v1",
@@ -112,6 +114,7 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 		WakeTargets:    wakeTargets,
 		CastFavorites:  castFavorites,
 		CastHistory:    castHistory,
+		PlaybackRules:  playbackRules,
 		DisplayAliases: displayAliases,
 		Counts: map[string]int{
 			"launchers":      len(launchers),
@@ -120,6 +123,7 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 			"wakeTargets":    len(wakeTargets),
 			"castFavorites":  len(castFavorites),
 			"castHistory":    len(castHistory),
+			"playbackRules":  len(playbackRules),
 			"displayAliases": len(displayAliases),
 		},
 	}
@@ -219,6 +223,7 @@ func (a *App) sanitizeConfigBackup(input HostConfigBackupResponse) (store.State,
 		castHistoryIDs[clean.ID] = true
 		castHistoryIDs[clean.URL] = true
 	}
+	state.PlaybackRules = append([]store.PlaybackRule(nil), input.PlaybackRules...)
 
 	for idx, macro := range input.Macros {
 		if macro.Builtin {
@@ -268,6 +273,7 @@ func (a *App) sanitizeConfigBackup(input HostConfigBackupResponse) (store.State,
 		len(state.WakeTargets) == 0 &&
 		len(state.CastFavorites) == 0 &&
 		len(state.CastHistory) == 0 &&
+		len(state.PlaybackRules) == 0 &&
 		len(state.DisplayAliases) == 0 {
 		return store.State{}, errors.New("配置备份里没有可导入内容")
 	}
@@ -282,6 +288,7 @@ func configImportSummaryFromState(state store.State) store.ConfigImportSummary {
 		WakeTargets:    len(state.WakeTargets),
 		CastFavorites:  len(state.CastFavorites),
 		CastHistory:    len(state.CastHistory),
+		PlaybackRules:  len(state.PlaybackRules),
 		DisplayAliases: len(state.DisplayAliases),
 	}
 }

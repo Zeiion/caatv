@@ -127,6 +127,19 @@ button:active { opacity: .72; }
 .playback-settings[open] summary::after { content: "−"; }
 .playback-settings summary em { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .playback-setting-actions { margin-top: 4px; padding-bottom: 2px; }
+.playback-rule-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.playback-rule-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.playback-rule-head > span { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.playback-rule-head small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.playback-rule-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.playback-rule-fields label { min-width: 0; display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+.playback-rule-fields select { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text); }
+.playback-rule-display { grid-column: 1 / -1; }
+.playback-rule-toggle { grid-column: 1 / -1; min-height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); display: flex !important; align-items: center; gap: 9px !important; color: var(--text) !important; font-size: 13px !important; }
+.playback-rule-toggle input { width: 18px; height: 18px; accent-color: var(--primary); }
+.playback-rule-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
+.playback-rule-actions button { min-height: 44px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 680; }
+.playback-rule-actions button.primary-action { background: var(--primary); color: var(--primary-ink); }
 .common-controls { display: grid; gap: 14px; margin-top: 14px; }
 .remote-control-group { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .remote-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

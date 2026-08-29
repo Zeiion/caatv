@@ -310,6 +310,35 @@
     return { label: shortURL(source.url) || "网页播放器" };
   }
 
+  function playbackSiteKey(source = {}) {
+    let host = "";
+    try { host = new URL(source.url || "").hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
+    if (host === "bilibili.com" || host.endsWith(".bilibili.com")) return "bilibili.com";
+    if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "youtube.com";
+    if (host === "douyin.com" || host.endsWith(".douyin.com")) return "douyin.com";
+    if (host === "netflix.com" || host.endsWith(".netflix.com")) return "netflix.com";
+    return host;
+  }
+
+  function playbackRuleForSource(source = {}) {
+    const site = playbackSiteKey(source);
+    return (state.data?.playbackRules || []).find((rule) => rule.site === site) || null;
+  }
+
+  function playbackRuleEditorHTML(source = {}) {
+    const rule = playbackRuleForSource(source);
+    const player = source.player || {};
+    const displays = state.data?.displays || [];
+    const initialRate = rule ? Number(rule.playbackRate || 0) : Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+    const standardRates = [0, .75, 1, 1.25, 1.5, 1.75, 2];
+    const rates = standardRates.includes(initialRate) ? standardRates : [...standardRates, initialRate].sort((a, b) => a - b);
+    const rateOptions = rates.map((rate) => `<option value="${rate}" ${Math.abs(rate - initialRate) < .01 ? "selected" : ""}>${rate ? `${Number(rate.toFixed(2))}×` : "不指定"}</option>`).join("");
+    const captions = rule?.captions || (player.captionsAvailable ? (player.captionsEnabled ? "on" : "off") : "keep");
+    const displayOptions = [`<option value="">不自动移屏</option>`, ...displays.map((display) => `<option value="${escapeHTML(display.id)}" ${rule?.targetDisplayId === display.id ? "selected" : ""}>E${escapeHTML(display.index)} · ${escapeHTML(display.alias || display.name || "显示器")}</option>`)].join("");
+    const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${escapeHTML(displays.find((display) => display.id === rule.targetDisplayId)?.index || "?")}` : "", rule.autoFullscreen ? "自动全屏" : ""].filter(Boolean).join(" · ") : "未设置";
+    return `<form class="playback-rule-form" data-playback-rule-form data-url="${escapeHTML(source.url || "")}" data-label="${escapeHTML(browserSourceSite(source).label)}"><div class="playback-rule-head"><span><strong>本站默认</strong><small>${escapeHTML(summary)}</small></span></div><div class="playback-rule-fields"><label><span>倍速</span><select name="playbackRate">${rateOptions}</select></label><label><span>字幕</span><select name="captions"><option value="keep" ${captions === "keep" ? "selected" : ""}>不指定</option><option value="on" ${captions === "on" ? "selected" : ""}>自动开启</option><option value="off" ${captions === "off" ? "selected" : ""}>自动关闭</option></select></label><label class="playback-rule-display"><span>播放屏幕</span><select name="targetDisplayId">${displayOptions}</select></label><label class="playback-rule-toggle"><input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span></label></div><div class="playback-rule-actions"><button class="primary-action" type="submit">保存本站默认</button>${rule ? `<button type="button" data-playback-rule-delete="${escapeHTML(rule.site)}">清除</button>` : ""}</div></form>`;
+  }
+
   function browserPlaybackSettingsHTML(explicitSource = null) {
     const info = explicitSource?.player ? { source: explicitSource, player: explicitSource.player } : browserPlayerForForegroundVideo();
     if (!info) return "";
@@ -320,7 +349,39 @@
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button><button data-action-type="video" data-action="video_page_mute" data-target-id="${target}" data-refresh="true">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div></details>`;
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button><button data-action-type="video" data-action="video_page_mute" data-target-id="${target}" data-refresh="true">${player.muted ? "取消静音" : "页面静音"}</button>${captions}${quality}</div>${playbackRuleEditorHTML(source)}</details>`;
+  }
+
+  async function savePlaybackRule(form) {
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      const values = new FormData(form);
+      const result = await request("/api/playback/rules", { method: "POST", body: JSON.stringify({
+        url: form.dataset.url,
+        label: form.dataset.label,
+        playbackRate: Number(values.get("playbackRate") || 0),
+        captions: values.get("captions") || "keep",
+        targetDisplayId: values.get("targetDisplayId") || "",
+        autoFullscreen: values.get("autoFullscreen") === "on",
+      }) });
+      state.data.playbackRules = result.playbackRules || [];
+      showToast("已保存本站播放习惯");
+      renderRemote();
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  async function deletePlaybackRule(site) {
+    try {
+      const result = await request(`/api/playback/rules?site=${encodeURIComponent(site)}`, { method: "DELETE" });
+      state.data.playbackRules = result.playbackRules || [];
+      showToast("已清除本站默认");
+      renderRemote();
+    } catch (error) { showToast(error.message); }
   }
 
   function mediaSessionLabel(session = {}) {
@@ -741,6 +802,8 @@
       vibrate();
       return renderRemote();
     }
+    const deleteRuleButton = event.target.closest("[data-playback-rule-delete]");
+    if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
     const itemButton = event.target.closest("[data-cast-item-kind]");
     if (itemButton) return playCollectionItem(itemButton);
     const actionButton = event.target.closest("[data-action-type]");
@@ -774,6 +837,13 @@
       state.ws?.close();
       bootstrap();
     }
+  });
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest?.("[data-playback-rule-form]");
+    if (!form) return;
+    event.preventDefault();
+    savePlaybackRule(form);
   });
 
   document.addEventListener("toggle", (event) => {

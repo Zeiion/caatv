@@ -90,6 +90,16 @@ type CastFavoriteItem struct {
 	LastUsedAt        time.Time `json:"lastUsedAt,omitempty"`
 }
 
+type PlaybackRule struct {
+	Site            string    `json:"site"`
+	Label           string    `json:"label,omitempty"`
+	PlaybackRate    float64   `json:"playbackRate,omitempty"`
+	Captions        string    `json:"captions,omitempty"`
+	TargetDisplayID string    `json:"targetDisplayId,omitempty"`
+	AutoFullscreen  bool      `json:"autoFullscreen,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
 type PairedDevice struct {
 	ID       string    `json:"id,omitempty"`
 	Token    string    `json:"token"`
@@ -107,6 +117,7 @@ type State struct {
 	WakeTargets    []WakeTarget       `json:"wakeTargets"`
 	CastHistory    []CastHistoryItem  `json:"castHistory"`
 	CastFavorites  []CastFavoriteItem `json:"castFavorites"`
+	PlaybackRules  []PlaybackRule     `json:"playbackRules,omitempty"`
 	DisplayAliases map[string]string  `json:"displayAliases,omitempty"`
 	TrustedLAN     *bool              `json:"trustedLAN,omitempty"`
 }
@@ -118,6 +129,7 @@ type ConfigImportSummary struct {
 	WakeTargets    int `json:"wakeTargets"`
 	CastFavorites  int `json:"castFavorites"`
 	CastHistory    int `json:"castHistory"`
+	PlaybackRules  int `json:"playbackRules"`
 	DisplayAliases int `json:"displayAliases"`
 }
 
@@ -130,6 +142,7 @@ type Store struct {
 const (
 	maxCastHistoryItems  = 24
 	maxCastFavoriteItems = 48
+	maxPlaybackRules     = 32
 )
 
 func New(path string) (*Store, error) {
@@ -1319,6 +1332,29 @@ func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 		summary.CastHistory++
 	}
 
+	for _, rule := range input.PlaybackRules {
+		clean, err := sanitizePlaybackRule(rule)
+		if err != nil {
+			continue
+		}
+		if clean.UpdatedAt.IsZero() {
+			clean.UpdatedAt = time.Now()
+		}
+		replaced := false
+		for idx := range s.data.PlaybackRules {
+			if s.data.PlaybackRules[idx].Site != clean.Site {
+				continue
+			}
+			s.data.PlaybackRules[idx] = clean
+			replaced = true
+			break
+		}
+		if !replaced {
+			s.data.PlaybackRules = append(s.data.PlaybackRules, clean)
+		}
+		summary.PlaybackRules++
+	}
+
 	if s.data.DisplayAliases == nil {
 		s.data.DisplayAliases = map[string]string{}
 	}
@@ -1526,6 +1562,28 @@ func normalizeState(state *State) {
 		normalizedFavorites = normalizedFavorites[:maxCastFavoriteItems]
 	}
 	state.CastFavorites = normalizedFavorites
+	if state.PlaybackRules == nil {
+		state.PlaybackRules = []PlaybackRule{}
+	}
+	normalizedRules := make([]PlaybackRule, 0, len(state.PlaybackRules))
+	seenRules := map[string]bool{}
+	for _, rule := range state.PlaybackRules {
+		clean, err := sanitizePlaybackRule(rule)
+		if err != nil || seenRules[clean.Site] {
+			continue
+		}
+		clean.UpdatedAt = rule.UpdatedAt
+		if clean.UpdatedAt.IsZero() {
+			clean.UpdatedAt = time.Now()
+		}
+		normalizedRules = append(normalizedRules, clean)
+		seenRules[clean.Site] = true
+	}
+	sortPlaybackRules(normalizedRules)
+	if len(normalizedRules) > maxPlaybackRules {
+		normalizedRules = normalizedRules[:maxPlaybackRules]
+	}
+	state.PlaybackRules = normalizedRules
 	if state.DisplayAliases == nil {
 		state.DisplayAliases = map[string]string{}
 	}
@@ -1548,6 +1606,7 @@ func defaultState() State {
 		WakeTargets:    []WakeTarget{},
 		CastHistory:    []CastHistoryItem{},
 		CastFavorites:  []CastFavoriteItem{},
+		PlaybackRules:  []PlaybackRule{},
 		DisplayAliases: map[string]string{},
 		Launchers: []Launcher{
 			{

@@ -79,6 +79,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"browserSource":  a.currentBrowserSource(),
+			"browserSources": a.currentBrowserSources(),
 			"browserCommand": a.currentBrowserCommandSince(r.URL.Query().Get("since")),
 		})
 	case http.MethodPost:
@@ -105,11 +106,15 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		a.pruneBrowserSourcesLocked(time.Now())
 		a.browserMu.Unlock()
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
+		rule := a.playbackRuleForSource(source)
+		if rule != nil {
+			a.scheduleBrowserRuleAutomation(source, *rule)
+		}
 		if notifyAVTransport {
 			a.notifyDLNAEventSubscribers("AVTransport")
 		}
 		a.logEvent("浏览器来源上报：%s", firstNonEmpty(source.Title, source.URL))
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "cast": cast})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "playbackRule": rule, "cast": cast})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}

@@ -1618,6 +1618,46 @@
     @apply min-h-11;
   }
 
+  .host-playback-rule-form {
+    @apply mt-3 border-t border-caa-line pt-3;
+  }
+
+  .host-playback-rule-head {
+    @apply mb-2 flex min-w-0 items-baseline justify-between gap-3;
+  }
+
+  .host-playback-rule-head span {
+    @apply min-w-0 truncate text-xs text-caa-muted;
+  }
+
+  .host-playback-rule-fields {
+    @apply grid grid-cols-2 gap-2;
+  }
+
+  .host-playback-rule-fields > label {
+    @apply grid min-w-0 gap-1 text-xs text-caa-muted;
+  }
+
+  .host-playback-rule-fields select {
+    @apply min-h-11 w-full rounded-xl border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+  }
+
+  .host-playback-rule-toggle {
+    @apply flex min-h-11 items-center gap-2 rounded-xl border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+  }
+
+  .host-playback-rule-toggle input {
+    @apply h-4 w-4 accent-caa-accent;
+  }
+
+  .host-playback-rule-actions {
+    @apply mt-2 grid grid-cols-2 gap-2;
+  }
+
+  .host-playback-rule-actions .action-button {
+    @apply min-h-11;
+  }
+
   .launch-tile {
     @apply min-h-[104px] cursor-pointer content-between gap-3 overflow-hidden p-3.5 text-left transition hover:-translate-y-px hover:border-caa-lineStrong;
   }

@@ -69,12 +69,16 @@
       player: getPlayerState(),
       candidates,
     });
-    await requestWithEndpointFallback((target) => fetch(target, {
+    const response = await requestWithEndpointFallback((target) => fetch(target, {
       method: "POST",
       mode: "cors",
       headers: { "Content-Type": "application/json" },
       body,
     }));
+    const data = await response.json().catch(() => ({}));
+    if (data?.playbackRule) {
+      applyPlaybackRule(data.playbackRule);
+    }
     if (announce) {
       notify(`CAATV 已上报：${candidates.length} 个候选`);
     }
@@ -498,6 +502,26 @@
 
   function setPlaybackRate(element, rate) {
     element.playbackRate = Math.max(0.25, Math.min(4, Number(rate) || 1));
+  }
+
+  function applyPlaybackRule(rule) {
+    const element = bestMediaElement();
+    if (!element) {
+      return;
+    }
+    const rate = Number(rule.playbackRate || 0);
+    if (Number.isFinite(rate) && rate >= 0.25 && rate <= 4 && Math.abs(finitePlaybackRate(element.playbackRate) - rate) > 0.01) {
+      setPlaybackRate(element, rate);
+    }
+    const desiredCaptions = cleanText(rule.captions).toLowerCase();
+    if (desiredCaptions !== "on" && desiredCaptions !== "off") {
+      return;
+    }
+    const captions = captionState(element);
+    const shouldEnable = desiredCaptions === "on";
+    if (captions.available && captions.enabled !== shouldEnable) {
+      toggleCaptions(element);
+    }
   }
 
   function samePageURL(left, right) {

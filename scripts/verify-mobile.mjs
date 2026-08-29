@@ -97,6 +97,9 @@ includes("ui/static/assets/remote-v2.js", [
   "browserSourcePageId",
   'kind: "browser_player"',
   "data-browser-source-select",
+  "function playbackRuleEditorHTML",
+  'data-playback-rule-form',
+  'autoFullscreen',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -122,6 +125,8 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-action="video_speed_up"',
   "function browserSourcesHTML",
   "state.data.browserSources",
+  "function desktopPlaybackRuleEditorHTML",
+  'data-desktop-playback-rule-form',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -132,6 +137,8 @@ includes("ui/static/assets/host.js", [
   "function createHostBrowserSourceItem",
   'body: { type: "video", action, targetId: source.pageId }',
   "data.browserSources?.length",
+  "function createHostPlaybackRuleForm",
+  '"/api/playback/rules"',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
@@ -144,15 +151,17 @@ includes("ui/static/assets/cast-helper.js", [
   "qualityAvailable: quality.available",
   'case "captions_toggle"',
   "command.pageId",
+  "function applyPlaybackRule",
+  "data?.playbackRule",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v44',
-  'remote-v2.css?v=44',
-  'remote-v2.js?v=44',
-  'app.css?v=44',
-  'host.js?v=44',
-  'desktop-v2.css?v=44',
-  'desktop-v2.js?v=44',
+  'caatv-shell-v47',
+  'remote-v2.css?v=47',
+  'remote-v2.js?v=47',
+  'app.css?v=47',
+  'host.js?v=47',
+  'desktop-v2.css?v=47',
+  'desktop-v2.js?v=47',
 ]);
 
 const syntax = spawnSync(

@@ -1630,8 +1630,147 @@ function createHostBrowserSourceItem(source, candidates) {
     actions.appendChild(button);
   });
   details.appendChild(actions);
+  details.appendChild(createHostPlaybackRuleForm(source));
   item.appendChild(details);
   return item;
+}
+
+function hostPlaybackSiteKey(source = {}) {
+  let host = "";
+  try {
+    host = new URL(source.url || "").hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+  if (host === "bilibili.com" || host.endsWith(".bilibili.com")) return "bilibili.com";
+  if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "youtube.com";
+  if (host === "douyin.com" || host.endsWith(".douyin.com")) return "douyin.com";
+  if (host === "netflix.com" || host.endsWith(".netflix.com")) return "netflix.com";
+  return host;
+}
+
+function hostPlaybackRuleForSource(source) {
+  const site = hostPlaybackSiteKey(source);
+  return (lastHostInfo?.playbackRules || []).find((rule) => rule.site === site) || null;
+}
+
+function createHostPlaybackRuleForm(source) {
+  const form = document.createElement("form");
+  form.className = "host-playback-rule-form";
+  const rule = hostPlaybackRuleForSource(source);
+  const player = source.player || {};
+  const displays = lastHostInfo?.displays || [];
+  const initialRate = rule ? Number(rule.playbackRate || 0) : Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
+  const rateValues = [0, .75, 1, 1.25, 1.5, 1.75, 2];
+  if (!rateValues.includes(initialRate)) rateValues.push(initialRate);
+  rateValues.sort((a, b) => a - b);
+  const captions = rule?.captions || (player.captionsAvailable ? (player.captionsEnabled ? "on" : "off") : "keep");
+
+  const head = document.createElement("div");
+  head.className = "host-playback-rule-head";
+  const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${displays.find((display) => display.id === rule.targetDisplayId)?.index || "?"}` : "", rule.autoFullscreen ? "自动全屏" : ""].filter(Boolean).join(" · ") : "未设置";
+  const headTitle = document.createElement("strong");
+  headTitle.textContent = "本站默认";
+  const headSummary = document.createElement("span");
+  headSummary.textContent = summary;
+  head.append(headTitle, headSummary);
+  form.appendChild(head);
+
+  const fields = document.createElement("div");
+  fields.className = "host-playback-rule-fields";
+  fields.appendChild(createHostRuleSelect("倍速", "playbackRate", rateValues.map((value) => [String(value), value ? `${Number(value.toFixed(2))}×` : "不指定"]), String(initialRate)));
+  fields.appendChild(createHostRuleSelect("字幕", "captions", [["keep", "不指定"], ["on", "自动开启"], ["off", "自动关闭"]], captions));
+  fields.appendChild(createHostRuleSelect("播放屏幕", "targetDisplayId", [["", "不自动移屏"], ...displays.map((display) => [display.id, `E${display.index} · ${display.alias || display.name || "显示器"}`])], rule?.targetDisplayId || ""));
+  const fullscreen = document.createElement("label");
+  fullscreen.className = "host-playback-rule-toggle";
+  fullscreen.innerHTML = `<input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span>`;
+  fields.appendChild(fullscreen);
+  form.appendChild(fields);
+
+  const actions = document.createElement("div");
+  actions.className = "host-playback-rule-actions";
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.className = "action-button primary";
+  save.textContent = "保存本站默认";
+  actions.appendChild(save);
+  if (rule) {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "action-button";
+    clear.textContent = "清除";
+    clear.addEventListener("click", () => deleteHostPlaybackRule(rule.site, clear));
+    actions.appendChild(clear);
+  }
+  form.appendChild(actions);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveHostPlaybackRule(source, form, save);
+  });
+  return form;
+}
+
+function createHostRuleSelect(labelText, name, options, value) {
+  const label = document.createElement("label");
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  const select = document.createElement("select");
+  select.name = name;
+  options.forEach(([optionValue, optionLabel]) => {
+    const option = document.createElement("option");
+    option.value = optionValue;
+    option.textContent = optionLabel;
+    option.selected = optionValue === value;
+    select.appendChild(option);
+  });
+  label.append(caption, select);
+  return label;
+}
+
+async function saveHostPlaybackRule(source, form, button) {
+  button.disabled = true;
+  try {
+    const values = new FormData(form);
+    await hostRequest("/api/playback/rules", {
+      method: "POST",
+      body: {
+        url: source.url,
+        label: browserSourceLabel(source),
+        playbackRate: Number(values.get("playbackRate") || 0),
+        captions: values.get("captions") || "keep",
+        targetDisplayId: values.get("targetDisplayId") || "",
+        autoFullscreen: values.get("autoFullscreen") === "on",
+      },
+    });
+    hostUI.castHelperStatus.textContent = "已保存本站播放习惯";
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteHostPlaybackRule(site, button) {
+  button.disabled = true;
+  try {
+    await hostRequest(`/api/playback/rules?site=${encodeURIComponent(site)}`, { method: "DELETE" });
+    hostUI.castHelperStatus.textContent = "已清除本站默认";
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function browserSourceLabel(source = {}) {
+  const site = hostPlaybackSiteKey(source);
+  if (site === "bilibili.com") return "Bilibili";
+  if (site === "youtube.com") return "YouTube";
+  if (site === "douyin.com") return "抖音";
+  if (site === "netflix.com") return "Netflix";
+  return site || "网页";
 }
 
 async function controlHostBrowserPlayer(source, action, button) {

@@ -1363,3 +1363,48 @@ npm run tauri:build
 
 - 多网页列表依赖各页面持续运行 v44 浏览器助手；旧页面需重新点击 Host Console 的 `CAATV 投屏` 书签按钮载入新助手。页面关闭或停止上报约 20 秒后会自动消失。
 - 后台标签可以精确执行页面级播放动作，但“移动到显示器”属于浏览器窗口级动作。页面与窗口没有可靠的一对一关系时，本版选择隐藏该动作，避免误移动用户正在使用的窗口。
+
+## 2026-08-29 按站点记住播放习惯（v47）
+
+实现内容：
+
+- 持久化状态新增 `playbackRules`，以规范化站点键保存默认倍速、字幕策略、目标显示器和自动全屏。`m.bilibili.com` / `www.bilibili.com` 等子域统一归入 `bilibili.com`；YouTube、抖音、Netflix 同理。
+- 浏览器助手在页面状态上报响应中接收匹配规则。倍速直接设为目标值；字幕只在当前状态与规则不一致时切换，避免每次心跳反复翻转。
+- 目标屏幕和自动全屏由 Windows 精确窗口层执行：只有页面标题与记忆 / 前台播放窗口匹配且页面正在播放时才移动和发送播放器全屏键。匹配失败会保留规则并等待后续上报，不会退化为向当前任意窗口发键。
+- 手机、Desktop V2 和 Host Console 都把规则编辑放进现有折叠播放设置。默认页面只增加一行“本站默认”摘要；展开后才看到倍速、字幕、屏幕、自动全屏、保存和清除。
+- 规则随 Bootstrap / Host API 返回，并纳入 Host 配置备份、导入与计数。保存同一站点会原位更新，最多保留 32 条。
+- `ui-ux-pro-max` 的渐进披露、表单可见标签、44px 触控目标和紧凑标签截断规则用于三端实现。可视化验收发现 Host 新样式未进入编译 CSS，修复无效 Tailwind token 并重新构建后通过。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test ./... -count=1
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Store 持久化 | 通过；同站点更新不产生重复项，重启后保留 1.5×、字幕关、E2 与自动全屏 |
+| API / Helper 规则 | 通过；`m.bilibili.com` 命中 `bilibili.com` 规则，Bootstrap 同步返回 |
+| Windows 自动化路由 | 通过；匹配窗口按 `move-window:42:display-2 → focus:42 → key:f` 执行 |
+| 浏览器助手实测 | 通过；新测试页面初始 1×，首次上报响应后自动恢复为 1.75× |
+| Mobile 保存 | 通过；3 个选择控件、自动全屏和保存 / 清除均在折叠层；保存后摘要即时更新为 `1.5× · 字幕开 · E2`，无小于 44px 的按钮 / 选择框 |
+| Desktop | 通过；本站规则表单与多网页来源共存，黑色背景 `rgb(11,11,12)`、无紫色 / 渐变、无横向溢出、无小于 44px 的按钮 / 选择框 |
+| Host 375px | 通过；2 个网页来源各有独立规则表单，双列表单正常换行，无横向溢出；按钮和选择框至少 44px，18px checkbox 由 44px 整行 label 承载点击区域 |
+| 前端 contract | 通过；18 组，Remote 29 项、Desktop 16 项、Host 10 项、Helper 7 项、SW 7 项，四份 JS 语法通过 |
+| Go 全量回归 | 通过；`cmd` 0.363s、`internal/app` 1.772s、`internal/control` 0.252s、`internal/store` 0.296s |
+| 正式 NSIS 构建 | 通过；Rust release 22.38s，安装包 8,080,223 bytes，SHA-256 `FB5E75388EEF8E00937B36D83EB28E28CF968707BF64DAC28B3DA38B962AA887` |
+| 覆盖安装 / 启动 | 通过；silent install exit 0；桌面 PID 127800，sidecar PID 140076；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 / sidecar | Remote、Desktop、Host、SW 均为 v47；打包与运行 sidecar SHA-256 均为 `9B4636A97E3A7D967D020E15CCF8CF06969050B2FDF0E7821F3276C0EBA43317` |
+| 安装版只读状态 | 通过；正式服务识别 1 个浏览器来源和 2 个 Windows 媒体会话；规则 API 无错误 |
+
+边界：
+
+- 浏览器安全策略通常不允许无用户手势的网页 JavaScript 直接进入全屏，因此自动全屏由 Windows 对精确匹配的播放窗口发送站点播放器快捷键，而不是假装调用浏览器 Fullscreen API 一定成功。
+- 目标显示器规则移动的是包含页面的浏览器窗口，不是浏览器内部标签。若页面在后台标签且无法和窗口标题匹配，CAATV 不会移动窗口；切到该页面并开始播放后，后续上报会再次尝试。
+- 规则不会自动改变 Windows 的复制 / 扩展拓扑；目标屏幕需要已经处于可用拓扑中。复制、扩展、仅电脑和仅外接仍由现有屏幕控制区显式执行。

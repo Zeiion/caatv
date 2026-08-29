@@ -84,6 +84,8 @@ type App struct {
 	browserSource          BrowserSource
 	browserSources         map[string]BrowserSource
 	browserCommand         BrowserCommand
+	browserAutomationMu    sync.Mutex
+	browserAutomationState map[string]string
 	dlnaUUID               string
 	dialUUID               string
 
@@ -196,6 +198,7 @@ type bootstrapResponse struct {
 	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
 	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
 	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
+	PlaybackRules     []store.PlaybackRule         `json:"playbackRules,omitempty"`
 	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
 	Discovery         DiscoveryInfo                `json:"discovery"`
 }
@@ -237,6 +240,7 @@ type hostResponse struct {
 	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
 	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
 	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
+	PlaybackRules     []store.PlaybackRule         `json:"playbackRules,omitempty"`
 	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
 	Discovery         DiscoveryInfo                `json:"discovery"`
 }
@@ -482,6 +486,7 @@ func New(opts Options) (*App, error) {
 		activeConnCount:        map[string]int{},
 		activeLabels:           map[string]string{},
 		browserSources:         map[string]BrowserSource{},
+		browserAutomationState: map[string]string{},
 		renderingVolume:        50,
 		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
 		done:                   make(chan struct{}),
@@ -604,6 +609,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
+	mux.HandleFunc("/api/playback/rules", a.handlePlaybackRules)
 	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
 	mux.HandleFunc("/api/fcast/content/", a.handleFCastContent)
@@ -866,6 +872,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		CastFavorites:     a.store.CastFavorites(),
 		BrowserSource:     a.currentBrowserSource(),
 		BrowserSources:    a.currentBrowserSources(),
+		PlaybackRules:     a.store.PlaybackRules(),
 		CastCompatibility: a.currentCastCompatibility(),
 		Discovery:         a.currentDiscovery(),
 	}
@@ -922,6 +929,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		CastFavorites:     a.store.CastFavorites(),
 		BrowserSource:     a.currentBrowserSource(),
 		BrowserSources:    a.currentBrowserSources(),
+		PlaybackRules:     a.store.PlaybackRules(),
 		CastCompatibility: a.currentCastCompatibility(),
 		Discovery:         a.currentDiscovery(),
 	}
