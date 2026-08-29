@@ -2725,6 +2725,194 @@ func TestCastReceiverEndedWithoutQueueStopsDLNAPlayback(t *testing.T) {
 	}
 }
 
+func TestCastPlaybackFailureRetriesWithoutPretendingContentEnded(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/flaky.mp4", "title": "Flaky Episode", "mode": "media",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var initial CastStatus
+	decodeCastTestJSON(t, start.Body, &initial)
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/next.mp4", "title": "Next Episode", "mode": "media",
+	})
+	if queue.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
+	}
+
+	failure := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "error", "error": "CDN 暂时不可用",
+	})
+	if failure.Code != http.StatusOK {
+		t.Fatalf("failure status=%d body=%s", failure.Code, failure.Body.String())
+	}
+	var failed CastStatus
+	decodeCastTestJSON(t, failure.Body, &failed)
+	if !failed.Active || failed.ID != initial.ID || failed.URL != initial.URL || failed.Status != "error" {
+		t.Fatalf("failure must keep the current content instead of advancing: %+v", failed)
+	}
+	if failed.Recovery == nil || failed.Recovery.State != castRecoveryWaitingRetry || failed.Recovery.Attempt != 1 || failed.Recovery.MaxAttempts != castRecoveryMaxAttempts {
+		t.Fatalf("missing shared retry plan: %+v", failed.Recovery)
+	}
+	if remaining := application.currentCastQueue(); len(remaining.Items) != 1 || remaining.Items[0].Title != "Next Episode" {
+		t.Fatalf("a playback error must not consume the queue as an ended event: %+v", remaining)
+	}
+
+	if !application.executeAutomaticCastRetry(initial.ID, 1) {
+		t.Fatal("scheduled retry should still target the failed session")
+	}
+	retrying := application.currentCastStatus()
+	if retrying.ID != initial.ID || retrying.Status != "loading" || retrying.Command != "reload" || retrying.Recovery == nil || retrying.Recovery.State != castRecoveryRetrying {
+		t.Fatalf("unexpected retrying status: %+v", retrying)
+	}
+	recovered := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "playing", "positionSeconds": 31,
+	})
+	var restored CastStatus
+	decodeCastTestJSON(t, recovered.Body, &restored)
+	if recovered.Code != http.StatusOK || restored.Status != "playing" || restored.Error != "" || restored.Recovery == nil || restored.Recovery.State != castRecoveryRecovered {
+		t.Fatalf("successful heartbeat should close the retry cycle: status=%d cast=%+v", recovered.Code, restored)
+	}
+}
+
+func TestCastPlaybackFailureExhaustionSkipsWithoutLoopingFailedItem(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	if _, err := application.setCastQueuePlaybackMode(castQueuePlaybackRepeatAll, "手机"); err != nil {
+		t.Fatal(err)
+	}
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/broken.mp4", "title": "Broken Episode", "mode": "media",
+	})
+	var failed CastStatus
+	decodeCastTestJSON(t, start.Body, &failed)
+	queue := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/healthy.mp4", "title": "Healthy Episode", "mode": "media",
+	})
+	if start.Code != http.StatusOK || queue.Code != http.StatusOK {
+		t.Fatalf("setup failed start=%d queue=%d", start.Code, queue.Code)
+	}
+
+	reportFailure := func(message string) CastStatus {
+		t.Helper()
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+			"id": failed.ID, "status": "error", "error": message,
+		})
+		var status CastStatus
+		decodeCastTestJSON(t, response.Body, &status)
+		if response.Code != http.StatusOK {
+			t.Fatalf("failure status=%d body=%s", response.Code, response.Body.String())
+		}
+		return status
+	}
+
+	first := reportFailure("网络错误 1")
+	if first.Recovery == nil || first.Recovery.Attempt != 1 || !application.executeAutomaticCastRetry(failed.ID, 1) {
+		t.Fatalf("first retry was not scheduled: %+v", first.Recovery)
+	}
+	second := reportFailure("网络错误 2")
+	if second.Recovery == nil || second.Recovery.Attempt != 2 || !application.executeAutomaticCastRetry(failed.ID, 2) {
+		t.Fatalf("second retry was not scheduled: %+v", second.Recovery)
+	}
+	exhausted := reportFailure("媒体无法解码")
+	if exhausted.Recovery == nil || exhausted.Recovery.State != castRecoveryWaitingSkip || !exhausted.Recovery.CanSkip {
+		t.Fatalf("exhausted recovery should wait before skipping: %+v", exhausted.Recovery)
+	}
+
+	continued, err := application.skipFailedCastForSession(context.Background(), "电脑自动恢复", true, failed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !continued.Active || continued.Title != "Healthy Episode" || continued.URL != "https://example.com/healthy.mp4" {
+		t.Fatalf("automatic skip did not start the healthy item: %+v", continued)
+	}
+	if continued.Recovery == nil || continued.Recovery.State != castRecoverySkipped || continued.Recovery.FailedTitle != "Broken Episode" {
+		t.Fatalf("missing shared skip explanation: %+v", continued.Recovery)
+	}
+	if remaining := application.currentCastQueue(); len(remaining.Items) != 0 {
+		t.Fatalf("repeat-all must not put the failed item back into the queue: %+v", remaining)
+	}
+}
+
+func TestCastRecoveryCanBeCancelledAndRetriedByAnotherController(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/manual-retry.mp4", "title": "Manual Retry", "mode": "media",
+	})
+	var initial CastStatus
+	decodeCastTestJSON(t, start.Body, &initial)
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "error", "error": "连接被重置",
+	})
+
+	cancel := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "cancel_recovery"})
+	var cancelled CastStatus
+	decodeCastTestJSON(t, cancel.Body, &cancelled)
+	if cancel.Code != http.StatusOK || cancelled.Recovery == nil || cancelled.Recovery.State != castRecoveryCancelled || cancelled.Recovery.CanCancel {
+		t.Fatalf("cancel status=%d cast=%+v", cancel.Code, cancelled)
+	}
+
+	retry := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "retry_failed"})
+	var retried CastStatus
+	decodeCastTestJSON(t, retry.Body, &retried)
+	if retry.Code != http.StatusOK || retried.ID != initial.ID || retried.Command != "reload" || retried.Recovery == nil || retried.Recovery.State != castRecoveryRetrying || retried.Recovery.Actor != "桌面端" {
+		t.Fatalf("manual retry status=%d cast=%+v", retry.Code, retried)
+	}
+}
+
+func TestCompletedRecoveryNoticeCannotControlHealthyCurrentContent(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/broken-notice.mp4", "title": "Broken Notice", "mode": "media",
+	})
+	var initial CastStatus
+	decodeCastTestJSON(t, start.Body, &initial)
+	for _, item := range []map[string]any{
+		{"url": "https://example.com/healthy-one.mp4", "title": "Healthy One", "mode": "media"},
+		{"url": "https://example.com/healthy-two.mp4", "title": "Healthy Two", "mode": "media"},
+	} {
+		queued := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", item)
+		if queued.Code != http.StatusOK {
+			t.Fatalf("queue status=%d body=%s", queued.Code, queued.Body.String())
+		}
+	}
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": initial.ID, "status": "error", "error": "permanent failure",
+	})
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "cancel_recovery"})
+	skipped := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": "skip_failed"})
+	var healthy CastStatus
+	decodeCastTestJSON(t, skipped.Body, &healthy)
+	if skipped.Code != http.StatusOK || healthy.Title != "Healthy One" || healthy.Recovery == nil || healthy.Recovery.State != castRecoverySkipped {
+		t.Fatalf("skip setup status=%d cast=%+v", skipped.Code, healthy)
+	}
+
+	for _, action := range []string{"retry_failed", "skip_failed"} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/control", map[string]any{"action": action})
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("terminal recovery notice must reject %s: status=%d body=%s", action, response.Code, response.Body.String())
+		}
+	}
+	current := application.currentCastStatus()
+	remaining := application.currentCastQueue()
+	if current.Title != "Healthy One" || len(remaining.Items) != 1 || remaining.Items[0].Title != "Healthy Two" {
+		t.Fatalf("stale recovery notice changed healthy playback: current=%+v queue=%+v", current, remaining)
+	}
+}
+
 func TestCastReceiverStateChangesNotifyDLNAEventSubscribers(t *testing.T) {
 	t.Parallel()
 

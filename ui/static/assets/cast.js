@@ -17,7 +17,10 @@ let castMediaRetryTimer = 0;
 let castResumeTarget = 0;
 let castGateActive = false;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
-const CAST_MEDIA_MAX_RETRY = 3;
+// Keep one fast, receiver-local retry for a transient media element failure.
+// The Host owns the two visible shared retries after that so every controller
+// sees the same countdown and can cancel, retry now, or skip.
+const CAST_MEDIA_MAX_RETRY = 1;
 
 document.addEventListener("DOMContentLoaded", () => {
   castUI.osd = document.getElementById("castOsd");
@@ -504,6 +507,17 @@ function applyCastCommand(status) {
   switch (status.command) {
     case "load":
       if (!video.classList.contains("hidden")) {
+        playCastVideo();
+      }
+      break;
+    case "reload":
+      if (!video.classList.contains("hidden") && status.url) {
+        window.clearTimeout(castMediaRetryTimer);
+        castMediaRetry = 0;
+        castResumeTarget = Number(status.commandValue) || Number(status.positionSeconds) || 0;
+        video.src = status.url;
+        video.load?.();
+        reportReceiverState("loading", true);
         playCastVideo();
       }
       break;

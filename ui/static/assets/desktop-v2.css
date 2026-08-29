@@ -197,6 +197,18 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .playing-source span { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
 .now-card h2 { max-width: 900px; margin: auto 0 12px; font-size: clamp(40px, 5vw, 64px); line-height: 1.04; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .playing-meta { color: var(--muted); }
+.desktop-cast-recovery { min-width: 0; margin-top: 15px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); display: grid; gap: 10px; }
+.desktop-cast-recovery.is-progress { border-color: rgba(50,213,131,.34); background: rgba(50,213,131,.075); }
+.desktop-cast-recovery.is-error { border-color: rgba(255,69,58,.38); background: rgba(255,69,58,.075); }
+.desktop-cast-recovery.is-ok { border-color: rgba(50,213,131,.4); background: rgba(50,213,131,.1); }
+.desktop-cast-recovery > span { min-width: 0; display: grid; gap: 3px; }
+.desktop-cast-recovery small { color: var(--muted); font-size: 11px; }
+.desktop-cast-recovery strong { overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; }
+.desktop-cast-recovery em { color: var(--muted); overflow-wrap: anywhere; font-size: 11px; font-style: normal; line-height: 1.4; }
+.desktop-cast-recovery > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.desktop-cast-recovery button { min-height: 44px; flex: 0 1 auto; padding: 0 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); font-size: 12px; font-weight: 750; }
+.desktop-cast-recovery button:first-child { border-color: transparent; background: var(--primary); color: var(--primary-ink); }
+.desktop-cast-recovery button:active { opacity: .72; }
 .desktop-cast-output { max-width: 480px; margin-top: 15px; display: grid; grid-template-columns: auto minmax(220px,1fr); align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
 .progress { height: 6px; margin: 34px 0 10px; border-radius: 8px; background: rgba(255,255,255,.09); overflow: hidden; }
 .progress span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }

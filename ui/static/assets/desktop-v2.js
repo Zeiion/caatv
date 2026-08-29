@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set() };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "" };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -446,6 +446,7 @@
       const castStarted = Boolean(data.cast?.active) && !state.wasCasting;
       state.wasCasting = Boolean(data.cast?.active);
       state.data = data;
+      observeDesktopCastRecovery(data.cast);
       state.online = true;
       if (castStarted) state.view = "playing";
       if (!data.cast?.active && state.view === "playing") state.view = "receive";
@@ -705,6 +706,7 @@
     const duration = Number(cast.durationSeconds) || 0;
     const progress = duration ? Math.min(100, position / duration * 100) : 0;
     const paused = cast.status === "paused";
+    const failed = cast.status === "error";
     const canRouteCastAudio = desktopAudioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
     const audioSelector = canRouteCastAudio ? `<label class="desktop-cast-output"><span>声音去向</span><select data-desktop-cast-audio data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${desktopAudioOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
     return `
@@ -713,12 +715,13 @@
           <div class="playing-source"><span></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2>${escapeHTML(cast.title || "未命名内容")}</h2>
           <div class="playing-meta">${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
+          ${desktopCastRecoveryHTML(cast, queue)}
           ${audioSelector}
           ${duration ? `<label class="desktop-cast-timeline"><span><output data-desktop-cast-position-output>${time(position)} / ${time(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-desktop-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${time(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
             <button class="media-control" data-cast-control="previous" title="上一集" aria-label="上一集">↶</button>
             <button class="media-control" data-cast-control="seek_back" title="快退 10 秒" aria-label="快退 10 秒">−10</button>
-            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${paused ? "播放" : "暂停"}">${paused ? "▶" : "Ⅱ"}</button>
+            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled" : ""}>${paused || failed ? "▶" : "Ⅱ"}</button>
             <button class="media-control" data-cast-control="seek_forward" title="快进 10 秒" aria-label="快进 10 秒">+10</button>
             <button class="media-control" data-cast-control="queue_next" title="下一集" aria-label="下一集">→</button>
           </div>
@@ -733,6 +736,58 @@
 
   function statusLabel(status) {
     return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[status] || "已连接";
+  }
+
+  function desktopCastRecoveryModel(cast = state.data?.cast || {}, queue = state.data?.castQueue?.items || []) {
+    const recovery = cast?.recovery || null;
+    if (!recovery && cast?.status !== "error" && !cast?.error) return null;
+    const stateName = recovery?.state || "failed";
+    const attempt = Number(recovery?.attempt) || 0;
+    const maxAttempts = Number(recovery?.maxAttempts) || 2;
+    const seconds = recovery?.nextAt
+      ? Math.max(1, Math.ceil((new Date(recovery.nextAt).getTime() - Date.now()) / 1000))
+      : 0;
+    let message = recovery?.message || "播放失败，可重试当前内容";
+    if (stateName === "waiting_retry" && seconds) message = `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
+    if (stateName === "waiting_skip" && seconds) message = `自动恢复仍失败，${seconds} 秒后播放下一条`;
+    const terminal = ["failed", "cancelled"].includes(stateName);
+    const positive = ["recovered", "skipped"].includes(stateName);
+    return {
+      state: stateName,
+      message,
+      reason: recovery?.reason || cast?.error || "",
+      actor: recovery?.actor || "电脑播放器",
+      canRetry: Boolean(recovery?.canRetry || terminal || cast?.status === "error"),
+      canSkip: Boolean(recovery?.canSkip || ((terminal || cast?.status === "error") && queue.length)),
+      canCancel: Boolean(recovery?.canCancel),
+      terminal,
+      positive,
+      updatedAt: recovery?.updatedAt || cast?.updatedAt || "",
+    };
+  }
+
+  function desktopCastRecoveryHTML(cast = {}, queue = []) {
+    const info = desktopCastRecoveryModel(cast, queue);
+    if (!info) return "";
+    const actions = [
+      info.canRetry ? '<button type="button" data-cast-control="retry_failed">立即重试</button>' : "",
+      info.canSkip ? '<button type="button" data-cast-control="skip_failed">跳过，播放下一条</button>' : "",
+      info.canCancel ? '<button type="button" data-cast-control="cancel_recovery">停止自动处理</button>' : "",
+    ].filter(Boolean).join("");
+    const tone = info.positive ? " is-ok" : info.terminal ? " is-error" : " is-progress";
+    const reason = info.reason ? `<em>${escapeHTML(info.reason)}</em>` : "";
+    return `<section class="desktop-cast-recovery${tone}" aria-label="播放恢复"><span><small>${escapeHTML(info.actor)}</small><strong>${escapeHTML(info.message)}</strong>${reason}</span>${actions ? `<div>${actions}</div>` : ""}</section>`;
+  }
+
+  function observeDesktopCastRecovery(cast = {}) {
+    const info = desktopCastRecoveryModel(cast, state.data?.castQueue?.items || []);
+    const key = info ? [info.state, info.message, info.reason, info.updatedAt].join("|") : "";
+    if (key === state.castRecoveryKey) return;
+    state.castRecoveryKey = key;
+    const live = $("#desktopCastRecoveryStatus");
+    if (!live) return;
+    live.setAttribute("role", info?.terminal ? "alert" : "status");
+    live.textContent = info ? [info.message, info.reason].filter(Boolean).join("。") : "";
   }
 
   function rowHTML(item, index, kind, total = 0) {

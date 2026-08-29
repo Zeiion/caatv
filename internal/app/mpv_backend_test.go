@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,16 @@ func TestMPVAudioDeviceRejectsUntrustedEndpoint(t *testing.T) {
 		if got := mpvAudioDeviceName(value); got != "" {
 			t.Fatalf("mpvAudioDeviceName(%q) = %q", value, got)
 		}
+	}
+}
+
+func TestMPVExitDistinguishesFailureFromNaturalEnd(t *testing.T) {
+	ended := mpvProcessReceiverUpdate("session-1", nil)
+	if ended.Status != "ended" || ended.Error != "" {
+		t.Fatalf("successful exit should be a natural end: %+v", ended)
+	}
+	failed := mpvProcessReceiverUpdate("session-2", errors.New("exit status 2"))
+	if failed.Status != "error" || !strings.Contains(failed.Error, "异常退出") || !strings.Contains(failed.Error, "exit status 2") {
+		t.Fatalf("non-zero exit should be a playback failure: %+v", failed)
 	}
 }

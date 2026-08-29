@@ -61,6 +61,11 @@ includes("internal/app/cast.go", [
   'return "Host Web"',
   "func (a *App) batchQueuedCasts",
   'action != "next" && action != "end" && action != "remove"',
+  "type CastRecoveryInfo struct",
+  "func (a *App) noteCastPlaybackFailureLocked",
+  'action == "retry_failed"',
+  'action == "skip_failed"',
+  'action == "cancel_recovery"',
 ]);
 includes("internal/app/playback_rules.go", [
   "handlePlaybackRuleSession",
@@ -221,6 +226,11 @@ includes("ui/static/assets/remote-v2.js", [
 	"function syncOpenQueuePlaybackMode",
 	'"/api/cast/queue/playback-mode"',
 	'aria-pressed="${mode === activeMode}"',
+  "function castRecoveryHTML",
+  "function observeCastRecovery",
+  'data-cast-control="retry_failed"',
+  'data-cast-control="skip_failed"',
+  'data-cast-control="cancel_recovery"',
   "focusState.itemID",
   "target?.focus({ preventScroll: true })",
   'data-queue-batch-action="next"',
@@ -277,6 +287,7 @@ includes("ui/static/assets/remote-v2.css", [
   ".queue-sheet-stale",
 	".queue-playback-mode-summary",
 	".playback-mode-options",
+  ".cast-recovery",
   ".two-actions",
 ]);
 includes("ui/static/index.html", [
@@ -289,8 +300,9 @@ includes("ui/static/index.html", [
   'id="playbackTimerPopover"',
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
-	'remote-v2.css?v=78',
-	'remote-v2.js?v=78',
+  'id="castRecoveryStatus"',
+	'remote-v2.css?v=80',
+	'remote-v2.js?v=80',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -380,6 +392,11 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-library-action="queue_next"',
   "queuePosition",
   "dialog.showModal()",
+  "function desktopCastRecoveryHTML",
+  "function observeDesktopCastRecovery",
+  'data-cast-control="retry_failed"',
+  'data-cast-control="skip_failed"',
+  'data-cast-control="cancel_recovery"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -428,6 +445,9 @@ includes("ui/static/assets/host.js", [
   "item.addedBy",
   '"X-CAATV-Client": "host"',
   '"/api/cast/queue/undo"',
+  "function renderHostCastRecovery",
+  "function controlHostCastRecovery",
+  'body: { action }',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
@@ -459,6 +479,7 @@ includes("ui/static/assets/desktop-v2.css", [
   ".queue-sheet-stale",
 	".queue-playback-mode-summary",
 	".playback-mode-options",
+  ".desktop-cast-recovery",
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
@@ -466,8 +487,9 @@ includes("ui/static/desktop.html", [
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
-	'desktop-v2.css?v=78',
-	'desktop-v2.js?v=78',
+  'id="desktopCastRecoveryStatus"',
+	'desktop-v2.css?v=80',
+	'desktop-v2.js?v=80',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -482,6 +504,11 @@ includes("ui/static/host.html", [
 	'data-host-playback-mode="sequence"',
   'id="hostQueueChangeLabel"',
   'id="hostQueueSyncStatus"',
+  'id="hostCastRecoveryStatus"',
+  'id="hostCastRecovery"',
+  'id="hostCastRecoveryRetry"',
+  'id="hostCastRecoverySkip"',
+  'id="hostCastRecoveryCancel"',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -494,6 +521,7 @@ includes("ui/static/assets/app.tailwind.css", [
   ".host-queue-change.is-external",
   ".host-queue-preview",
 	".host-playback-mode",
+  ".host-cast-recovery",
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -509,14 +537,24 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 	'case "restart"',
 ]);
+includes("ui/static/assets/cast.js", [
+  "const CAST_MEDIA_MAX_RETRY = 1",
+  'case "reload"',
+  'reportReceiverState("error", true, code)',
+]);
+includes("ui/static/cast.html", [
+  'app.css?v=80',
+  'cast.js?v=80',
+]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v78',
-	'remote-v2.css?v=78',
-	'remote-v2.js?v=78',
-	'app.css?v=78',
-	'host.js?v=78',
-	'desktop-v2.css?v=78',
-	'desktop-v2.js?v=78',
+	'caatv-shell-v80',
+	'remote-v2.css?v=80',
+	'remote-v2.js?v=80',
+	'app.css?v=80',
+	'host.js?v=80',
+	'desktop-v2.css?v=80',
+	'desktop-v2.js?v=80',
+	'cast.js?v=80',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

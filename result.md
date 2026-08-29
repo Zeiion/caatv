@@ -2380,3 +2380,44 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 正式运行态 | TCP 4545 / 46899 正常监听；`/api/host` 返回 CAATV Desktop，默认顺序播放；临时 QA 队列已清除。 |
 
 状态机、交互取舍、自动启动修复、实页尺寸和下一批候选见 `exp/shared-playback-modes-2026-08-30.md`。
+
+## 2026-08-30 播放失败自动恢复与可解释跳过、v80 / Desktop 0.1.10
+
+实现内容：
+
+- 服务端新增每个当前 Cast 会话唯一的共享恢复状态，覆盖等待重试、重试中、等待跳过、失败、取消、已恢复和已跳过；手机、Desktop 与 Host 读取同一份状态，不建立设备锁。
+- mpv 非零退出现在明确上报 `error`，仅退出码 0 继续作为自然 `ended`；HTML5 接收页先做一次快速本地重载，后续由服务端在 2 秒、5 秒最多重试两次。
+- 两次恢复仍失败时，有下一条则 5 秒后自动跳过；无下一条则保留失败内容和原因。列表循环不会把坏内容重新加入队尾。
+- 三端在原当前播放 / 队列区域显示原因、操作者和下一动作，提供“立即重试 / 停止自动处理 / 跳过，播放下一条”；失败时主播放键使用原生 disabled 与明确无障碍名称。
+- 手动恢复动作按真实设备名同步给所有控制端；重试成功、跳过成功和停止自动处理均通过固定 live region 宣告，不弹出阻断式对话框。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.10_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过；29 组契约通过，Remote JS 125、Remote CSS 44、Desktop JS 92、Desktop CSS 30、Host JS 49、Host HTML 16、Host CSS 源 12、Cast helper 11；Remote / Desktop / Host JavaScript 语法通过。 |
+| Go 全量回归 | 最终通过；`cmd/caatv-server` 0.312s、`internal/app` 2.351s、`internal/control` 0.263s、`internal/store` 0.249s。一次并行全包运行被本机 Chromium 的真实 SSDP 搜索覆盖测试记录而失败，单独重跑全包即通过；不是恢复逻辑失败。 |
+| Rust / release | Desktop 0.1.10 的 1 项 Rust 测试通过，测试构建 3.95s；最终 release 编译 19.65s，完整 NSIS 构建 28.69s。 |
+| 恢复状态机 | 失败后 2s / 5s 两次共享重试；仍失败且有队列时 5s 后跳过；无队列时停留；取消后任一设备仍可手动重试或跳过。 |
+| 多设备闭环 | `Recovery QA Phone` 在 Remote 重试后，Remote / Desktop / Host 同时显示“网页已重新打开”；Host 跳过后 Remote / Desktop 同时切到“可继续播放的下一集”。 |
+| Remote 响应式 | 375×812 无横向溢出，恢复卡宽 288px，动作 263×44px；812×375 无横向溢出，恢复卡宽 606px，动作 286×44px。 |
+| Desktop / Host 实页 | Desktop 1280×720 恢复卡宽 467px、按钮 44px，主播放键原生 disabled；Host 恢复卡宽 580px、按钮 44px；三端 live region 文本完整。 |
+| 浏览器控制台 | Remote、Desktop、Host 均为 0 warning / error。 |
+| Tauri / NSIS | 0.1.10；8,265,844 bytes；SHA-256 `6A8A2F43173A8141069B96B620BFE022D9E90457437FF2FB80410EC92F900154`；静默安装 3.36s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.10，23,331,840 bytes；PID 211508，已启动。 |
+| 已安装服务 | PID 196200；14,328,320 bytes；SHA-256 `6B5C2C59DC3115EA901E04BD8EFAF44D3D98ED69B441683FE8CB0B0DC9D76570`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、FCast v3、mpv 均可用；安装态 Desktop 与 Service Worker 加载 v80。 |
+
+状态机、故障边界、三端 UX、实测尺寸和后续候选见 `exp/playback-failure-recovery-2026-08-30.md`。

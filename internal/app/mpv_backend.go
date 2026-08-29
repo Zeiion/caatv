@@ -461,8 +461,19 @@ func (m *mpvBackend) waitProcess(cmd *exec.Cmd, sessionID string) {
 	active := m.app.castSession.Active && m.app.castSession.ID == sessionID
 	m.app.castMu.RUnlock()
 	if active {
-		m.app.updateCastFromReceiver(castReceiverUpdateRequest{ID: sessionID, Status: "ended"})
+		m.app.updateCastFromReceiver(mpvProcessReceiverUpdate(sessionID, err))
 		m.app.signalFCastState()
+	}
+}
+
+func mpvProcessReceiverUpdate(sessionID string, err error) castReceiverUpdateRequest {
+	if err == nil {
+		return castReceiverUpdateRequest{ID: sessionID, Status: "ended"}
+	}
+	return castReceiverUpdateRequest{
+		ID:     sessionID,
+		Status: "error",
+		Error:  "mpv 播放进程异常退出：" + err.Error(),
 	}
 }
 

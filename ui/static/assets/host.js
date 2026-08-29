@@ -12,6 +12,7 @@ let hostQueueRevisionReady = false;
 let hostQueueRevisionSeen = 0;
 let hostQueueNotice = null;
 let hostQueueNoticeTimer = 0;
+let hostCastRecoveryKey = "";
 const HOST_VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 
@@ -103,10 +104,18 @@ function cacheHostUI() {
   hostUI.queueChangeSummary = document.getElementById("hostQueueChangeSummary");
   hostUI.queueUndoButton = document.getElementById("hostQueueUndoButton");
   hostUI.queueSyncStatus = document.getElementById("hostQueueSyncStatus");
+  hostUI.castRecoveryStatus = document.getElementById("hostCastRecoveryStatus");
   hostUI.queuePreview = document.getElementById("hostQueuePreview");
   hostUI.queuePreviewCount = document.getElementById("hostQueuePreviewCount");
   hostUI.queuePreviewList = document.getElementById("hostQueuePreviewList");
 	hostUI.queuePlaybackModeButtons = [...document.querySelectorAll("[data-host-playback-mode]")];
+  hostUI.castRecovery = document.getElementById("hostCastRecovery");
+  hostUI.castRecoveryActor = document.getElementById("hostCastRecoveryActor");
+  hostUI.castRecoveryMessage = document.getElementById("hostCastRecoveryMessage");
+  hostUI.castRecoveryReason = document.getElementById("hostCastRecoveryReason");
+  hostUI.castRecoveryRetry = document.getElementById("hostCastRecoveryRetry");
+  hostUI.castRecoverySkip = document.getElementById("hostCastRecoverySkip");
+  hostUI.castRecoveryCancel = document.getElementById("hostCastRecoveryCancel");
   hostUI.eventList = document.getElementById("eventList");
   hostUI.logStatus = document.getElementById("hostLogStatus");
   hostUI.logRefreshButton = document.getElementById("hostLogRefreshButton");
@@ -159,6 +168,9 @@ function bindHostEvents() {
   hostUI.logRefreshButton?.addEventListener("click", refreshHostLogs);
   hostUI.queueUndoButton?.addEventListener("click", undoHostQueueChange);
 	hostUI.queuePlaybackModeButtons.forEach((button) => button.addEventListener("click", () => setHostQueuePlaybackMode(button)));
+  hostUI.castRecoveryRetry?.addEventListener("click", () => controlHostCastRecovery("retry_failed", hostUI.castRecoveryRetry));
+  hostUI.castRecoverySkip?.addEventListener("click", () => controlHostCastRecovery("skip_failed", hostUI.castRecoverySkip));
+  hostUI.castRecoveryCancel?.addEventListener("click", () => controlHostCastRecovery("cancel_recovery", hostUI.castRecoveryCancel));
   hostUI.diagnosticsRunButton?.addEventListener("click", runHostDiagnostics);
   hostUI.diagnosticsCopyReportButton?.addEventListener("click", copyHostDiagnosticsReport);
   hostUI.diagnosticsCopyCompatibilityButton?.addEventListener("click", copyHostCompatibilityReport);
@@ -271,6 +283,7 @@ function renderHostInfo(data) {
   renderHostWake(data.wakeTargets || [], data.wakeAdapters || [], data.deviceName || "CAATV");
   renderDiscovery(hostUI.discoveryList, data.discovery);
   renderHostQueueChange(data.castQueue);
+  renderHostCastRecovery(data.cast || {}, data.castQueue || {});
 
   renderStack(hostUI.eventList, data.events || [], (event) => {
     return createStackItem(event.message, [formatTime(event.at)]);
@@ -947,6 +960,83 @@ function renderHostQueuePreview(queue = {}) {
     row.append(order, copy);
     return row;
   }));
+}
+
+function hostCastRecoveryModel(cast = {}, queue = {}) {
+  const recovery = cast?.recovery || null;
+  if (!recovery && cast?.status !== "error" && !cast?.error) return null;
+  const items = Array.isArray(queue?.items) ? queue.items : [];
+  const state = recovery?.state || "failed";
+  const attempt = Number(recovery?.attempt) || 0;
+  const maxAttempts = Number(recovery?.maxAttempts) || 2;
+  const seconds = recovery?.nextAt
+    ? Math.max(1, Math.ceil((new Date(recovery.nextAt).getTime() - Date.now()) / 1000))
+    : 0;
+  let message = recovery?.message || "播放失败，可重试当前内容";
+  if (state === "waiting_retry" && seconds) message = `播放失败，${seconds} 秒后自动重试（${attempt}/${maxAttempts}）`;
+  if (state === "waiting_skip" && seconds) message = `自动恢复仍失败，${seconds} 秒后播放下一条`;
+  const terminal = ["failed", "cancelled"].includes(state);
+  const positive = ["recovered", "skipped"].includes(state);
+  return {
+    state,
+    message,
+    reason: recovery?.reason || cast?.error || "",
+    actor: recovery?.actor || "电脑播放器",
+    canRetry: Boolean(recovery?.canRetry || terminal || cast?.status === "error"),
+    canSkip: Boolean(recovery?.canSkip || ((terminal || cast?.status === "error") && items.length)),
+    canCancel: Boolean(recovery?.canCancel),
+    terminal,
+    positive,
+    updatedAt: recovery?.updatedAt || cast?.updatedAt || "",
+  };
+}
+
+function renderHostCastRecovery(cast = {}, queue = {}) {
+  if (!hostUI.castRecovery) return;
+  const info = hostCastRecoveryModel(cast, queue);
+  hostUI.castRecovery.classList.toggle("hidden", !info);
+  hostUI.castRecovery.classList.remove("is-progress", "is-error", "is-ok");
+  if (!info) {
+    if (hostCastRecoveryKey) {
+      hostCastRecoveryKey = "";
+      if (hostUI.castRecoveryStatus) hostUI.castRecoveryStatus.textContent = "";
+    }
+    return;
+  }
+  hostUI.castRecovery.classList.add(info.positive ? "is-ok" : info.terminal ? "is-error" : "is-progress");
+  hostUI.castRecoveryActor.textContent = info.actor;
+  hostUI.castRecoveryMessage.textContent = info.message;
+  hostUI.castRecoveryReason.textContent = info.reason;
+  hostUI.castRecoveryReason.classList.toggle("hidden", !info.reason);
+  hostUI.castRecoveryRetry.classList.toggle("hidden", !info.canRetry);
+  hostUI.castRecoverySkip.classList.toggle("hidden", !info.canSkip);
+  hostUI.castRecoveryCancel.classList.toggle("hidden", !info.canCancel);
+
+  const key = [info.state, info.message, info.reason, info.updatedAt].join("|");
+  if (key !== hostCastRecoveryKey) {
+    hostCastRecoveryKey = key;
+    if (hostUI.castRecoveryStatus) {
+      hostUI.castRecoveryStatus.setAttribute("role", info.terminal ? "alert" : "status");
+      hostUI.castRecoveryStatus.textContent = [info.message, info.reason].filter(Boolean).join("。");
+    }
+  }
+}
+
+async function controlHostCastRecovery(action, source) {
+  const controls = [hostUI.castRecoveryRetry, hostUI.castRecoverySkip, hostUI.castRecoveryCancel].filter(Boolean);
+  controls.forEach((button) => { button.disabled = true; });
+  try {
+    const cast = await hostRequest("/api/cast/control", { method: "POST", body: { action } });
+    if (lastHostInfo) lastHostInfo.cast = cast;
+    renderHostCastRecovery(cast, lastHostInfo?.castQueue || {});
+    hostUI.hostMetaValue.textContent = action === "retry_failed" ? "正在重试当前内容" : action === "skip_failed" ? "已跳过失败内容" : "已停止自动处理";
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.hostMetaValue.textContent = error.message || "播放恢复操作失败";
+    source?.focus();
+  } finally {
+    controls.forEach((button) => { button.disabled = false; });
+  }
 }
 
 async function setHostQueuePlaybackMode(button) {

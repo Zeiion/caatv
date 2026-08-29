@@ -110,6 +110,8 @@ type App struct {
 	castPlaybackModeActor     string
 	castPlaybackModeChangedAt time.Time
 	castReceiverRelaunchAt    time.Time
+	castPrepared              preparedCastStart
+	castRecoveryTimer         *time.Timer
 	mpv                       *mpvBackend
 	browserMu                 sync.RWMutex
 	browserSource             BrowserSource
@@ -597,6 +599,9 @@ func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		a.rememberCastProgress(a.currentCastStatus(), false, true)
 		close(a.done)
+		a.castMu.Lock()
+		a.stopCastRecoveryTimerLocked()
+		a.castMu.Unlock()
 		a.stopPlaybackTimer()
 		a.closeFCastReceiver()
 		if a.mpv != nil {

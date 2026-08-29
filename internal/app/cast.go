@@ -19,30 +19,47 @@ import (
 )
 
 type CastStatus struct {
-	Active              bool      `json:"active"`
-	ID                  string    `json:"id,omitempty"`
-	URL                 string    `json:"url,omitempty"`
-	Title               string    `json:"title,omitempty"`
-	Source              string    `json:"source,omitempty"`
-	Mode                string    `json:"mode,omitempty"`
-	Backend             string    `json:"backend,omitempty"`
-	Status              string    `json:"status,omitempty"`
-	Error               string    `json:"error,omitempty"`
-	PositionSeconds     float64   `json:"positionSeconds,omitempty"`
-	DurationSeconds     float64   `json:"durationSeconds,omitempty"`
-	PlaybackRate        float64   `json:"playbackRate,omitempty"`
-	AudioDeviceID       string    `json:"audioDeviceId,omitempty"`
-	AudioDeviceName     string    `json:"audioDeviceName,omitempty"`
-	ReceiverDisplayID   string    `json:"receiverDisplayId,omitempty"`
-	ReceiverDisplayName string    `json:"receiverDisplayName,omitempty"`
-	ReceiverUpdatedAt   time.Time `json:"receiverUpdatedAt,omitempty"`
-	CanPrevious         bool      `json:"canPrevious,omitempty"`
-	StartedAt           time.Time `json:"startedAt,omitempty"`
-	UpdatedAt           time.Time `json:"updatedAt,omitempty"`
-	ReceiverURL         string    `json:"receiverURL,omitempty"`
-	Command             string    `json:"command,omitempty"`
-	CommandValue        float64   `json:"commandValue,omitempty"`
-	CommandSeq          int       `json:"commandSeq,omitempty"`
+	Active              bool              `json:"active"`
+	ID                  string            `json:"id,omitempty"`
+	URL                 string            `json:"url,omitempty"`
+	Title               string            `json:"title,omitempty"`
+	Source              string            `json:"source,omitempty"`
+	Mode                string            `json:"mode,omitempty"`
+	Backend             string            `json:"backend,omitempty"`
+	Status              string            `json:"status,omitempty"`
+	Error               string            `json:"error,omitempty"`
+	PositionSeconds     float64           `json:"positionSeconds,omitempty"`
+	DurationSeconds     float64           `json:"durationSeconds,omitempty"`
+	PlaybackRate        float64           `json:"playbackRate,omitempty"`
+	AudioDeviceID       string            `json:"audioDeviceId,omitempty"`
+	AudioDeviceName     string            `json:"audioDeviceName,omitempty"`
+	ReceiverDisplayID   string            `json:"receiverDisplayId,omitempty"`
+	ReceiverDisplayName string            `json:"receiverDisplayName,omitempty"`
+	ReceiverUpdatedAt   time.Time         `json:"receiverUpdatedAt,omitempty"`
+	CanPrevious         bool              `json:"canPrevious,omitempty"`
+	StartedAt           time.Time         `json:"startedAt,omitempty"`
+	UpdatedAt           time.Time         `json:"updatedAt,omitempty"`
+	ReceiverURL         string            `json:"receiverURL,omitempty"`
+	Command             string            `json:"command,omitempty"`
+	CommandValue        float64           `json:"commandValue,omitempty"`
+	CommandSeq          int               `json:"commandSeq,omitempty"`
+	Recovery            *CastRecoveryInfo `json:"recovery,omitempty"`
+}
+
+type CastRecoveryInfo struct {
+	State       string     `json:"state"`
+	Attempt     int        `json:"attempt,omitempty"`
+	MaxAttempts int        `json:"maxAttempts,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
+	Message     string     `json:"message"`
+	Actor       string     `json:"actor,omitempty"`
+	FailedTitle string     `json:"failedTitle,omitempty"`
+	NextAt      *time.Time `json:"nextAt,omitempty"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	CanRetry    bool       `json:"canRetry,omitempty"`
+	CanSkip     bool       `json:"canSkip,omitempty"`
+	CanCancel   bool       `json:"canCancel,omitempty"`
 }
 
 const (
@@ -59,9 +76,21 @@ const (
 	castReceiverWatchInterval   = 5 * time.Second
 	castReceiverRecoverAfter    = 20 * time.Second
 	castReceiverRecoverCooldown = 30 * time.Second
+	castRecoveryMaxAttempts     = 2
+	castRecoveryFirstDelay      = 2 * time.Second
+	castRecoverySecondDelay     = 5 * time.Second
+	castRecoverySkipDelay       = 5 * time.Second
+	castRecoveryNoticeTTL       = 15 * time.Second
 	castQueuePlaybackSequence   = "sequence"
 	castQueuePlaybackRepeatOne  = "repeat_one"
 	castQueuePlaybackRepeatAll  = "repeat_all"
+	castRecoveryWaitingRetry    = "waiting_retry"
+	castRecoveryRetrying        = "retrying"
+	castRecoveryWaitingSkip     = "waiting_skip"
+	castRecoveryFailed          = "failed"
+	castRecoveryCancelled       = "cancelled"
+	castRecoveryRecovered       = "recovered"
+	castRecoverySkipped         = "skipped"
 )
 
 type castAutomaticTransition struct {
@@ -170,6 +199,7 @@ type castControlRequest struct {
 	Action   string  `json:"action"`
 	Value    float64 `json:"value,omitempty"`
 	TargetID string  `json:"targetId,omitempty"`
+	Actor    string  `json:"-"`
 }
 
 type castReceiverUpdateRequest struct {
@@ -719,6 +749,7 @@ func (a *App) handleCastControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 		return
 	}
+	req.Actor = actor.Label
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	status, err := a.controlCast(ctx, req)
@@ -866,6 +897,7 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 }
 
 func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time, rememberPrevious bool) CastStatus {
+	a.stopCastRecoveryTimerLocked()
 	nextSeq := a.castSession.CommandSeq + 1
 	previousSessionID := a.castSession.ID
 	sessionID := fmt.Sprintf("%d", now.UnixNano())
@@ -898,6 +930,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		Command:             "load",
 		CommandSeq:          nextSeq,
 	}
+	a.castPrepared = prepared
 	if previousSessionID != "" && previousSessionID != sessionID {
 		a.failEndOfContentPlaybackTimer("cast", previousSessionID, "", "原投屏已切换，未影响新内容")
 	}
@@ -935,6 +968,15 @@ func (a *App) castStatusResponseLocked() CastStatus {
 	status := a.castSession
 	status.ReceiverURL = a.primaryURL + "/cast"
 	status.CanPrevious = len(a.castBackStack) > 0
+	if status.Recovery != nil {
+		recovery := *status.Recovery
+		if recovery.ExpiresAt != nil && time.Now().After(*recovery.ExpiresAt) {
+			status.Recovery = nil
+		} else {
+			recovery.CanSkip = status.Active && len(a.castQueue) > 0 && recovery.State != "recovered" && recovery.State != "skipped"
+			status.Recovery = &recovery
+		}
+	}
 	return status
 }
 
@@ -951,6 +993,15 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	}
 	if action == "handoff_display" {
 		return a.handoffCastToDisplay(ctx, req.TargetID)
+	}
+	if action == "retry_failed" {
+		return a.retryFailedCast(ctx, firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
+	}
+	if action == "skip_failed" {
+		return a.skipFailedCast(ctx, firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"), false)
+	}
+	if action == "cancel_recovery" {
+		return a.cancelCastRecovery(firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
 	}
 	if action == "set_audio_device" {
 		deviceID := sanitizeAudioDeviceID(req.TargetID)
@@ -1198,8 +1249,10 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 	if !strings.EqualFold(status.Mode, "media") {
 		if err := a.openExternalCastTarget(ctx, status); err != nil {
 			a.logger.Printf("cast page launch failed: %v", err)
+			a.setCastPlaybackFailure(status.ID, "无法打开投屏网页："+err.Error(), true)
 			return
 		}
+		a.markCastLaunchRecovered(status.ID, "网页已重新打开")
 		a.logEvent("投屏网页已交给桌面浏览器：%s", status.Title)
 		return
 	}
@@ -1224,26 +1277,14 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 			return
 		} else {
 			if prepared.AudioDeviceID != "" {
-				a.castMu.Lock()
-				if a.castSession.ID == status.ID {
-					a.castSession.Status = "error"
-					a.castSession.Error = "指定扬声器播放需要可用的 mpv：" + err.Error()
-					a.castSession.UpdatedAt = time.Now()
-				}
-				a.castMu.Unlock()
+				a.setCastPlaybackFailure(status.ID, "指定扬声器播放需要可用的 mpv："+err.Error(), false)
 				return
 			}
 			a.logger.Printf("mpv unavailable, falling back to HTML5 receiver: %v", err)
 		}
 	}
 	if prepared.AudioDeviceID != "" {
-		a.castMu.Lock()
-		if a.castSession.ID == status.ID {
-			a.castSession.Status = "error"
-			a.castSession.Error = "指定扬声器播放需要可用的 mpv"
-			a.castSession.UpdatedAt = time.Now()
-		}
-		a.castMu.Unlock()
+		a.setCastPlaybackFailure(status.ID, "指定扬声器播放需要可用的 mpv", false)
 		return
 	}
 	a.castMu.Lock()
@@ -1253,6 +1294,7 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 	a.castMu.Unlock()
 	if err := a.openCastReceiver(ctx, status); err != nil {
 		a.logger.Printf("cast receiver launch failed: %v", err)
+		a.setCastPlaybackFailure(status.ID, "无法打开投屏接收页："+err.Error(), true)
 		return
 	}
 	a.logEvent("投屏接收页已拉起：%s", firstNonEmpty(status.ReceiverURL, a.primaryURL+"/cast"))
@@ -1341,6 +1383,376 @@ func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 	}, castFullscreenKey)
 }
 
+func (a *App) stopCastRecoveryTimerLocked() {
+	if a.castRecoveryTimer == nil {
+		return
+	}
+	a.castRecoveryTimer.Stop()
+	a.castRecoveryTimer = nil
+}
+
+func (a *App) scheduleCastRecoveryLocked(sessionID, action string, attempt int, delay time.Duration) {
+	a.stopCastRecoveryTimerLocked()
+	a.castRecoveryTimer = time.AfterFunc(delay, func() {
+		select {
+		case <-a.done:
+			return
+		default:
+		}
+		switch action {
+		case "retry":
+			a.executeAutomaticCastRetry(sessionID, attempt)
+		case "skip":
+			_, _ = a.skipFailedCastForSession(context.Background(), "电脑自动恢复", true, sessionID)
+		}
+	})
+}
+
+func castRecoveryDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		return castRecoveryFirstDelay
+	}
+	return castRecoverySecondDelay
+}
+
+func castRecoveryTime(value time.Time) *time.Time {
+	copy := value
+	return &copy
+}
+
+func compactCastRecoveryReason(value string) string {
+	value = strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
+	if value == "" {
+		return "媒体加载失败"
+	}
+	const maxRunes = 220
+	runes := []rune(value)
+	if len(runes) > maxRunes {
+		value = string(runes[:maxRunes]) + "…"
+	}
+	return value
+}
+
+func castRecoveryAllowsManualAction(recovery *CastRecoveryInfo) bool {
+	if recovery == nil {
+		return false
+	}
+	switch recovery.State {
+	case castRecoveryWaitingRetry, castRecoveryRetrying, castRecoveryWaitingSkip, castRecoveryFailed, castRecoveryCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// noteCastPlaybackFailureLocked turns a backend error into one shared recovery
+// plan. Repeated receiver heartbeats with the same error do not restart the
+// countdown. Caller holds castMu.
+func (a *App) noteCastPlaybackFailureLocked(now time.Time, reason string, retryable bool) {
+	reason = compactCastRecoveryReason(reason)
+	current := a.castSession.Recovery
+	if current != nil {
+		switch current.State {
+		case castRecoveryWaitingRetry, castRecoveryWaitingSkip, castRecoveryFailed, castRecoveryCancelled:
+			current.Reason = reason
+			current.CanSkip = len(a.castQueue) > 0
+			return
+		}
+	}
+
+	completedAttempts := 0
+	if current != nil && current.State == castRecoveryRetrying {
+		completedAttempts = current.Attempt
+	}
+	if retryable && completedAttempts < castRecoveryMaxAttempts {
+		nextAttempt := completedAttempts + 1
+		delay := castRecoveryDelay(nextAttempt)
+		nextAt := now.Add(delay)
+		a.castSession.Recovery = &CastRecoveryInfo{
+			State:       castRecoveryWaitingRetry,
+			Attempt:     nextAttempt,
+			MaxAttempts: castRecoveryMaxAttempts,
+			Reason:      reason,
+			Message:     fmt.Sprintf("播放失败，%d 秒后自动重试（%d/%d）", int(delay/time.Second), nextAttempt, castRecoveryMaxAttempts),
+			Actor:       "电脑自动恢复",
+			FailedTitle: a.castSession.Title,
+			NextAt:      castRecoveryTime(nextAt),
+			UpdatedAt:   now,
+			CanRetry:    true,
+			CanSkip:     len(a.castQueue) > 0,
+			CanCancel:   true,
+		}
+		a.scheduleCastRecoveryLocked(a.castSession.ID, "retry", nextAttempt, delay)
+		return
+	}
+
+	if len(a.castQueue) > 0 {
+		nextAt := now.Add(castRecoverySkipDelay)
+		a.castSession.Recovery = &CastRecoveryInfo{
+			State:       castRecoveryWaitingSkip,
+			Attempt:     completedAttempts,
+			MaxAttempts: castRecoveryMaxAttempts,
+			Reason:      reason,
+			Message:     fmt.Sprintf("自动恢复仍失败，%d 秒后播放下一条", int(castRecoverySkipDelay/time.Second)),
+			Actor:       "电脑自动恢复",
+			FailedTitle: a.castSession.Title,
+			NextAt:      castRecoveryTime(nextAt),
+			UpdatedAt:   now,
+			CanRetry:    true,
+			CanSkip:     true,
+			CanCancel:   true,
+		}
+		a.scheduleCastRecoveryLocked(a.castSession.ID, "skip", completedAttempts, castRecoverySkipDelay)
+		return
+	}
+
+	a.stopCastRecoveryTimerLocked()
+	a.castSession.Recovery = &CastRecoveryInfo{
+		State:       castRecoveryFailed,
+		Attempt:     completedAttempts,
+		MaxAttempts: castRecoveryMaxAttempts,
+		Reason:      reason,
+		Message:     "播放未能恢复，待播队列为空",
+		Actor:       "电脑自动恢复",
+		FailedTitle: a.castSession.Title,
+		UpdatedAt:   now,
+		CanRetry:    true,
+	}
+}
+
+func (a *App) setCastPlaybackFailure(sessionID, reason string, retryable bool) CastStatus {
+	now := time.Now()
+	a.castMu.Lock()
+	if !a.castSession.Active || (sessionID != "" && a.castSession.ID != sessionID) {
+		status := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return status
+	}
+	wasFailure := a.castSession.Status == "error" && a.castSession.Recovery != nil
+	a.castSession.Status = "error"
+	a.castSession.Error = compactCastRecoveryReason(reason)
+	a.castSession.UpdatedAt = now
+	a.noteCastPlaybackFailureLocked(now, a.castSession.Error, retryable)
+	status := a.castStatusResponseLocked()
+	a.castMu.Unlock()
+	if !wasFailure {
+		a.logEvent("投屏播放失败：%s（%s）", firstNonEmpty(status.Title, "未命名内容"), status.Error)
+	}
+	a.notifyDLNAEventSubscribers("AVTransport")
+	a.signalFCastState()
+	return status
+}
+
+func (a *App) markCastLaunchRecovered(sessionID, message string) {
+	now := time.Now()
+	a.castMu.Lock()
+	if a.castSession.Active && a.castSession.ID == sessionID {
+		a.markCastPlaybackRecoveredLocked(now, message)
+	}
+	a.castMu.Unlock()
+}
+
+func (a *App) markCastPlaybackRecoveredLocked(now time.Time, message string) {
+	recovery := a.castSession.Recovery
+	if recovery == nil {
+		return
+	}
+	switch recovery.State {
+	case castRecoveryWaitingRetry, castRecoveryRetrying, castRecoveryWaitingSkip, castRecoveryFailed:
+	default:
+		return
+	}
+	a.stopCastRecoveryTimerLocked()
+	expiresAt := now.Add(castRecoveryNoticeTTL)
+	recovery.State = castRecoveryRecovered
+	recovery.Message = firstNonEmpty(strings.TrimSpace(message), "播放已恢复")
+	recovery.NextAt = nil
+	recovery.UpdatedAt = now
+	recovery.ExpiresAt = castRecoveryTime(expiresAt)
+	recovery.CanRetry = false
+	recovery.CanSkip = false
+	recovery.CanCancel = false
+}
+
+func (a *App) beginCastRetryLocked(now time.Time, attempt int, actor string) (CastStatus, CastStatus, preparedCastStart) {
+	a.stopCastRecoveryTimerLocked()
+	before := a.castSession
+	prepared := a.castPrepared
+	if prepared.URL == "" || prepared.URL != before.URL {
+		prepared = preparedCastFromStatus(before, before.PositionSeconds)
+	}
+	prepared.StartTime = before.PositionSeconds
+	a.castPrepared = prepared
+	reason := before.Error
+	if before.Recovery != nil {
+		reason = firstNonEmpty(before.Recovery.Reason, reason)
+	}
+	message := "正在按要求重试"
+	if attempt > 0 {
+		message = fmt.Sprintf("正在自动重试（%d/%d）", attempt, castRecoveryMaxAttempts)
+	}
+	a.castSession.Status = "loading"
+	a.castSession.Error = ""
+	a.castSession.CommandSeq++
+	a.castSession.Command = "reload"
+	a.castSession.CommandValue = prepared.StartTime
+	a.castSession.ReceiverUpdatedAt = now
+	a.castSession.UpdatedAt = now
+	a.castSession.Recovery = &CastRecoveryInfo{
+		State:       castRecoveryRetrying,
+		Attempt:     attempt,
+		MaxAttempts: castRecoveryMaxAttempts,
+		Reason:      compactCastRecoveryReason(reason),
+		Message:     message,
+		Actor:       actor,
+		FailedTitle: before.Title,
+		UpdatedAt:   now,
+		CanRetry:    true,
+		CanSkip:     len(a.castQueue) > 0,
+	}
+	return before, a.castStatusResponseLocked(), prepared
+}
+
+func (a *App) launchCastRetry(ctx context.Context, before, status CastStatus, prepared preparedCastStart) CastStatus {
+	now := status.UpdatedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	a.launchCastTargetIfNeeded(ctx, CastStatus{}, now, status, prepared)
+	result := a.currentCastStatus()
+	result = a.handoffStartedCastToDisplay(ctx, prepared.ReceiverDisplayID, result)
+	a.notifyDLNAEventSubscribers("AVTransport")
+	a.signalFCastState()
+	_ = before
+	return result
+}
+
+func (a *App) executeAutomaticCastRetry(sessionID string, attempt int) bool {
+	now := time.Now()
+	a.castMu.Lock()
+	recovery := a.castSession.Recovery
+	if !a.castSession.Active || a.castSession.ID != sessionID || recovery == nil || recovery.State != castRecoveryWaitingRetry || recovery.Attempt != attempt {
+		a.castMu.Unlock()
+		return false
+	}
+	before, status, prepared := a.beginCastRetryLocked(now, attempt, "电脑自动恢复")
+	a.castMu.Unlock()
+	a.logEvent("投屏自动重试：%s（%d/%d）", status.Title, attempt, castRecoveryMaxAttempts)
+	a.launchCastRetry(context.Background(), before, status, prepared)
+	return true
+}
+
+func (a *App) retryFailedCast(ctx context.Context, actor string) (CastStatus, error) {
+	now := time.Now()
+	a.castMu.Lock()
+	health := withReceiverHealth(a.castSession, now)
+	if !a.castSession.Active || (health.Status != "error" && !castRecoveryAllowsManualAction(a.castSession.Recovery)) {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("当前内容没有需要重试的播放错误")
+	}
+	if a.castSession.Error == "" {
+		a.castSession.Error = health.Error
+	}
+	before, status, prepared := a.beginCastRetryLocked(now, 0, actor)
+	a.castMu.Unlock()
+	a.logEvent("投屏手动重试：%s -> %s", actor, status.Title)
+	return a.launchCastRetry(ctx, before, status, prepared), nil
+}
+
+func (a *App) skipFailedCast(ctx context.Context, actor string, automatic bool) (CastStatus, error) {
+	return a.skipFailedCastForSession(ctx, actor, automatic, "")
+}
+
+func (a *App) skipFailedCastForSession(ctx context.Context, actor string, automatic bool, expectedSessionID string) (CastStatus, error) {
+	now := time.Now()
+	a.castMu.Lock()
+	health := withReceiverHealth(a.castSession, now)
+	if !a.castSession.Active || (expectedSessionID != "" && a.castSession.ID != expectedSessionID) {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("失败的播放会话已变化")
+	}
+	if health.Status != "error" && !castRecoveryAllowsManualAction(a.castSession.Recovery) {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("当前内容没有需要跳过的播放错误")
+	}
+	if len(a.castQueue) == 0 {
+		if recovery := a.castSession.Recovery; recovery != nil && recovery.State == castRecoveryWaitingSkip {
+			a.stopCastRecoveryTimerLocked()
+			recovery.State = castRecoveryFailed
+			recovery.Message = "播放未能恢复，待播队列为空"
+			recovery.NextAt = nil
+			recovery.UpdatedAt = now
+			recovery.CanCancel = false
+			recovery.CanSkip = false
+		}
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("待播队列为空，无法跳过")
+	}
+
+	beforeQueue := cloneCastQueue(a.castQueue)
+	failed := a.castSession
+	reason := firstNonEmpty(health.Error, failed.Error, "媒体加载失败")
+	if failed.Recovery != nil {
+		reason = firstNonEmpty(failed.Recovery.Reason, reason)
+	}
+	next := a.popQueuedCastLocked(0)
+	prepared := preparedCastFromQueueItem(next)
+	status := a.startCastPreparedLocked(prepared, now, false)
+	expiresAt := now.Add(castRecoveryNoticeTTL)
+	message := fmt.Sprintf("已跳过“%s”，继续播放下一条", firstNonEmpty(failed.Title, "失败内容"))
+	a.castSession.Recovery = &CastRecoveryInfo{
+		State:       castRecoverySkipped,
+		Attempt:     castRecoveryMaxAttempts,
+		MaxAttempts: castRecoveryMaxAttempts,
+		Reason:      compactCastRecoveryReason(reason),
+		Message:     message,
+		Actor:       actor,
+		FailedTitle: failed.Title,
+		UpdatedAt:   now,
+		ExpiresAt:   castRecoveryTime(expiresAt),
+	}
+	action := "播放失败，手动跳过"
+	if automatic {
+		action = "播放失败，自动跳过"
+	}
+	a.recordCastQueueChangeLocked(beforeQueue, actor, action, firstNonEmpty(failed.Title, failed.URL), false)
+	status = a.castStatusResponseLocked()
+	a.castMu.Unlock()
+
+	a.rememberCastProgress(failed, false, true)
+	a.logEvent("投屏播放失败已跳过：%s -> %s（%s）", firstNonEmpty(failed.Title, failed.URL), status.Title, actor)
+	a.launchCastTargetIfNeeded(ctx, CastStatus{}, now, status, prepared)
+	status = a.currentCastStatus()
+	status = a.handoffStartedCastToDisplay(ctx, prepared.ReceiverDisplayID, status)
+	a.rememberCastHistory(status, actor)
+	a.notifyDLNAEventSubscribers("AVTransport")
+	a.signalFCastState()
+	return status, nil
+}
+
+func (a *App) cancelCastRecovery(actor string) (CastStatus, error) {
+	now := time.Now()
+	a.castMu.Lock()
+	recovery := a.castSession.Recovery
+	if recovery == nil || (recovery.State != castRecoveryWaitingRetry && recovery.State != castRecoveryWaitingSkip) {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("当前没有等待中的自动恢复")
+	}
+	a.stopCastRecoveryTimerLocked()
+	recovery.State = castRecoveryCancelled
+	recovery.Message = "已停止自动处理，可手动重试或跳过"
+	recovery.Actor = actor
+	recovery.NextAt = nil
+	recovery.UpdatedAt = now
+	recovery.CanRetry = true
+	recovery.CanSkip = len(a.castQueue) > 0
+	recovery.CanCancel = false
+	status := a.castStatusResponseLocked()
+	a.castMu.Unlock()
+	a.logEvent("投屏自动恢复已停止：%s -> %s", actor, status.Title)
+	return status, nil
+}
+
 func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus, bool) {
 	a.castMu.Lock()
 	if !a.castSession.Active {
@@ -1361,6 +1773,7 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	}
 
 	before := a.castSession
+	now := time.Now()
 	status := sanitizeCastStatus(req.Status)
 	if status != "" {
 		a.castSession.Status = status
@@ -1378,12 +1791,20 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	if a.castSession.DurationSeconds > 0 && a.castSession.PositionSeconds > a.castSession.DurationSeconds {
 		a.castSession.PositionSeconds = a.castSession.DurationSeconds
 	}
-	a.castSession.UpdatedAt = time.Now()
+	a.castSession.UpdatedAt = now
 	a.castSession.ReceiverUpdatedAt = a.castSession.UpdatedAt
+	failureBegan := false
+	if status == "error" {
+		failureBegan = before.Status != "error" || before.Recovery == nil || before.Recovery.State == castRecoveryRetrying
+		a.noteCastPlaybackFailureLocked(now, a.castSession.Error, true)
+	} else if status == "playing" || status == "loaded" {
+		a.markCastPlaybackRecoveredLocked(now, "播放已恢复")
+	}
 	progressStatus := a.castSession
 	progressCompleted := status == "ended"
 	forceProgress := progressCompleted || status == "paused" || status == "stopped"
 	if status == "stopped" && strings.EqualFold(a.castSession.Mode, "media") {
+		a.stopCastRecoveryTimerLocked()
 		a.castSession.Active = false
 		a.castSession.Error = firstNonEmpty(a.castSession.Error, "投屏接收页已关闭")
 		a.castSession.CommandSeq++
@@ -1407,6 +1828,9 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	notify := castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 	a.castMu.Unlock()
 	a.rememberCastProgress(progressStatus, progressCompleted, forceProgress)
+	if failureBegan {
+		a.logEvent("投屏播放失败：%s（%s）", firstNonEmpty(before.Title, "未命名内容"), compactCastRecoveryReason(req.Error))
+	}
 	if transition != nil {
 		response = a.completeAutomaticCastTransition(*transition)
 	}
@@ -1519,6 +1943,7 @@ func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
 
 func (a *App) stopCast(origin string) CastStatus {
 	a.castMu.Lock()
+	a.stopCastRecoveryTimerLocked()
 	before := a.castSession
 	wasActive := a.castSession.Active
 	stoppedSessionID := a.castSession.ID
@@ -1538,6 +1963,8 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.AudioDeviceName = ""
 	a.castSession.ReceiverDisplayID = ""
 	a.castSession.ReceiverDisplayName = ""
+	a.castSession.Recovery = nil
+	a.castPrepared = preparedCastStart{}
 	a.castSession.UpdatedAt = time.Now()
 	a.castSession.ReceiverURL = a.primaryURL + "/cast"
 	status := a.castStatusResponseLocked()

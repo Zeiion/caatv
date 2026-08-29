@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=78">
+	<link rel="stylesheet" href="/assets/app.css?v=80">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -296,8 +296,17 @@
           <button id="hostQueueUndoButton" class="action-button" type="button">撤销</button>
         </div>
         <p id="hostQueueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="hostCastRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <div id="hostQueuePreview" class="host-queue-preview" aria-label="待播队列与播放方式">
           <div class="host-queue-preview-head"><strong>待播队列</strong><small id="hostQueuePreviewCount"></small></div>
+		  <div id="hostCastRecovery" class="host-cast-recovery hidden" aria-label="播放恢复">
+			<span><small id="hostCastRecoveryActor"></small><strong id="hostCastRecoveryMessage"></strong><em id="hostCastRecoveryReason"></em></span>
+			<div>
+			  <button id="hostCastRecoveryRetry" type="button">立即重试</button>
+			  <button id="hostCastRecoverySkip" type="button">跳过，播放下一条</button>
+			  <button id="hostCastRecoveryCancel" type="button">停止自动处理</button>
+			</div>
+		  </div>
 		  <div class="host-playback-mode" role="group" aria-label="投屏播放方式">
 			<button type="button" data-host-playback-mode="sequence" aria-pressed="false">顺序播放</button>
 			<button type="button" data-host-playback-mode="repeat_one" aria-pressed="false">单集循环</button>
@@ -320,6 +329,6 @@
       </section>
     </section>
   </main>
-	<script defer src="/assets/host.js?v=78"></script>
+	<script defer src="/assets/host.js?v=80"></script>
 </body>
 </html>
