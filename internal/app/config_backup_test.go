@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"caatv/internal/store"
 )
@@ -168,6 +169,15 @@ func TestConfigBackupImportMergesHostConfigWithoutPairTokens(t *testing.T) {
 
 	target := newCastTestApp(t)
 	targetHandler := target.Routes()
+	target.browserAutomationMu.Lock()
+	target.browserAutomationState["page-before-import"] = "old-rule"
+	target.browserRuleOverrides["page-before-import"] = browserPlaybackRuleOverride{
+		PageID:    "page-before-import",
+		URL:       "https://www.bilibili.com/video/BV1old",
+		Site:      "bilibili.com",
+		UpdatedAt: time.Now(),
+	}
+	target.browserAutomationMu.Unlock()
 	existingTargetDevice, err := target.store.PairDevice("Target Phone")
 	if err != nil {
 		t.Fatalf("pair target device: %v", err)
@@ -196,6 +206,12 @@ func TestConfigBackupImportMergesHostConfigWithoutPairTokens(t *testing.T) {
 	if !response.OK || response.Imported.Launchers == 0 || response.Imported.Macros == 0 || response.Imported.WakeTargets == 0 || response.Imported.CastFavorites == 0 || response.Imported.CastHistory == 0 || response.Imported.DisplayAliases == 0 {
 		t.Fatalf("unexpected import response: %+v", response)
 	}
+	target.browserAutomationMu.Lock()
+	if len(target.browserAutomationState) != 0 || len(target.browserRuleOverrides) != 0 {
+		target.browserAutomationMu.Unlock()
+		t.Fatalf("import should clear playback rule runtime state")
+	}
+	target.browserAutomationMu.Unlock()
 
 	if _, ok := target.store.FindLauncher(launcher.ID); !ok {
 		t.Fatalf("imported launcher missing")

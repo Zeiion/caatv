@@ -25,6 +25,20 @@ type playbackRuleRequest struct {
 	AutoFullscreen  bool    `json:"autoFullscreen"`
 }
 
+const browserPlaybackRuleOverrideTTL = 2 * time.Hour
+
+type browserPlaybackRuleOverride struct {
+	PageID    string
+	URL       string
+	Site      string
+	UpdatedAt time.Time
+}
+
+type playbackRuleSessionRequest struct {
+	PageID     string `json:"pageId"`
+	Overridden bool   `json:"overridden"`
+}
+
 func (a *App) handlePlaybackRules(w http.ResponseWriter, r *http.Request) {
 	if !a.requireConfigManager(w, r) {
 		return
@@ -72,6 +86,37 @@ func (a *App) handlePlaybackRules(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (a *App) handlePlaybackRuleSession(w http.ResponseWriter, r *http.Request) {
+	if !a.requireConfigManager(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req playbackRuleSessionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	source, rule, err := a.setBrowserPlaybackRuleOverride(req.PageID, req.Overridden)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Overridden {
+		a.logEvent("%s 本次播放改用手动设置", firstNonEmpty(source.Title, rule.Label))
+	} else {
+		a.logEvent("%s 已恢复本站播放默认", firstNonEmpty(source.Title, rule.Label))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                     true,
+		"browserSource":          source,
+		"playbackRule":           rule,
+		"playbackRuleOverridden": source.PlaybackRuleOverridden,
+	})
 }
 
 func playbackSiteKey(rawURL string) string {
@@ -134,7 +179,7 @@ func (a *App) applyRuleToActiveSources(rule store.PlaybackRule) {
 }
 
 func (a *App) scheduleBrowserRuleAutomation(source BrowserSource, rule store.PlaybackRule) {
-	if source.PageID == "" || source.Player == nil || source.Player.Status != "playing" || (rule.TargetDisplayID == "" && !rule.AutoFullscreen) {
+	if source.PageID == "" || source.Player == nil || source.Player.Status != "playing" || (rule.TargetDisplayID == "" && !rule.AutoFullscreen) || a.browserPlaybackRuleOverrideActive(source) {
 		return
 	}
 	fingerprint := fmt.Sprintf("%s:%d", rule.Site, rule.UpdatedAt.UnixNano())
@@ -147,6 +192,9 @@ func (a *App) scheduleBrowserRuleAutomation(source BrowserSource, rule store.Pla
 	a.browserAutomationMu.Unlock()
 
 	go func() {
+		if a.browserPlaybackRuleOverrideActive(source) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		effects, err := a.applyBrowserRuleAutomation(ctx, source, rule)
@@ -163,6 +211,74 @@ func (a *App) scheduleBrowserRuleAutomation(source BrowserSource, rule store.Pla
 		a.recordAutomaticWindowResult(source, rule, effects, nil)
 		a.logEvent("已自动应用 %s 播放规则", rule.Label)
 	}()
+}
+
+func (a *App) browserSourceForPlaybackRuleOverride(pageID string) (BrowserSource, bool) {
+	pageID = sanitizeBrowserPageID(pageID)
+	if pageID == "" {
+		return BrowserSource{}, false
+	}
+	a.browserMu.RLock()
+	source, ok := a.browserSources[pageID]
+	if !ok || source.PageID != pageID || source.URL == "" || time.Since(source.UpdatedAt) > browserSourceControlTTL {
+		a.browserMu.RUnlock()
+		return BrowserSource{}, false
+	}
+	source = cloneBrowserSource(source)
+	a.browserMu.RUnlock()
+	return source, true
+}
+
+func (a *App) browserPlaybackRuleOverrideActive(source BrowserSource) bool {
+	pageID := sanitizeBrowserPageID(source.PageID)
+	if pageID == "" || source.URL == "" {
+		return false
+	}
+	now := time.Now()
+	a.browserAutomationMu.Lock()
+	defer a.browserAutomationMu.Unlock()
+	override, ok := a.browserRuleOverrides[pageID]
+	if !ok {
+		return false
+	}
+	if now.Sub(override.UpdatedAt) > browserPlaybackRuleOverrideTTL || override.Site != playbackSiteKey(source.URL) || !sameBrowserCastURL(override.URL, source.URL) {
+		delete(a.browserRuleOverrides, pageID)
+		return false
+	}
+	return true
+}
+
+func (a *App) setBrowserPlaybackRuleOverride(pageID string, overridden bool) (BrowserSource, *store.PlaybackRule, error) {
+	source, ok := a.browserSourceForPlaybackRuleOverride(pageID)
+	if !ok {
+		return BrowserSource{}, nil, errors.New("浏览器助手页面已离线或目标不匹配")
+	}
+	rule := a.playbackRuleForSource(source)
+	if rule == nil {
+		return BrowserSource{}, nil, errors.New("本站尚未保存播放默认")
+	}
+	a.browserAutomationMu.Lock()
+	if overridden {
+		a.browserRuleOverrides[source.PageID] = browserPlaybackRuleOverride{
+			PageID:    source.PageID,
+			URL:       source.URL,
+			Site:      rule.Site,
+			UpdatedAt: time.Now(),
+		}
+	} else {
+		delete(a.browserRuleOverrides, source.PageID)
+		delete(a.browserAutomationState, source.PageID)
+	}
+	a.browserAutomationMu.Unlock()
+	source.PlaybackRuleOverridden = overridden
+	if !overridden {
+		a.scheduleBrowserRuleAutomation(source, *rule)
+	}
+	return source, rule, nil
+}
+
+func (a *App) markBrowserPlaybackRuleOverride(pageID string) {
+	_, _, _ = a.setBrowserPlaybackRuleOverride(pageID, true)
 }
 
 func (a *App) applyBrowserRuleAutomation(ctx context.Context, source BrowserSource, rule store.PlaybackRule) ([]string, error) {
@@ -328,6 +444,19 @@ func (a *App) clearBrowserAutomationForSite(site string) {
 	a.browserAutomationMu.Lock()
 	for _, pageID := range pageIDs {
 		delete(a.browserAutomationState, pageID)
+		delete(a.browserRuleOverrides, pageID)
 	}
+	for pageID, override := range a.browserRuleOverrides {
+		if override.Site == site {
+			delete(a.browserRuleOverrides, pageID)
+		}
+	}
+	a.browserAutomationMu.Unlock()
+}
+
+func (a *App) clearBrowserPlaybackRuleRuntimeState() {
+	a.browserAutomationMu.Lock()
+	a.browserAutomationState = map[string]string{}
+	a.browserRuleOverrides = map[string]browserPlaybackRuleOverride{}
 	a.browserAutomationMu.Unlock()
 }

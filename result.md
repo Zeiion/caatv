@@ -1645,6 +1645,43 @@ go test -p 1 ./...
 
 详细设计与断点选择记录见 `exp/watch-remote-adaptation-2026-08-29.md`。
 
+## 2026-08-29 圆表模式设置与 localStorage 持久化（v60）
+
+实现内容：
+
+- Remote“更多 → 连接与偏好”新增“圆表模式”设置，以 `aria-pressed` 和“已开启 / 已关闭”文字同时表达状态。
+- 设置写入本机 `localStorage` 键 `caatv.v2.watchEnabled`。开启使用圆表基础遥控，关闭后即使视口仍为 320×320，也恢复完整 Remote。
+- 圆表模式开启时固定使用 12vw 顶部、8vw 内容左右安全边距，不再只依赖部分 WebView 才支持的 CSS `shape: round`。
+- 圆表“其他”页增加“返回完整界面”；关闭后自动打开“更多”，用户可以直接看到并重新切换圆表模式。
+- 圆表模式静态资源升级到 v60，Service Worker 缓存名同步为 `caatv-shell-v60`；Desktop、Host 等未修改资源继续复用 v59。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui/static/assets/remote-v2.js
+npm run mobile:verify
+go test -p 1 ./...
+go run ./cmd/caatv-server -addr 127.0.0.1:4551 -assets-dir ui -data-dir "$env:TEMP\caatv-watch-verify" -name "CAATV Round Watch QA"
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 关闭圆表模式 | 通过；320×320 立即恢复完整 Remote，圆表区域隐藏、顶部栏显示，无横向溢出；设置显示“已关闭”且 `aria-pressed=false` |
+| 关闭状态持久化 | 通过；刷新后仍为完整 Remote，设置仍显示“已关闭” |
+| 开启圆表模式 | 通过；设置点击后立即切回圆表基础遥控，顶部 / 内容使用圆屏安全边距 |
+| 开启状态持久化 | 通过；刷新后圆表区域仍为 grid，完整 Remote 顶部栏保持隐藏 |
+| 圆表退出入口 | 通过；“其他”页显示 253×44px“返回完整界面”按钮 |
+| 圆表触控尺寸 | 通过；320×320 下分页与刷新为 44×44px，6 个媒体键为 79×61px，无小于 44px 的操作目标 |
+| 页面布局与日志 | 通过；文档与客户区均为 320×320，无横向 / 纵向溢出，无浏览器 warning / error |
+| 前端契约 | 通过；23 组，Remote 71 项、Remote CSS 21 项、HTML 6 项，三份主脚本语法通过；0.78s |
+| Go 全量回归 | 通过；`cmd` 0.419s、`internal/app` 2.770s、`internal/control` 0.298s，完整命令 8.06s |
+| 正式静态服务 | 通过；`/remote` 加载 v60，v60 CSS / JS 均返回 200，CSS 含禁用态规则，JS 含持久化键 |
+
+开发中修复记录：
+
+- 首次启动本地验证服务时，仓库中并行中的播放规则改动尚未补齐符号，`go run` 暂时无法编译；未改动该任务代码。其完成后复跑 Go 全量测试和正式静态服务均通过，因此没有阻塞圆表设置验收。
+
 ## 2026-08-29 v50 / v52 / v53 最终整合安装
 
 - 最终工作树合并按内容 / 应用选择扬声器、Windows 安全应用管理和手表小屏遥控；重新执行真实路由写入 / 恢复、隔离窗口关闭 / 强制结束、Go 全量测试、CSS 构建和 19 组前端契约。
@@ -1832,3 +1869,42 @@ npm run tauri:build
 | 安装版资源 / 能力 | `/remote`、`/desktop`、`/host`、Service Worker 均为 v59；Host API 返回 `executor=windows`、`fcastAvailable=true`、mpv 可用 |
 
 详细交互语义、撤销边界和后续规则冲突方向见 `exp/explainable-playback-automation-2026-08-29.md`。
+
+## 2026-08-29 本次播放手动覆盖与 v61 安装
+
+实现内容：
+
+- 手动执行倍速减、恢复 1×、倍速加或字幕开关后，服务端为当前 `pageId + 完整 URL` 建立共享覆盖；浏览器助手心跳不再返回 `playbackRule`，避免本站默认反复覆盖用户当前意图。
+- 覆盖在换 URL、超过 2 小时、保存 / 删除站点规则或导入 Host 配置时清理。快进、清晰度、音量和全屏不触发覆盖。
+- Remote、Desktop、Host 在原播放设置摘要显示“本次手动”，展开后说明“倍速和字幕不会被本站默认改回”；任一设备可恢复本站默认，其他控制端读取同一状态，没有控制权抢占。
+- 三端恢复按钮均为 44px 以上，并在请求期间使用 `disabled` 与 `aria-busy`；Remote / Desktop 保持原 `#0B0B0C` 纯黑与灰蓝色调。
+- 同一安装包包含 v60 圆表模式开关、圆屏安全区和本地持久化；静态资源与 Service Worker 统一升级为 v61。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestManualPlaybackSettingOverridesRuleForCurrentBrowserContent|TestPlaybackRuleAPIAndBrowserHelperResponse|TestAutomaticActionMergesPageAndWindowEffectsAndPreservesPartialFailure|TestConfigBackupImportMergesHostConfigWithoutPairTokens' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 手动覆盖定向回归 | 4 组通过；包内 0.283s、命令墙钟 2.543s。覆盖真实规则回执、手动倍速 / 字幕覆盖、恢复、下一 URL 自动恢复、自动操作合并及配置导入清运行态 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.435s、`internal/app` 2.705s、`internal/control` 0.353s、`internal/store` 0.376s；总墙钟 5.194s |
+| CSS 与前端契约 | Tailwind 1.010s（墙钟 1.959s）；24 组契约 0.918s，App 16、浏览器来源 5、规则 5、Remote 71、Desktop 42、Host 32、Helper 10 项，三份主 JavaScript 语法通过 |
+| 助手心跳语义 | 初次上报返回站点规则；执行 `video_speed_up` 后同 URL 返回 `playbackRule=null`、顶层与来源 `playbackRuleOverridden=true`；恢复后规则再次返回，换 URL 不继承覆盖 |
+| Desktop 375×812 | 纯黑 `rgb(11, 11, 12)`；客户区 / 文档宽度 360 / 360，无横向溢出；提示区 300.4px，恢复按钮 122×44px，摘要为“本站默认 · 本次手动” |
+| Host 375×812 | 客户区 / 文档宽度 360 / 360，无横向溢出；提示区 306.8px，恢复按钮 120×44px，摘要明确包含“本次手动” |
+| 多设备共享恢复 | Desktop 与 Host 同时显示同一覆盖；先从 Desktop 恢复后本端变为“本站默认 · 已启用”，再次覆盖后从 Host 恢复，Host 和 Desktop 的提示都同步清除；浏览器控制台无 warning / error |
+| Remote / 圆表回归 | v61 合约覆盖状态摘要、恢复动作、44px、reduced-motion、圆表开关 / 退出和缓存版本；v60 已完成 375×812、812×375 与 320×320 真实尺寸闭环，本轮未改变其黑色布局与导航结构 |
+| Tauri / NSIS | Rust release 23.86s，总墙钟 36.580s；NSIS 8,172,611 bytes，SHA-256 `74AB98A7BA09F188C0F66945A0F152F099A9819B218FE882F233AF5CD288DD9A` |
+| 静默覆盖安装 | 精确停止旧桌面壳 / sidecar 后覆盖，退出码 0，4.520s；重启桌面壳 PID 155636、sidecar PID 137140；TCP 4545 / 46899 正常监听 |
+| 已安装 sidecar | 13,989,888 bytes，SHA-256 `A327FECBBABC49531B42B72B0E97E370644315EE696FE02B9462BC44C5EBF276`，与打包输入一致 |
+| 安装版资源 / 能力 | `/remote`、`/desktop`、`/host` 与 Service Worker 均为 v61；Host API 返回 `executor=windows`、FCast v3 可用，mpv 路径可用 |
+
+详细优先级、覆盖边界与后续功能候选见 `exp/playback-manual-override-2026-08-29.md`。

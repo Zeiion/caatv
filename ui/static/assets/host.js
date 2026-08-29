@@ -1899,8 +1899,9 @@ function createHostBrowserSourceItem(source, candidates) {
   const details = document.createElement("details");
   details.className = "host-browser-player-settings";
   const summary = document.createElement("summary");
-  const automationHint = hostRecentAutomaticActionHint(source);
-  summary.textContent = `播放设置 · ${[meta || "网页播放器", automationHint].filter(Boolean).join(" · ")}`;
+  const rule = hostPlaybackRuleForSource(source);
+  const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : hostRecentAutomaticActionHint(source);
+  summary.textContent = `播放设置 · ${[meta || "网页播放器", sessionHint].filter(Boolean).join(" · ")}`;
   details.appendChild(summary);
 
   const actions = document.createElement("div");
@@ -1922,6 +1923,8 @@ function createHostBrowserSourceItem(source, candidates) {
   });
   details.appendChild(actions);
   details.appendChild(createHostBrowserVolume(source));
+  const ruleSession = createHostPlaybackRuleSession(source);
+  if (ruleSession) details.appendChild(ruleSession);
   const automaticActions = createHostPlaybackAutomaticActions(source);
   if (automaticActions) details.appendChild(automaticActions);
   details.appendChild(createHostPlaybackRuleForm(source));
@@ -1989,6 +1992,27 @@ function hostRecentAutomaticActionHint(source) {
   const at = new Date(action?.at || 0).getTime();
   if (!at || Date.now() - at > 5 * 60 * 1000) return "";
   return action.error ? "自动设置未完成" : "刚刚自动调整";
+}
+
+function createHostPlaybackRuleSession(source) {
+  const rule = hostPlaybackRuleForSource(source);
+  if (!rule || !source.playbackRuleOverridden || !source.pageId) return null;
+  const section = document.createElement("div");
+  section.className = "host-playback-rule-session";
+  section.setAttribute("aria-label", "本次播放设置");
+  const copy = document.createElement("span");
+  const title = document.createElement("strong");
+  title.textContent = "本次播放使用手动设置";
+  const detail = document.createElement("small");
+  detail.textContent = "倍速和字幕不会被本站默认改回";
+  copy.append(title, detail);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "action-button";
+  button.textContent = "恢复本站默认";
+  button.addEventListener("click", () => resumeHostPlaybackRule(source, button));
+  section.append(copy, button);
+  return section;
 }
 
 function createHostPlaybackAutomaticActions(source) {
@@ -2128,6 +2152,24 @@ async function deleteHostPlaybackRule(site, button) {
     hostUI.castHelperStatus.textContent = error.message;
   } finally {
     button.disabled = false;
+  }
+}
+
+async function resumeHostPlaybackRule(source, button) {
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/playback/rules/session", {
+      method: "POST",
+      body: { pageId: source.pageId, overridden: false },
+    });
+    hostUI.castHelperStatus.textContent = "已恢复本站播放默认";
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
   }
 }
 

@@ -78,6 +78,7 @@ func (a *App) handleConfigBackup(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "导入 Host 配置失败"})
 			return
 		}
+		a.clearBrowserPlaybackRuleRuntimeState()
 		a.logEvent("Host 配置已导入：启动器 %d，宏 %d，WOL %d，投屏收藏 %d", imported.Launchers, imported.Macros, imported.WakeTargets, imported.CastFavorites)
 		writeJSON(w, http.StatusOK, HostConfigImportResponse{
 			OK:       true,

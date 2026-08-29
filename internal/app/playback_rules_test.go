@@ -122,3 +122,77 @@ func TestAutomaticActionMergesPageAndWindowEffectsAndPreservesPartialFailure(t *
 		t.Fatalf("recovered action = %+v", actions)
 	}
 }
+
+func TestManualPlaybackSettingOverridesRuleForCurrentBrowserContent(t *testing.T) {
+	application := newMacroTestApp(t, &recordingExecutor{})
+	handler := application.Routes()
+	saved := doJSONTestRequest(t, handler, http.MethodPost, "/api/playback/rules", "", map[string]any{
+		"url":          "https://www.bilibili.com/video/BV1manual",
+		"label":        "Bilibili",
+		"playbackRate": 1.25,
+		"captions":     "on",
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save rule status=%d body=%s", saved.Code, saved.Body.String())
+	}
+
+	reportSource := func(rawURL string) struct {
+		BrowserSource          BrowserSource       `json:"browserSource"`
+		PlaybackRule           *store.PlaybackRule `json:"playbackRule"`
+		PlaybackRuleOverridden bool                `json:"playbackRuleOverridden"`
+	} {
+		t.Helper()
+		report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+			"url":    rawURL,
+			"pageId": "page-manual",
+			"title":  "Manual Video - Bilibili",
+			"player": map[string]any{"present": true, "status": "playing", "playbackRate": 1.5, "captionsAvailable": true, "captionsEnabled": false},
+		})
+		if report.Code != http.StatusOK {
+			t.Fatalf("browser report status=%d body=%s", report.Code, report.Body.String())
+		}
+		var response struct {
+			BrowserSource          BrowserSource       `json:"browserSource"`
+			PlaybackRule           *store.PlaybackRule `json:"playbackRule"`
+			PlaybackRuleOverridden bool                `json:"playbackRuleOverridden"`
+		}
+		decodeCastTestJSON(t, report.Body, &response)
+		return response
+	}
+
+	initial := reportSource("https://www.bilibili.com/video/BV1manual")
+	if initial.PlaybackRule == nil || initial.PlaybackRuleOverridden || initial.BrowserSource.PlaybackRuleOverridden {
+		t.Fatalf("initial rule response = %+v", initial)
+	}
+	if err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_speed_up", TargetID: "page-manual"}); err != nil {
+		t.Fatalf("manual speed action: %v", err)
+	}
+	overridden := reportSource("https://www.bilibili.com/video/BV1manual")
+	if overridden.PlaybackRule != nil || !overridden.PlaybackRuleOverridden || !overridden.BrowserSource.PlaybackRuleOverridden {
+		t.Fatalf("manual override response = %+v", overridden)
+	}
+	sources := application.currentBrowserSources()
+	if len(sources) != 1 || !sources[0].PlaybackRuleOverridden {
+		t.Fatalf("shared browser source override = %+v", sources)
+	}
+
+	resumed := doJSONTestRequest(t, handler, http.MethodPost, "/api/playback/rules/session", "", map[string]any{
+		"pageId":     "page-manual",
+		"overridden": false,
+	})
+	if resumed.Code != http.StatusOK {
+		t.Fatalf("resume rule status=%d body=%s", resumed.Code, resumed.Body.String())
+	}
+	afterResume := reportSource("https://www.bilibili.com/video/BV1manual")
+	if afterResume.PlaybackRule == nil || afterResume.PlaybackRuleOverridden || afterResume.BrowserSource.PlaybackRuleOverridden {
+		t.Fatalf("resumed rule response = %+v", afterResume)
+	}
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_captions_toggle", TargetID: "page-manual"}); err != nil {
+		t.Fatalf("manual captions action: %v", err)
+	}
+	nextContent := reportSource("https://www.bilibili.com/video/BV1next")
+	if nextContent.PlaybackRule == nil || nextContent.PlaybackRuleOverridden || nextContent.BrowserSource.PlaybackRuleOverridden {
+		t.Fatalf("override must not leak to next content: %+v", nextContent)
+	}
+}

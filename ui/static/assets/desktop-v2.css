@@ -101,6 +101,11 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-rule-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .desktop-rule-actions button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
 .desktop-rule-actions button.primary-video-action { background: var(--primary); color: var(--primary-ink); }
+.desktop-rule-session { min-width: 0; margin-top: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: rgba(10,132,255,.07); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.desktop-rule-session > span { min-width: 0; display: grid; gap: 2px; }
+.desktop-rule-session strong { font-size: 12px; }
+.desktop-rule-session small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.desktop-rule-session button { min-height: 44px; flex: 0 0 auto; padding: 0 13px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
 .desktop-playback-automation { margin-top: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,.025); }
 .desktop-automation-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
 .desktop-automation-head small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }

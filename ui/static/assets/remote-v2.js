@@ -6,6 +6,7 @@
   const TAB_KEY = "caatv.v2.tab";
   const MODE_KEY = "caatv.v2.remoteMode";
   const WATCH_MODE_KEY = "caatv.v2.watchMode";
+  const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled";
   const HAPTIC_KEY = "caatv.v2.haptics";
   const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
 
@@ -18,6 +19,7 @@
       : (localStorage.getItem(TAB_KEY) || "home"),
     mode: localStorage.getItem(MODE_KEY) || "context",
     watchMode: localStorage.getItem(WATCH_MODE_KEY) || "mouse",
+    watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) !== "off",
     watchSwipeAt: 0,
     online: true,
     wasCasting: false,
@@ -30,6 +32,7 @@
     playbackSettingsOpen: false,
     bootstrapSeq: 0,
   };
+  document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -275,6 +278,15 @@
 
   const WATCH_MODES = ["mouse", "controller", "other"];
 
+  function setWatchEnabled(enabled) {
+    state.watchEnabled = Boolean(enabled);
+    localStorage.setItem(WATCH_ENABLED_KEY, state.watchEnabled ? "on" : "off");
+    document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
+    renderWatch();
+    renderMore();
+    showToast(state.watchEnabled ? "圆表模式已开启" : "圆表模式已关闭");
+  }
+
   function setWatchMode(mode) {
     if (!WATCH_MODES.includes(mode)) mode = "mouse";
     state.watchMode = mode;
@@ -315,7 +327,7 @@
     const transport = state.data?.cast?.active
       ? `<button data-cast-control="previous">上一项</button><button class="watch-primary-action" data-cast-control="${playing ? "pause" : "resume"}">${playing ? "暂停" : "播放"}</button><button data-cast-control="queue_next">下一项</button>`
       : `<button data-action-type="media" data-action="previous">上一项</button><button class="watch-primary-action" data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="next">下一项</button>`;
-    stage.innerHTML = `<div class="watch-other-grid">${transport}<button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button></div>`;
+    stage.innerHTML = `<div class="watch-other-grid">${transport}<button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button><button class="watch-exit-mode" type="button" data-watch-mode-disable>返回完整界面</button></div>`;
   }
 
   function setupWatchSwipe(element) {
@@ -439,6 +451,12 @@
     }).join("")}</section>`;
   }
 
+  function playbackRuleSessionHTML(source = {}) {
+    const rule = playbackRuleForSource(source);
+    if (!rule || !source.playbackRuleOverridden || !source.pageId) return "";
+    return `<div class="playback-rule-session" aria-label="本次播放设置"><span><strong>本次播放使用手动设置</strong><small>倍速和字幕不会被本站默认改回</small></span><button type="button" data-playback-rule-resume="${escapeHTML(source.pageId)}">恢复本站默认</button></div>`;
+  }
+
   function playbackRuleEditorHTML(source = {}) {
     const rule = playbackRuleForSource(source);
     const player = source.player || {};
@@ -459,11 +477,12 @@
     const { source, player } = info;
     const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
     const rateLabel = `${Number(rate.toFixed(2))}×`;
-    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", recentAutomaticActionHint(source)].filter(Boolean).join(" · ");
+    const sessionHint = source.playbackRuleOverridden && playbackRuleForSource(source) ? "本次手动" : recentAutomaticActionHint(source);
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", sessionHint].filter(Boolean).join(" · ");
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackAutomaticActionsHTML(source)}${playbackRuleEditorHTML(source)}</details>`;
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackRuleSessionHTML(source)}${playbackAutomaticActionsHTML(source)}${playbackRuleEditorHTML(source)}</details>`;
   }
 
   async function savePlaybackRule(form) {
@@ -496,6 +515,21 @@
       showToast("已清除本站默认");
       renderRemote();
     } catch (error) { showToast(error.message); }
+  }
+
+  async function resumePlaybackRuleForSession(pageId, button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/playback/rules/session", { method: "POST", body: JSON.stringify({ pageId, overridden: false }) });
+      showToast("已恢复本站默认");
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
   }
 
   function mediaSessionLabel(session = {}) {
@@ -751,6 +785,7 @@
       ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
       ${macros.length ? `<section class="more-group"><h2>自动化</h2><div class="settings-list">${macros.slice(0, 8).map((item) => `<button class="setting-row" data-action-type="macro" data-target-id="${escapeHTML(item.id)}"><span><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.description || "执行一组动作")}</small></span><em>运行</em></button>`).join("")}</div></section>` : ""}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
+        <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>圆形小屏只保留基础遥控</small></span><em>${state.watchEnabled ? "已开启" : "已关闭"}</em></button>
         <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
         <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
@@ -1008,6 +1043,15 @@
   }
 
   document.addEventListener("click", (event) => {
+    const watchDisableButton = event.target.closest("[data-watch-mode-disable]");
+    if (watchDisableButton) {
+      setWatchEnabled(false);
+      return setTab("more", { scroll: false });
+    }
+    if (event.target.closest("#watchModeToggle")) {
+      vibrate();
+      return setWatchEnabled(!state.watchEnabled);
+    }
     const watchModeButton = event.target.closest("[data-watch-mode]");
     if (watchModeButton) {
       if (performance.now() - state.watchSwipeAt < 260) return;
@@ -1041,6 +1085,8 @@
     }
     const deleteRuleButton = event.target.closest("[data-playback-rule-delete]");
     if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
+    const resumeRuleButton = event.target.closest("[data-playback-rule-resume]");
+    if (resumeRuleButton) return resumePlaybackRuleForSession(resumeRuleButton.dataset.playbackRuleResume, resumeRuleButton);
     const itemButton = event.target.closest("[data-cast-item-kind]");
     if (itemButton) return playCollectionItem(itemButton);
     const applicationButton = event.target.closest("[data-application-action]");

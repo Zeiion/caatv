@@ -102,6 +102,12 @@
     }).join("")}</section>`;
   }
 
+  function desktopPlaybackRuleSessionHTML(source = {}) {
+    const rule = playbackRuleForSource(source);
+    if (!rule || !source.playbackRuleOverridden || !source.pageId) return "";
+    return `<div class="desktop-rule-session" aria-label="本次播放设置"><span><strong>本次播放使用手动设置</strong><small>倍速和字幕不会被本站默认改回</small></span><button type="button" data-desktop-playback-rule-resume="${escapeHTML(source.pageId)}">恢复本站默认</button></div>`;
+  }
+
   function desktopPlaybackRuleEditorHTML(source = {}) {
     const rule = playbackRuleForSource(source);
     const player = source.player || {};
@@ -122,11 +128,12 @@
     const { source, player } = info;
     const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
     const rateLabel = `${Number(rate.toFixed(2))}×`;
-    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", desktopRecentAutomaticActionHint(source)].filter(Boolean).join(" · ");
+    const sessionHint = source.playbackRuleOverridden && playbackRuleForSource(source) ? "本次手动" : desktopRecentAutomaticActionHint(source);
+    const meta = [rateLabel, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || "", sessionHint].filter(Boolean).join(" · ");
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_captions_toggle" data-desktop-target-id="${target}">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-desktop-action-type="video" data-desktop-action="video_quality_menu" data-desktop-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button>${captions}${quality}</div>${desktopSourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details>`;
+    return `<details class="desktop-playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="desktop-playback-setting-actions"><button data-desktop-action-type="video" data-desktop-action="video_speed_down" data-desktop-target-id="${target}">速度 −</button><button data-desktop-action-type="video" data-desktop-action="video_speed_reset" data-desktop-target-id="${target}">恢复 1×</button><button data-desktop-action-type="video" data-desktop-action="video_speed_up" data-desktop-target-id="${target}">速度 +</button>${captions}${quality}</div>${desktopSourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details>`;
   }
 
   function mediaSessionLabel(session = {}) {
@@ -418,8 +425,8 @@
       const target = escapeHTML(source.pageId);
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
-      const automationHint = desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${automationHint ? ` · ${escapeHTML(automationHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -560,6 +567,21 @@
     } catch (error) { toast(error.message); }
   }
 
+  async function resumeDesktopPlaybackRule(pageId, button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/playback/rules/session", { method: "POST", body: JSON.stringify({ pageId, overridden: false }) });
+      toast("已恢复本站默认");
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
   async function castControl(action) {
     try {
       await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
@@ -597,6 +619,8 @@
     if (applicationButton) return controlDesktopApplication(applicationButton);
     const deleteRuleButton = event.target.closest("[data-desktop-playback-rule-delete]");
     if (deleteRuleButton) return deleteDesktopPlaybackRule(deleteRuleButton.dataset.desktopPlaybackRuleDelete);
+    const resumeRuleButton = event.target.closest("[data-desktop-playback-rule-resume]");
+    if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl);
     const itemButton = event.target.closest("[data-library-kind]");

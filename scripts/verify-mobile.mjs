@@ -41,13 +41,24 @@ includes("internal/app/app.go", [
   "mediaGroupPausedSnapshot",
   "type AutomaticAction struct",
   "AutomaticActions",
+  '"/api/playback/rules/session"',
+  "browserActionOverridesPlaybackRule",
+  "browserRuleOverrides",
 ]);
 
 includes("internal/app/cast_browser_source.go", [
   "type BrowserRuleApplication struct",
   'json:"ruleApplication,omitempty"',
+  'json:"playbackRuleOverridden,omitempty"',
   "sanitizeBrowserRuleApplication",
   "recordBrowserRuleApplication",
+]);
+includes("internal/app/playback_rules.go", [
+  "handlePlaybackRuleSession",
+  "browserPlaybackRuleOverrideActive",
+  "browserPlaybackRuleOverrideTTL",
+  "setBrowserPlaybackRuleOverride",
+  "clearBrowserPlaybackRuleRuntimeState",
 ]);
 
 includes("mobile/android/app/src/main/AndroidManifest.xml", [
@@ -120,6 +131,9 @@ includes("ui/static/assets/remote-v2.js", [
   'kind: "browser_player"',
   "data-browser-source-select",
   "function playbackRuleEditorHTML",
+  "function playbackRuleSessionHTML",
+  "resumePlaybackRuleForSession",
+  'data-playback-rule-resume',
   "function playbackAutomaticActionsHTML",
   'aria-label="最近自动操作"',
   "recentAutomaticActionHint",
@@ -155,6 +169,12 @@ includes("ui/static/assets/remote-v2.js", [
   'id="watchTouchpad"',
   'class="watch-dpad"',
   'class="watch-other-grid"',
+  'const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled"',
+  "function setWatchEnabled",
+  'id="watchModeToggle"',
+  "localStorage.setItem(WATCH_ENABLED_KEY",
+  "watch-mode-disabled",
+  "data-watch-mode-disable",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -169,9 +189,13 @@ includes("ui/static/assets/remote-v2.css", [
   ".watch-remote",
   "@media (max-width: 451px) and (max-height: 500px)",
   ".watch-mode-nav button",
+  ".watch-exit-mode",
+  "html.watch-mode-disabled .watch-remote",
+  "html:not(.watch-mode-disabled) .watch-header",
   "min-width: 44px",
   ".media-group-actions",
   ".playback-automation",
+  ".playback-rule-session",
   'button[aria-pressed="true"]',
   "@media (prefers-reduced-motion: reduce)",
 ]);
@@ -180,8 +204,8 @@ includes("ui/static/index.html", [
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=59',
-  'remote-v2.js?v=59',
+  'remote-v2.css?v=61',
+  'remote-v2.js?v=61',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -199,6 +223,9 @@ includes("ui/static/assets/desktop-v2.js", [
   "function browserSourcesHTML",
   "state.data.browserSources",
   "function desktopPlaybackRuleEditorHTML",
+  "function desktopPlaybackRuleSessionHTML",
+  "resumeDesktopPlaybackRule",
+  'data-desktop-playback-rule-resume',
   "function desktopPlaybackAutomaticActionsHTML",
   "desktopRecentAutomaticActionHint",
   'data-desktop-playback-rule-form',
@@ -245,6 +272,8 @@ includes("ui/static/assets/host.js", [
   "function createHostBrowserVolume",
   "data.browserSources?.length",
   "function createHostPlaybackRuleForm",
+  "function createHostPlaybackRuleSession",
+  "resumeHostPlaybackRule",
   "function createHostPlaybackAutomaticActions",
   "hostRecentAutomaticActionHint",
   '"/api/playback/rules"',
@@ -264,6 +293,7 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-task-row",
   ".desktop-task-actions button",
   ".desktop-media-group-actions",
+  ".desktop-rule-session",
   'button[aria-pressed="true"]',
 ]);
 includes("ui/static/host.html", [
@@ -277,6 +307,7 @@ includes("ui/static/assets/app.tailwind.css", [
   ".display-head-actions.host-media-group-actions .action-button",
   '.action-button[aria-pressed="true"]',
   ".host-playback-automation",
+  ".host-playback-rule-session",
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -292,13 +323,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v59',
-  'remote-v2.css?v=59',
-  'remote-v2.js?v=59',
-  'app.css?v=59',
-  'host.js?v=59',
-  'desktop-v2.css?v=59',
-  'desktop-v2.js?v=59',
+  'caatv-shell-v61',
+  'remote-v2.css?v=61',
+  'remote-v2.js?v=61',
+  'app.css?v=61',
+  'host.js?v=61',
+  'desktop-v2.css?v=61',
+  'desktop-v2.js?v=61',
 ]);
 
 const syntax = spawnSync(

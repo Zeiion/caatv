@@ -105,6 +105,7 @@ type App struct {
 	browserCommand         BrowserCommand
 	browserAutomationMu    sync.Mutex
 	browserAutomationState map[string]string
+	browserRuleOverrides   map[string]browserPlaybackRuleOverride
 	dlnaUUID               string
 	dialUUID               string
 
@@ -553,6 +554,7 @@ func New(opts Options) (*App, error) {
 		mediaGroupDucked:       map[string]mediaGroupAudioRestore{},
 		browserSources:         map[string]BrowserSource{},
 		browserAutomationState: map[string]string{},
+		browserRuleOverrides:   map[string]browserPlaybackRuleOverride{},
 		renderingVolume:        50,
 		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
 		done:                   make(chan struct{}),
@@ -678,6 +680,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
 	mux.HandleFunc("/api/playback/rules", a.handlePlaybackRules)
+	mux.HandleFunc("/api/playback/rules/session", a.handlePlaybackRuleSession)
 	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
 	mux.HandleFunc("/api/fcast/content/", a.handleFCastContent)
@@ -2935,6 +2938,9 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string, v
 	command := browserCommandForVideoAction(action)
 	if command != "" && strings.TrimSpace(targetID) != "" {
 		if a.queueBrowserSourcePageCommand(command, value, targetID) {
+			if browserActionOverridesPlaybackRule(action) {
+				a.markBrowserPlaybackRuleOverride(targetID)
+			}
 			return nil
 		}
 		return errors.New("浏览器助手页面已离线或目标不匹配")
@@ -2944,7 +2950,10 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string, v
 		return err
 	}
 	if command != "" {
-		if a.queueCurrentBrowserSourceCommand(command, value, window) {
+		if pageID, queued := a.queueCurrentBrowserSourceCommand(command, value, window); queued {
+			if browserActionOverridesPlaybackRule(action) {
+				a.markBrowserPlaybackRuleOverride(pageID)
+			}
 			return nil
 		}
 		if browserCommandRequiredForVideoAction(action) {
@@ -2957,6 +2966,15 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string, v
 		}
 	}
 	return a.runShortcut(ctx, action)
+}
+
+func browserActionOverridesPlaybackRule(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle":
+		return true
+	default:
+		return false
+	}
 }
 
 func browserCommandForVideoAction(action string) string {

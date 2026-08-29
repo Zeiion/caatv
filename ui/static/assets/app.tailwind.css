@@ -1682,6 +1682,26 @@
     @apply mt-3 border-t border-caa-line pt-3;
   }
 
+  .host-playback-rule-session {
+    @apply mt-3 flex min-w-0 items-center justify-between gap-3 rounded-xl border border-caa-cool/25 bg-caa-cool/[0.07] p-2.5;
+  }
+
+  .host-playback-rule-session > span {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .host-playback-rule-session strong {
+    @apply text-xs;
+  }
+
+  .host-playback-rule-session small {
+    @apply text-xs leading-relaxed text-caa-muted;
+  }
+
+  .host-playback-rule-session .action-button {
+    @apply min-h-11 shrink-0;
+  }
+
   .host-playback-automation {
     @apply mt-3 rounded-xl border border-caa-line bg-white/[0.025] p-3;
   }

@@ -21,14 +21,15 @@ const (
 )
 
 type BrowserSource struct {
-	URL             string                  `json:"url"`
-	PageID          string                  `json:"pageId,omitempty"`
-	Title           string                  `json:"title,omitempty"`
-	Source          string                  `json:"source,omitempty"`
-	Player          *BrowserPlayerState     `json:"player,omitempty"`
-	Candidates      []BrowserMediaCandidate `json:"candidates,omitempty"`
-	RuleApplication *BrowserRuleApplication `json:"ruleApplication,omitempty"`
-	UpdatedAt       time.Time               `json:"updatedAt"`
+	URL                    string                  `json:"url"`
+	PageID                 string                  `json:"pageId,omitempty"`
+	Title                  string                  `json:"title,omitempty"`
+	Source                 string                  `json:"source,omitempty"`
+	Player                 *BrowserPlayerState     `json:"player,omitempty"`
+	Candidates             []BrowserMediaCandidate `json:"candidates,omitempty"`
+	RuleApplication        *BrowserRuleApplication `json:"ruleApplication,omitempty"`
+	PlaybackRuleOverridden bool                    `json:"playbackRuleOverridden,omitempty"`
+	UpdatedAt              time.Time               `json:"updatedAt"`
 }
 
 // BrowserRuleApplication is the browser helper's acknowledgement that it
@@ -121,14 +122,19 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
 		rule := a.playbackRuleForSource(source)
 		a.recordBrowserRuleApplication(source, rule, ruleApplication)
-		if rule != nil {
+		overridden := rule != nil && a.browserPlaybackRuleOverrideActive(source)
+		effectiveRule := rule
+		if overridden {
+			effectiveRule = nil
+		} else if rule != nil {
 			a.scheduleBrowserRuleAutomation(source, *rule)
 		}
 		if notifyAVTransport {
 			a.notifyDLNAEventSubscribers("AVTransport")
 		}
 		a.logEvent("浏览器来源上报：%s", firstNonEmpty(source.Title, source.URL))
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "playbackRule": rule, "cast": cast})
+		source.PlaybackRuleOverridden = overridden
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "browserSource": source, "playbackRule": effectiveRule, "playbackRuleOverridden": overridden, "cast": cast})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -143,24 +149,18 @@ func writeBrowserSourceCORS(w http.ResponseWriter) {
 
 func (a *App) currentBrowserSource() *BrowserSource {
 	a.browserMu.RLock()
-	defer a.browserMu.RUnlock()
 	if a.browserSource.URL == "" || time.Since(a.browserSource.UpdatedAt) > browserSourceTTL {
+		a.browserMu.RUnlock()
 		return nil
 	}
-	source := a.browserSource
-	if len(source.Candidates) > 0 {
-		source.Candidates = append([]BrowserMediaCandidate(nil), source.Candidates...)
-	}
-	if source.Player != nil {
-		player := *source.Player
-		source.Player = &player
-	}
+	source := cloneBrowserSource(a.browserSource)
+	a.browserMu.RUnlock()
+	source.PlaybackRuleOverridden = a.browserPlaybackRuleOverrideActive(source)
 	return &source
 }
 
 func (a *App) currentBrowserSources() []BrowserSource {
 	a.browserMu.RLock()
-	defer a.browserMu.RUnlock()
 	now := time.Now()
 	sources := make([]BrowserSource, 0, len(a.browserSources))
 	for _, source := range a.browserSources {
@@ -168,6 +168,10 @@ func (a *App) currentBrowserSources() []BrowserSource {
 			continue
 		}
 		sources = append(sources, cloneBrowserSource(source))
+	}
+	a.browserMu.RUnlock()
+	for index := range sources {
+		sources[index].PlaybackRuleOverridden = a.browserPlaybackRuleOverrideActive(sources[index])
 	}
 	sort.Slice(sources, func(i, j int) bool { return sources[i].UpdatedAt.After(sources[j].UpdatedAt) })
 	if len(sources) > maxBrowserSourceCandidates {
@@ -247,10 +251,10 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 	return true
 }
 
-func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, window control.ForegroundWindowInfo) bool {
+func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, window control.ForegroundWindowInfo) (string, bool) {
 	action = strings.ToLower(strings.TrimSpace(action))
 	if !isBrowserSourceCommandAction(action) {
-		return false
+		return "", false
 	}
 	a.browserMu.Lock()
 	defer a.browserMu.Unlock()
@@ -258,7 +262,7 @@ func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, win
 		return source.Player != nil && time.Since(source.UpdatedAt) <= browserSourceControlTTL && browserSourceMatchesWindow(source, window)
 	})
 	if !found {
-		return false
+		return "", false
 	}
 	seq := a.browserCommand.Seq + 1
 	if seq <= 0 {
@@ -272,7 +276,7 @@ func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, win
 		URL:       source.URL,
 		UpdatedAt: time.Now(),
 	}
-	return true
+	return source.PageID, true
 }
 
 func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID string) bool {

@@ -141,6 +141,11 @@ button:active { opacity: .72; }
 .playback-rule-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
 .playback-rule-actions button { min-height: 44px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 680; }
 .playback-rule-actions button.primary-action { background: var(--primary); color: var(--primary-ink); }
+.playback-rule-session { min-width: 0; margin-top: 10px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 11px; background: rgba(10,132,255,.07); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.playback-rule-session > span { min-width: 0; display: grid; gap: 2px; }
+.playback-rule-session strong { font-size: 12px; }
+.playback-rule-session small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.playback-rule-session button { min-height: 44px; flex: 0 0 auto; padding: 0 12px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 680; }
 .playback-automation { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255,255,255,.025); }
 .playback-automation-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
 .playback-automation-head small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -355,11 +360,23 @@ button:active { opacity: .72; }
   .watch-other-grid { min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center; gap: clamp(7px, 2.5vw, 11px); padding-block: 6px; }
   .watch-other-grid button { min-width: 44px; min-height: clamp(58px, 19vh, 76px); padding: 7px 4px; border: 0; border-radius: clamp(13px, 4vw, 19px); background: var(--surface-2); font-size: clamp(11px, 3.3vw, 13px); font-weight: 700; }
   .watch-other-grid .watch-primary-action { background: var(--text); color: var(--bg); }
+  .watch-other-grid .watch-exit-mode { grid-column: 1 / -1; min-height: 44px; background: transparent; color: var(--muted); }
   .watch-mode-nav { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 2px; touch-action: pan-y; }
   .watch-mode-nav button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; }
   .watch-mode-nav button span { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); transition: width .18s ease, background .18s ease; }
   .watch-mode-nav button.active span { width: 18px; border-radius: 999px; background: var(--primary); }
   .toast { bottom: calc(50px + env(safe-area-inset-bottom)); max-width: calc(100vw - 40px); }
+
+  html:not(.watch-mode-disabled) .watch-header { padding-inline: 12vw; }
+  html:not(.watch-mode-disabled) .watch-stage { padding-inline: 8vw; }
+  html:not(.watch-mode-disabled) .watch-mode-nav { padding-bottom: 2vh; }
+
+  html.watch-mode-disabled .remote-shell { min-height: 100dvh; height: auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); overflow: visible; overscroll-behavior: auto; }
+  html.watch-mode-disabled .remote-shell > .receiver-bar { display: flex; }
+  html.watch-mode-disabled .remote-shell > .page { display: block; }
+  html.watch-mode-disabled .remote-shell > .bottom-nav { display: grid; }
+  html.watch-mode-disabled .watch-remote { display: none; }
+  html.watch-mode-disabled .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 
 @media (shape: round) and (max-width: 451px) and (max-height: 500px) {
