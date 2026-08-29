@@ -333,6 +333,7 @@ function Start-TailwindWatch {
   $Process = Start-Process -FilePath $TailwindBin `
     -ArgumentList (Join-Args $Args) `
     -WorkingDirectory $RepoRoot `
+    -WindowStyle Hidden `
     -RedirectStandardOutput $CssOutLog `
     -RedirectStandardError $CssErrLog `
     -PassThru
@@ -457,6 +458,7 @@ function Start-CaatvServer {
   $Process = Start-Process -FilePath $BinPath `
     -ArgumentList (Join-Args $AppArgs) `
     -WorkingDirectory $WorkDir `
+    -WindowStyle Hidden `
     -RedirectStandardOutput $OutLog `
     -RedirectStandardError $ErrLog `
     -PassThru

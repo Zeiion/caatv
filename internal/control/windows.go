@@ -259,7 +259,7 @@ func (w *WindowsExecutor) ScreenPreview(ctx context.Context, displayID string) (
 
 	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $bounds = New-Object Drawing.Rectangle(%d, %d, %d, %d); $bmp = New-Object Drawing.Bitmap($bounds.Width, $bounds.Height); $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size); $bmp.Save('%s', [Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`,
 		display.X, display.Y, width, height, escapePowerShellSingle(tmpPath))
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := hiddenPowerShellCommandContext(ctx, script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return ScreenPreview{}, fmt.Errorf("capture preview: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
@@ -405,7 +405,7 @@ func (w *WindowsExecutor) SendText(ctx context.Context, text string) error {
 		`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('%s')`,
 		escapeSendKeys(text),
 	)
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := hiddenPowerShellCommandContext(ctx, script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("send text: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
@@ -672,7 +672,7 @@ func (w *WindowsExecutor) setBrightness(ctx context.Context, level int) error {
 		`$m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop; if (-not $m) { throw 'brightness control unavailable' }; $m.WmiSetBrightness(1, %d) | Out-Null`,
 		level,
 	)
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := hiddenPowerShellCommandContext(ctx, script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("set brightness: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
@@ -1104,7 +1104,7 @@ func (w *WindowsExecutor) identifyDisplays(ctx context.Context, displays []Displ
 	}
 	builder.WriteString(`$timer = New-Object Windows.Forms.Timer; $timer.Interval = 2200; $timer.Add_Tick({ $timer.Stop(); foreach ($f in $forms) { $f.Close() }; [Windows.Forms.Application]::ExitThread() }); $timer.Start(); [Windows.Forms.Application]::Run();`)
 	script := builder.String()
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := hiddenPowerShellCommandContext(ctx, script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("identify display: %w (%s)", err, strings.TrimSpace(string(output)))
 	}

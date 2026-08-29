@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -427,7 +426,7 @@ func (w *WindowsExecutor) RouteAudioApplication(ctx context.Context, processID u
 }
 
 func runAudioRoutingPowerShell(ctx context.Context, script string, env map[string]string) (string, error) {
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := hiddenPowerShellCommandContext(ctx, script)
 	cmd.Env = os.Environ()
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)

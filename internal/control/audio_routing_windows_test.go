@@ -5,7 +5,6 @@ package control
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -39,7 +38,7 @@ func TestAudioRoutingLiveEnumeration(t *testing.T) {
 	}
 	if os.Getenv("CAATV_AUDIO_ROUTING_ROUTE_INTEGRATION") == "1" {
 		wavPath := filepath.Join(os.Getenv("WINDIR"), "Media", "Windows Notify System Generic.wav")
-		player := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		player := hiddenPowerShellCommandContext(ctx,
 			`$player = New-Object System.Media.SoundPlayer($env:CAATV_AUDIO_ROUTE_TEST_WAV); $player.PlayLooping(); Start-Sleep -Seconds 12`)
 		player.Env = append(os.Environ(), "CAATV_AUDIO_ROUTE_TEST_WAV="+wavPath)
 		if err := player.Start(); err != nil {
