@@ -1086,3 +1086,38 @@ npm run tauri:build
 - 当前 Windows 主机无法编译 Android 或 iOS；原生页完成源码 contract 和平台结构检查，但 Dynamic Type 最大字号、Android 字体缩放、系统 light/dark 与真机安全区仍需对应平台真机验收。
 - reduced-motion CSS 回退已验证存在；浏览器当前系统偏好为 false，因此没有把静态规则冒充成真实开启 reduced-motion 后的截图。
 - 设计检索的自动结果两次不适配真实产品，最终采用人工校准版而非保留错误的营销模板。详细前后对比见 `exp/mobile-ui-redesign-2026-08-29.md`。
+
+## 2026-08-29 方向键与原色调修正
+
+用户反馈 v34 的方向键不如旧交互，且不希望出现紫色。安装版复现显示色彩实际已经是黑灰 / 蓝绿，但方向控制被做成了五个互不相连的方块。修正后保留原色调，只调整方向键的结构和短屏适配。
+
+实现内容：
+
+- 五个独立方键改为一体式圆形 D-pad；四向区域保持大触控面但不再显示为卡片，中心 OK 使用现有 `#0A84FF` 动作色。
+- 文本箭头改为线性 SVG chevron，并增加“向上 / 向左 / 确定 / 向右 / 向下”无障碍名称。
+- 方向触控区最小 64×64px；高度不超过 640px 时圆盘收敛到 210px，320×568 首屏可完整操作。
+- PWA 指纹升级为 `caatv-shell-v36`，避免手机继续使用旧方向键缓存。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run mobile:verify
+go test ./... -count=1 -timeout 120s
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| UI/UX 规则检索 | `ui-ux-pro-max` 返回触控尺寸、间距、`touch-action` 和克制反馈规则；实际设计采用连续遥控圆盘 |
+| Mobile contract | 通过；12 组，新增方向键无障碍名称、一体式 OK 样式和 v36 cache contract |
+| JavaScript / Service Worker | `node --check` 全部通过 |
+| Go 全量回归 | 通过；总墙钟 3.07s |
+| 正式安装版 390×844 | 圆形 D-pad 完整显示，方向和 OK 层级清晰，未出现紫色 |
+| 正式安装版 320×568 | 210px D-pad 完整显示，不被贴底导航遮挡 |
+| 最终 NSIS 构建 | 通过；28.84s，Rust release 19.21s，安装包 8,018,757 bytes |
+| 覆盖安装 / 启动 | 通过；桌面 PID 82224，sidecar PID 88640；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 | `/remote` 引用 v36，`/sw.js` 为 `caatv-shell-v36` |
+| sidecar 一致性 | 打包输入和安装文件 SHA-256 均为 `6609ED46CF96FB8EC6D18EDD4FF690321B5D149847B4857618ECB864708EEF9E` |

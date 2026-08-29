@@ -27,6 +27,16 @@
 | 文字对比度 | 主文字 / surface 15.63:1，次要文字 / background 9.54:1，蓝色动作 / background 5.39:1；均高于普通文字 4.5:1 |
 | Reduced motion | CSS `prefers-reduced-motion: reduce` 回退存在并纳入静态 contract；当前浏览器系统偏好为 false，未伪装成真实开启测试 |
 
+## 方向键二次修正
+
+v34 的方向键虽然满足触控尺寸，但五个厚重方块更像九宫格功能面板。v36 改为一体式圆形 D-pad：圆盘承担方向分区，四个 chevron 只表达方向，蓝色中心键承担“确定”主动作。色板继续使用中性黑灰、`#0A84FF` 和连接绿，没有新增紫色。
+
+| 场景 | 结果 |
+| --- | --- |
+| 390×844 正式安装版 | 300px 圆盘和顶部返回 / 主页 / 窗口完整显示；五个方向具有独立中文 accessibility name |
+| 320×568 正式安装版 | 触发短屏规则，圆盘缩至 210px；五个控制区仍不小于 64px，底部方向键不再被导航覆盖 |
+| 缓存 | `remote-v2.css/js?v=36` 与 `caatv-shell-v36` 同步生效 |
+
 ## 平台边界
 
 当前 Windows 没有 Android SDK/JDK，也不能运行 Xcode，因此 Android ripple / 48dp 与 iOS Dynamic Type / 系统 light-dark appearance 为源码 contract 验证，不是模拟器或真机视觉通过。下一次真机验收需重点检查最大字号、iPhone 横屏安全区、Android 字体缩放和系统深浅色切换。

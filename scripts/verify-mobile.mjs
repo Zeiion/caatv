@@ -74,17 +74,19 @@ includes("ui/static/assets/remote-v2.js", [
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
+  'aria-label="向上"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
   "min-height: 44px",
   "border-top: 1px solid var(--border)",
+  ".dpad .dpad-ok",
   "@media (prefers-reduced-motion: reduce)",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v34',
-  'remote-v2.css?v=34',
-  'remote-v2.js?v=34',
+  'caatv-shell-v36',
+  'remote-v2.css?v=36',
+  'remote-v2.js?v=36',
 ]);
 
 const syntax = spawnSync(

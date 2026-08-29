@@ -236,6 +236,10 @@
       "volume-up": '<path d="M4 10v4h3l4 3V7l-4 3H4zM14 9a4 4 0 0 1 0 6M16.5 6.5a7.5 7.5 0 0 1 0 11"/>',
       fullscreen: '<path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/>',
       stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="1" fill="currentColor" stroke="none"/>',
+      "chevron-up": '<path d="m7 14 5-5 5 5"/>',
+      "chevron-down": '<path d="m7 10 5 5 5-5"/>',
+      "chevron-left": '<path d="m14 7-5 5 5 5"/>',
+      "chevron-right": '<path d="m10 7 5 5-5 5"/>',
     };
     return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.play}</svg>`;
   }
@@ -272,7 +276,7 @@
   }
 
   function dpadHTML() {
-    return `<div class="dpad-wrap"><div class="dpad-top"><button data-action-type="key" data-key="escape">返回</button><button data-action-type="shortcut" data-action="desktop">主页</button><button data-action-type="shortcut" data-action="alt_tab">窗口</button></div><div class="dpad"><span></span><button data-action-type="key" data-key="up">↑</button><span></span><button data-action-type="key" data-key="left">←</button><button class="ok" data-action-type="key" data-key="enter">OK</button><button data-action-type="key" data-key="right">→</button><span></span><button data-action-type="key" data-key="down">↓</button><span></span></div></div>`;
+    return `<div class="dpad-wrap"><div class="dpad-top"><button data-action-type="key" data-key="escape">返回</button><button data-action-type="shortcut" data-action="desktop">主页</button><button data-action-type="shortcut" data-action="alt_tab">窗口</button></div><div class="dpad" aria-label="方向键"><button class="dpad-up" aria-label="向上" data-action-type="key" data-key="up">${iconSVG("chevron-up")}</button><button class="dpad-left" aria-label="向左" data-action-type="key" data-key="left">${iconSVG("chevron-left")}</button><button class="dpad-ok" aria-label="确定" data-action-type="key" data-key="enter">OK</button><button class="dpad-right" aria-label="向右" data-action-type="key" data-key="right">${iconSVG("chevron-right")}</button><button class="dpad-down" aria-label="向下" data-action-type="key" data-key="down">${iconSVG("chevron-down")}</button></div></div>`;
   }
 
   function keyboardHTML() {
