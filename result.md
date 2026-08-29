@@ -2222,3 +2222,43 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 接收器与资源 | SSDP、FCast、mpv、Bonjour 均可用；Remote、Desktop、Host 与 Service Worker 均加载 v71。 |
 
 数据语义、UX 取舍、实测尺寸和下一批候选见 `exp/queue-attribution-2026-08-30.md`。
+
+## 2026-08-30 多设备队列实时协作提示、v74 / Desktop 0.1.6
+
+实现内容：
+
+- Remote、Desktop、Host 用共享队列单调修订号识别外部更新；首次加载和本机操作不误报，不建立设备锁或控制权。
+- 外部更新复用原绿色队列状态条显示 12 秒，并向原子 live region 写入“操作者 · 动作 · 内容”；不弹 toast、不移动焦点、不在轮询时重复播报。
+- Remote / Desktop 已打开的管理弹层按最新顺序重算设为下一条、上移、下移的 disabled 语义；条目被其他设备删除后全部旧动作原位消失。
+- 长设备名在固定信息区单行省略，完整上下文仍供无障碍读取；继续使用黑色 + 绿色，不增加页面和常驻按钮。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test -count=1 ./...
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.6_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS 与前端契约 | Tailwind 构建通过；27 组契约通过，Remote JS 108、Remote CSS 38、Desktop JS 76、Desktop CSS 24、Host JS 44、Host HTML 10、Host CSS 源 10；主 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.371s、`internal/app` 2.537s、`internal/control` 0.244s、`internal/store` 0.277s。 |
+| Rust / release | `cargo test` 1 项通过，4.22s；release 22.25s。 |
+| Remote 双设备 | 外部改序后首项边界实时切换为末项边界；外部删除后旧动作数量为 0；本机操作不误报。 |
+| Desktop 双设备 | 外部改序弹层保持打开并同步最新修订；375×812 下关闭按钮 52×44px、动作按钮 155.2×52px，无横向溢出。 |
+| Host Web | 外部修订显示设备名、绿色状态和完整 live 文本；375×812 无横向溢出。 |
+| 长设备名 | 375px 下可视 242px、内容 256px，真实单行省略；状态条高度 57.6px，完整上下文仍在 live region。 |
+| 浏览器控制台 | Remote、Desktop、Host Web 均为 0 warning / error。 |
+| Tauri / NSIS | 0.1.6；8,235,064 bytes；SHA-256 `CCC6E592A363F46EA4BAB6E64292235C2C53F2870BB6D8979FAF8D948C1BA23A`。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.6，23,196,672 bytes；PID 175296，已启动。 |
+| 已安装服务 | PID 194408；14,193,152 bytes，SHA-256 `3244281E4719441E9D4A425C04E545867418CC47862A0FDC88168341C3C1EA2F`，与打包输入一致；TCP 4545 / 46899 正常监听。 |
+| 接收器与资源 | SSDP、FCast、mpv、Bonjour 均可用；Remote、Desktop、Host 与 Service Worker 均加载 v74。 |
+
+交互语义、双设备步骤、实测尺寸和下一批候选见 `exp/queue-live-collaboration-2026-08-30.md`。

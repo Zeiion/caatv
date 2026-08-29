@@ -208,6 +208,8 @@ includes("ui/static/assets/remote-v2.js", [
   "function undoCastQueueChange",
   "function queueAdderMeta",
   "item.addedBy",
+  "function observeQueueRevision",
+  "function syncOpenQueueManager",
   'data-queue-undo=',
   '"/api/cast/queue/undo"',
   "function libraryItemActionsHTML",
@@ -253,6 +255,8 @@ includes("ui/static/assets/remote-v2.css", [
   ".queue-sheet-actions",
   ".queue-primary-actions",
   ".queue-change",
+  ".queue-change.is-external",
+  ".queue-sheet-stale",
   ".two-actions",
 ]);
 includes("ui/static/index.html", [
@@ -264,8 +268,9 @@ includes("ui/static/index.html", [
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
   'id="queueEndCastButton"',
-  'remote-v2.css?v=71',
-  'remote-v2.js?v=71',
+  'id="queueSyncStatus"',
+  'remote-v2.css?v=74',
+  'remote-v2.js?v=74',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -333,6 +338,8 @@ includes("ui/static/assets/desktop-v2.js", [
   "function undoDesktopQueueChange",
   "function desktopQueueAdderMeta",
   "item.addedBy",
+  "function observeDesktopQueueRevision",
+  "function syncOpenDesktopQueueManager",
   'headers.set("X-CAATV-Client", "desktop")',
   'data-desktop-queue-undo=',
   '"/api/cast/queue/undo"',
@@ -383,6 +390,8 @@ includes("ui/static/assets/host.js", [
   "function renderHostQueueChange",
   "function undoHostQueueChange",
   "function renderHostQueuePreview",
+  "function observeHostQueueRevision",
+  "function hostQueueExternalNotice",
   "item.addedBy",
   '"X-CAATV-Client": "host"',
   '"/api/cast/queue/undo"',
@@ -410,14 +419,17 @@ includes("ui/static/assets/desktop-v2.css", [
   ".queue-sheet-actions",
   ".queue-primary-actions",
   ".queue-change",
+  ".queue-change.is-external",
+  ".queue-sheet-stale",
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
   'id="desktopPlaybackTimerButton"',
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
-  'desktop-v2.css?v=71',
-  'desktop-v2.js?v=71',
+  'id="desktopQueueSyncStatus"',
+  'desktop-v2.css?v=74',
+  'desktop-v2.js?v=74',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -429,6 +441,8 @@ includes("ui/static/host.html", [
   'id="hostQueueUndoButton"',
   'id="hostQueuePreview"',
   'id="hostQueuePreviewList"',
+  'id="hostQueueChangeLabel"',
+  'id="hostQueueSyncStatus"',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -438,6 +452,7 @@ includes("ui/static/assets/app.tailwind.css", [
   ".host-playback-rule-session",
   ".file-card-actions .action-button",
   ".host-queue-change",
+  ".host-queue-change.is-external",
   ".host-queue-preview",
   "@apply min-h-11",
 ]);
@@ -454,13 +469,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v71',
-  'remote-v2.css?v=71',
-  'remote-v2.js?v=71',
-  'app.css?v=71',
-  'host.js?v=71',
-  'desktop-v2.css?v=71',
-  'desktop-v2.js?v=71',
+  'caatv-shell-v74',
+  'remote-v2.css?v=74',
+  'remote-v2.js?v=74',
+  'app.css?v=74',
+  'host.js?v=74',
+  'desktop-v2.css?v=74',
+  'desktop-v2.js?v=74',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

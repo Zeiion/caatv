@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0 };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0 };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -442,6 +442,7 @@
     try {
       const data = await request("/api/host");
       if (sequence !== state.refreshSeq) return;
+      observeDesktopQueueRevision(data.castQueue);
       const castStarted = Boolean(data.cast?.active) && !state.wasCasting;
       state.wasCasting = Boolean(data.cast?.active);
       state.data = data;
@@ -450,12 +451,58 @@
       if (!data.cast?.active && state.view === "playing") state.view = "receive";
       renderChrome();
       render();
+      syncOpenDesktopQueueManager(data.castQueue);
     } catch (error) {
       if (sequence !== state.refreshSeq) return;
       state.online = false;
       renderChrome();
       if (!quiet) toast(error.message);
     }
+  }
+
+  function observeDesktopQueueRevision(queue = {}) {
+    const revision = Number(queue.revision) || 0;
+    if (!state.queueRevisionReady) {
+      state.queueRevisionReady = true;
+      state.queueRevisionSeen = revision;
+      return;
+    }
+    if (revision < state.queueRevisionSeen) {
+      state.queueRevisionSeen = revision;
+      clearDesktopQueueNotice();
+      return;
+    }
+    if (revision === state.queueRevisionSeen) return;
+    state.queueRevisionSeen = revision;
+    const change = queue.lastChange;
+    const actor = String(change?.actor || "").trim();
+    if (!change || !actor || actor === "桌面端") {
+      clearDesktopQueueNotice();
+      return;
+    }
+    state.queueNotice = { revision, actor };
+    clearTimeout(state.queueNoticeTimer);
+    const message = [actor, change.action || "更新了队列", change.itemTitle || ""].filter(Boolean).join(" · ");
+    const live = $("#desktopQueueSyncStatus");
+    if (live) live.textContent = message;
+    state.queueNoticeTimer = setTimeout(() => {
+      if (state.queueNotice?.revision !== revision) return;
+      clearDesktopQueueNotice();
+      state.renderKey = "";
+      render();
+    }, 12000);
+  }
+
+  function clearDesktopQueueNotice() {
+    clearTimeout(state.queueNoticeTimer);
+    state.queueNoticeTimer = 0;
+    state.queueNotice = null;
+    const live = $("#desktopQueueSyncStatus");
+    if (live) live.textContent = "";
+  }
+
+  function desktopQueueExternalNotice(queue = {}) {
+    return state.queueNotice?.revision === (Number(queue.revision) || 0) ? state.queueNotice : null;
   }
 
   function setView(view) {
@@ -715,9 +762,11 @@
     const queue = state.data?.castQueue || {};
     const change = queue.lastChange;
     if (!change) return "";
+    const notice = desktopQueueExternalNotice(queue);
     const title = change.itemTitle ? ` · ${escapeHTML(change.itemTitle)}` : "";
     const undo = change.undoAvailable ? `<button type="button" data-desktop-queue-undo="${Number(change.revision) || Number(queue.revision) || 0}">撤销</button>` : "";
-    return `<div class="queue-change"><span><small>最近队列操作</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
+    const label = notice ? `${escapeHTML(notice.actor)} 已更新队列` : "最近队列操作";
+    return `<div class="queue-change${notice ? " is-external" : ""}"><span><small>${label}</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
   }
 
   function desktopLibraryActionsHTML(item, kind, resume) {
@@ -992,12 +1041,37 @@
       dialog.className = "queue-dialog desktop-queue-dialog";
       document.body.append(dialog);
     }
+    dialog.dataset.queueItemId = item.id || "";
+    dialog.dataset.queueRevision = String(Number(state.data?.castQueue?.revision) || 0);
+    renderDesktopQueueManagerDialog(dialog, item, index, queue.length, "调整播放顺序");
+    dialog.showModal();
+  }
+
+  function renderDesktopQueueManagerDialog(dialog, item, index, total, caption) {
     const id = escapeHTML(item.id || "");
     const title = escapeHTML(item.title || hostFromURL(item.url));
     const firstDisabled = index === 0 ? "disabled aria-disabled=\"true\"" : "";
-    const downDisabled = index + 1 >= queue.length ? "disabled aria-disabled=\"true\"" : "";
-    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopQueueDialogTitle"><div class="queue-sheet-head"><span><small>调整播放顺序</small><strong id="desktopQueueDialogTitle">${title}</strong></span><button type="button" data-desktop-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-sheet-actions"><button type="button" data-desktop-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-desktop-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-desktop-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-desktop-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
-    dialog.showModal();
+    const downDisabled = index + 1 >= total ? "disabled aria-disabled=\"true\"" : "";
+    dialog.dataset.queueItemTitle = item.title || hostFromURL(item.url);
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopQueueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="desktopQueueDialogTitle">${title}</strong></span><button type="button" data-desktop-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-sheet-actions"><button type="button" data-desktop-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-desktop-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-desktop-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-desktop-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
+  }
+
+  function syncOpenDesktopQueueManager(queue = {}) {
+    const dialog = $("#desktopQueueManageDialog");
+    if (!dialog?.open || !dialog.dataset.queueItemId) return;
+    const revision = Number(queue.revision) || 0;
+    if (revision === (Number(dialog.dataset.queueRevision) || 0)) return;
+    dialog.dataset.queueRevision = String(revision);
+    const items = Array.isArray(queue.items) ? queue.items : [];
+    const index = items.findIndex((item) => item.id === dialog.dataset.queueItemId);
+    const notice = desktopQueueExternalNotice(queue);
+    const caption = notice ? `${notice.actor} 已更新队列` : "队列顺序已刷新";
+    if (index >= 0) {
+      renderDesktopQueueManagerDialog(dialog, items[index], index, items.length, caption);
+      return;
+    }
+    const title = escapeHTML(dialog.dataset.queueItemTitle || "这条内容");
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopQueueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="desktopQueueDialogTitle">${title}</strong></span><button type="button" data-desktop-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><p class="queue-sheet-stale" role="status">这条内容已不在待播队列，列表已经刷新。</p></div>`;
   }
 
   document.addEventListener("click", async (event) => {

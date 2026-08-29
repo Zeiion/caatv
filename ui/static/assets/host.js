@@ -8,6 +8,10 @@ let hostDiagnosticsHasRun = false;
 let hostDisplayCapabilities = {};
 let hostSelectedFileIDs = new Set();
 let hostRefreshSequence = 0;
+let hostQueueRevisionReady = false;
+let hostQueueRevisionSeen = 0;
+let hostQueueNotice = null;
+let hostQueueNoticeTimer = 0;
 const HOST_VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 
@@ -95,8 +99,10 @@ function cacheHostUI() {
   hostUI.wakeSaveButton = document.getElementById("hostWakeSaveButton");
   hostUI.discoveryList = document.getElementById("hostDiscoveryList");
   hostUI.queueChange = document.getElementById("hostQueueChange");
+  hostUI.queueChangeLabel = document.getElementById("hostQueueChangeLabel");
   hostUI.queueChangeSummary = document.getElementById("hostQueueChangeSummary");
   hostUI.queueUndoButton = document.getElementById("hostQueueUndoButton");
+  hostUI.queueSyncStatus = document.getElementById("hostQueueSyncStatus");
   hostUI.queuePreview = document.getElementById("hostQueuePreview");
   hostUI.queuePreviewCount = document.getElementById("hostQueuePreviewCount");
   hostUI.queuePreviewList = document.getElementById("hostQueuePreviewList");
@@ -189,6 +195,7 @@ async function refreshHostInfo(options = {}) {
 }
 
 function renderHostInfo(data) {
+  observeHostQueueRevision(data.castQueue);
   lastHostInfo = data;
   hostUI.pairCodeValue.textContent = data.pairCode;
   hostUI.pairUrlValue.href = data.pairURL;
@@ -850,10 +857,13 @@ function hostCompatibilityRouteLines(routes = []) {
 function renderHostQueueChange(queue = {}) {
   renderHostQueuePreview(queue);
   const change = queue?.lastChange;
-  if (!hostUI.queueChange || !hostUI.queueChangeSummary || !hostUI.queueUndoButton) {
+  if (!hostUI.queueChange || !hostUI.queueChangeLabel || !hostUI.queueChangeSummary || !hostUI.queueUndoButton) {
     return;
   }
+  const notice = hostQueueExternalNotice(queue);
   hostUI.queueChange.classList.toggle("hidden", !change);
+  hostUI.queueChange.classList.toggle("is-external", Boolean(notice));
+  hostUI.queueChangeLabel.textContent = notice ? `${notice.actor} 已更新队列` : "最近队列操作";
   if (!change) {
     hostUI.queueChangeSummary.textContent = "";
     hostUI.queueUndoButton.hidden = true;
@@ -863,6 +873,49 @@ function renderHostQueueChange(queue = {}) {
   hostUI.queueChangeSummary.textContent = [change.actor || "电脑", change.action || "已更新", change.itemTitle || ""].filter(Boolean).join(" · ");
   hostUI.queueUndoButton.hidden = !change.undoAvailable;
   hostUI.queueUndoButton.dataset.revision = String(Number(change.revision) || Number(queue.revision) || 0);
+}
+
+function observeHostQueueRevision(queue = {}) {
+  const revision = Number(queue?.revision) || 0;
+  if (!hostQueueRevisionReady) {
+    hostQueueRevisionReady = true;
+    hostQueueRevisionSeen = revision;
+    return;
+  }
+  if (revision < hostQueueRevisionSeen) {
+    hostQueueRevisionSeen = revision;
+    clearHostQueueNotice();
+    return;
+  }
+  if (revision === hostQueueRevisionSeen) return;
+  hostQueueRevisionSeen = revision;
+  const change = queue?.lastChange;
+  const actor = String(change?.actor || "").trim();
+  if (!change || !actor || actor === "Host Web") {
+    clearHostQueueNotice();
+    return;
+  }
+  hostQueueNotice = { revision, actor };
+  clearTimeout(hostQueueNoticeTimer);
+  if (hostUI.queueSyncStatus) {
+    hostUI.queueSyncStatus.textContent = [actor, change.action || "更新了队列", change.itemTitle || ""].filter(Boolean).join(" · ");
+  }
+  hostQueueNoticeTimer = window.setTimeout(() => {
+    if (hostQueueNotice?.revision !== revision) return;
+    clearHostQueueNotice();
+    renderHostQueueChange(lastHostInfo?.castQueue || {});
+  }, 12000);
+}
+
+function clearHostQueueNotice() {
+  clearTimeout(hostQueueNoticeTimer);
+  hostQueueNoticeTimer = 0;
+  hostQueueNotice = null;
+  if (hostUI.queueSyncStatus) hostUI.queueSyncStatus.textContent = "";
+}
+
+function hostQueueExternalNotice(queue = {}) {
+  return hostQueueNotice?.revision === (Number(queue?.revision) || 0) ? hostQueueNotice : null;
 }
 
 function renderHostQueuePreview(queue = {}) {

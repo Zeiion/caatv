@@ -271,9 +271,10 @@ button:active { opacity: .72; }
 .queue-primary-actions { align-items: center; }
 .queue-change { min-height: 56px; margin: 0 0 8px; padding: 6px 8px 6px 12px; border: 1px solid rgba(50,213,131,.22); border-radius: 12px; background: rgba(50,213,131,.075); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .queue-change > span { min-width: 0; display: grid; gap: 2px; }
-.queue-change small { color: var(--muted); font-size: 11px; }
+.queue-change small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .queue-change strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .queue-change > button { flex: none; min-width: 58px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--primary); color: var(--primary-ink); font-weight: 800; }
+.queue-change.is-external { border-color: rgba(50,213,131,.48); background: rgba(50,213,131,.12); }
 .queue-clear { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 700; }
 .queue-dialog { width: min(100%,680px); max-width: none; margin: auto auto 0; padding: 0; border: 1px solid var(--border); border-bottom: 0; border-radius: 20px 20px 0 0; background: var(--surface); color: var(--text); box-shadow: 0 -22px 70px rgba(0,0,0,.48); }
 .queue-dialog::backdrop { background: rgba(0,0,0,.62); backdrop-filter: blur(3px); }
@@ -288,6 +289,7 @@ button:active { opacity: .72; }
 .queue-sheet-actions button.primary { background: var(--primary); color: var(--primary-ink); }
 .queue-sheet-actions button:disabled { cursor: default; opacity: .34; }
 .queue-sheet-actions button.danger { background: rgba(255,69,58,.08); }
+.queue-sheet-stale { min-height: 112px; display: grid; place-items: center; padding: 16px; border-radius: 12px; background: var(--surface-2); color: var(--muted); text-align: center; line-height: 1.5; }
 .empty-state { padding: 22px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); text-align: center; }
 .more-group { margin-bottom: 27px; }
 .more-group h2 { font-size: 16px; margin: 0 2px 11px; }

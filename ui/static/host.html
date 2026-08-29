@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/app.css?v=71">
+  <link rel="stylesheet" href="/assets/app.css?v=74">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -292,9 +292,10 @@
           <p class="subline">便于确认配对、连接和动作是否送达。</p>
         </div>
         <div id="hostQueueChange" class="host-queue-change hidden" aria-label="最近队列操作">
-          <span><small>最近队列操作</small><strong id="hostQueueChangeSummary"></strong></span>
+          <span><small id="hostQueueChangeLabel">最近队列操作</small><strong id="hostQueueChangeSummary"></strong></span>
           <button id="hostQueueUndoButton" class="action-button" type="button">撤销</button>
         </div>
+        <p id="hostQueueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <div id="hostQueuePreview" class="host-queue-preview hidden" aria-label="待播队列">
           <div class="host-queue-preview-head"><strong>待播队列</strong><small id="hostQueuePreviewCount"></small></div>
           <ol id="hostQueuePreviewList"></ol>
@@ -314,6 +315,6 @@
       </section>
     </section>
   </main>
-  <script defer src="/assets/host.js?v=71"></script>
+  <script defer src="/assets/host.js?v=74"></script>
 </body>
 </html>
