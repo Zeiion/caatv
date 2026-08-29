@@ -1450,10 +1450,29 @@ func TestCastQueueMoveUpdatesOneItemAtomically(t *testing.T) {
 	if got := []string{queue.Items[0].Title, queue.Items[1].Title, queue.Items[2].Title}; !slices.Equal(got, []string{"Third", "First", "Second"}) {
 		t.Fatalf("move down/up=%v", got)
 	}
+	position := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "position", "index": 2})
+	if position.Code != http.StatusOK {
+		t.Fatalf("move position status=%d body=%s", position.Code, position.Body.String())
+	}
+	decodeCastTestJSON(t, position.Body, &queue)
+	if got := []string{queue.Items[0].Title, queue.Items[1].Title, queue.Items[2].Title}; !slices.Equal(got, []string{"First", "Second", "Third"}) {
+		t.Fatalf("move position=%v", got)
+	}
+	if queue.LastChange == nil || queue.LastChange.Action != "移到第 3 条" {
+		t.Fatalf("move position change=%+v", queue.LastChange)
+	}
 
-	boundary := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "up"})
+	boundary := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "down"})
 	if boundary.Code != http.StatusOK {
 		t.Fatalf("boundary move status=%d body=%s", boundary.Code, boundary.Body.String())
+	}
+	missingPosition := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "position"})
+	if missingPosition.Code != http.StatusBadRequest {
+		t.Fatalf("missing position status=%d body=%s", missingPosition.Code, missingPosition.Body.String())
+	}
+	stalePosition := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "position", "index": 8})
+	if stalePosition.Code != http.StatusBadRequest {
+		t.Fatalf("stale position status=%d body=%s", stalePosition.Code, stalePosition.Body.String())
 	}
 	invalid := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": thirdID, "action": "sideways"})
 	if invalid.Code != http.StatusBadRequest {

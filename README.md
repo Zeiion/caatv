@@ -183,7 +183,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - `/api/cast/control` 的 `handoff_display`：把当前投屏窗口移动到指定显示器，并在状态中记录接收显示器
 - `/api/cast/stop`：停止投屏
 - `/api/cast/status`：读取当前投屏状态、进度、时长、倍速和接收显示器；媒体接收页心跳超时会返回明确错误，避免手机端显示假播放
-- `/api/cast/queue`、`/api/cast/queue/next`、`/api/cast/queue/play`、`/api/cast/queue/remove`、`/api/cast/queue/reorder`、`/api/cast/queue/move`、`/api/cast/queue/display`、`/api/cast/queue/clear`、`/api/cast/queue/undo`：Host 级待播队列，支持加入、播放下一条、播放指定项、移除、原子移动、单条改接收显示器、清空和共享撤销。加入时可传 `queuePosition: "next" | "end"`；相同 URL 已存在时移动原条目而不重复，保留原 `addedBy` 添加者，队列项也可带 `receiverDisplayId`。响应带单调 `revision` 和 `lastChange`；撤销必须提交全局最新且仍可逆的修订号，开始播放、自动下一条、源文件删除或任何后续变更都会使旧修订立即失效。Remote / Desktop / Host 会用修订号识别外部更新；已打开的队列管理弹层会按最新顺序重算按钮，条目已被移除时不再保留旧动作
+- `/api/cast/queue`、`/api/cast/queue/next`、`/api/cast/queue/play`、`/api/cast/queue/remove`、`/api/cast/queue/reorder`、`/api/cast/queue/move`、`/api/cast/queue/display`、`/api/cast/queue/clear`、`/api/cast/queue/undo`：Host 级待播队列，支持加入、播放下一条、播放指定项、移除、原子移动、单条改接收显示器、清空和共享撤销。加入时可传 `queuePosition: "next" | "end"`；相同 URL 已存在时移动原条目而不重复，保留原 `addedBy` 添加者，队列项也可带 `receiverDisplayId`。`move` 除置顶 / 上移 / 下移外，还支持 `action: "position"` 与零基 `index` 直接定位；服务端在最新队列锁内按条目 ID 校验目标位置。响应带单调 `revision` 和 `lastChange`；撤销必须提交全局最新且仍可逆的修订号，开始播放、自动下一条、源文件删除或任何后续变更都会使旧修订立即失效。Remote / Desktop / Host 会用修订号识别外部更新；已打开的队列管理弹层会按最新顺序重算按钮和位置，条目已被移除时不再保留旧动作
 - 最近投屏：成功投屏、加入待播或播放队列项后会写入 Host 级最近投屏，手机与 Desktop 可立即重投，也可选择“接着播放 / 加到队尾”，并继续支持单条改接收显示器、移除或清空历史
 - 投屏收藏：手机端可收藏当前链接、链接解析候选、桌面浏览器候选或最近投屏内容，Host 持久保存后可立即投屏，也可选择“接着播放 / 加到队尾”，并在使用已收藏链接后更新上次使用时间
 - `/api/cast/probe`：解析投屏链接，识别直连媒体、HTML 标题、页面元数据、video/source、预加载媒体链接、媒体后缀链接、JSON-LD、页面脚本里的候选媒体源、Bilibili 分 P / 剧集、YouTube 播放列表，以及常见视频站页面里的可见剧集链接候选

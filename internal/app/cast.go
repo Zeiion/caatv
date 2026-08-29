@@ -126,6 +126,7 @@ type castQueueReorderRequest struct {
 type castQueueMoveRequest struct {
 	ID     string `json:"id"`
 	Action string `json:"action"`
+	Index  *int   `json:"index,omitempty"`
 }
 
 type castQueueUndoRequest struct {
@@ -357,7 +358,7 @@ func (a *App) handleCastQueueMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 		return
 	}
-	queue, err := a.moveQueuedCast(req.ID, req.Action, actor.Label)
+	queue, err := a.moveQueuedCast(req.ID, req.Action, req.Index, actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1590,14 +1591,17 @@ func (a *App) reorderCastQueue(ids []string, origin string) (CastQueueResponse, 
 	return a.castQueueResponseLocked(), nil
 }
 
-func (a *App) moveQueuedCast(id string, action string, origin string) (CastQueueResponse, error) {
+func (a *App) moveQueuedCast(id string, action string, requestedIndex *int, origin string) (CastQueueResponse, error) {
 	id = strings.TrimSpace(id)
 	action = strings.ToLower(strings.TrimSpace(action))
 	if id == "" {
 		return CastQueueResponse{}, errors.New("队列项不能为空")
 	}
-	if action != "first" && action != "up" && action != "down" {
+	if action != "first" && action != "up" && action != "down" && action != "position" {
 		return CastQueueResponse{}, errors.New("队列移动动作无效")
+	}
+	if action == "position" && requestedIndex == nil {
+		return CastQueueResponse{}, errors.New("目标位置不能为空")
 	}
 
 	a.castMu.Lock()
@@ -1618,6 +1622,11 @@ func (a *App) moveQueuedCast(id string, action string, origin string) (CastQueue
 		if target+1 < len(a.castQueue) {
 			target++
 		}
+	case "position":
+		if *requestedIndex < 0 || *requestedIndex >= len(a.castQueue) {
+			return CastQueueResponse{}, errors.New("目标位置已变化，请刷新后重试")
+		}
+		target = *requestedIndex
 	}
 	if target == index {
 		return a.castQueueResponseLocked(), nil
@@ -1629,7 +1638,11 @@ func (a *App) moveQueuedCast(id string, action string, origin string) (CastQueue
 	a.castQueue = append(a.castQueue, CastQueueItem{})
 	copy(a.castQueue[target+1:], a.castQueue[target:])
 	a.castQueue[target] = item
-	a.recordCastQueueChangeLocked(beforeQueue, origin, map[string]string{"first": "设为下一条", "up": "上移一位", "down": "下移一位"}[action], firstNonEmpty(item.Title, item.URL), true)
+	changeAction := map[string]string{"first": "设为下一条", "up": "上移一位", "down": "下移一位"}[action]
+	if action == "position" {
+		changeAction = fmt.Sprintf("移到第 %d 条", target+1)
+	}
+	a.recordCastQueueChangeLocked(beforeQueue, origin, changeAction, firstNonEmpty(item.Title, item.URL), true)
 	a.logEvent("投屏队列项目已移动：%s -> %s", origin, firstNonEmpty(item.Title, item.URL))
 	return a.castQueueResponseLocked(), nil
 }

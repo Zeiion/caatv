@@ -210,6 +210,8 @@ includes("ui/static/assets/remote-v2.js", [
   "item.addedBy",
   "function observeQueueRevision",
   "function syncOpenQueueManager",
+  'data-queue-position-select',
+  'data-queue-action="position"',
   'data-queue-undo=',
   '"/api/cast/queue/undo"',
   "function libraryItemActionsHTML",
@@ -256,6 +258,7 @@ includes("ui/static/assets/remote-v2.css", [
   ".queue-primary-actions",
   ".queue-change",
   ".queue-change.is-external",
+  ".queue-position-control",
   ".queue-sheet-stale",
   ".two-actions",
 ]);
@@ -269,8 +272,8 @@ includes("ui/static/index.html", [
   'id="playbackTimerPopover"',
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
-  'remote-v2.css?v=74',
-  'remote-v2.js?v=74',
+  'remote-v2.css?v=75',
+  'remote-v2.js?v=75',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -340,6 +343,8 @@ includes("ui/static/assets/desktop-v2.js", [
   "item.addedBy",
   "function observeDesktopQueueRevision",
   "function syncOpenDesktopQueueManager",
+  'data-desktop-queue-position-select',
+  'data-desktop-queue-action="position"',
   'headers.set("X-CAATV-Client", "desktop")',
   'data-desktop-queue-undo=',
   '"/api/cast/queue/undo"',
@@ -420,6 +425,7 @@ includes("ui/static/assets/desktop-v2.css", [
   ".queue-primary-actions",
   ".queue-change",
   ".queue-change.is-external",
+  ".queue-position-control",
   ".queue-sheet-stale",
 ]);
 includes("ui/static/desktop.html", [
@@ -428,8 +434,8 @@ includes("ui/static/desktop.html", [
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
-  'desktop-v2.css?v=74',
-  'desktop-v2.js?v=74',
+  'desktop-v2.css?v=75',
+  'desktop-v2.js?v=75',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -469,13 +475,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v74',
-  'remote-v2.css?v=74',
-  'remote-v2.js?v=74',
-  'app.css?v=74',
-  'host.js?v=74',
-  'desktop-v2.css?v=74',
-  'desktop-v2.js?v=74',
+  'caatv-shell-v75',
+  'remote-v2.css?v=75',
+  'remote-v2.js?v=75',
+  'app.css?v=75',
+  'host.js?v=75',
+  'desktop-v2.css?v=75',
+  'desktop-v2.js?v=75',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

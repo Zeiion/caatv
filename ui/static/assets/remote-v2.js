@@ -1333,8 +1333,12 @@
   async function manageCastQueue(button) {
     const action = button.dataset.queueAction || "";
     if (action === "clear" && !window.confirm("清空全部待播内容？\n\n当前正在播放的内容不会停止。")) return;
+    const positionSelect = action === "position" ? button.closest(".queue-position-control")?.querySelector("[data-queue-position-select]") : null;
+    const requestedIndex = Number(positionSelect?.value);
+    if (action === "position" && !Number.isInteger(requestedIndex)) return showToast("请选择目标位置");
     const scope = button.closest(".collection, .remote-control-group") || document;
-    const controls = $$('button[data-queue-action], button[data-cast-item-kind="queue"]', scope);
+    const controls = [...$$('button[data-queue-action], button[data-cast-item-kind="queue"], select[data-queue-position-select]', scope)];
+    const disabledStates = new Map(controls.map((control) => [control, control.disabled]));
     controls.forEach((control) => { control.disabled = true; });
     button.setAttribute("aria-busy", "true");
     vibrate();
@@ -1345,16 +1349,16 @@
       if (action === "clear") path = "/api/cast/queue/clear";
       if (action !== "clear") requestOptions.body = JSON.stringify(action === "remove"
         ? { id: button.dataset.queueId || "" }
-        : { id: button.dataset.queueId || "", action });
+        : { id: button.dataset.queueId || "", action, ...(action === "position" ? { index: requestedIndex } : {}) });
       await request(path, requestOptions);
       $("#queueManageDialog")?.close();
-      showToast(({ first: "已设为下一条", up: "已上移", down: "已下移", remove: "已移出队列", clear: "待播队列已清空" })[action] || "队列已更新");
+      showToast(({ first: "已设为下一条", up: "已上移", down: "已下移", position: `已移到第 ${requestedIndex + 1} 条`, remove: "已移出队列", clear: "待播队列已清空" })[action] || "队列已更新");
       await bootstrap({ quiet: true });
     } catch (error) {
       showToast(error.message);
       await bootstrap({ quiet: true });
     } finally {
-      controls.forEach((control) => { control.disabled = false; });
+      controls.forEach((control) => { control.disabled = disabledStates.get(control) || false; });
       button.removeAttribute("aria-busy");
     }
   }
@@ -1399,8 +1403,10 @@
     const title = escapeHTML(item.title || shortURL(item.url));
     const firstDisabled = index === 0 ? "disabled aria-disabled=\"true\"" : "";
     const downDisabled = index + 1 >= total ? "disabled aria-disabled=\"true\"" : "";
+    const selectDisabled = total <= 1 ? "disabled aria-disabled=\"true\"" : "";
+    const positionOptions = Array.from({ length: total }, (_, optionIndex) => `<option value="${optionIndex}" ${optionIndex === index ? "selected" : ""}>第 ${optionIndex + 1} 条</option>`).join("");
     dialog.dataset.queueItemTitle = item.title || shortURL(item.url);
-    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="queueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="queueDialogTitle">${title}</strong></span><button type="button" data-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-sheet-actions"><button type="button" data-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="queueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="queueDialogTitle">${title}</strong></span><button type="button" data-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><div class="queue-position-control"><span><small>队列位置</small><strong id="queueDialogPosition">第 ${index + 1} / ${total} 条</strong></span><select data-queue-position-select data-current-index="${index}" aria-label="移动到队列位置" aria-describedby="queueDialogPosition" ${selectDisabled}>${positionOptions}</select><button type="button" data-queue-action="position" data-queue-id="${id}" disabled aria-disabled="true" aria-label="将 ${title} 移动到所选位置">移动</button></div><div class="queue-sheet-actions"><button type="button" data-queue-action="first" data-queue-id="${id}" ${firstDisabled}>设为下一条</button><button type="button" data-queue-action="up" data-queue-id="${id}" ${firstDisabled}>上移一位</button><button type="button" data-queue-action="down" data-queue-id="${id}" ${downDisabled}>下移一位</button><button type="button" class="danger" data-queue-action="remove" data-queue-id="${id}">移出队列</button></div></div>`;
   }
 
   function syncOpenQueueManager(queue = {}) {
@@ -1765,6 +1771,16 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const queuePosition = event.target.closest?.("[data-queue-position-select]");
+    if (queuePosition) {
+      const moveButton = queuePosition.closest(".queue-position-control")?.querySelector('[data-queue-action="position"]');
+      if (moveButton) {
+        const unchanged = Number(queuePosition.value) === Number(queuePosition.dataset.currentIndex);
+        moveButton.disabled = unchanged;
+        moveButton.setAttribute("aria-disabled", String(unchanged));
+      }
+      return;
+    }
     const castPosition = event.target.closest?.("[data-cast-position]");
     if (castPosition) {
       castPosition.disabled = true;

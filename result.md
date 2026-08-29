@@ -2262,3 +2262,41 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 接收器与资源 | SSDP、FCast、mpv、Bonjour 均可用；Remote、Desktop、Host 与 Service Worker 均加载 v74。 |
 
 交互语义、双设备步骤、实测尺寸和下一批候选见 `exp/queue-live-collaboration-2026-08-30.md`。
+
+## 2026-08-30 队列直接定位移动、v75 / Desktop 0.1.7
+
+实现内容：
+
+- Remote / Desktop 原队列管理弹层增加“第 X / N 条”与原生位置选择器；一次移动长距离，不增加页面或主界面按钮。
+- `/api/cast/queue/move` 支持 `action: "position"` 与零基 `index`；服务端在最新队列锁内按条目 ID 定位，拒绝越界的并发旧目标。
+- 另一设备改序时，打开的弹层同步当前位置、选项和边界按钮；成功操作继续进入共享修订、操作者提示与撤销链。
+- 保持黑色 + 绿色、8px 间距、44px 触控目标、安全区和真实 disabled 语义。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test -count=1 ./...
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.7_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过；27 组契约通过，Remote JS 110、Remote CSS 39、Desktop JS 78、Desktop CSS 25；主 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.324s、`internal/app` 2.316s、`internal/control` 0.235s、`internal/store` 0.243s。 |
+| Rust / release | 0.1.7 的 1 项测试通过，3.23s；release 21.21s。 |
+| 手机双设备闭环 | 第 6 条一次移到第 2 条；Host 外部移到队首后，打开弹层保持并同步为“第 1 / 8 条”及正确 disabled 边界。 |
+| 响应式 | 375×812、812×375、Desktop 1280×820 / 375×812 和 Host 375×812 均无横向溢出；新增选择器与按钮至少 44px。 |
+| 浏览器控制台 | Remote、Desktop、Host Web 均为 0 warning / error。 |
+| Tauri / NSIS | 8,234,040 bytes；SHA-256 `017C94EC828F9E06574EAD1FFB6D6A624DBB9406EBEC0DEEFD8B9319573F5128`。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.7，23,204,352 bytes；PID 190144，已启动。 |
+| 已安装服务 | PID 193532；14,200,832 bytes，SHA-256 `589D53BADFB43242FAB168E93E0C6F40A76328EB219C8AE35FF454CF48C24D69`，与打包输入一致。 |
+| 接收器与资源 | TCP 4545 / 46899 正常；SSDP、FCast、mpv、Bonjour 可用；Remote、Desktop、Host 与 Service Worker 均加载 v75。 |
+
+交互取舍、并发语义、真实闭环和下一批候选见 `exp/queue-direct-position-2026-08-30.md`。

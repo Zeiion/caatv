@@ -244,6 +244,14 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .queue-sheet-head small { color: var(--muted); font-size: 11px; }
 .queue-sheet-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
 .queue-sheet-head > button { min-width: 52px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface-3); color: var(--muted); font-weight: 700; }
+.queue-position-control { min-height: 56px; margin: 0 0 8px; display: grid; grid-template-columns: minmax(0,1fr) minmax(96px,118px) 72px; align-items: center; gap: 8px; }
+.queue-position-control > span { min-width: 0; display: grid; gap: 2px; }
+.queue-position-control small { color: var(--muted); font-size: 11px; }
+.queue-position-control strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.queue-position-control select, .queue-position-control > button { width: 100%; min-height: 44px; border: 0; border-radius: 10px; font: inherit; font-weight: 750; }
+.queue-position-control select { padding: 0 10px; background: var(--surface-2); color: var(--text); color-scheme: dark; }
+.queue-position-control > button { padding: 0 10px; background: var(--primary); color: var(--primary-ink); }
+.queue-position-control select:disabled, .queue-position-control > button:disabled { opacity: .34; }
 .queue-sheet-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .queue-sheet-actions button { min-height: 52px; padding: 0 12px; border: 0; border-radius: 11px; background: var(--surface-2); font-weight: 750; }
 .queue-sheet-actions button.primary { background: var(--primary); color: var(--primary-ink); }
