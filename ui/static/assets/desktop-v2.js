@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0 };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set() };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -452,6 +452,7 @@
       renderChrome();
       render();
       syncOpenDesktopQueueManager(data.castQueue);
+      syncOpenDesktopQueueBatchManager(data.castQueue);
     } catch (error) {
       if (sequence !== state.refreshSeq) return;
       state.online = false;
@@ -782,7 +783,7 @@
     const favorites = state.data.castFavorites || [];
     const history = state.data.castHistory || [];
     return `
-      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<span class="queue-header-actions">${queue.length > 1 ? `<button class="queue-batch-open" type="button" data-desktop-queue-batch-open aria-haspopup="dialog" aria-controls="desktopQueueBatchDialog">批量</button>` : ""}<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button></span>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
@@ -1080,6 +1081,120 @@
     dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopQueueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="desktopQueueDialogTitle">${title}</strong></span><button type="button" data-desktop-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><p class="queue-sheet-stale" role="status">这条内容已不在待播队列，列表已经刷新。</p></div>`;
   }
 
+  function openDesktopQueueBatchManager() {
+    const items = state.data?.castQueue?.items || [];
+    if (items.length < 2) return toast("至少需要两条待播内容");
+    state.queueBatchSelected = new Set();
+    let dialog = $("#desktopQueueBatchDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "desktopQueueBatchDialog";
+      dialog.className = "queue-dialog desktop-queue-dialog queue-batch-dialog";
+      document.body.append(dialog);
+    }
+    renderDesktopQueueBatchDialog(dialog, items, "待播队列");
+    dialog.showModal();
+  }
+
+  function closeDesktopQueueBatchManager() {
+    state.queueBatchSelected.clear();
+    $("#desktopQueueBatchDialog")?.close();
+  }
+
+  function renderDesktopQueueBatchDialog(dialog, items, caption) {
+    const active = dialog.open && dialog.contains(document.activeElement) ? document.activeElement : null;
+    const focusState = active ? {
+      itemID: active.matches("[data-desktop-queue-batch-select]") ? active.value : "",
+      itemIndex: active.matches("[data-desktop-queue-batch-select]") ? $$('[data-desktop-queue-batch-select]', dialog).indexOf(active) : -1,
+      action: active.dataset.desktopQueueBatchAction || "",
+      toggleAll: active.matches("[data-desktop-queue-batch-toggle-all]"),
+      close: active.matches("[data-desktop-queue-batch-close]"),
+    } : null;
+    const itemIDs = new Set(items.map((item) => item.id));
+    state.queueBatchSelected = new Set([...state.queueBatchSelected].filter((id) => itemIDs.has(id)));
+    dialog.dataset.queueRevision = String(Number(state.data?.castQueue?.revision) || 0);
+    const rows = items.map((item, index) => {
+      const id = escapeHTML(item.id || "");
+      const source = item.source || hostFromURL(item.url);
+      const meta = [source, desktopQueueAdderMeta(item, source)].filter(Boolean).join(" · ");
+      const checked = state.queueBatchSelected.has(item.id) ? "checked" : "";
+      return `<label class="queue-batch-item"><input type="checkbox" value="${id}" data-desktop-queue-batch-select ${checked}><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span></label>`;
+    }).join("");
+    dialog.innerHTML = `<div class="queue-sheet queue-batch-sheet" role="document" aria-labelledby="desktopQueueBatchDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="desktopQueueBatchDialogTitle">批量管理</strong></span><button type="button" data-desktop-queue-batch-close aria-label="关闭批量管理">关闭</button></div><div class="queue-batch-tools"><p id="desktopQueueBatchHint">选择后一次调整，当前播放不会停止。</p><button type="button" data-desktop-queue-batch-toggle-all>全选</button></div><div class="queue-batch-list" role="group" aria-describedby="desktopQueueBatchHint">${rows}</div><div class="queue-batch-footer"><strong data-desktop-queue-batch-count>已选择 0 条</strong><div class="queue-batch-actions"><button type="button" data-desktop-queue-batch-action="next" disabled>放到接下来</button><button type="button" data-desktop-queue-batch-action="end" disabled>移到队尾</button><button type="button" class="danger" data-desktop-queue-batch-action="remove" disabled>移出队列</button></div></div></div>`;
+    updateDesktopQueueBatchDialog(dialog);
+    if (focusState) {
+      const checkboxes = $$('[data-desktop-queue-batch-select]', dialog);
+      let target = focusState.itemID ? checkboxes.find((checkbox) => checkbox.value === focusState.itemID) : null;
+      if (!target && focusState.itemIndex >= 0) target = checkboxes[Math.min(focusState.itemIndex, checkboxes.length - 1)];
+      if (!target && focusState.action) target = $$('[data-desktop-queue-batch-action]', dialog).find((button) => button.dataset.desktopQueueBatchAction === focusState.action);
+      if (!target && focusState.toggleAll) target = $("[data-desktop-queue-batch-toggle-all]", dialog);
+      if (!target && focusState.close) target = $("[data-desktop-queue-batch-close]", dialog);
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function updateDesktopQueueBatchDialog(dialog) {
+    if (!dialog) return;
+    const selectedCount = state.queueBatchSelected.size;
+    const itemCount = $$("[data-desktop-queue-batch-select]", dialog).length;
+    const count = $("[data-desktop-queue-batch-count]", dialog);
+    if (count) count.textContent = `已选择 ${selectedCount} 条`;
+    const toggleAll = $("[data-desktop-queue-batch-toggle-all]", dialog);
+    if (toggleAll) toggleAll.textContent = selectedCount === itemCount ? "清除选择" : "全选";
+    $$('[data-desktop-queue-batch-action]', dialog).forEach((button) => {
+      button.disabled = selectedCount === 0;
+      button.setAttribute("aria-disabled", String(selectedCount === 0));
+    });
+  }
+
+  function toggleDesktopQueueBatchAll(button) {
+    const dialog = button.closest("#desktopQueueBatchDialog");
+    const checkboxes = $$('[data-desktop-queue-batch-select]', dialog);
+    const shouldSelect = state.queueBatchSelected.size !== checkboxes.length;
+    state.queueBatchSelected = new Set(shouldSelect ? checkboxes.map((checkbox) => checkbox.value) : []);
+    checkboxes.forEach((checkbox) => { checkbox.checked = shouldSelect; });
+    updateDesktopQueueBatchDialog(dialog);
+  }
+
+  async function manageDesktopQueueBatch(button) {
+    const action = button.dataset.desktopQueueBatchAction || "";
+    const items = state.data?.castQueue?.items || [];
+    const ids = items.map((item) => item.id).filter((id) => state.queueBatchSelected.has(id));
+    if (!ids.length) return toast("请至少选择一条待播内容");
+    if (action === "remove" && !window.confirm(`移出选中的 ${ids.length} 条待播内容？\n\n当前正在播放的内容不会停止。`)) return;
+    const dialog = button.closest("#desktopQueueBatchDialog");
+    const controls = $$('button, input', dialog);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/cast/queue/batch", { method: "POST", body: JSON.stringify({ ids, action }) });
+      closeDesktopQueueBatchManager();
+      toast(({ next: `${ids.length} 条已放到接下来`, end: `${ids.length} 条已移到队尾`, remove: `已移出 ${ids.length} 条` })[action] || "队列已更新");
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+      await refresh({ quiet: true });
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function syncOpenDesktopQueueBatchManager(queue = {}) {
+    const dialog = $("#desktopQueueBatchDialog");
+    if (!dialog?.open) return;
+    const revision = Number(queue.revision) || 0;
+    if (revision === (Number(dialog.dataset.queueRevision) || 0)) return;
+    const items = Array.isArray(queue.items) ? queue.items : [];
+    if (!items.length) {
+      closeDesktopQueueBatchManager();
+      toast("待播队列现在为空");
+      return;
+    }
+    const notice = desktopQueueExternalNotice(queue);
+    renderDesktopQueueBatchDialog(dialog, items, notice ? `${notice.actor} 已更新队列` : "队列已经刷新");
+  }
+
   document.addEventListener("click", async (event) => {
     const timerPreset = event.target.closest("[data-desktop-playback-timer-minutes]");
     if (timerPreset) return setDesktopPlaybackTimer(Number(timerPreset.dataset.desktopPlaybackTimerMinutes), timerPreset);
@@ -1115,6 +1230,13 @@
     if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
+    if (event.target.closest("[data-desktop-queue-batch-close]")) return closeDesktopQueueBatchManager();
+    const queueBatchOpen = event.target.closest("[data-desktop-queue-batch-open]");
+    if (queueBatchOpen) return openDesktopQueueBatchManager();
+    const queueBatchToggle = event.target.closest("[data-desktop-queue-batch-toggle-all]");
+    if (queueBatchToggle) return toggleDesktopQueueBatchAll(queueBatchToggle);
+    const queueBatchAction = event.target.closest("[data-desktop-queue-batch-action]");
+    if (queueBatchAction) return manageDesktopQueueBatch(queueBatchAction);
     if (event.target.closest("[data-desktop-queue-dialog-close]")) return $("#desktopQueueManageDialog")?.close();
     if (event.target.closest("[data-desktop-library-dialog-close]")) return $("#desktopLibraryDialog")?.close();
     const libraryMenuButton = event.target.closest("[data-desktop-library-menu]");
@@ -1166,6 +1288,13 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const queueBatchSelect = event.target.closest?.("[data-desktop-queue-batch-select]");
+    if (queueBatchSelect) {
+      if (queueBatchSelect.checked) state.queueBatchSelected.add(queueBatchSelect.value);
+      else state.queueBatchSelected.delete(queueBatchSelect.value);
+      updateDesktopQueueBatchDialog(queueBatchSelect.closest("#desktopQueueBatchDialog"));
+      return;
+    }
     const queuePosition = event.target.closest?.("[data-desktop-queue-position-select]");
     if (queuePosition) {
       const moveButton = queuePosition.closest(".queue-position-control")?.querySelector('[data-desktop-queue-action="position"]');

@@ -129,6 +129,11 @@ type castQueueMoveRequest struct {
 	Index  *int   `json:"index,omitempty"`
 }
 
+type castQueueBatchRequest struct {
+	IDs    []string `json:"ids"`
+	Action string   `json:"action"`
+}
+
 type castQueueUndoRequest struct {
 	Revision uint64 `json:"revision"`
 }
@@ -359,6 +364,31 @@ func (a *App) handleCastQueueMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queue, err := a.moveQueuedCast(req.ID, req.Action, req.Index, actor.Label)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if actor.Token != "" {
+		_ = a.store.TouchDevice(actor.Token)
+	}
+	writeJSON(w, http.StatusOK, queue)
+}
+
+func (a *App) handleCastQueueBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actor, ok := a.authorizeCastWrite(w, r)
+	if !ok {
+		return
+	}
+	var req castQueueBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	queue, err := a.batchQueuedCasts(req.IDs, req.Action, actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1644,6 +1674,73 @@ func (a *App) moveQueuedCast(id string, action string, requestedIndex *int, orig
 	}
 	a.recordCastQueueChangeLocked(beforeQueue, origin, changeAction, firstNonEmpty(item.Title, item.URL), true)
 	a.logEvent("投屏队列项目已移动：%s -> %s", origin, firstNonEmpty(item.Title, item.URL))
+	return a.castQueueResponseLocked(), nil
+}
+
+func (a *App) batchQueuedCasts(ids []string, action string, origin string) (CastQueueResponse, error) {
+	action = strings.ToLower(strings.TrimSpace(action))
+	if action != "next" && action != "end" && action != "remove" {
+		return CastQueueResponse{}, errors.New("批量队列动作无效")
+	}
+	selectedIDs := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return CastQueueResponse{}, errors.New("队列项不能为空")
+		}
+		if _, exists := selectedIDs[id]; exists {
+			return CastQueueResponse{}, errors.New("批量选择包含重复项目")
+		}
+		selectedIDs[id] = struct{}{}
+	}
+	if len(selectedIDs) == 0 {
+		return CastQueueResponse{}, errors.New("请至少选择一条待播内容")
+	}
+
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	selected := make([]CastQueueItem, 0, len(selectedIDs))
+	remaining := make([]CastQueueItem, 0, len(a.castQueue))
+	for _, item := range a.castQueue {
+		if _, ok := selectedIDs[item.ID]; ok {
+			selected = append(selected, item)
+		} else {
+			remaining = append(remaining, item)
+		}
+	}
+	if len(selected) != len(selectedIDs) {
+		return CastQueueResponse{}, errors.New("待播队列已变化，请刷新后重试")
+	}
+
+	beforeQueue := cloneCastQueue(a.castQueue)
+	ordered := remaining
+	switch action {
+	case "next":
+		ordered = append(append(make([]CastQueueItem, 0, len(a.castQueue)), selected...), remaining...)
+	case "end":
+		ordered = append(append(make([]CastQueueItem, 0, len(a.castQueue)), remaining...), selected...)
+	}
+	changed := len(ordered) != len(a.castQueue)
+	if !changed {
+		for index := range ordered {
+			if ordered[index].ID != a.castQueue[index].ID {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return a.castQueueResponseLocked(), nil
+	}
+
+	a.castQueue = ordered
+	actionLabel := map[string]string{
+		"next":   fmt.Sprintf("%d 条设为接下来", len(selected)),
+		"end":    fmt.Sprintf("%d 条移到队尾", len(selected)),
+		"remove": fmt.Sprintf("移出 %d 条", len(selected)),
+	}[action]
+	a.recordCastQueueChangeLocked(beforeQueue, origin, actionLabel, "", true)
+	a.logEvent("投屏队列批量操作：%s -> %s", origin, actionLabel)
 	return a.castQueueResponseLocked(), nil
 }
 

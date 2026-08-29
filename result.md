@@ -2300,3 +2300,42 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 接收器与资源 | TCP 4545 / 46899 正常；SSDP、FCast、mpv、Bonjour 可用；Remote、Desktop、Host 与 Service Worker 均加载 v75。 |
 
 交互取舍、并发语义、真实闭环和下一批候选见 `exp/queue-direct-position-2026-08-30.md`。
+
+## 2026-08-30 队列批量管理、v77 / Desktop 0.1.8
+
+实现内容：
+
+- Remote / Desktop 仅在完整待播队列进入渐进式批量模式；主列表保持精简，弹层内提供原生 checkbox、全选 / 清除选择、完整计数与三项批量动作。
+- `/api/cast/queue/batch` 在单锁内校验并原子执行 `next` / `end` / `remove`；保持服务端当前相对顺序，失败整批回滚，一批只生成一个修订与撤销快照。
+- 另一设备更新时弹层保持打开，失效选择自动移除，新项默认不选中；同步重绘后保留同一控件的键盘 / 读屏焦点。
+- 保持原黑色 + 绿色、原生 disabled、44 / 48px 触控目标与弹层内部滚动，不增加页面、导航或设备抢占。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.8_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过；27 组契约通过，Remote JS 116、Remote CSS 41、Desktop JS 84、Desktop CSS 27；主 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.312s、`internal/app` 2.623s、`internal/control` 0.266s、`internal/store` 0.278s。 |
+| Rust / release | Desktop 0.1.8 的 1 项测试通过，4.26s；release 编译 21.03s。 |
+| 手机批量闭环 | 第 2、5 集一次放到队首且保持相对顺序；Host 删除一个已选项并加入新项后，弹层保持、选择数 2→1、新项未选。 |
+| Desktop 批量闭环 | 第 2、5 集一次移到队尾；反馈、共享操作者与队列顺序正确。 |
+| 原子失败 | 有效 ID + 缺失 ID 返回 HTTP 400；修订 14→14，顺序完全相同。 |
+| 焦点同步 | Remote 聚焦第 6 集、Desktop 聚焦第 7 集时由 Host 加入新内容；两端重绘后焦点与选中状态均保持。 |
+| 响应式 | 375×812 下弹层 358×666px、关闭 52×44px、动作 48px；812×375 下弹层内部滚动且底部动作完全可达；Host 375×812 无横向溢出。 |
+| Tauri / NSIS | 8,240,251 bytes；SHA-256 `222AC979ABB8769A371CECCA65BF7EB793837D1725D93112B430ED3ACE3F6CED`。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.8，23,237,632 bytes；PID 182612，已启动。 |
+| 已安装服务 | PID 199952；14,234,112 bytes，SHA-256 `E32775AAF28E1E1AE7C8CD5EE57C80C3360FF0CDB32D87463C9B22649640FE63`，与打包输入一致。 |
+| 接收器与资源 | TCP 4545 / 46899 正常；DLNA / DIAL SSDP、FCast、mpv、Bonjour 可用；Remote、Desktop、Host 与 Service Worker 均加载 v77。 |
+
+交互取舍、并发语义、真实双设备步骤、尺寸和下一批候选见 `exp/queue-batch-management-2026-08-30.md`。

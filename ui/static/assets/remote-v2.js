@@ -38,6 +38,7 @@
     queueRevisionSeen: 0,
     queueNotice: null,
     queueNoticeTimer: 0,
+    queueBatchSelected: new Set(),
   };
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
   const compactWatchViewport = window.matchMedia("(max-width: 451px) and (max-height: 500px)");
@@ -129,6 +130,7 @@
       showRemote();
       render();
       syncOpenQueueManager(data.castQueue);
+      syncOpenQueueBatchManager(data.castQueue);
       connectWS();
       consumeInitialIntent();
     } catch (error) {
@@ -1036,7 +1038,8 @@
   }
 
   function collectionHTML(title, items, kind) {
-    const headerAction = kind === "queue" && items.length ? `<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button>` : "";
+    const batchAction = kind === "queue" && title === "待播队列" && items.length > 1 ? `<button class="queue-batch-open" type="button" data-queue-batch-open aria-haspopup="dialog" aria-controls="queueBatchDialog">批量</button>` : "";
+    const headerAction = kind === "queue" && items.length ? `<span class="queue-header-actions">${batchAction}<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button></span>` : "";
     const change = kind === "queue" ? queueChangeHTML() : "";
     const list = items.length ? `<div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
@@ -1427,6 +1430,122 @@
     dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="queueDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="queueDialogTitle">${title}</strong></span><button type="button" data-queue-dialog-close aria-label="关闭队列管理">关闭</button></div><p class="queue-sheet-stale" role="status">这条内容已不在待播队列，列表已经刷新。</p></div>`;
   }
 
+  function openQueueBatchManager() {
+    const items = state.data?.castQueue?.items || [];
+    if (items.length < 2) return showToast("至少需要两条待播内容");
+    state.queueBatchSelected = new Set();
+    let dialog = $("#queueBatchDialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "queueBatchDialog";
+      dialog.className = "queue-dialog queue-batch-dialog";
+      document.body.append(dialog);
+    }
+    renderQueueBatchDialog(dialog, items, "待播队列");
+    dialog.showModal();
+  }
+
+  function closeQueueBatchManager() {
+    state.queueBatchSelected.clear();
+    $("#queueBatchDialog")?.close();
+  }
+
+  function renderQueueBatchDialog(dialog, items, caption) {
+    const active = dialog.open && dialog.contains(document.activeElement) ? document.activeElement : null;
+    const focusState = active ? {
+      itemID: active.matches("[data-queue-batch-select]") ? active.value : "",
+      itemIndex: active.matches("[data-queue-batch-select]") ? $$('[data-queue-batch-select]', dialog).indexOf(active) : -1,
+      action: active.dataset.queueBatchAction || "",
+      toggleAll: active.matches("[data-queue-batch-toggle-all]"),
+      close: active.matches("[data-queue-batch-close]"),
+    } : null;
+    const itemIDs = new Set(items.map((item) => item.id));
+    state.queueBatchSelected = new Set([...state.queueBatchSelected].filter((id) => itemIDs.has(id)));
+    dialog.dataset.queueRevision = String(Number(state.data?.castQueue?.revision) || 0);
+    const rows = items.map((item, index) => {
+      const id = escapeHTML(item.id || "");
+      const source = item.source || shortURL(item.url);
+      const meta = [source, queueAdderMeta(item, source)].filter(Boolean).join(" · ");
+      const checked = state.queueBatchSelected.has(item.id) ? "checked" : "";
+      return `<label class="queue-batch-item"><input type="checkbox" value="${id}" data-queue-batch-select ${checked}><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span></label>`;
+    }).join("");
+    dialog.innerHTML = `<div class="queue-sheet queue-batch-sheet" role="document" aria-labelledby="queueBatchDialogTitle"><div class="queue-sheet-head"><span><small>${escapeHTML(caption)}</small><strong id="queueBatchDialogTitle">批量管理</strong></span><button type="button" data-queue-batch-close aria-label="关闭批量管理">关闭</button></div><div class="queue-batch-tools"><p id="queueBatchHint">选择后一次调整，当前播放不会停止。</p><button type="button" data-queue-batch-toggle-all>全选</button></div><div class="queue-batch-list" role="group" aria-describedby="queueBatchHint">${rows}</div><div class="queue-batch-footer"><strong data-queue-batch-count>已选择 0 条</strong><div class="queue-batch-actions"><button type="button" data-queue-batch-action="next" disabled>放到接下来</button><button type="button" data-queue-batch-action="end" disabled>移到队尾</button><button type="button" class="danger" data-queue-batch-action="remove" disabled>移出队列</button></div></div></div>`;
+    updateQueueBatchDialog(dialog);
+    if (focusState) {
+      const checkboxes = $$('[data-queue-batch-select]', dialog);
+      let target = focusState.itemID ? checkboxes.find((checkbox) => checkbox.value === focusState.itemID) : null;
+      if (!target && focusState.itemIndex >= 0) target = checkboxes[Math.min(focusState.itemIndex, checkboxes.length - 1)];
+      if (!target && focusState.action) target = $$('[data-queue-batch-action]', dialog).find((button) => button.dataset.queueBatchAction === focusState.action);
+      if (!target && focusState.toggleAll) target = $("[data-queue-batch-toggle-all]", dialog);
+      if (!target && focusState.close) target = $("[data-queue-batch-close]", dialog);
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function updateQueueBatchDialog(dialog) {
+    if (!dialog) return;
+    const selectedCount = state.queueBatchSelected.size;
+    const itemCount = $$("[data-queue-batch-select]", dialog).length;
+    const count = $("[data-queue-batch-count]", dialog);
+    if (count) count.textContent = `已选择 ${selectedCount} 条`;
+    const toggleAll = $("[data-queue-batch-toggle-all]", dialog);
+    if (toggleAll) toggleAll.textContent = selectedCount === itemCount ? "清除选择" : "全选";
+    $$('[data-queue-batch-action]', dialog).forEach((button) => {
+      button.disabled = selectedCount === 0;
+      button.setAttribute("aria-disabled", String(selectedCount === 0));
+    });
+  }
+
+  function toggleQueueBatchAll(button) {
+    const dialog = button.closest("#queueBatchDialog");
+    const checkboxes = $$('[data-queue-batch-select]', dialog);
+    const shouldSelect = state.queueBatchSelected.size !== checkboxes.length;
+    state.queueBatchSelected = new Set(shouldSelect ? checkboxes.map((checkbox) => checkbox.value) : []);
+    checkboxes.forEach((checkbox) => { checkbox.checked = shouldSelect; });
+    updateQueueBatchDialog(dialog);
+    vibrate();
+  }
+
+  async function manageQueueBatch(button) {
+    const action = button.dataset.queueBatchAction || "";
+    const items = state.data?.castQueue?.items || [];
+    const ids = items.map((item) => item.id).filter((id) => state.queueBatchSelected.has(id));
+    if (!ids.length) return showToast("请至少选择一条待播内容");
+    if (action === "remove" && !window.confirm(`移出选中的 ${ids.length} 条待播内容？\n\n当前正在播放的内容不会停止。`)) return;
+    const dialog = button.closest("#queueBatchDialog");
+    const controls = $$('button, input', dialog);
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    vibrate();
+    try {
+      await request("/api/cast/queue/batch", { method: "POST", body: JSON.stringify({ ids, action }) });
+      closeQueueBatchManager();
+      showToast(({ next: `${ids.length} 条已放到接下来`, end: `${ids.length} 条已移到队尾`, remove: `已移出 ${ids.length} 条` })[action] || "队列已更新");
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+      await bootstrap({ quiet: true });
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function syncOpenQueueBatchManager(queue = {}) {
+    const dialog = $("#queueBatchDialog");
+    if (!dialog?.open) return;
+    const revision = Number(queue.revision) || 0;
+    if (revision === (Number(dialog.dataset.queueRevision) || 0)) return;
+    const items = Array.isArray(queue.items) ? queue.items : [];
+    if (!items.length) {
+      closeQueueBatchManager();
+      showToast("待播队列现在为空");
+      return;
+    }
+    const notice = queueExternalNotice(queue);
+    renderQueueBatchDialog(dialog, items, notice ? `${notice.actor} 已更新队列` : "队列已经刷新");
+  }
+
   function connectWS() {
     if (!state.token || state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) return;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -1680,6 +1799,13 @@
     if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
     const resumeRuleButton = event.target.closest("[data-playback-rule-resume]");
     if (resumeRuleButton) return resumePlaybackRuleForSession(resumeRuleButton.dataset.playbackRuleResume, resumeRuleButton);
+    if (event.target.closest("[data-queue-batch-close]")) return closeQueueBatchManager();
+    const queueBatchOpen = event.target.closest("[data-queue-batch-open]");
+    if (queueBatchOpen) return openQueueBatchManager();
+    const queueBatchToggle = event.target.closest("[data-queue-batch-toggle-all]");
+    if (queueBatchToggle) return toggleQueueBatchAll(queueBatchToggle);
+    const queueBatchAction = event.target.closest("[data-queue-batch-action]");
+    if (queueBatchAction) return manageQueueBatch(queueBatchAction);
     if (event.target.closest("[data-queue-dialog-close]")) return $("#queueManageDialog")?.close();
     if (event.target.closest("[data-library-item-dialog-close]")) return $("#libraryItemDialog")?.close();
     const libraryMenuButton = event.target.closest("[data-library-item-menu]");
@@ -1771,6 +1897,14 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const queueBatchSelect = event.target.closest?.("[data-queue-batch-select]");
+    if (queueBatchSelect) {
+      if (queueBatchSelect.checked) state.queueBatchSelected.add(queueBatchSelect.value);
+      else state.queueBatchSelected.delete(queueBatchSelect.value);
+      updateQueueBatchDialog(queueBatchSelect.closest("#queueBatchDialog"));
+      vibrate();
+      return;
+    }
     const queuePosition = event.target.closest?.("[data-queue-position-select]");
     if (queuePosition) {
       const moveButton = queuePosition.closest(".queue-position-control")?.querySelector('[data-queue-action="position"]');

@@ -1480,6 +1480,95 @@ func TestCastQueueMoveUpdatesOneItemAtomically(t *testing.T) {
 	}
 }
 
+func TestCastQueueBatchUpdatesAtomicallyAndPreservesOrder(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	var queue CastQueueResponse
+	for _, title := range []string{"First", "Second", "Third", "Fourth", "Fifth"} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url": "https://example.com/batch-" + strings.ToLower(title) + ".mp4", "title": title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	ids := make(map[string]string, len(queue.Items))
+	for _, item := range queue.Items {
+		ids[item.Title] = item.ID
+	}
+
+	batch := func(action string, selected ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/batch", map[string]any{"ids": selected, "action": action})
+		if response.Code == http.StatusOK {
+			decodeCastTestJSON(t, response.Body, &queue)
+		}
+		return response
+	}
+	assertOrder := func(want ...string) {
+		t.Helper()
+		got := make([]string, len(queue.Items))
+		for index, item := range queue.Items {
+			got[index] = item.Title
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("queue order=%v want=%v", got, want)
+		}
+	}
+
+	toNext := batch("next", ids["Fourth"], ids["Second"])
+	if toNext.Code != http.StatusOK {
+		t.Fatalf("batch next status=%d body=%s", toNext.Code, toNext.Body.String())
+	}
+	assertOrder("Second", "Fourth", "First", "Third", "Fifth")
+	if queue.LastChange == nil || queue.LastChange.Action != "2 条设为接下来" || !queue.LastChange.UndoAvailable {
+		t.Fatalf("batch next change=%+v", queue.LastChange)
+	}
+
+	toEnd := batch("end", ids["Second"], ids["Fourth"])
+	if toEnd.Code != http.StatusOK {
+		t.Fatalf("batch end status=%d body=%s", toEnd.Code, toEnd.Body.String())
+	}
+	assertOrder("First", "Third", "Fifth", "Second", "Fourth")
+
+	missing := batch("remove", ids["First"], "queue-missing")
+	if missing.Code != http.StatusBadRequest {
+		t.Fatalf("missing batch item status=%d body=%s", missing.Code, missing.Body.String())
+	}
+	assertOrder("First", "Third", "Fifth", "Second", "Fourth")
+
+	removed := batch("remove", ids["Third"], ids["Fifth"])
+	if removed.Code != http.StatusOK {
+		t.Fatalf("batch remove status=%d body=%s", removed.Code, removed.Body.String())
+	}
+	assertOrder("First", "Second", "Fourth")
+	if queue.LastChange == nil || queue.LastChange.Action != "移出 2 条" {
+		t.Fatalf("batch remove change=%+v", queue.LastChange)
+	}
+	removeRevision := queue.Revision
+
+	undo := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": removeRevision})
+	if undo.Code != http.StatusOK {
+		t.Fatalf("undo batch status=%d body=%s", undo.Code, undo.Body.String())
+	}
+	decodeCastTestJSON(t, undo.Body, &queue)
+	assertOrder("First", "Third", "Fifth", "Second", "Fourth")
+
+	for _, sample := range []map[string]any{
+		{"ids": []string{}, "action": "next"},
+		{"ids": []string{ids["First"], ids["First"]}, "action": "next"},
+		{"ids": []string{ids["First"]}, "action": "sideways"},
+	} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/batch", sample)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid batch payload=%v status=%d body=%s", sample, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestCastQueuePositionAddsOrMovesWithoutDuplicates(t *testing.T) {
 	t.Parallel()
 

@@ -235,6 +235,8 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .queue-change strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .queue-change > button { flex: none; min-width: 58px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--primary); color: var(--primary-ink); font-weight: 800; }
 .queue-change.is-external { border-color: rgba(50,213,131,.48); background: rgba(50,213,131,.12); }
+.queue-header-actions { display: flex; align-items: center; gap: 4px; }
+.queue-batch-open { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(50,213,131,.1); color: var(--primary); font-weight: 750; }
 .queue-clear { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 700; }
 .queue-dialog { width: min(460px,calc(100% - 40px)); max-width: none; margin: auto; padding: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px rgba(0,0,0,.54); }
 .queue-dialog::backdrop { background: rgba(0,0,0,.62); backdrop-filter: blur(3px); }
@@ -252,6 +254,28 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .queue-position-control select { padding: 0 10px; background: var(--surface-2); color: var(--text); color-scheme: dark; }
 .queue-position-control > button { padding: 0 10px; background: var(--primary); color: var(--primary-ink); }
 .queue-position-control select:disabled, .queue-position-control > button:disabled { opacity: .34; }
+.queue-batch-dialog { overflow: hidden; }
+.queue-batch-sheet { max-height: min(82dvh,720px); display: grid; grid-template-rows: auto auto minmax(0,1fr) auto; }
+.queue-batch-tools { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.queue-batch-tools p { min-width: 0; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.queue-batch-tools button { flex: none; min-width: 64px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--primary); font-weight: 750; }
+.queue-batch-list { min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-2); }
+.queue-batch-item { min-width: 0; min-height: 62px; padding: 8px 11px; display: grid; grid-template-columns: 22px 28px minmax(0,1fr); align-items: center; gap: 8px; cursor: pointer; }
+.queue-batch-item + .queue-batch-item { border-top: 1px solid var(--border); }
+.queue-batch-item:has(input:checked) { background: rgba(50,213,131,.085); }
+.queue-batch-item input { width: 20px; height: 20px; margin: 0; accent-color: var(--primary); }
+.queue-batch-item .list-index { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.queue-batch-item .list-copy { min-width: 0; display: grid; gap: 3px; }
+.queue-batch-item strong, .queue-batch-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-batch-item strong { font-size: 14px; }
+.queue-batch-item small { color: var(--muted); font-size: 11px; }
+.queue-batch-footer { padding-top: 12px; display: grid; gap: 8px; }
+.queue-batch-footer > strong { color: var(--muted); font-size: 12px; }
+.queue-batch-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.queue-batch-actions button { min-height: 48px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 750; }
+.queue-batch-actions button:first-child { background: var(--primary); color: var(--primary-ink); }
+.queue-batch-actions button.danger { background: rgba(255,69,58,.1); color: var(--red); }
+.queue-batch-actions button:disabled { opacity: .34; }
 .queue-sheet-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .queue-sheet-actions button { min-height: 52px; padding: 0 12px; border: 0; border-radius: 11px; background: var(--surface-2); font-weight: 750; }
 .queue-sheet-actions button.primary { background: var(--primary); color: var(--primary-ink); }
