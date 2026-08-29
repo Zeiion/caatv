@@ -988,13 +988,19 @@
     const change = kind === "queue" ? queueChangeHTML() : "";
     const list = items.length ? `<div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
-      const meta = [item.source || shortURL(item.url), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
+      const source = item.source || shortURL(item.url);
+      const meta = [source, kind === "queue" ? queueAdderMeta(item, source) : "", resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
       const actions = kind === "queue"
         ? queueActionsHTML(item, index, items.length)
         : libraryItemActionsHTML(item, kind, resume);
       return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
     }).join("")}</div>` : `<div class="empty-state compact">待播队列现在为空</div>`;
     return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div>${change}${list}</section>`;
+  }
+
+  function queueAdderMeta(item = {}, source = "") {
+    const actor = String(item.addedBy || "").trim();
+    return actor && actor !== String(source || "").trim() ? `${actor} 添加` : "";
   }
 
   function queueChangeHTML() {

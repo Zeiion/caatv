@@ -2181,3 +2181,44 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 接收器与资源 | SSDP、FCast、mpv、Bonjour 发现均可用；Remote、Desktop、Host 与 Service Worker 均加载 v70；安装态修订 0 撤销返回预期 409。 |
 
 并发不变量、实测尺寸和下一批功能候选见 `exp/shared-queue-undo-2026-08-30.md`。
+
+## 2026-08-30 多设备队列添加者溯源、v71 / Desktop 0.1.5
+
+实现内容：
+
+- 待播条目新增持久化 `addedBy`；另一台手机调整相同内容的位置时保留原添加者，最近操作者继续由共享 `lastChange` 独立记录。
+- 本机写请求区分 Desktop 与 Host Web；带 token 的 localhost 请求必须先通过设备校验，避免非法 token 借本机信任降级。
+- Remote、Desktop 在原元信息行显示“来源 · 设备名 添加”；Host Web 在最近队列操作旁显示总数与前三条摘要，没有新增页面、设备锁或常驻操作。
+- 长标题、长设备名使用可访问的完整文本与视觉单行省略，操作按钮保持固定尺寸；继续沿用黑色 + 绿色设计系统。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestCastQueue(TracksOriginalAdder|Position|Undo)' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.5_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 队列添加者定向回归 | 4 项通过，0.140s；覆盖原添加者保留、最新操作者、本机 Host Web 身份和 localhost 非法 token 拒绝。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.340s、`internal/app` 2.226s、`internal/control` 0.243s、`internal/store` 0.276s。 |
+| CSS 与前端契约 | Tailwind 构建通过；27 组契约通过，Remote JS 106、Remote CSS 36、Desktop JS 74、Desktop CSS 22、Host JS 42、Host HTML 8、Host CSS 源 9；主 JavaScript 语法通过。 |
+| Rust / release | `cargo test` 1 项通过；release 20.78s。 |
+| Remote 375×812 / 667×375 | 无横向溢出；长标题与长设备名真实省略，横屏撤销入口保持可见。 |
+| Desktop 1280×720 / 375×812 | 无横向溢出；三条来源与添加者可访问文本正确，窄窗长设备名真实省略。 |
+| Host Web 1280×720 / 375×812 | 显示总数和前三条；手机宽度预览 340.4px、行宽 314.8px，无横向溢出。 |
+| 浏览器控制台 | Remote、Desktop、Host Web 均为 0 warning / error。 |
+| Tauri / NSIS | 0.1.5；8,231,680 bytes；SHA-256 `20064928FC5D05726143438E51D74BF7551FAD88A2433A4F13D059ED58D38C20`。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.5，23,185,408 bytes；PID 187508，已启动。 |
+| 已安装服务 | PID 189956；14,181,888 bytes，SHA-256 `14737A0EE5E63EA0D020848846D69AE6FF6E70B07ABEF16AB86010EDC650829F`，与打包输入一致；TCP 4545 / 46899 正常监听。 |
+| 接收器与资源 | SSDP、FCast、mpv、Bonjour 均可用；Remote、Desktop、Host 与 Service Worker 均加载 v71。 |
+
+数据语义、UX 取舍、实测尺寸和下一批候选见 `exp/queue-attribution-2026-08-30.md`。

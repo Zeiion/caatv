@@ -66,6 +66,7 @@ type CastQueueItem struct {
 	URL               string    `json:"url"`
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
+	AddedBy           string    `json:"addedBy,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
@@ -722,8 +723,18 @@ func (a *App) handleCastCompatibilityAnnounce(w http.ResponseWriter, r *http.Req
 }
 
 func (a *App) authorizeCastWrite(w http.ResponseWriter, r *http.Request) (castActor, bool) {
+	if tokenFromRequest(r) != "" {
+		device, ok := a.requirePairedDevice(w, r)
+		if !ok {
+			return castActor{}, false
+		}
+		if !a.assertControllable(w, device.Token) {
+			return castActor{}, false
+		}
+		return castActor{Label: device.Label, Token: device.Token}, true
+	}
 	if isHostLocalRequest(r) {
-		return castActor{Label: "桌面端", Local: true}, true
+		return castActor{Label: localCastActorLabel(r), Local: true}, true
 	}
 	device, ok := a.requirePairedDevice(w, r)
 	if !ok {
@@ -733,6 +744,17 @@ func (a *App) authorizeCastWrite(w http.ResponseWriter, r *http.Request) (castAc
 		return castActor{}, false
 	}
 	return castActor{Label: device.Label, Token: device.Token}, true
+}
+
+func localCastActorLabel(r *http.Request) string {
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("X-CAATV-Client"))) {
+	case "host":
+		return "Host Web"
+	case "desktop":
+		return "桌面端"
+	default:
+		return "桌面端"
+	}
 }
 
 func (a *App) allowCastRead(r *http.Request) bool {
@@ -1417,6 +1439,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		URL:               prepared.URL,
 		Title:             prepared.Title,
 		Source:            prepared.Source,
+		AddedBy:           normalizedCastActorLabel(origin),
 		Mode:              prepared.Mode,
 		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
@@ -1434,6 +1457,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 			}
 			item.ID = queued.ID
 			item.AddedAt = queued.AddedAt
+			item.AddedBy = firstNonEmpty(strings.TrimSpace(queued.AddedBy), item.AddedBy)
 			a.castQueue = append(a.castQueue[:index], a.castQueue[index+1:]...)
 			if requestedPosition == "next" {
 				a.castQueue = append([]CastQueueItem{item}, a.castQueue...)
@@ -1731,7 +1755,7 @@ func (a *App) recordCastQueueChangeLocked(before []CastQueueItem, origin string,
 	a.castQueueRevision++
 	a.castQueueLastChange = &CastQueueChange{
 		Revision:  a.castQueueRevision,
-		Actor:     firstNonEmpty(strings.TrimSpace(origin), "电脑"),
+		Actor:     normalizedCastActorLabel(origin),
 		Action:    strings.TrimSpace(action),
 		ItemTitle: strings.TrimSpace(itemTitle),
 		ChangedAt: time.Now(),
@@ -1761,13 +1785,17 @@ func (a *App) undoCastQueue(revision uint64, origin string) (CastQueueResponse, 
 	a.castQueueRevision++
 	a.castQueueLastChange = &CastQueueChange{
 		Revision:  a.castQueueRevision,
-		Actor:     firstNonEmpty(strings.TrimSpace(origin), "电脑"),
+		Actor:     normalizedCastActorLabel(origin),
 		Action:    "撤销上一步",
 		ItemTitle: firstNonEmpty(undoneTitle, undoneAction),
 		ChangedAt: time.Now(),
 	}
 	a.logEvent("投屏队列操作已撤销：%s -> %s", origin, undoneAction)
 	return a.castQueueResponseLocked(), nil
+}
+
+func normalizedCastActorLabel(origin string) string {
+	return firstNonEmpty(strings.TrimSpace(origin), "电脑")
 }
 
 func cloneCastQueueChange(change *CastQueueChange) *CastQueueChange {

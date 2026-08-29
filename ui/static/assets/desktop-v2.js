@@ -420,6 +420,7 @@
 
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
+    headers.set("X-CAATV-Client", "desktop");
     if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(path, { ...options, headers, cache: "no-store" });
     const type = response.headers.get("content-type") || "";
@@ -687,9 +688,15 @@
 
   function rowHTML(item, index, kind, total = 0) {
     const resume = resumePoint(item);
-    const meta = [item.source || hostFromURL(item.url), resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
+    const source = item.source || hostFromURL(item.url);
+    const meta = [source, kind === "queue" ? desktopQueueAdderMeta(item, source) : "", resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
     const actions = kind === "queue" ? desktopQueueActionsHTML(item, index, total) : desktopLibraryActionsHTML(item, kind, resume);
     return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
+  }
+
+  function desktopQueueAdderMeta(item = {}, source = "") {
+    const actor = String(item.addedBy || "").trim();
+    return actor && actor !== String(source || "").trim() ? `${actor} 添加` : "";
   }
 
   function resumePoint(item = {}) {

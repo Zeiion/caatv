@@ -97,6 +97,9 @@ function cacheHostUI() {
   hostUI.queueChange = document.getElementById("hostQueueChange");
   hostUI.queueChangeSummary = document.getElementById("hostQueueChangeSummary");
   hostUI.queueUndoButton = document.getElementById("hostQueueUndoButton");
+  hostUI.queuePreview = document.getElementById("hostQueuePreview");
+  hostUI.queuePreviewCount = document.getElementById("hostQueuePreviewCount");
+  hostUI.queuePreviewList = document.getElementById("hostQueuePreviewList");
   hostUI.eventList = document.getElementById("eventList");
   hostUI.logStatus = document.getElementById("hostLogStatus");
   hostUI.logRefreshButton = document.getElementById("hostLogRefreshButton");
@@ -845,6 +848,7 @@ function hostCompatibilityRouteLines(routes = []) {
 }
 
 function renderHostQueueChange(queue = {}) {
+  renderHostQueuePreview(queue);
   const change = queue?.lastChange;
   if (!hostUI.queueChange || !hostUI.queueChangeSummary || !hostUI.queueUndoButton) {
     return;
@@ -859,6 +863,38 @@ function renderHostQueueChange(queue = {}) {
   hostUI.queueChangeSummary.textContent = [change.actor || "电脑", change.action || "已更新", change.itemTitle || ""].filter(Boolean).join(" · ");
   hostUI.queueUndoButton.hidden = !change.undoAvailable;
   hostUI.queueUndoButton.dataset.revision = String(Number(change.revision) || Number(queue.revision) || 0);
+}
+
+function renderHostQueuePreview(queue = {}) {
+  if (!hostUI.queuePreview || !hostUI.queuePreviewCount || !hostUI.queuePreviewList) {
+    return;
+  }
+  const items = Array.isArray(queue?.items) ? queue.items : [];
+  hostUI.queuePreview.classList.toggle("hidden", items.length === 0);
+  hostUI.queuePreviewCount.textContent = items.length ? `${items.length} 条` : "";
+  hostUI.queuePreviewList.replaceChildren(...items.slice(0, 3).map((item, index) => {
+    const row = document.createElement("li");
+    const order = document.createElement("span");
+    order.textContent = String(index + 1).padStart(2, "0");
+    const copy = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = item.title || hostQueueURLLabel(item.url);
+    const meta = document.createElement("small");
+    const source = item.source || hostQueueURLLabel(item.url);
+    const actor = String(item.addedBy || "").trim();
+    meta.textContent = [source, actor && actor !== source ? `${actor} 添加` : ""].filter(Boolean).join(" · ");
+    copy.append(title, meta);
+    row.append(order, copy);
+    return row;
+  }));
+}
+
+function hostQueueURLLabel(value) {
+  try {
+    return new URL(value).hostname.replace(/^www\./, "");
+  } catch {
+    return String(value || "未知来源");
+  }
 }
 
 async function undoHostQueueChange() {
@@ -3705,7 +3741,7 @@ function formatFileSize(size) {
 }
 
 async function hostRequest(path, { method = "GET", body } = {}) {
-  const headers = { Accept: "application/json" };
+  const headers = { Accept: "application/json", "X-CAATV-Client": "host" };
   let payload;
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";

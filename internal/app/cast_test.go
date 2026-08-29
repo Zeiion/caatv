@@ -1534,6 +1534,69 @@ func TestCastQueuePositionAddsOrMovesWithoutDuplicates(t *testing.T) {
 	}
 }
 
+func TestCastQueueTracksOriginalAdderAcrossDevices(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	alice, err := application.store.PairDevice("Alice 手机")
+	if err != nil {
+		t.Fatalf("pair Alice: %v", err)
+	}
+	bob, err := application.store.PairDevice("Bob 平板")
+	if err != nil {
+		t.Fatalf("pair Bob: %v", err)
+	}
+
+	first := doJSONTestRequest(t, handler, http.MethodPost, "/api/cast/queue", alice.Token, map[string]any{
+		"url": "https://example.com/shared.mp4", "title": "Shared",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("Alice queue status=%d body=%s", first.Code, first.Body.String())
+	}
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, first.Body, &queue)
+	if len(queue.Items) != 1 || queue.Items[0].AddedBy != "Alice 手机" || queue.LastChange == nil || queue.LastChange.Actor != "Alice 手机" {
+		t.Fatalf("Alice attribution queue=%+v change=%+v", queue.Items, queue.LastChange)
+	}
+
+	reposition := doJSONTestRequest(t, handler, http.MethodPost, "/api/cast/queue", bob.Token, map[string]any{
+		"url": "https://example.com/shared.mp4", "title": "Shared", "queuePosition": "next",
+	})
+	if reposition.Code != http.StatusOK {
+		t.Fatalf("Bob reposition status=%d body=%s", reposition.Code, reposition.Body.String())
+	}
+	decodeCastTestJSON(t, reposition.Body, &queue)
+	if len(queue.Items) != 1 || queue.Items[0].AddedBy != "Alice 手机" || queue.LastChange == nil || queue.LastChange.Actor != "Bob 平板" {
+		t.Fatalf("reposition should preserve original adder: queue=%+v change=%+v", queue.Items, queue.LastChange)
+	}
+
+	payload, err := json.Marshal(map[string]any{"url": "https://example.com/host.mp4", "title": "Host Item"})
+	if err != nil {
+		t.Fatalf("marshal host item: %v", err)
+	}
+	hostRequest := httptest.NewRequest(http.MethodPost, "/api/cast/queue", bytes.NewReader(payload))
+	hostRequest.RemoteAddr = "127.0.0.1:12345"
+	hostRequest.Header.Set("Content-Type", "application/json")
+	hostRequest.Header.Set("X-CAATV-Client", "host")
+	hostResponse := httptest.NewRecorder()
+	handler.ServeHTTP(hostResponse, hostRequest)
+	if hostResponse.Code != http.StatusOK {
+		t.Fatalf("Host queue status=%d body=%s", hostResponse.Code, hostResponse.Body.String())
+	}
+	decodeCastTestJSON(t, hostResponse.Body, &queue)
+	if len(queue.Items) != 2 || queue.Items[1].AddedBy != "Host Web" || queue.LastChange == nil || queue.LastChange.Actor != "Host Web" {
+		t.Fatalf("Host attribution queue=%+v change=%+v", queue.Items, queue.LastChange)
+	}
+
+	invalid := doJSONTestRequest(t, handler, http.MethodPost, "/api/cast/queue", "invalid-token", map[string]any{
+		"url": "https://example.com/invalid.mp4", "title": "Invalid",
+	})
+	if invalid.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid local token status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+}
+
 func TestCastQueueUndoRestoresOnlyLatestSharedMutation(t *testing.T) {
 	t.Parallel()
 
