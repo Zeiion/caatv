@@ -185,6 +185,14 @@ includes("ui/static/assets/remote-v2.js", [
   "data-playback-timer-minutes",
   "data-playback-timer-end",
   "data-playback-timer-cancel",
+  "function resumePoint",
+  "data-cast-position",
+  "data-cast-start-time",
+  "gestureMaxPointers === 2",
+  'button: "right"',
+  "function handleShakeLocate",
+  'action: "locate"',
+  "data-cast-value",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -214,6 +222,10 @@ includes("ui/static/assets/remote-v2.css", [
   ".playback-timer-popover",
   ".playback-timer-presets",
   ".playback-timer-presets.supports-end",
+  "--primary: #32d583",
+  ".cast-timeline",
+  ".native-player-actions",
+  ".list-actions",
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
@@ -223,8 +235,8 @@ includes("ui/static/index.html", [
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
-  'remote-v2.css?v=65',
-  'remote-v2.js?v=65',
+  'remote-v2.css?v=67',
+  'remote-v2.js?v=67',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -278,6 +290,11 @@ includes("ui/static/assets/desktop-v2.js", [
   'action: "schedule_end"',
   "data-desktop-playback-timer-minutes",
   "data-desktop-playback-timer-end",
+  "function resumePoint",
+  "data-desktop-cast-position",
+  "data-cast-start-time",
+  "desktop-native-actions",
+  'data-desktop-action="video_seek"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -315,7 +332,7 @@ includes("ui/static/assets/host.js", [
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
-  "--primary: #0a84ff",
+  "--primary: #32d583",
   ".desktop-video-card",
   ".desktop-audio-route-row",
   ".desktop-task-row",
@@ -329,14 +346,17 @@ includes("ui/static/assets/desktop-v2.css", [
   ".playback-timer-presets",
   ".playback-timer-presets.supports-end",
   "@media (prefers-reduced-motion: reduce)",
+  ".desktop-cast-timeline",
+  ".desktop-native-actions",
+  ".list-actions",
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
   'id="desktopPlaybackTimerButton"',
   'id="desktopPlaybackTimerPopover"',
   'data-view="settings" aria-label="设置"',
-  'desktop-v2.css?v=65',
-  'desktop-v2.js?v=65',
+  'desktop-v2.css?v=67',
+  'desktop-v2.js?v=67',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -366,13 +386,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v65',
-  'remote-v2.css?v=65',
-  'remote-v2.js?v=65',
-  'app.css?v=65',
-  'host.js?v=65',
-  'desktop-v2.css?v=65',
-  'desktop-v2.js?v=65',
+  'caatv-shell-v67',
+  'remote-v2.css?v=67',
+  'remote-v2.js?v=67',
+  'app.css?v=67',
+  'host.js?v=67',
+  'desktop-v2.css?v=67',
+  'desktop-v2.js?v=67',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

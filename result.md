@@ -2024,3 +2024,40 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 安装版资源 / 视觉 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部为 v65；Desktop body 为 `rgb(11, 11, 12)`、主题色 `#0b0b0c`、无横向溢出，浏览器控制台 0 warning / error |
 
 能力边界、交互语义、队列状态机和后续候选见 `exp/end-of-content-hold-2026-08-30.md`。
+
+## 2026-08-30 原生当前播放、内容续播、手机手势与 v67 / Desktop 0.1.1
+
+实现内容：
+
+- 将 DLNA、FCast、手机链接和本地文件统一呈现为“电脑播放器”，直接控制 mpv：播放 / 暂停、上一集 / 下一集、快退 / 快进 10 秒和 30 秒、精确时间轴、1× / 1.5×、播放器全屏和停止。Bilibili 浏览器助手同步补齐 30 秒精确跳转，网页和原生投屏不再混淆。
+- 最近播放与收藏增加内容级续播点。有限媒体播放满 30 秒后可“继续 12:34”，少于 60 秒、距结尾 30 秒以内、达到 95% 或自然播放完成时不保留；暂停、停止、精确跳转、切换内容和退出强制落盘。
+- 手机触摸板支持二指轻点右键，二指移动仍是滚轮；“摇晃找鼠标”必须由用户显式授权，1100ms 内三次左右交替触发六段光标摆动并回到原位，2600ms 内防重复。
+- Remote 与 Desktop 恢复并统一为 `#0B0B0C` 黑色和 `#32D583` 绿色主色；新增控件至少 44px，手机竖屏 / 横屏和桌面窄窗均无横向溢出。
+- 桌面发行版本升级到 0.1.1。复现出 0.1.0 同版本 per-machine NSIS 只更新卸载器、未覆盖主程序的问题；0.1.1 安装后主程序、内置 sidecar 和 v67 静态资源均正确替换。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.1_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 最终通过；`cmd/caatv-server` 0.334s、`internal/app` 2.436s、`internal/control` 0.224s、`internal/store` 0.260s；覆盖续播持久化 / 完成清理 / 收藏继承、真实接收器续播和摇晃找鼠标六段移动 |
+| CSS 与前端契约 | Tailwind 构建通过；26 组契约通过，Remote 89、Remote CSS 31、Desktop 56、Desktop CSS 18，三份主 JavaScript 语法通过，资源版本为 v67 |
+| Remote 375×812 | body `rgb(11, 11, 12)`、主色 `#32d583`；进度与原生控制 44px，无横向溢出；历史显示“已看到 12:34”，从头 / 继续均为 52×44px |
+| 真实续播闭环 | 点击“继续”后 `/api/cast/status.positionSeconds` 为 754，mpv 从保存位置装载；从头仍显式传 `startTime=0` |
+| Desktop 1280×720 | 电脑播放器、±10 / ±30、选集、倍速、精确进度和全屏同时可见，按钮 44px，黑绿主题且无横向溢出 |
+| Desktop 375×812 / 812×375 | 窄屏卡片 326px、22px 内边距、主传输按钮 48 / 56px；竖屏和横屏文档宽度均不超过视口 |
+| Tauri / NSIS | Rust release 23.19s；0.1.1 NSIS 8,209,161 bytes，SHA-256 `064C79B136301204088E33CBAB5441D5DF9A5CB55B9C74D8BE2BBFE9918361FC` |
+| 已安装桌面壳 | FileVersion 0.1.1，23,107,072 bytes；正式 PID 175480，主窗口正常响应 |
+| 已安装服务 | sidecar PID 172924；14,103,552 bytes，SHA-256 `3A9A283786CB274C3989CBC82D3718E96268723B9CF43893F5DB9AF636249294`，与最终打包输入一致；TCP 4545 / 46899 正常监听 |
+| 接收器能力 | Windows 执行器；SSDP、Bonjour、FCast v3 和 mpv 均可用；`/remote`、`/desktop` 与 Service Worker 均确认加载 v67 |
+
+设计语义、续播状态规则、手势阈值和后续候选见 `exp/native-now-playing-resume-gestures-2026-08-30.md`。

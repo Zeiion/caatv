@@ -50,3 +50,22 @@ func TestPointerActionEndpointRejectsUnknownPointerAction(t *testing.T) {
 	}
 	executor.assertCalls(t, nil)
 }
+
+func TestPointerActionEndpointLocatesCursorWithHorizontalShake(t *testing.T) {
+	t.Parallel()
+
+	executor := &recordingExecutor{}
+	application := newMacroTestApp(t, executor)
+	handler := application.Routes()
+	device, err := application.store.PairDevice("Sofa Phone")
+	if err != nil {
+		t.Fatalf("pair device: %v", err)
+	}
+	rec := doJSONTestRequest(t, handler, http.MethodPost, "/api/action", device.Token, map[string]any{
+		"type": "pointer", "action": "locate",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("locate status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	executor.assertCalls(t, []string{"move", "move", "move", "move", "move", "move"})
+}

@@ -141,6 +141,49 @@ func TestCastReceiverHeartbeatAndStaleStatus(t *testing.T) {
 	}
 }
 
+func TestCastReceiverPersistsResumePointAndSavedReplayUsesIt(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/bilibili-episode.mp4", "title": "B站测试视频", "mode": "media",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	update := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": status.ID, "status": "paused", "positionSeconds": 125.8, "durationSeconds": 1800,
+	})
+	if update.Code != http.StatusOK {
+		t.Fatalf("update status=%d body=%s", update.Code, update.Body.String())
+	}
+	history := application.store.CastHistory()
+	if len(history) != 1 || history[0].ResumeSeconds != 125 || history[0].DurationSeconds != 1800 {
+		t.Fatalf("resume point not persisted: %+v", history)
+	}
+	replay := castRequestFromHistory(history[0])
+	prepared, err := prepareCastStart(replay, "最近投屏")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.StartTime != 125 {
+		t.Fatalf("saved replay start=%v", prepared.StartTime)
+	}
+
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": status.ID, "status": "ended", "positionSeconds": 1800, "durationSeconds": 1800,
+	})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("ended status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	if got := application.store.CastHistory()[0].ResumeSeconds; got != 0 {
+		t.Fatalf("completed resume point=%v", got)
+	}
+}
+
 func TestDLNACommonQueryActions(t *testing.T) {
 	t.Parallel()
 

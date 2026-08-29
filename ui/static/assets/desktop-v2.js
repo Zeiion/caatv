@@ -535,11 +535,18 @@
   function foregroundVideoHTML() {
     const video = foregroundVideoInfo();
     if (!video) return "";
+    const foregroundPlayer = browserPlayerForForegroundVideo();
+    const playerPosition = Number(foregroundPlayer?.player?.positionSeconds) || 0;
+    const playerDuration = Number(foregroundPlayer?.player?.durationSeconds) || 0;
+    const playerTarget = escapeHTML(foregroundPlayer?.source?.pageId || "");
     const common = `
       <button data-desktop-action-type="video" data-desktop-action="video_seek_back">快退 10 秒</button>
       <button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space">播放 / 暂停</button>
       <button data-desktop-action-type="video" data-desktop-action="video_seek_forward">快进 10 秒</button>
       <button data-desktop-action-type="video" data-desktop-action="video_player_fullscreen">播放器全屏</button>`;
+    const precise = foregroundPlayer ? `
+      <button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-target-id="${playerTarget}" data-desktop-value="${Math.max(0, playerPosition - 30)}">快退 30 秒</button>
+      <button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-target-id="${playerTarget}" data-desktop-value="${playerDuration ? Math.min(playerDuration, playerPosition + 30) : playerPosition + 30}">快进 30 秒</button>` : "";
     const bilibili = video.bilibili ? `
       <button data-desktop-action-type="video" data-desktop-action="video_danmaku_toggle">弹幕</button>
       <button data-desktop-action-type="video" data-desktop-action="video_prev_episode">上一集</button>
@@ -549,7 +556,7 @@
     const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
       return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
     }).join("");
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>由当前前台窗口控制</span></div><div class="desktop-video-actions">${common}${precise}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
   }
 
   function mediaSessionsHTML() {
@@ -632,10 +639,12 @@
       const rate = Math.max(.25, Math.min(4, Number(source.player?.playbackRate) || 1));
       const meta = [browserSourceSite(source), `${Number(rate.toFixed(2))}×`, source.player?.captionsAvailable ? `字幕${source.player.captionsEnabled ? "开" : "关"}` : "", source.player?.qualityLabel || ""].filter(Boolean).join(" · ");
       const target = escapeHTML(source.pageId);
+      const position = Number(source.player?.positionSeconds) || 0;
+      const duration = Number(source.player?.durationSeconds) || 0;
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -651,19 +660,19 @@
     return `
       <div class="playing-layout">
         <article class="now-card">
-          <div class="playing-source"><span></span>${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
+          <div class="playing-source"><span></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2>${escapeHTML(cast.title || "未命名内容")}</h2>
-          <div class="playing-meta">${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
+          <div class="playing-meta">${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
           ${audioSelector}
-          <div class="progress"><span style="width:${progress}%"></span></div>
-          <div class="time-row"><span>${time(position)}</span><span>${duration ? time(duration) : "直播 / 未知"}</span></div>
+          ${duration ? `<label class="desktop-cast-timeline"><span><output data-desktop-cast-position-output>${time(position)} / ${time(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-desktop-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${time(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
-            <button class="media-control" data-cast-control="previous" title="上一条">↶</button>
-            <button class="media-control" data-cast-control="seek_back" title="后退">−10</button>
-            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "▶" : "Ⅱ"}</button>
-            <button class="media-control" data-cast-control="seek_forward" title="快进">+10</button>
-            <button class="media-control" data-cast-control="queue_next" title="下一条">→</button>
+            <button class="media-control" data-cast-control="previous" title="上一集" aria-label="上一集">↶</button>
+            <button class="media-control" data-cast-control="seek_back" title="快退 10 秒" aria-label="快退 10 秒">−10</button>
+            <button class="media-control main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${paused ? "播放" : "暂停"}">${paused ? "▶" : "Ⅱ"}</button>
+            <button class="media-control" data-cast-control="seek_forward" title="快进 10 秒" aria-label="快进 10 秒">+10</button>
+            <button class="media-control" data-cast-control="queue_next" title="下一集" aria-label="下一集">→</button>
           </div>
+          <div class="desktop-native-actions" aria-label="电脑播放器选项"><button data-cast-control="previous">上一集</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button class="primary-native-action" data-cast-control="fullscreen">播放器全屏</button></div>
         </article>
         <aside class="side-stack">
           <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
@@ -677,7 +686,19 @@
   }
 
   function rowHTML(item, index, kind) {
-    return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(item.source || hostFromURL(item.url))}</small></span><button class="list-button" data-library-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}">${kind === "queue" ? "播放" : "再播"}</button></article>`;
+    const resume = resumePoint(item);
+    const meta = [item.source || hostFromURL(item.url), resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
+    const attrs = `data-library-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
+    const actions = kind === "queue" ? `<button class="list-button" ${attrs}>播放</button>` : resume
+      ? `<span class="list-actions"><button class="list-button" ${attrs} data-cast-start-time="0">从头</button><button class="list-button primary" ${attrs} data-cast-start-time="${resume}">继续</button></span>`
+      : `<button class="list-button" ${attrs}>再播</button>`;
+    return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
+  }
+
+  function resumePoint(item = {}) {
+    const resume = Number(item.resumeSeconds) || 0;
+    const duration = Number(item.durationSeconds) || 0;
+    return duration >= 60 && resume >= 30 && duration - resume > 30 && resume / duration < .95 ? Math.floor(resume) : 0;
   }
 
   function libraryHTML() {
@@ -791,11 +812,21 @@
     }
   }
 
-  async function castControl(action) {
+  async function castControl(action, value = 0, button = null) {
+    if (button) {
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+    }
     try {
-      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
+      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action, value }) });
       await refresh({ quiet: true });
     } catch (error) { toast(error.message); }
+    finally {
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
+    }
   }
 
   function libraryItem(kind, id, url) {
@@ -804,17 +835,26 @@
   }
 
   async function playLibrary(button) {
+    const controls = button.closest(".list-actions") ? [...button.closest(".list-actions").querySelectorAll("button")] : [button];
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
     try {
       if (button.dataset.libraryKind === "queue") {
         await request("/api/cast/queue/play", { method: "POST", body: JSON.stringify({ id: button.dataset.itemId }) });
       } else {
         const item = libraryItem(button.dataset.libraryKind, button.dataset.itemId, button.dataset.itemUrl);
         if (!item) throw new Error("播放记录已不存在");
-        await request("/api/cast/start", { method: "POST", body: JSON.stringify(item) });
+        const payload = { ...item, startTime: Number(item.resumeSeconds) || 0 };
+        if (button.dataset.castStartTime !== undefined) payload.startTime = Number(button.dataset.castStartTime) || 0;
+        await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
       }
       await refresh({ quiet: true });
       setView("playing");
     } catch (error) { toast(error.message); }
+    finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
   }
 
   document.addEventListener("click", async (event) => {
@@ -843,7 +883,7 @@
     const actionButton = event.target.closest("[data-host-action]");
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
-    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId, 0, desktopActionButton);
+    if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId, Number(desktopActionButton.dataset.desktopValue) || 0, desktopActionButton);
     const applicationButton = event.target.closest("[data-desktop-application-action]");
     if (applicationButton) return controlDesktopApplication(applicationButton);
     const deleteRuleButton = event.target.closest("[data-desktop-playback-rule-delete]");
@@ -851,7 +891,7 @@
     const resumeRuleButton = event.target.closest("[data-desktop-playback-rule-resume]");
     if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
     const castButton = event.target.closest("[data-cast-control]");
-    if (castButton) return castControl(castButton.dataset.castControl);
+    if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
     const itemButton = event.target.closest("[data-library-kind]");
     if (itemButton) return playLibrary(itemButton);
     if (event.target.closest("[data-save-favorite]")) {
@@ -872,6 +912,12 @@
   });
 
   document.addEventListener("input", (event) => {
+    const castPosition = event.target.closest?.("[data-desktop-cast-position]");
+    if (castPosition) {
+      const output = castPosition.closest(".desktop-cast-timeline")?.querySelector("[data-desktop-cast-position-output]");
+      if (output) output.textContent = `${time(castPosition.value)} / ${time(castPosition.max)}`;
+      return;
+    }
     const position = event.target.closest?.("[data-desktop-media-session-position]");
     if (position) {
       const output = position.closest(".desktop-session-timeline")?.querySelector("[data-desktop-media-position-output]");
@@ -885,6 +931,14 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const castPosition = event.target.closest?.("[data-desktop-cast-position]");
+    if (castPosition) {
+      castPosition.disabled = true;
+      await castControl("seek", Number(castPosition.value));
+      castPosition.dataset.currentPosition = castPosition.value;
+      castPosition.disabled = false;
+      return;
+    }
     const castAudio = event.target.closest?.("[data-desktop-cast-audio]");
     if (castAudio) {
       const previous = castAudio.dataset.currentDeviceId || "";

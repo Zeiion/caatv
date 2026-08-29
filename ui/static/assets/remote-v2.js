@@ -9,6 +9,7 @@
   const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled";
   const HAPTIC_KEY = "caatv.v2.haptics";
   const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
+  const SHAKE_LOCATE_KEY = "caatv.v2.shakeLocate";
 
   const initialParams = new URLSearchParams(location.search);
   const state = {
@@ -31,6 +32,7 @@
     browserSourcePageId: "",
     playbackSettingsOpen: false,
     playbackTimerOpen: false,
+    shakeLocate: localStorage.getItem(SHAKE_LOCATE_KEY) === "on",
     bootstrapSeq: 0,
   };
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
@@ -199,12 +201,11 @@
       root.innerHTML = `
         <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
         <article class="hero now-playing">
-          <div class="source-line"><span class="live-dot"></span>${escapeHTML(cast.source || shortURL(cast.url))}</div>
+          <div class="source-line"><span class="live-dot"></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
-          <p class="now-meta">${escapeHTML(cast.receiverDisplayName || "电脑主显示器")} · ${escapeHTML(statusLabel(cast.status))}</p>
+          <p class="now-meta">${escapeHTML(cast.source || shortURL(cast.url))} · ${escapeHTML(cast.receiverDisplayName || "电脑主显示器")} · ${escapeHTML(statusLabel(cast.status))}</p>
           ${audioSelector}
-          <div class="progress"><span style="width:${progress}%"></span></div>
-          <div class="time-row"><span>${formatTime(position)}</span><span>${duration ? formatTime(duration) : "直播 / 未知"}</span></div>
+          ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
             <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
             <button class="media-button" data-cast-control="seek_back" aria-label="后退">−10</button>
@@ -212,13 +213,22 @@
             <button class="media-button" data-cast-control="seek_forward" aria-label="快进">+10</button>
             <button class="media-button" data-cast-control="queue_next" aria-label="下一条">${iconSVG("next")}</button>
           </div>
+          <div class="native-player-actions" aria-label="电脑播放器选项">
+            <button data-cast-control="previous">上一集</button>
+            <button data-cast-control="queue_next">下一集</button>
+            <button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button>
+            <button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button>
+            <button data-cast-control="set_speed" data-cast-value="1">1×</button>
+            <button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button>
+            <button class="primary-native-action" data-cast-control="fullscreen" aria-label="切换电脑播放器全屏">播放器全屏</button>
+          </div>
         </article>
         <section class="home-section">
           <div class="section-row"><h2>播放控制</h2><button data-tab-target="remote">完整遥控</button></div>
           <div class="quick-grid">
             ${actionTile("音量 −", "降低电脑音量", "volume-down", "cast", "volume_down")}
             ${actionTile("音量 +", "提高电脑音量", "volume-up", "cast", "volume_up")}
-            ${actionTile("全屏", "切换播放窗口", "fullscreen", "cast", "fullscreen")}
+            ${actionTile("播放器全屏", "控制电脑投屏窗口", "fullscreen", "cast", "fullscreen")}
             ${actionTile("停止", "结束本次播放", "stop", "cast", "stop")}
           </div>
         </section>
@@ -875,7 +885,9 @@
     const kind = context.kind;
     if (kind === "player") {
       const paused = state.data?.cast?.status === "paused";
-      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>${escapeHTML(statusLabel(state.data.cast.status))}</p><div class="context-actions"><button data-cast-control="previous">上一条</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一条</button><button data-cast-control="seek_back">后退</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="seek_forward">快进</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="mute">静音</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+      const position = Number(state.data.cast.positionSeconds) || 0;
+      const duration = Number(state.data.cast.durationSeconds) || 0;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p><div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}">${paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back">快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward">快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
@@ -889,9 +901,12 @@
       const source = context.browserSource || selectedBrowserSource() || {};
       const site = browserSourceSite(source);
       const target = escapeHTML(source.pageId || "");
+      const position = Number(source.player?.positionSeconds) || 0;
+      const duration = Number(source.player?.durationSeconds) || 0;
       const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}">快进 10 秒</button>`;
+      const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}">快进 30 秒</button>`;
       const episodes = site.bilibili ? `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}">上一集</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}">下一集</button>` : "";
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}">播放器全屏</button></div>${browserPlaybackSettingsHTML(source)}</article>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}">播放器全屏</button></div>${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -969,7 +984,23 @@
   }
 
   function collectionHTML(title, items, kind) {
-    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2></div><div class="collection-list">${items.map((item, index) => `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span><button class="list-action" data-cast-item-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}">${kind === "queue" ? "播放" : "再播"}</button></article>`).join("")}</div></section>`;
+    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2></div><div class="collection-list">${items.map((item, index) => {
+      const resume = resumePoint(item);
+      const meta = [item.source || shortURL(item.url), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
+      const attrs = `data-cast-item-kind="${kind}" data-item-id="${escapeHTML(item.id || "")}" data-item-url="${escapeHTML(item.url || "")}"`;
+      const actions = kind === "queue"
+        ? `<button class="list-action" ${attrs}>播放</button>`
+        : resume
+          ? `<span class="list-actions"><button class="list-action" ${attrs} data-cast-start-time="0" aria-label="从头播放${escapeHTML(item.title || shortURL(item.url))}">从头</button><button class="list-action primary" ${attrs} data-cast-start-time="${resume}" aria-label="从 ${formatTime(resume)} 继续播放${escapeHTML(item.title || shortURL(item.url))}">继续</button></span>`
+          : `<button class="list-action" ${attrs}>再播</button>`;
+      return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
+    }).join("")}</div></section>`;
+  }
+
+  function resumePoint(item = {}) {
+    const resume = Number(item.resumeSeconds) || 0;
+    const duration = Number(item.durationSeconds) || 0;
+    return duration >= 60 && resume >= 30 && duration - resume > 30 && resume / duration < .95 ? Math.floor(resume) : 0;
   }
 
   function renderMore() {
@@ -988,6 +1019,7 @@
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
         <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>圆形小屏只保留基础遥控</small></span><em>${state.watchEnabled ? "已开启" : "已关闭"}</em></button>
         <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
+        <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
         <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
@@ -1017,13 +1049,22 @@
     }
   }
 
-  async function castControl(action) {
+  async function castControl(action, value = 0, button = null) {
     vibrate();
+    if (button) {
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+    }
     try {
-      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action }) });
+      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action, value }) });
       await bootstrap({ quiet: true });
     } catch (error) {
       showToast(error.message);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -1035,6 +1076,7 @@
       mode: item.mode || "",
       audioDeviceId: item.audioDeviceId || $("#castAudioDevice")?.value || "",
       receiverDisplayId: item.receiverDisplayId || $("#castDisplay")?.value || "",
+      startTime: Number(item.startTime ?? item.resumeSeconds) || 0,
     };
   }
 
@@ -1126,16 +1168,30 @@
 
   async function playCollectionItem(button) {
     const kind = button.dataset.castItemKind;
-    if (kind === "queue") {
-      try {
+    const controls = button.closest(".list-actions") ? [...button.closest(".list-actions").querySelectorAll("button")] : [button];
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      if (kind === "queue") {
         await request("/api/cast/queue/play", { method: "POST", body: JSON.stringify({ id: button.dataset.itemId }) });
         await bootstrap({ quiet: true });
         setTab("home");
-      } catch (error) { showToast(error.message); }
-      return;
+        return;
+      }
+      const item = findCastItem(kind, button.dataset.itemId, button.dataset.itemUrl);
+      if (!item) throw new Error("播放记录已不存在");
+      const payload = castPayload(item);
+      if (button.dataset.castStartTime !== undefined) payload.startTime = Number(button.dataset.castStartTime) || 0;
+      await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
+      showToast("已发送到电脑");
+      await bootstrap({ quiet: true });
+      setTab("home");
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
     }
-    const item = findCastItem(kind, button.dataset.itemId, button.dataset.itemUrl);
-    if (item) startCast(castPayload(item));
   }
 
   function connectWS() {
@@ -1173,13 +1229,22 @@
     let dragging = false;
     let lastTapAt = 0;
     let singleTapTimer = 0;
+    let gestureMaxPointers = 0;
+    let gestureStartedAt = 0;
     const sensitivity = 1.55;
 
     element.addEventListener("pointerdown", (event) => {
       element.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       startPoint = { x: event.clientX, y: event.clientY, at: performance.now() };
-      moved = false;
+      if (pointers.size === 1) {
+        moved = false;
+        gestureStartedAt = performance.now();
+        gestureMaxPointers = 1;
+      } else {
+        gestureMaxPointers = Math.max(gestureMaxPointers, pointers.size);
+        clearTimeout(downTimer);
+      }
       if (pointers.size === 1) {
         downTimer = setTimeout(() => {
           dragging = true;
@@ -1198,7 +1263,10 @@
         const center = { x: (values[0].x + values[1].x) / 2, y: (values[0].y + values[1].y) / 2 };
         if (lastCenter) {
           const delta = Math.round((center.y - lastCenter.y) * 1.4);
-          if (delta) wsSend({ type: "pointer.scroll", delta: -delta });
+          if (Math.abs(delta) > 1) {
+            moved = true;
+            wsSend({ type: "pointer.scroll", delta: -delta });
+          }
         }
         lastCenter = center;
       } else {
@@ -1219,7 +1287,12 @@
       if (dragging) {
         wsSend({ type: "pointer.up", button: "left" });
         dragging = false;
-      } else if (!moved && pointers.size === 0 && point && startPoint && performance.now() - startPoint.at < 420) {
+      } else if (!moved && pointers.size === 0 && gestureMaxPointers === 2 && performance.now() - gestureStartedAt < 480) {
+        clearTimeout(singleTapTimer);
+        lastTapAt = 0;
+        wsSend({ type: "pointer.click", button: "right" });
+        vibrate([10, 28, 10]);
+      } else if (!moved && pointers.size === 0 && gestureMaxPointers === 1 && point && startPoint && performance.now() - startPoint.at < 420) {
         const now = performance.now();
         if (now - lastTapAt < 300) {
           clearTimeout(singleTapTimer);
@@ -1234,6 +1307,7 @@
           }, 260);
         }
       }
+      if (pointers.size === 0) gestureMaxPointers = 0;
     };
     element.addEventListener("pointerup", end);
     element.addEventListener("pointercancel", end);
@@ -1241,6 +1315,69 @@
       event.preventDefault();
       wsSend({ type: "pointer.click", button: "right" });
     });
+  }
+
+  let shakeLocateListening = false;
+  let shakeLastSign = 0;
+  let shakeAlternations = 0;
+  let shakeWindowStartedAt = 0;
+  let shakeLastTriggeredAt = 0;
+
+  function motionAxis(event) {
+    const acceleration = event.acceleration || event.accelerationIncludingGravity || {};
+    const angle = Number(screen.orientation?.angle ?? window.orientation ?? 0);
+    return Math.abs(angle) === 90 || Math.abs(angle) === 270 ? Number(acceleration.y) || 0 : Number(acceleration.x) || 0;
+  }
+
+  function handleShakeLocate(event) {
+    if (!state.shakeLocate || document.hidden) return;
+    const axis = motionAxis(event);
+    const sign = Math.abs(axis) >= 8.5 ? Math.sign(axis) : 0;
+    if (!sign) return;
+    const now = performance.now();
+    if (!shakeWindowStartedAt || now - shakeWindowStartedAt > 1100) {
+      shakeWindowStartedAt = now;
+      shakeAlternations = 0;
+      shakeLastSign = sign;
+      return;
+    }
+    if (sign === shakeLastSign) return;
+    shakeLastSign = sign;
+    shakeAlternations += 1;
+    if (shakeAlternations < 3 || now - shakeLastTriggeredAt < 2600) return;
+    shakeLastTriggeredAt = now;
+    shakeAlternations = 0;
+    performAction({ type: "pointer", action: "locate" }, { success: "正在电脑上定位鼠标" });
+  }
+
+  function startShakeLocateListener() {
+    if (shakeLocateListening || !window.DeviceMotionEvent) return;
+    window.addEventListener("devicemotion", handleShakeLocate, { passive: true });
+    shakeLocateListening = true;
+  }
+
+  async function toggleShakeLocate(button) {
+    if (state.shakeLocate) {
+      state.shakeLocate = false;
+      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      renderMore();
+      return;
+    }
+    try {
+      if (typeof window.DeviceMotionEvent?.requestPermission === "function") {
+        const permission = await window.DeviceMotionEvent.requestPermission();
+        if (permission !== "granted") throw new Error("未获得动作传感器权限");
+      }
+      if (!window.DeviceMotionEvent) throw new Error("这台手机不支持动作传感器");
+      state.shakeLocate = true;
+      localStorage.setItem(SHAKE_LOCATE_KEY, "on");
+      startShakeLocateListener();
+      renderMore();
+      showToast("已开启，左右摇手机即可找鼠标");
+    } catch (error) {
+      showToast(error.message || "无法开启摇晃找鼠标");
+      button?.setAttribute("aria-pressed", "false");
+    }
   }
 
   document.addEventListener("click", (event) => {
@@ -1291,7 +1428,7 @@
       return renderMiniPlayer();
     }
     const castButton = event.target.closest("[data-cast-control]");
-    if (castButton) return castControl(castButton.dataset.castControl);
+    if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
     const mediaSessionButton = event.target.closest("[data-media-session-select]");
     if (mediaSessionButton) {
       state.mediaSessionId = mediaSessionButton.dataset.mediaSessionSelect;
@@ -1340,6 +1477,7 @@
       if (actionButton.dataset.action) payload.action = actionButton.dataset.action;
       if (actionButton.dataset.key) payload.key = actionButton.dataset.key;
       if (actionButton.dataset.targetId) payload.targetId = actionButton.dataset.targetId;
+      if (actionButton.dataset.value !== undefined) payload.value = Number(actionButton.dataset.value) || 0;
       return performAction(payload, {
         button: actionButton,
         success: actionButton.dataset.success || "",
@@ -1358,6 +1496,8 @@
       renderMore();
       vibrate();
     }
+    const shakeLocateButton = event.target.closest("#shakeLocateToggle");
+    if (shakeLocateButton) return toggleShakeLocate(shakeLocateButton);
     if (event.target.closest("#forgetButton")) {
       localStorage.removeItem(TOKEN_KEY);
       state.token = "";
@@ -1367,6 +1507,12 @@
   });
 
   document.addEventListener("input", (event) => {
+    const castPosition = event.target.closest?.("[data-cast-position]");
+    if (castPosition) {
+      const output = castPosition.closest(".cast-timeline")?.querySelector("[data-cast-position-output]");
+      if (output) output.textContent = `${formatTime(castPosition.value)} / ${formatTime(castPosition.max)}`;
+      return;
+    }
     const position = event.target.closest?.("[data-media-session-position]");
     if (position) {
       const output = position.closest(".source-timeline")?.querySelector("[data-media-position-output]");
@@ -1380,6 +1526,14 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const castPosition = event.target.closest?.("[data-cast-position]");
+    if (castPosition) {
+      castPosition.disabled = true;
+      await castControl("seek", Number(castPosition.value));
+      castPosition.dataset.currentPosition = castPosition.value;
+      castPosition.disabled = false;
+      return;
+    }
     const castAudio = event.target.closest?.("#castAudioDevice");
     if (castAudio) {
       localStorage.setItem(CAST_AUDIO_KEY, castAudio.value);
@@ -1505,6 +1659,7 @@
     if (!document.hidden) bootstrap({ quiet: true });
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (state.shakeLocate) startShakeLocateListener();
   state.refreshTimer = setInterval(() => {
     if (!document.hidden) bootstrap({ quiet: true });
   }, 3500);

@@ -343,9 +343,10 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 	}
 
 	a.castMu.Lock()
-	defer a.castMu.Unlock()
 	if !a.castSession.Active || !strings.EqualFold(a.castSession.Mode, "page") || !sameBrowserCastURL(source.URL, a.castSession.URL) {
-		return a.castStatusResponseLocked(), false
+		response := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return response, false
 	}
 
 	before := a.castSession
@@ -361,6 +362,9 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 		a.castSession.PositionSeconds = a.castSession.DurationSeconds
 	}
 	a.castSession.UpdatedAt = time.Now()
+	progressStatus := a.castSession
+	progressCompleted := playerStatus == "ended"
+	forceProgress := progressCompleted || playerStatus == "paused" || playerStatus == "stopped"
 	holdAtEnd := playerStatus == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
 	if holdAtEnd {
 		a.castSession.Active = false
@@ -376,6 +380,7 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 			Mode:              next.Mode,
 			AudioDeviceID:     next.AudioDeviceID,
 			ReceiverDisplayID: next.ReceiverDisplayID,
+			StartTime:         next.StartTime,
 		}, time.Now(), true)
 		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
 	} else if playerStatus == "ended" {
@@ -383,7 +388,11 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
 	}
-	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
+	response := a.castStatusResponseLocked()
+	notify := castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
+	a.castMu.Unlock()
+	a.rememberCastProgress(progressStatus, progressCompleted, forceProgress)
+	return response, notify
 }
 
 func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {

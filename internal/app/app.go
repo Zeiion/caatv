@@ -587,6 +587,7 @@ func New(opts Options) (*App, error) {
 
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
+		a.rememberCastProgress(a.currentCastStatus(), false, true)
 		close(a.done)
 		a.stopPlaybackTimer()
 		a.closeFCastReceiver()
@@ -2993,6 +2994,8 @@ func browserCommandForVideoAction(action string) string {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "video_seek_back":
 		return "seek_back"
+	case "video_seek":
+		return "seek"
 	case "space":
 		return "play_pause"
 	case "video_seek_forward":
@@ -3024,7 +3027,7 @@ func browserCommandForVideoAction(action string) string {
 
 func browserCommandRequiredForVideoAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
+	case "video_seek", "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
 		return true
 	default:
 		return false
@@ -3069,6 +3072,23 @@ func (a *App) performPointerAction(ctx context.Context, req actionRequest) error
 		return a.executor.ButtonDown(ctx, req.Button)
 	case "up":
 		return a.executor.ButtonUp(ctx, req.Button)
+	case "locate":
+		for index, dx := range []float64{72, -144, 144, -144, 144, -72} {
+			if err := a.executor.MovePointer(ctx, dx, 0); err != nil {
+				return err
+			}
+			if index == 5 {
+				break
+			}
+			timer := time.NewTimer(45 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		return nil
 	default:
 		return errors.New("未知指针动作")
 	}
@@ -3127,6 +3147,7 @@ func castRequestFromFavorite(item store.CastFavoriteItem) castStartRequest {
 		Mode:              item.Mode,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
+		StartTime:         castResumeStartTime(item.ResumeSeconds),
 	}
 }
 
@@ -3138,7 +3159,16 @@ func castRequestFromHistory(item store.CastHistoryItem) castStartRequest {
 		Mode:              item.Mode,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
+		StartTime:         castResumeStartTime(item.ResumeSeconds),
 	}
+}
+
+func castResumeStartTime(seconds float64) *float64 {
+	if seconds <= 0 {
+		return nil
+	}
+	seconds = clampSeconds(seconds)
+	return &seconds
 }
 
 func (a *App) performMacro(ctx context.Context, macro store.Macro, confirmed bool) error {

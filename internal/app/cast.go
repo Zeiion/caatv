@@ -69,6 +69,7 @@ type CastQueueItem struct {
 	Mode              string    `json:"mode,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
+	StartTime         float64   `json:"startTime,omitempty"`
 	AddedAt           time.Time `json:"addedAt"`
 }
 
@@ -681,6 +682,7 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 	before := a.castSession
 	status := a.startCastPreparedLocked(prepared, now, true)
 	a.castMu.Unlock()
+	a.rememberCastProgress(before, false, true)
 	a.logEvent("投屏开始：%s -> %s（%s）", origin, status.Title, status.Source)
 	a.launchCastTargetIfNeeded(ctx, before, now, status, prepared)
 	status = a.currentCastStatus()
@@ -742,6 +744,7 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 		Mode:              status.Mode,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
+		StartTime:         status.PositionSeconds,
 		AddedAt:           now,
 	}
 	filtered := a.castBackStack[:0]
@@ -830,6 +833,9 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	a.castSession.UpdatedAt = time.Now()
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
+	if action == "pause" || action == "seek" {
+		a.rememberCastProgress(status, false, true)
+	}
 
 	mpvCommandHandled := a.mpv != nil && a.mpv.Control(action, req.Value)
 	browserCommandQueued := false
@@ -929,18 +935,21 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 	a.castBackStack = a.castBackStack[:last]
 	before := a.castSession
 	now := time.Now()
-	status := a.startCastPreparedLocked(preparedCastStart{
+	prepared := preparedCastStart{
 		URL:               item.URL,
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
-	}, now, false)
+		StartTime:         item.StartTime,
+	}
+	status := a.startCastPreparedLocked(prepared, now, false)
 	a.castMu.Unlock()
+	a.rememberCastProgress(before, false, true)
 
 	a.logEvent("投屏上一条：%s -> %s", origin, status.Title)
-	a.launchCastTargetIfNeeded(ctx, before, now, status, preparedCastStart{URL: status.URL, AudioDeviceID: item.AudioDeviceID})
+	a.launchCastTargetIfNeeded(ctx, before, now, status, prepared)
 	status = a.currentCastStatus()
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
@@ -1162,7 +1171,6 @@ func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 
 func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus, bool) {
 	a.castMu.Lock()
-	defer a.castMu.Unlock()
 	if !a.castSession.Active {
 		if strings.EqualFold(strings.TrimSpace(req.Status), "idle") {
 			a.castSession.Status = "idle"
@@ -1170,10 +1178,14 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 			a.castSession.ReceiverURL = a.primaryURL + "/cast"
 			a.castSession.UpdatedAt = a.castSession.ReceiverUpdatedAt
 		}
-		return a.castStatusResponseLocked(), false
+		response := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return response, false
 	}
 	if req.ID != "" && req.ID != a.castSession.ID {
-		return a.castStatusResponseLocked(), false
+		response := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return response, false
 	}
 
 	before := a.castSession
@@ -1196,6 +1208,9 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	}
 	a.castSession.UpdatedAt = time.Now()
 	a.castSession.ReceiverUpdatedAt = a.castSession.UpdatedAt
+	progressStatus := a.castSession
+	progressCompleted := status == "ended"
+	forceProgress := progressCompleted || status == "paused" || status == "stopped"
 	if status == "stopped" && strings.EqualFold(a.castSession.Mode, "media") {
 		a.castSession.Active = false
 		a.castSession.Error = firstNonEmpty(a.castSession.Error, "投屏接收页已关闭")
@@ -1217,6 +1232,7 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 			Mode:              next.Mode,
 			AudioDeviceID:     next.AudioDeviceID,
 			ReceiverDisplayID: next.ReceiverDisplayID,
+			StartTime:         next.StartTime,
 		}, time.Now(), true)
 		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
 	} else if status == "ended" && strings.EqualFold(a.castSession.Mode, "media") {
@@ -1224,7 +1240,11 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
 	}
-	return a.castStatusResponseLocked(), castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
+	response := a.castStatusResponseLocked()
+	notify := castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
+	a.castMu.Unlock()
+	a.rememberCastProgress(progressStatus, progressCompleted, forceProgress)
+	return response, notify
 }
 
 func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
@@ -1239,6 +1259,7 @@ func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
 
 func (a *App) stopCast(origin string) CastStatus {
 	a.castMu.Lock()
+	before := a.castSession
 	wasActive := a.castSession.Active
 	stoppedSessionID := a.castSession.ID
 	title := a.castSession.Title
@@ -1261,6 +1282,7 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.ReceiverURL = a.primaryURL + "/cast"
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
+	a.rememberCastProgress(before, false, true)
 	a.cancelEndOfContentPlaybackTimer("cast", stoppedSessionID)
 	if a.mpv != nil {
 		a.mpv.Stop()
@@ -1324,6 +1346,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		Mode:              prepared.Mode,
 		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
+		StartTime:         prepared.StartTime,
 		AddedAt:           now,
 	})
 	queue := a.castQueueResponseLocked()
@@ -1466,10 +1489,12 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 		Mode:              item.Mode,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
+		StartTime:         item.StartTime,
 	}
 	status := a.startCastPreparedLocked(prepared, now, true)
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
+	a.rememberCastProgress(before, false, true)
 	a.logEvent("投屏播放队列：%s -> %s", origin, status.Title)
 	a.launchCastTargetIfNeeded(ctx, before, now, status, prepared)
 	status = a.currentCastStatus()
@@ -1498,6 +1523,15 @@ func (a *App) rememberCastHistory(status CastStatus, origin string) {
 	}
 	if _, err := a.store.MarkCastFavoriteUsed(status.URL); err != nil {
 		a.logger.Printf("mark cast favorite used failed: %v", err)
+	}
+}
+
+func (a *App) rememberCastProgress(status CastStatus, completed, force bool) {
+	if strings.TrimSpace(status.URL) == "" || status.DurationSeconds <= 0 {
+		return
+	}
+	if _, err := a.store.UpdateCastPlaybackProgress(status.URL, status.PositionSeconds, status.DurationSeconds, completed, force); err != nil {
+		a.logger.Printf("remember cast progress failed: %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,6 +79,9 @@ type CastHistoryItem struct {
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	LastCastAt        time.Time `json:"lastCastAt"`
 	Count             int       `json:"count,omitempty"`
+	ResumeSeconds     float64   `json:"resumeSeconds,omitempty"`
+	DurationSeconds   float64   `json:"durationSeconds,omitempty"`
+	ResumeUpdatedAt   time.Time `json:"resumeUpdatedAt,omitempty"`
 }
 
 type CastFavoriteItem struct {
@@ -90,6 +94,9 @@ type CastFavoriteItem struct {
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	SavedAt           time.Time `json:"savedAt"`
 	LastUsedAt        time.Time `json:"lastUsedAt,omitempty"`
+	ResumeSeconds     float64   `json:"resumeSeconds,omitempty"`
+	DurationSeconds   float64   `json:"durationSeconds,omitempty"`
+	ResumeUpdatedAt   time.Time `json:"resumeUpdatedAt,omitempty"`
 }
 
 type PlaybackRule struct {
@@ -142,9 +149,14 @@ type Store struct {
 }
 
 const (
-	maxCastHistoryItems  = 24
-	maxCastFavoriteItems = 48
-	maxPlaybackRules     = 32
+	maxCastHistoryItems   = 24
+	maxCastFavoriteItems  = 48
+	maxPlaybackRules      = 32
+	castResumeMinDuration = 60.0
+	castResumeMinPosition = 30.0
+	castResumeEndMargin   = 30.0
+	castResumeEndRatio    = 0.95
+	castResumeWriteEvery  = 15 * time.Second
 )
 
 func New(path string) (*Store, error) {
@@ -512,6 +524,11 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 		if item.AudioDeviceID == "" {
 			item.AudioDeviceID = existing.AudioDeviceID
 		}
+		if item.ResumeSeconds <= 0 {
+			item.ResumeSeconds = existing.ResumeSeconds
+			item.DurationSeconds = existing.DurationSeconds
+			item.ResumeUpdatedAt = existing.ResumeUpdatedAt
+		}
 		item.Count = existing.Count + 1
 	}
 	s.data.CastHistory = append([]CastHistoryItem{item}, next...)
@@ -669,6 +686,14 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 	item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
 	now := time.Now()
 	item.SavedAt = now
+	for _, history := range s.data.CastHistory {
+		if history.URL == item.URL || history.ID == CastHistoryID(item.URL) {
+			item.ResumeSeconds = history.ResumeSeconds
+			item.DurationSeconds = history.DurationSeconds
+			item.ResumeUpdatedAt = history.ResumeUpdatedAt
+			break
+		}
+	}
 
 	next := make([]CastFavoriteItem, 0, len(s.data.CastFavorites)+1)
 	for _, existing := range s.data.CastFavorites {
@@ -693,6 +718,11 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 		}
 		if !existing.LastUsedAt.IsZero() {
 			item.LastUsedAt = existing.LastUsedAt
+		}
+		if existing.ResumeSeconds > 0 {
+			item.ResumeSeconds = existing.ResumeSeconds
+			item.DurationSeconds = existing.DurationSeconds
+			item.ResumeUpdatedAt = existing.ResumeUpdatedAt
 		}
 	}
 	s.data.CastFavorites = append([]CastFavoriteItem{item}, next...)
@@ -730,6 +760,73 @@ func (s *Store) MarkCastFavoriteUsed(rawURL string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// UpdateCastPlaybackProgress stores a content-level resume point in every
+// matching history/favorite entry. Short clips and nearly-finished media do
+// not expose a misleading continue action. Playing heartbeats are coalesced;
+// pause, stop, seek, source switches and natural completion can force a write.
+func (s *Store) UpdateCastPlaybackProgress(rawURL string, positionSeconds, durationSeconds float64, completed, force bool) (bool, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return false, nil
+	}
+	positionSeconds, durationSeconds = normalizeCastResume(positionSeconds, durationSeconds, completed)
+	historyID := CastHistoryID(rawURL)
+	favoriteID := CastFavoriteID(rawURL)
+	now := time.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	matched := false
+	shouldPersist := false
+	update := func(resume *float64, duration *float64, updatedAt *time.Time) {
+		matched = true
+		if !force && !updatedAt.IsZero() && now.Sub(*updatedAt) < castResumeWriteEvery && math.Abs(*resume-positionSeconds) < castResumeWriteEvery.Seconds() {
+			return
+		}
+		if *resume == positionSeconds && *duration == durationSeconds && !force {
+			return
+		}
+		*resume = positionSeconds
+		*duration = durationSeconds
+		*updatedAt = now
+		shouldPersist = true
+	}
+	for index := range s.data.CastHistory {
+		if s.data.CastHistory[index].URL == rawURL || s.data.CastHistory[index].ID == historyID {
+			item := &s.data.CastHistory[index]
+			update(&item.ResumeSeconds, &item.DurationSeconds, &item.ResumeUpdatedAt)
+		}
+	}
+	for index := range s.data.CastFavorites {
+		if s.data.CastFavorites[index].URL == rawURL || s.data.CastFavorites[index].ID == favoriteID {
+			item := &s.data.CastFavorites[index]
+			update(&item.ResumeSeconds, &item.DurationSeconds, &item.ResumeUpdatedAt)
+		}
+	}
+	if !matched || !shouldPersist {
+		return false, nil
+	}
+	if err := s.persistLocked(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func normalizeCastResume(positionSeconds, durationSeconds float64, completed bool) (float64, float64) {
+	if math.IsNaN(positionSeconds) || math.IsInf(positionSeconds, 0) || positionSeconds < 0 {
+		positionSeconds = 0
+	}
+	if math.IsNaN(durationSeconds) || math.IsInf(durationSeconds, 0) || durationSeconds < castResumeMinDuration {
+		return 0, 0
+	}
+	durationSeconds = math.Floor(durationSeconds)
+	positionSeconds = math.Min(math.Floor(positionSeconds), durationSeconds)
+	if completed || positionSeconds < castResumeMinPosition || durationSeconds-positionSeconds <= castResumeEndMargin || positionSeconds/durationSeconds >= castResumeEndRatio {
+		return 0, durationSeconds
+	}
+	return positionSeconds, durationSeconds
 }
 
 func (s *Store) UpdateCastFavoriteDisplay(id string, receiverDisplayID string) ([]CastFavoriteItem, error) {
@@ -1540,6 +1637,10 @@ func normalizeState(state *State) {
 		if item.Count <= 0 {
 			item.Count = 1
 		}
+		item.ResumeSeconds, item.DurationSeconds = normalizeCastResume(item.ResumeSeconds, item.DurationSeconds, false)
+		if item.ResumeSeconds == 0 {
+			item.ResumeUpdatedAt = time.Time{}
+		}
 		normalizedHistory = append(normalizedHistory, item)
 		seenHistory[item.ID] = true
 	}
@@ -1563,6 +1664,10 @@ func normalizeState(state *State) {
 		}
 		if seenFavorites[item.ID] {
 			continue
+		}
+		item.ResumeSeconds, item.DurationSeconds = normalizeCastResume(item.ResumeSeconds, item.DurationSeconds, false)
+		if item.ResumeSeconds == 0 {
+			item.ResumeUpdatedAt = time.Time{}
 		}
 		normalizedFavorites = append(normalizedFavorites, item)
 		seenFavorites[item.ID] = true
