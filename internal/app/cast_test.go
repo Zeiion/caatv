@@ -1827,6 +1827,9 @@ func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
 	if info.BrowserSource.Player == nil || info.BrowserSource.Player.Status != "playing" || info.BrowserSource.Player.PositionSeconds != 95.5 {
 		t.Fatalf("missing browser player state: %+v", info.BrowserSource.Player)
 	}
+	if len(info.BrowserSources) != 1 || info.BrowserSources[0].PageID != "page-bilibili-1" {
+		t.Fatalf("browser source list missing report: %+v", info.BrowserSources)
+	}
 	if info.BrowserSource.Player.Poster != "https://www.bilibili.com/poster.jpg" || info.BrowserSource.Player.Volume != 1 || info.BrowserSource.Player.PlaybackRate != 1.25 || !info.BrowserSource.Player.Muted {
 		t.Fatalf("browser player state not sanitized: %+v", info.BrowserSource.Player)
 	}
@@ -1838,6 +1841,39 @@ func TestCastBrowserSourceReportAppearsInBootstrap(t *testing.T) {
 	}
 	if info.BrowserSource.Candidates[0].URL != "https://www.bilibili.com/video.mp4" || info.BrowserSource.Candidates[0].Mode != "media" {
 		t.Fatalf("relative media candidate not normalized: %+v", info.BrowserSource.Candidates[0])
+	}
+}
+
+func TestBrowserSourcesExposeAndTargetMultiplePages(t *testing.T) {
+	application := newMacroTestApp(t, &recordingExecutor{})
+	handler := application.Routes()
+	for _, source := range []map[string]any{
+		{"url": "https://www.bilibili.com/video/one", "pageId": "page-one", "title": "Video One", "player": map[string]any{"present": true, "status": "paused", "element": "video"}},
+		{"url": "https://www.youtube.com/watch?v=two", "pageId": "page-two", "title": "Video Two", "player": map[string]any{"present": true, "status": "playing", "element": "video"}},
+	} {
+		report := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", source)
+		if report.Code != http.StatusOK {
+			t.Fatalf("browser source report status=%d body=%s", report.Code, report.Body.String())
+		}
+	}
+
+	host := doCastTestRequest(t, handler, http.MethodGet, "/api/host", nil)
+	if host.Code != http.StatusOK {
+		t.Fatalf("host status=%d body=%s", host.Code, host.Body.String())
+	}
+	var info hostResponse
+	decodeCastTestJSON(t, host.Body, &info)
+	if len(info.BrowserSources) != 2 {
+		t.Fatalf("browser source list = %+v", info.BrowserSources)
+	}
+
+	err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_speed_up", TargetID: "page-one"})
+	if err != nil {
+		t.Fatalf("target first browser page: %v", err)
+	}
+	command := application.currentBrowserCommandSince("0")
+	if command == nil || command.PageID != "page-one" || command.Action != "speed_up" {
+		t.Fatalf("unexpected browser page command: %+v", command)
 	}
 }
 

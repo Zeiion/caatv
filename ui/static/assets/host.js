@@ -1578,16 +1578,17 @@ function renderCastHelper(data) {
   hostCastBookmarklet = `javascript:${encodeURIComponent(`(()=>{${hostCastSnippet}})();`)}`;
   hostUI.castBookmarkletLink.href = hostCastBookmarklet;
 
-  const source = data.browserSource;
-  if (!source?.url) {
+  const sources = data.browserSources?.length ? data.browserSources : (data.browserSource?.url ? [data.browserSource] : []);
+  if (!sources.length) {
     hostUI.castHelperStatus.textContent = `浏览器来源未上报 · 助手 ${helperStatus}`;
     renderStack(hostUI.castSourceList, [], () => null, "暂无浏览器来源");
     return;
   }
-  const candidates = source.candidates || [];
-  hostUI.castHelperStatus.textContent = `${source.source || "桌面浏览器"} · ${formatTime(source.updatedAt)} · ${candidates.length} 个候选 · 助手 ${helperStatus}`;
-  renderStack(hostUI.castSourceList, [source], () => {
-    return createHostBrowserSourceItem(source, candidates);
+  const latest = sources[0];
+  const candidateCount = sources.reduce((total, source) => total + (source.candidates || []).length, 0);
+  hostUI.castHelperStatus.textContent = `${sources.length} 个网页 · ${formatTime(latest.updatedAt)} · ${candidateCount} 个候选 · 助手 ${helperStatus}`;
+  renderStack(hostUI.castSourceList, sources, (source) => {
+    return createHostBrowserSourceItem(source, source.candidates || []);
   }, "暂无浏览器来源");
 }
 

@@ -1322,3 +1322,44 @@ npm run tauri:build
 
 - 服务端当前仍只保留最后一次上报的浏览器来源，因此本轮解决的是“多个助手标签不会误响应同一命令”，还不是完整的多标签来源选择器。下一轮需要把来源存储升级为按 `pageId` 管理的列表。
 - 已经打开的旧版助手脚本不会被安装程序强制注入新代码；用户下一次点击 Host Web 的 `CAATV 投屏` 书签按钮时会带时间戳加载 v43 助手。
+
+## 2026-08-29 多网页来源与三端精确播放控制（v44）
+
+实现内容：
+
+- 服务端将单一 `browserSource` 扩展为按 `pageId` 管理的活跃来源表，同时继续返回最近来源以兼容旧客户端。来源超过 20 秒未上报即从响应和命令路由中淘汰，列表按更新时间排序并限制为 12 项。
+- 通用快退、播放暂停、快进、Bilibili 上一集 / 下一集也接入助手命令；有目标页面时精确控制对应标签，助手不可用时才回退到原有 Windows 聚焦窗口快捷键。
+- 手机端在两个及以上网页在线时显示“网页来源”。选择某页后，标题、播放状态、Bilibili 选集、播放器全屏、倍速、字幕和清晰度等全部绑定该页；选择系统媒体会话会清除网页选择，反之亦然。
+- Desktop V2 同时显示每个网页来源及独立高频动作，Host Console 为每页保留独立折叠播放设置。黑灰背景、蓝色主操作和绿色状态体系不变。
+- 对后台网页来源不提供含义不确定的“移当前窗口到显示器”，避免把前台的另一个浏览器窗口误移屏；投影模式与页面级全屏仍可直接使用。
+- `ui-ux-pro-max` 的渐进披露、来源互斥选择、触控目标和信息密度规则用于本轮三端交互收敛。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test ./... -count=1
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；`cmd` 0.486s、`internal/app` 2.070s、`internal/control` 0.275s |
+| 前端 contract | 通过；18 组，Remote 26 项、Desktop 14 项、Host 8 项、Helper 5 项、SW 7 项，三份主界面 JS 语法通过 |
+| 服务端双页路由 | 通过；Host 返回两个 `pageId`，向第一个页面下发命令时只写入该页面命令队列 |
+| Mobile 双来源 | 通过；2 个来源，选中 `page-two` 后当前卡切到 YouTube，10 个动作全部携带 `page-two`，`page-one` 为 0；无横向溢出、无小于 40px 的可见按钮 |
+| Desktop 双来源 | 通过；同时显示 2 个网页来源，黑灰蓝视觉保持，无横向溢出 |
+| Host 双来源 | 通过；显示“2 个网页”及两个独立播放设置，两个标题和实时摘要均可见，无横向溢出 |
+| 正式 NSIS 构建 | 通过；Rust release 39.03s，安装包 8,053,109 bytes，SHA-256 `2B69068012913CD4740A9B8887B3061988138833AD27C46E0FAE2E3D9C00ACE7` |
+| 覆盖安装 / 启动 | 通过；silent install exit 0；桌面 PID 129840，sidecar PID 96240；监听 `[::]:4545` / `[::]:46899` |
+| 安装版资源 / sidecar | Remote、Desktop、Host、SW 均为 v44；打包与运行 sidecar SHA-256 均为 `A3809567ADAB4124ABBF47A69247ACC32CB2ED02265EFDD42CF9A2D67F282603` |
+| 安装版只读状态 | 通过；真实运行服务识别 1 个浏览器助手来源和 2 个 Windows 媒体会话，无 API 错误 |
+
+边界：
+
+- 多网页列表依赖各页面持续运行 v44 浏览器助手；旧页面需重新点击 Host Console 的 `CAATV 投屏` 书签按钮载入新助手。页面关闭或停止上报约 20 秒后会自动消失。
+- 后台标签可以精确执行页面级播放动作，但“移动到显示器”属于浏览器窗口级动作。页面与窗口没有可靠的一对一关系时，本版选择隐藏该动作，避免误移动用户正在使用的窗口。

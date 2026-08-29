@@ -82,6 +82,7 @@ type App struct {
 	mpv                    *mpvBackend
 	browserMu              sync.RWMutex
 	browserSource          BrowserSource
+	browserSources         map[string]BrowserSource
 	browserCommand         BrowserCommand
 	dlnaUUID               string
 	dialUUID               string
@@ -194,6 +195,7 @@ type bootstrapResponse struct {
 	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
 	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
 	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
+	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
 	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
 	Discovery         DiscoveryInfo                `json:"discovery"`
 }
@@ -234,6 +236,7 @@ type hostResponse struct {
 	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
 	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
 	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
+	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
 	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
 	Discovery         DiscoveryInfo                `json:"discovery"`
 }
@@ -478,6 +481,7 @@ func New(opts Options) (*App, error) {
 		},
 		activeConnCount:        map[string]int{},
 		activeLabels:           map[string]string{},
+		browserSources:         map[string]BrowserSource{},
 		renderingVolume:        50,
 		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
 		done:                   make(chan struct{}),
@@ -861,6 +865,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		CastHistory:       a.store.CastHistory(),
 		CastFavorites:     a.store.CastFavorites(),
 		BrowserSource:     a.currentBrowserSource(),
+		BrowserSources:    a.currentBrowserSources(),
 		CastCompatibility: a.currentCastCompatibility(),
 		Discovery:         a.currentDiscovery(),
 	}
@@ -916,6 +921,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		CastHistory:       a.store.CastHistory(),
 		CastFavorites:     a.store.CastFavorites(),
 		BrowserSource:     a.currentBrowserSource(),
+		BrowserSources:    a.currentBrowserSources(),
 		CastCompatibility: a.currentCastCompatibility(),
 		Discovery:         a.currentDiscovery(),
 	}
@@ -2161,7 +2167,9 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string) e
 		if a.queueCurrentBrowserSourceCommand(command, 0, window) {
 			return nil
 		}
-		return errors.New("浏览器助手尚未连接当前播放页面")
+		if browserCommandRequiredForVideoAction(action) {
+			return errors.New("浏览器助手尚未连接当前播放页面")
+		}
 	}
 	if targeter, ok := a.executor.(control.WindowTargetExecutor); ok {
 		if err := targeter.FocusWindow(ctx, window); err != nil {
@@ -2173,6 +2181,16 @@ func (a *App) performVideoAction(ctx context.Context, action, targetID string) e
 
 func browserCommandForVideoAction(action string) string {
 	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "video_seek_back":
+		return "seek_back"
+	case "space":
+		return "play_pause"
+	case "video_seek_forward":
+		return "seek_forward"
+	case "video_prev_episode":
+		return "prev_episode"
+	case "video_next_episode":
+		return "next_episode"
 	case "video_speed_down":
 		return "speed_down"
 	case "video_speed_reset":
@@ -2185,8 +2203,19 @@ func browserCommandForVideoAction(action string) string {
 		return "quality_menu"
 	case "video_page_mute":
 		return "mute"
+	case "video_helper_fullscreen":
+		return "fullscreen"
 	default:
 		return ""
+	}
+}
+
+func browserCommandRequiredForVideoAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_helper_fullscreen":
+		return true
+	default:
+		return false
 	}
 }
 

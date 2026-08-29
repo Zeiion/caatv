@@ -29,15 +29,32 @@
   }
 
   function browserPlayerForForegroundVideo() {
-    const source = state.data?.browserSource;
+    const windowTitle = String(state.data?.currentPlayback?.window?.title || state.data?.foregroundWindow?.title || "").toLowerCase();
+    const source = freshBrowserSources().find((candidate) => {
+      const title = String(candidate.title || "").toLowerCase();
+      return title && windowTitle && (windowTitle.includes(title) || title.includes(windowTitle));
+    }) || state.data?.browserSource;
     const player = source?.player;
     if (!source?.pageId || !player?.present) return null;
     const updatedAt = new Date(source.updatedAt || 0).getTime();
     if (!updatedAt || Date.now() - updatedAt > 25000) return null;
-    const windowTitle = String(state.data?.currentPlayback?.window?.title || state.data?.foregroundWindow?.title || "").toLowerCase();
     const sourceTitle = String(source.title || "").toLowerCase();
     if (!windowTitle || !sourceTitle || (!windowTitle.includes(sourceTitle) && !sourceTitle.includes(windowTitle))) return null;
     return { source, player };
+  }
+
+  function freshBrowserSources() {
+    const sources = state.data?.browserSources?.length ? state.data.browserSources : (state.data?.browserSource ? [state.data.browserSource] : []);
+    return sources.filter((source) => source?.pageId && source.player?.present && Date.now() - new Date(source.updatedAt || 0).getTime() <= 25000);
+  }
+
+  function browserSourceSite(source = {}) {
+    const text = `${source.url || ""} ${source.title || ""}`.toLowerCase();
+    if (/bilibili|哔哩哔哩/.test(text)) return "Bilibili";
+    if (/youtube/.test(text)) return "YouTube";
+    if (/douyin|抖音/.test(text)) return "抖音";
+    if (/netflix/.test(text)) return "Netflix";
+    return hostFromURL(source.url) || "网页";
   }
 
   function desktopPlaybackSettingsHTML() {
@@ -139,7 +156,7 @@
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSource, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSources, state.data.browserSource, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -164,6 +181,7 @@
         </div>
       </article>
       ${foregroundVideoHTML()}
+      ${browserSourcesHTML()}
       ${mediaSessionsHTML()}
       ${profiles.length ? `<section class="section"><div class="section-heading"><div><h2>电视模式</h2><p>一键启动并进入全屏</p></div></div><div class="cards">${profiles.slice(0, 6).map((item) => `<button class="card" data-host-action="tv" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">▶</span><h3>${escapeHTML(item.name)}</h3><p>全屏启动</p></button>`).join("")}</div></section>` : ""}
       ${!profiles.length && launchers.length ? `<section class="section"><div class="section-heading"><div><h2>快速打开</h2><p>从电脑继续</p></div></div><div class="cards">${launchers.slice(0, 5).map((item) => `<button class="card" data-host-action="launcher" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">↗</span><h3>${escapeHTML(item.name)}</h3><p>${escapeHTML(item.description || item.category || "启动器")}</p></button>`).join("")}</div></section>` : ""}`;
@@ -197,6 +215,18 @@
       const canToggle = playing ? session.canPause : session.canPlay;
       const meta = [session.artist, mediaSessionLabel(session), Number(session.durationSeconds) > 0 ? `${time(session.positionSeconds)} / ${time(session.durationSeconds)}` : ""].filter(Boolean).join(" · ");
       return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span></article>`;
+    }).join("")}</div></section>`;
+  }
+
+  function browserSourcesHTML() {
+    const sources = freshBrowserSources();
+    if (!sources.length || (sources.length === 1 && foregroundVideoInfo())) return "";
+    return `<section class="section"><div class="section-heading"><div><h2>网页播放</h2><p>${sources.length} 个已连接标签</p></div></div><div class="desktop-session-list">${sources.map((source) => {
+      const playing = source.player?.status === "playing";
+      const rate = Math.max(.25, Math.min(4, Number(source.player?.playbackRate) || 1));
+      const meta = [browserSourceSite(source), `${Number(rate.toFixed(2))}×`, source.player?.captionsAvailable ? `字幕${source.player.captionsEnabled ? "开" : "关"}` : "", source.player?.qualityLabel || ""].filter(Boolean).join(" · ");
+      const target = escapeHTML(source.pageId);
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span></article>`;
     }).join("")}</div></section>`;
   }
 

@@ -94,6 +94,9 @@ includes("ui/static/assets/remote-v2.js", [
   'data-action="video_speed_up"',
   'data-action="video_captions_toggle"',
   'data-action="video_quality_menu"',
+  "browserSourcePageId",
+  'kind: "browser_player"',
+  "data-browser-source-select",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -117,6 +120,8 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-action-type="media_session"',
   "function desktopPlaybackSettingsHTML",
   'data-desktop-action="video_speed_up"',
+  "function browserSourcesHTML",
+  "state.data.browserSources",
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -126,6 +131,7 @@ includes("ui/static/assets/host.js", [
   'type: "media_session", targetId: session.id, action',
   "function createHostBrowserSourceItem",
   'body: { type: "video", action, targetId: source.pageId }',
+  "data.browserSources?.length",
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
@@ -140,13 +146,13 @@ includes("ui/static/assets/cast-helper.js", [
   "command.pageId",
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v43',
-  'remote-v2.css?v=43',
-  'remote-v2.js?v=43',
-  'app.css?v=43',
-  'host.js?v=43',
-  'desktop-v2.css?v=43',
-  'desktop-v2.js?v=43',
+  'caatv-shell-v44',
+  'remote-v2.css?v=44',
+  'remote-v2.js?v=44',
+  'app.css?v=44',
+  'host.js?v=44',
+  'desktop-v2.css?v=44',
+  'desktop-v2.js?v=44',
 ]);
 
 const syntax = spawnSync(

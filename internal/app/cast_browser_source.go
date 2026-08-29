@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -97,6 +98,11 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		}
 		a.browserMu.Lock()
 		a.browserSource = source
+		if a.browserSources == nil {
+			a.browserSources = map[string]BrowserSource{}
+		}
+		a.browserSources[browserSourceKey(source)] = source
+		a.pruneBrowserSourcesLocked(time.Now())
 		a.browserMu.Unlock()
 		cast, notifyAVTransport := a.updateCastFromBrowserSource(source)
 		if notifyAVTransport {
@@ -133,6 +139,50 @@ func (a *App) currentBrowserSource() *BrowserSource {
 	return &source
 }
 
+func (a *App) currentBrowserSources() []BrowserSource {
+	a.browserMu.RLock()
+	defer a.browserMu.RUnlock()
+	now := time.Now()
+	sources := make([]BrowserSource, 0, len(a.browserSources))
+	for _, source := range a.browserSources {
+		if source.URL == "" || now.Sub(source.UpdatedAt) > browserSourceControlTTL {
+			continue
+		}
+		sources = append(sources, cloneBrowserSource(source))
+	}
+	sort.Slice(sources, func(i, j int) bool { return sources[i].UpdatedAt.After(sources[j].UpdatedAt) })
+	if len(sources) > maxBrowserSourceCandidates {
+		sources = sources[:maxBrowserSourceCandidates]
+	}
+	return sources
+}
+
+func cloneBrowserSource(source BrowserSource) BrowserSource {
+	if len(source.Candidates) > 0 {
+		source.Candidates = append([]BrowserMediaCandidate(nil), source.Candidates...)
+	}
+	if source.Player != nil {
+		player := *source.Player
+		source.Player = &player
+	}
+	return source
+}
+
+func browserSourceKey(source BrowserSource) string {
+	if source.PageID != "" {
+		return source.PageID
+	}
+	return source.URL
+}
+
+func (a *App) pruneBrowserSourcesLocked(now time.Time) {
+	for key, source := range a.browserSources {
+		if source.URL == "" || now.Sub(source.UpdatedAt) > browserSourceTTL {
+			delete(a.browserSources, key)
+		}
+	}
+}
+
 func (a *App) currentBrowserCommandSince(rawSince string) *BrowserCommand {
 	since := 0
 	if rawSince != "" {
@@ -156,7 +206,10 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 	}
 	a.browserMu.Lock()
 	defer a.browserMu.Unlock()
-	if a.browserSource.URL == "" || time.Since(a.browserSource.UpdatedAt) > browserSourceTTL || !sameBrowserCastURL(a.browserSource.URL, status.URL) {
+	source, found := a.findBrowserSourceLocked(func(source BrowserSource) bool {
+		return time.Since(source.UpdatedAt) <= browserSourceTTL && sameBrowserCastURL(source.URL, status.URL)
+	})
+	if !found {
 		return false
 	}
 	seq := a.browserCommand.Seq + 1
@@ -168,7 +221,7 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 		Action:    action,
 		Value:     normalizeBrowserCommandValue(action, value),
 		CastID:    status.ID,
-		PageID:    a.browserSource.PageID,
+		PageID:    source.PageID,
 		URL:       status.URL,
 		UpdatedAt: time.Now(),
 	}
@@ -182,10 +235,10 @@ func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, win
 	}
 	a.browserMu.Lock()
 	defer a.browserMu.Unlock()
-	if a.browserSource.URL == "" || a.browserSource.Player == nil || time.Since(a.browserSource.UpdatedAt) > browserSourceControlTTL {
-		return false
-	}
-	if !browserSourceMatchesWindow(a.browserSource, window) {
+	source, found := a.findBrowserSourceLocked(func(source BrowserSource) bool {
+		return source.Player != nil && time.Since(source.UpdatedAt) <= browserSourceControlTTL && browserSourceMatchesWindow(source, window)
+	})
+	if !found {
 		return false
 	}
 	seq := a.browserCommand.Seq + 1
@@ -196,8 +249,8 @@ func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, win
 		Seq:       seq,
 		Action:    action,
 		Value:     normalizeBrowserCommandValue(action, value),
-		PageID:    a.browserSource.PageID,
-		URL:       a.browserSource.URL,
+		PageID:    source.PageID,
+		URL:       source.URL,
 		UpdatedAt: time.Now(),
 	}
 	return true
@@ -211,7 +264,8 @@ func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID
 	}
 	a.browserMu.Lock()
 	defer a.browserMu.Unlock()
-	if a.browserSource.PageID != pageID || a.browserSource.Player == nil || time.Since(a.browserSource.UpdatedAt) > browserSourceControlTTL {
+	source, found := a.browserSources[pageID]
+	if !found || source.PageID != pageID || source.Player == nil || time.Since(source.UpdatedAt) > browserSourceControlTTL {
 		return false
 	}
 	seq := a.browserCommand.Seq + 1
@@ -222,11 +276,27 @@ func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID
 		Seq:       seq,
 		Action:    action,
 		Value:     normalizeBrowserCommandValue(action, value),
-		PageID:    a.browserSource.PageID,
-		URL:       a.browserSource.URL,
+		PageID:    source.PageID,
+		URL:       source.URL,
 		UpdatedAt: time.Now(),
 	}
 	return true
+}
+
+func (a *App) findBrowserSourceLocked(matches func(BrowserSource) bool) (BrowserSource, bool) {
+	var selected BrowserSource
+	found := false
+	for _, source := range a.browserSources {
+		if !matches(source) || (found && !source.UpdatedAt.After(selected.UpdatedAt)) {
+			continue
+		}
+		selected = source
+		found = true
+	}
+	if !found && a.browserSource.URL != "" && matches(a.browserSource) {
+		return a.browserSource, true
+	}
+	return selected, found
 }
 
 func browserSourceMatchesWindow(source BrowserSource, window control.ForegroundWindowInfo) bool {
