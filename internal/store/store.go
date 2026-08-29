@@ -119,16 +119,17 @@ type PairedDevice struct {
 }
 
 type State struct {
-	PairedDevices  []PairedDevice     `json:"pairedDevices"`
-	Launchers      []Launcher         `json:"launchers"`
-	TVProfiles     []TVProfile        `json:"tvProfiles"`
-	Macros         []Macro            `json:"macros"`
-	WakeTargets    []WakeTarget       `json:"wakeTargets"`
-	CastHistory    []CastHistoryItem  `json:"castHistory"`
-	CastFavorites  []CastFavoriteItem `json:"castFavorites"`
-	PlaybackRules  []PlaybackRule     `json:"playbackRules,omitempty"`
-	DisplayAliases map[string]string  `json:"displayAliases,omitempty"`
-	TrustedLAN     *bool              `json:"trustedLAN,omitempty"`
+	PairedDevices         []PairedDevice     `json:"pairedDevices"`
+	Launchers             []Launcher         `json:"launchers"`
+	TVProfiles            []TVProfile        `json:"tvProfiles"`
+	Macros                []Macro            `json:"macros"`
+	WakeTargets           []WakeTarget       `json:"wakeTargets"`
+	CastHistory           []CastHistoryItem  `json:"castHistory"`
+	CastFavorites         []CastFavoriteItem `json:"castFavorites"`
+	PlaybackRules         []PlaybackRule     `json:"playbackRules,omitempty"`
+	DisplayAliases        map[string]string  `json:"displayAliases,omitempty"`
+	CastQueuePlaybackMode string             `json:"castQueuePlaybackMode,omitempty"`
+	TrustedLAN            *bool              `json:"trustedLAN,omitempty"`
 }
 
 type ConfigImportSummary struct {
@@ -140,6 +141,7 @@ type ConfigImportSummary struct {
 	CastHistory    int `json:"castHistory"`
 	PlaybackRules  int `json:"playbackRules"`
 	DisplayAliases int `json:"displayAliases"`
+	PlaybackMode   int `json:"playbackMode"`
 }
 
 type Store struct {
@@ -1231,6 +1233,23 @@ func (s *Store) SetDisplayAliases(targets []string, alias string) (map[string]st
 	return out, nil
 }
 
+func (s *Store) CastQueuePlaybackMode() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return normalizeCastQueuePlaybackMode(s.data.CastQueuePlaybackMode)
+}
+
+func (s *Store) SetCastQueuePlaybackMode(mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "sequence" && mode != "repeat_one" && mode != "repeat_all" {
+		return errors.New("投屏播放方式无效")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.CastQueuePlaybackMode = mode
+	return s.persistLocked()
+}
+
 func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1474,6 +1493,10 @@ func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 		s.data.DisplayAliases[target] = alias
 		summary.DisplayAliases++
 	}
+	if mode := strings.ToLower(strings.TrimSpace(input.CastQueuePlaybackMode)); mode == "sequence" || mode == "repeat_one" || mode == "repeat_all" {
+		s.data.CastQueuePlaybackMode = mode
+		summary.PlaybackMode = 1
+	}
 
 	normalizeState(&s.data)
 	return summary, s.persistLocked()
@@ -1582,6 +1605,7 @@ func castFavoriteSortTime(item CastFavoriteItem) time.Time {
 }
 
 func normalizeState(state *State) {
+	state.CastQueuePlaybackMode = normalizeCastQueuePlaybackMode(state.CastQueuePlaybackMode)
 	if len(state.Launchers) == 0 {
 		state.Launchers = defaultState().Launchers
 	}
@@ -1716,13 +1740,14 @@ func normalizeState(state *State) {
 
 func defaultState() State {
 	return State{
-		PairedDevices:  []PairedDevice{},
-		TrustedLAN:     boolPtr(true),
-		WakeTargets:    []WakeTarget{},
-		CastHistory:    []CastHistoryItem{},
-		CastFavorites:  []CastFavoriteItem{},
-		PlaybackRules:  []PlaybackRule{},
-		DisplayAliases: map[string]string{},
+		PairedDevices:         []PairedDevice{},
+		TrustedLAN:            boolPtr(true),
+		WakeTargets:           []WakeTarget{},
+		CastHistory:           []CastHistoryItem{},
+		CastFavorites:         []CastFavoriteItem{},
+		PlaybackRules:         []PlaybackRule{},
+		DisplayAliases:        map[string]string{},
+		CastQueuePlaybackMode: "sequence",
 		Launchers: []Launcher{
 			{
 				ID:          "bilibili",
@@ -1844,6 +1869,15 @@ func defaultState() State {
 				},
 			},
 		},
+	}
+}
+
+func normalizeCastQueuePlaybackMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "repeat_one", "repeat_all":
+		return strings.ToLower(strings.TrimSpace(mode))
+	default:
+		return "sequence"
 	}
 }
 

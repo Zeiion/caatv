@@ -365,35 +365,47 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 	progressStatus := a.castSession
 	progressCompleted := playerStatus == "ended"
 	forceProgress := progressCompleted || playerStatus == "paused" || playerStatus == "stopped"
+	var transition *castAutomaticTransition
+	restartInPage := false
 	holdAtEnd := playerStatus == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
 	if holdAtEnd {
 		a.castSession.Active = false
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
-	} else if playerStatus == "ended" && len(a.castQueue) > 0 {
-		previousTitle := a.castSession.Title
-		beforeQueue := cloneCastQueue(a.castQueue)
-		next := a.popQueuedCastLocked(0)
-		a.recordCastQueueChangeLocked(beforeQueue, "电脑", "自动播放下一条", firstNonEmpty(next.Title, next.URL), false)
-		a.startCastPreparedLocked(preparedCastStart{
-			URL:               next.URL,
-			Title:             next.Title,
-			Source:            next.Source,
-			Mode:              next.Mode,
-			AudioDeviceID:     next.AudioDeviceID,
-			ReceiverDisplayID: next.ReceiverDisplayID,
-			StartTime:         next.StartTime,
-		}, time.Now(), true)
-		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
 	} else if playerStatus == "ended" {
-		a.castSession.Active = false
-		a.castSession.CommandSeq++
-		a.castSession.Command = "stop"
+		playbackMode := normalizeCastQueuePlaybackMode(a.castQueuePlaybackMode)
+		restartInPage = playbackMode == castQueuePlaybackRepeatOne || (playbackMode == castQueuePlaybackRepeatAll && len(a.castQueue) == 0)
+		if restartInPage {
+			if before.Command == "restart" && before.Status == "loading" {
+				a.castSession.Status = "loading"
+				restartInPage = false
+			} else {
+				a.castSession.CommandSeq++
+				a.castSession.Command = "restart"
+				a.castSession.CommandValue = 0
+				a.castSession.PositionSeconds = 0
+				a.castSession.Status = "loading"
+				a.castSession.UpdatedAt = time.Now()
+			}
+		} else {
+			transition = a.advanceCastAtEndLocked(time.Now())
+			if transition == nil {
+				a.castSession.Active = false
+				a.castSession.CommandSeq++
+				a.castSession.Command = "stop"
+			}
+		}
 	}
 	response := a.castStatusResponseLocked()
 	notify := castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 	a.castMu.Unlock()
 	a.rememberCastProgress(progressStatus, progressCompleted, forceProgress)
+	if restartInPage {
+		a.queueBrowserSourceCommand("restart", 0, response)
+		a.signalFCastState()
+	} else if transition != nil {
+		response = a.completeAutomaticCastTransition(*transition)
+	}
 	return response, notify
 }
 
@@ -567,7 +579,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
 		return true
 	default:
 		return false

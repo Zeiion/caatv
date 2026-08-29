@@ -131,6 +131,7 @@
       render();
       syncOpenQueueManager(data.castQueue);
       syncOpenQueueBatchManager(data.castQueue);
+	  syncOpenQueuePlaybackMode(data.castQueue);
       connectWS();
       consumeInitialIntent();
     } catch (error) {
@@ -274,6 +275,7 @@
             <button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button>
             <button data-cast-control="set_speed" data-cast-value="1">1×</button>
             <button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button>
+            <button type="button" data-playback-mode-open aria-haspopup="dialog" aria-controls="queuePlaybackModeDialog">${escapeHTML(queuePlaybackModeLabel())}</button>
             <button class="primary-native-action" data-cast-control="fullscreen" aria-label="切换电脑播放器全屏">播放器全屏</button>
           </div>
         </article>
@@ -1041,6 +1043,7 @@
     const batchAction = kind === "queue" && title === "待播队列" && items.length > 1 ? `<button class="queue-batch-open" type="button" data-queue-batch-open aria-haspopup="dialog" aria-controls="queueBatchDialog">批量</button>` : "";
     const headerAction = kind === "queue" && items.length ? `<span class="queue-header-actions">${batchAction}<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button></span>` : "";
     const change = kind === "queue" ? queueChangeHTML() : "";
+	const playbackMode = kind === "queue" && title === "待播队列" ? queuePlaybackModeSummaryHTML() : "";
     const list = items.length ? `<div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
       const source = item.source || shortURL(item.url);
@@ -1050,7 +1053,7 @@
         : libraryItemActionsHTML(item, kind, resume);
       return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
     }).join("")}</div>` : `<div class="empty-state compact">待播队列现在为空</div>`;
-    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div>${change}${list}</section>`;
+	return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div>${playbackMode}${change}${list}</section>`;
   }
 
   function queueAdderMeta(item = {}, source = "") {
@@ -1068,6 +1071,67 @@
     const label = notice ? `${escapeHTML(notice.actor)} 已更新队列` : "最近队列操作";
     return `<div class="queue-change${notice ? " is-external" : ""}"><span><small>${label}</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
   }
+
+	function queuePlaybackModeLabel(queue = state.data?.castQueue || {}) {
+	  return queue.playbackModeLabel || ({ repeat_one: "单集循环", repeat_all: "列表循环" })[queue.playbackMode] || "顺序播放";
+	}
+
+	function queuePlaybackModeSummaryHTML() {
+	  const queue = state.data?.castQueue || {};
+	  const actor = queue.playbackModeActor ? `${escapeHTML(queue.playbackModeActor)} 最近设置` : "所有控制设备共享";
+	  return `<button class="queue-playback-mode-summary" type="button" data-playback-mode-open aria-haspopup="dialog" aria-controls="queuePlaybackModeDialog"><span><small>播放方式 · ${actor}</small><strong>${escapeHTML(queuePlaybackModeLabel(queue))}</strong></span><em>更改</em></button>`;
+	}
+
+	function playbackModeOptions() {
+	  return [
+		["sequence", "顺序播放", "播完后继续队首；队列空时停止"],
+		["repeat_one", "单集循环", "当前内容结束后从头播放"],
+		["repeat_all", "列表循环", "播完放回队尾，持续循环"],
+	  ];
+	}
+
+	function openQueuePlaybackMode() {
+	  let dialog = $("#queuePlaybackModeDialog");
+	  if (!dialog) {
+		dialog = document.createElement("dialog");
+		dialog.id = "queuePlaybackModeDialog";
+		dialog.className = "queue-dialog playback-mode-dialog";
+		document.body.append(dialog);
+	  }
+	  renderQueuePlaybackModeDialog(dialog, state.data?.castQueue || {});
+	  dialog.showModal();
+	  dialog.querySelector('[aria-pressed="true"]')?.focus();
+	}
+
+	function renderQueuePlaybackModeDialog(dialog, queue) {
+	  const focusedMode = dialog.open ? document.activeElement?.dataset?.playbackMode : "";
+	  const activeMode = queue.playbackMode || "sequence";
+	  const options = playbackModeOptions().map(([mode, label, hint]) => `<button type="button" data-playback-mode="${mode}" aria-pressed="${mode === activeMode}"><span><strong>${label}</strong><small>${hint}</small></span><em>${mode === activeMode ? "已选" : ""}</em></button>`).join("");
+	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="queuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>所有控制设备共享</small><strong id="queuePlaybackModeTitle">播放方式</strong></span><button type="button" data-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="queuePlaybackModeTitle">${options}</div><p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
+	  if (focusedMode) dialog.querySelector(`[data-playback-mode="${focusedMode}"]`)?.focus();
+	}
+
+	function syncOpenQueuePlaybackMode(queue) {
+	  const dialog = $("#queuePlaybackModeDialog");
+	  if (dialog?.open) renderQueuePlaybackModeDialog(dialog, queue || {});
+	}
+
+	async function setQueuePlaybackMode(button) {
+	  const dialog = button.closest("#queuePlaybackModeDialog");
+	  const controls = $$('button[data-playback-mode]', dialog);
+	  controls.forEach((control) => { control.disabled = true; });
+	  try {
+		const queue = await request("/api/cast/queue/playback-mode", { method: "POST", body: JSON.stringify({ mode: button.dataset.playbackMode }) });
+		state.data.castQueue = queue;
+		dialog.close();
+		render();
+		showToast(`已设为${queuePlaybackModeLabel(queue)}`);
+		vibrate();
+	  } catch (error) {
+		showToast(error.message);
+		controls.forEach((control) => { control.disabled = false; });
+	  }
+	}
 
   function queueActionsHTML(item, index, total) {
     const id = escapeHTML(item.id || "");
@@ -1781,6 +1845,11 @@
     }
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
+	if (event.target.closest("[data-playback-mode-close]")) return $("#queuePlaybackModeDialog")?.close();
+	const playbackModeOpen = event.target.closest("[data-playback-mode-open]");
+	if (playbackModeOpen) return openQueuePlaybackMode();
+	const playbackModeButton = event.target.closest("[data-playback-mode]");
+	if (playbackModeButton) return setQueuePlaybackMode(playbackModeButton);
     const mediaSessionButton = event.target.closest("[data-media-session-select]");
     if (mediaSessionButton) {
       state.mediaSessionId = mediaSessionButton.dataset.mediaSessionSelect;

@@ -453,6 +453,7 @@
       render();
       syncOpenDesktopQueueManager(data.castQueue);
       syncOpenDesktopQueueBatchManager(data.castQueue);
+	  syncOpenDesktopQueuePlaybackMode(data.castQueue);
     } catch (error) {
       if (sequence !== state.refreshSeq) return;
       state.online = false;
@@ -721,7 +722,7 @@
             <button class="media-control" data-cast-control="seek_forward" title="快进 10 秒" aria-label="快进 10 秒">+10</button>
             <button class="media-control" data-cast-control="queue_next" title="下一集" aria-label="下一集">→</button>
           </div>
-          <div class="desktop-native-actions" aria-label="电脑播放器选项"><button data-cast-control="previous">上一集</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button class="primary-native-action" data-cast-control="fullscreen">播放器全屏</button></div>
+		  <div class="desktop-native-actions" aria-label="电脑播放器选项"><button data-cast-control="previous">上一集</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button type="button" data-desktop-playback-mode-open aria-haspopup="dialog" aria-controls="desktopQueuePlaybackModeDialog">${escapeHTML(desktopQueuePlaybackModeLabel())}</button><button class="primary-native-action" data-cast-control="fullscreen">播放器全屏</button></div>
         </article>
         <aside class="side-stack">
           <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
@@ -770,6 +771,66 @@
     return `<div class="queue-change${notice ? " is-external" : ""}"><span><small>${label}</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
   }
 
+	function desktopQueuePlaybackModeLabel(queue = state.data?.castQueue || {}) {
+	  return queue.playbackModeLabel || ({ repeat_one: "单集循环", repeat_all: "列表循环" })[queue.playbackMode] || "顺序播放";
+	}
+
+	function desktopQueuePlaybackModeSummaryHTML() {
+	  const queue = state.data?.castQueue || {};
+	  const actor = queue.playbackModeActor ? `${escapeHTML(queue.playbackModeActor)} 最近设置` : "所有控制设备共享";
+	  return `<button class="queue-playback-mode-summary" type="button" data-desktop-playback-mode-open aria-haspopup="dialog" aria-controls="desktopQueuePlaybackModeDialog"><span><small>播放方式 · ${actor}</small><strong>${escapeHTML(desktopQueuePlaybackModeLabel(queue))}</strong></span><em>更改</em></button>`;
+	}
+
+	function desktopPlaybackModeOptions() {
+	  return [
+		["sequence", "顺序播放", "播完后继续队首；队列空时停止"],
+		["repeat_one", "单集循环", "当前内容结束后从头播放"],
+		["repeat_all", "列表循环", "播完放回队尾，持续循环"],
+	  ];
+	}
+
+	function openDesktopQueuePlaybackMode() {
+	  let dialog = $("#desktopQueuePlaybackModeDialog");
+	  if (!dialog) {
+		dialog = document.createElement("dialog");
+		dialog.id = "desktopQueuePlaybackModeDialog";
+		dialog.className = "queue-dialog desktop-queue-dialog playback-mode-dialog";
+		document.body.append(dialog);
+	  }
+	  renderDesktopQueuePlaybackModeDialog(dialog, state.data?.castQueue || {});
+	  dialog.showModal();
+	  dialog.querySelector('[aria-pressed="true"]')?.focus();
+	}
+
+	function renderDesktopQueuePlaybackModeDialog(dialog, queue) {
+	  const focusedMode = dialog.open ? document.activeElement?.dataset?.desktopPlaybackMode : "";
+	  const activeMode = queue.playbackMode || "sequence";
+	  const options = desktopPlaybackModeOptions().map(([mode, label, hint]) => `<button type="button" data-desktop-playback-mode="${mode}" aria-pressed="${mode === activeMode}"><span><strong>${label}</strong><small>${hint}</small></span><em>${mode === activeMode ? "已选" : ""}</em></button>`).join("");
+	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="desktopQueuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>所有控制设备共享</small><strong id="desktopQueuePlaybackModeTitle">播放方式</strong></span><button type="button" data-desktop-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="desktopQueuePlaybackModeTitle">${options}</div><p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
+	  if (focusedMode) dialog.querySelector(`[data-desktop-playback-mode="${focusedMode}"]`)?.focus();
+	}
+
+	function syncOpenDesktopQueuePlaybackMode(queue) {
+	  const dialog = $("#desktopQueuePlaybackModeDialog");
+	  if (dialog?.open) renderDesktopQueuePlaybackModeDialog(dialog, queue || {});
+	}
+
+	async function setDesktopQueuePlaybackMode(button) {
+	  const dialog = button.closest("#desktopQueuePlaybackModeDialog");
+	  const controls = $$('button[data-desktop-playback-mode]', dialog);
+	  controls.forEach((control) => { control.disabled = true; });
+	  try {
+		const queue = await request("/api/cast/queue/playback-mode", { method: "POST", body: JSON.stringify({ mode: button.dataset.desktopPlaybackMode }) });
+		state.data.castQueue = queue;
+		dialog.close();
+		render();
+		toast(`已设为${desktopQueuePlaybackModeLabel(queue)}`);
+	  } catch (error) {
+		toast(error.message);
+		controls.forEach((control) => { control.disabled = false; });
+	  }
+	}
+
   function desktopLibraryActionsHTML(item, kind, resume) {
     const id = escapeHTML(item.id || "");
     const url = escapeHTML(item.url || "");
@@ -783,7 +844,7 @@
     const favorites = state.data.castFavorites || [];
     const history = state.data.castHistory || [];
     return `
-      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<span class="queue-header-actions">${queue.length > 1 ? `<button class="queue-batch-open" type="button" data-desktop-queue-batch-open aria-haspopup="dialog" aria-controls="desktopQueueBatchDialog">批量</button>` : ""}<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button></span>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
+	  <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<span class="queue-header-actions">${queue.length > 1 ? `<button class="queue-batch-open" type="button" data-desktop-queue-batch-open aria-haspopup="dialog" aria-controls="desktopQueueBatchDialog">批量</button>` : ""}<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button></span>` : ""}</div>${desktopQueuePlaybackModeSummaryHTML()}${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
@@ -1230,6 +1291,11 @@
     if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
+	if (event.target.closest("[data-desktop-playback-mode-close]")) return $("#desktopQueuePlaybackModeDialog")?.close();
+	const playbackModeOpen = event.target.closest("[data-desktop-playback-mode-open]");
+	if (playbackModeOpen) return openDesktopQueuePlaybackMode();
+	const playbackModeButton = event.target.closest("[data-desktop-playback-mode]");
+	if (playbackModeButton) return setDesktopQueuePlaybackMode(playbackModeButton);
     if (event.target.closest("[data-desktop-queue-batch-close]")) return closeDesktopQueueBatchManager();
     const queueBatchOpen = event.target.closest("[data-desktop-queue-batch-open]");
     if (queueBatchOpen) return openDesktopQueueBatchManager();

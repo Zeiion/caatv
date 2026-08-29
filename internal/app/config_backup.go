@@ -13,24 +13,25 @@ import (
 )
 
 type HostConfigBackupResponse struct {
-	Schema         string                   `json:"schema"`
-	Version        int                      `json:"version"`
-	ExportedAt     time.Time                `json:"exportedAt"`
-	HostID         string                   `json:"hostId"`
-	DeviceName     string                   `json:"deviceName"`
-	Executor       string                   `json:"executor"`
-	Platform       string                   `json:"platform"`
-	PrimaryURL     string                   `json:"primaryURL"`
-	TrustedLAN     bool                     `json:"trustedLAN"`
-	Launchers      []store.Launcher         `json:"launchers"`
-	TVProfiles     []store.TVProfile        `json:"tvProfiles"`
-	Macros         []store.Macro            `json:"macros"`
-	WakeTargets    []store.WakeTarget       `json:"wakeTargets"`
-	CastFavorites  []store.CastFavoriteItem `json:"castFavorites"`
-	CastHistory    []store.CastHistoryItem  `json:"castHistory"`
-	PlaybackRules  []store.PlaybackRule     `json:"playbackRules,omitempty"`
-	DisplayAliases map[string]string        `json:"displayAliases,omitempty"`
-	Counts         map[string]int           `json:"counts"`
+	Schema                string                   `json:"schema"`
+	Version               int                      `json:"version"`
+	ExportedAt            time.Time                `json:"exportedAt"`
+	HostID                string                   `json:"hostId"`
+	DeviceName            string                   `json:"deviceName"`
+	Executor              string                   `json:"executor"`
+	Platform              string                   `json:"platform"`
+	PrimaryURL            string                   `json:"primaryURL"`
+	TrustedLAN            bool                     `json:"trustedLAN"`
+	Launchers             []store.Launcher         `json:"launchers"`
+	TVProfiles            []store.TVProfile        `json:"tvProfiles"`
+	Macros                []store.Macro            `json:"macros"`
+	WakeTargets           []store.WakeTarget       `json:"wakeTargets"`
+	CastFavorites         []store.CastFavoriteItem `json:"castFavorites"`
+	CastHistory           []store.CastHistoryItem  `json:"castHistory"`
+	PlaybackRules         []store.PlaybackRule     `json:"playbackRules,omitempty"`
+	DisplayAliases        map[string]string        `json:"displayAliases,omitempty"`
+	CastQueuePlaybackMode string                   `json:"castQueuePlaybackMode,omitempty"`
+	Counts                map[string]int           `json:"counts"`
 }
 
 type HostConfigImportResponse struct {
@@ -79,6 +80,7 @@ func (a *App) handleConfigBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.clearBrowserPlaybackRuleRuntimeState()
+		a.reloadCastQueuePlaybackMode("配置导入")
 		a.logEvent("Host 配置已导入：启动器 %d，宏 %d，WOL %d，投屏收藏 %d", imported.Launchers, imported.Macros, imported.WakeTargets, imported.CastFavorites)
 		writeJSON(w, http.StatusOK, HostConfigImportResponse{
 			OK:       true,
@@ -100,23 +102,24 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 	playbackRules := a.store.PlaybackRules()
 	displayAliases := a.store.DisplayAliases()
 	return HostConfigBackupResponse{
-		Schema:         "caatv.host-config.v1",
-		Version:        1,
-		ExportedAt:     time.Now(),
-		HostID:         a.mdnsID,
-		DeviceName:     a.deviceName,
-		Executor:       a.executor.Name(),
-		Platform:       runtime.GOOS,
-		PrimaryURL:     a.primaryURL,
-		TrustedLAN:     a.store.TrustedLANEnabled(),
-		Launchers:      launchers,
-		TVProfiles:     tvProfiles,
-		Macros:         macros,
-		WakeTargets:    wakeTargets,
-		CastFavorites:  castFavorites,
-		CastHistory:    castHistory,
-		PlaybackRules:  playbackRules,
-		DisplayAliases: displayAliases,
+		Schema:                "caatv.host-config.v1",
+		Version:               1,
+		ExportedAt:            time.Now(),
+		HostID:                a.mdnsID,
+		DeviceName:            a.deviceName,
+		Executor:              a.executor.Name(),
+		Platform:              runtime.GOOS,
+		PrimaryURL:            a.primaryURL,
+		TrustedLAN:            a.store.TrustedLANEnabled(),
+		Launchers:             launchers,
+		TVProfiles:            tvProfiles,
+		Macros:                macros,
+		WakeTargets:           wakeTargets,
+		CastFavorites:         castFavorites,
+		CastHistory:           castHistory,
+		PlaybackRules:         playbackRules,
+		DisplayAliases:        displayAliases,
+		CastQueuePlaybackMode: a.store.CastQueuePlaybackMode(),
 		Counts: map[string]int{
 			"launchers":      len(launchers),
 			"tvProfiles":     len(tvProfiles),
@@ -126,6 +129,7 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 			"castHistory":    len(castHistory),
 			"playbackRules":  len(playbackRules),
 			"displayAliases": len(displayAliases),
+			"playbackMode":   1,
 		},
 	}
 }
@@ -225,6 +229,13 @@ func (a *App) sanitizeConfigBackup(input HostConfigBackupResponse) (store.State,
 		castHistoryIDs[clean.URL] = true
 	}
 	state.PlaybackRules = append([]store.PlaybackRule(nil), input.PlaybackRules...)
+	if strings.TrimSpace(input.CastQueuePlaybackMode) != "" {
+		mode, ok := validateCastQueuePlaybackMode(input.CastQueuePlaybackMode)
+		if !ok {
+			return store.State{}, errors.New("投屏播放方式无效")
+		}
+		state.CastQueuePlaybackMode = mode
+	}
 
 	for idx, macro := range input.Macros {
 		if macro.Builtin {
@@ -275,7 +286,8 @@ func (a *App) sanitizeConfigBackup(input HostConfigBackupResponse) (store.State,
 		len(state.CastFavorites) == 0 &&
 		len(state.CastHistory) == 0 &&
 		len(state.PlaybackRules) == 0 &&
-		len(state.DisplayAliases) == 0 {
+		len(state.DisplayAliases) == 0 &&
+		state.CastQueuePlaybackMode == "" {
 		return store.State{}, errors.New("配置备份里没有可导入内容")
 	}
 	return state, nil
@@ -291,7 +303,15 @@ func configImportSummaryFromState(state store.State) store.ConfigImportSummary {
 		CastHistory:    len(state.CastHistory),
 		PlaybackRules:  len(state.PlaybackRules),
 		DisplayAliases: len(state.DisplayAliases),
+		PlaybackMode:   boolCount(state.CastQueuePlaybackMode != ""),
 	}
+}
+
+func boolCount(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 type importMacroRefs struct {

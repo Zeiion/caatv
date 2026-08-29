@@ -2005,6 +2005,146 @@ func TestCastHistoryRecordsRecentItemsAndBootstrap(t *testing.T) {
 	}
 }
 
+func TestCastQueuePlaybackModesAdvanceAndPersist(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	stateStore, err := store.New(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application, err := New(Options{
+		Addr: "127.0.0.1:4545", DeviceName: "CAATV Modes", Store: stateStore,
+		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := application.Routes()
+
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/episode-a.mp4", "title": "Episode A", "mode": "media",
+	})
+	var current CastStatus
+	decodeCastTestJSON(t, start.Body, &current)
+	for _, item := range []map[string]any{
+		{"url": "https://example.com/episode-b.mp4", "title": "Episode B", "mode": "media"},
+		{"url": "https://example.com/episode-c.mp4", "title": "Episode C", "mode": "media"},
+	} {
+		if queued := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", item); queued.Code != http.StatusOK {
+			t.Fatalf("queue status=%d body=%s", queued.Code, queued.Body.String())
+		}
+	}
+	mode := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "repeat_all"})
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, mode.Body, &queue)
+	if mode.Code != http.StatusOK || queue.PlaybackMode != "repeat_all" || queue.PlaybackModeLabel != "列表循环" {
+		t.Fatalf("mode status=%d queue=%+v", mode.Code, queue)
+	}
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{"id": current.ID, "status": "ended"})
+	decodeCastTestJSON(t, ended.Body, &current)
+	queue = application.currentCastQueue()
+	if current.Title != "Episode B" || len(queue.Items) != 2 || queue.Items[0].Title != "Episode C" || queue.Items[1].Title != "Episode A" {
+		t.Fatalf("repeat-all advance cast=%+v queue=%+v", current, queue)
+	}
+
+	next := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/next", nil)
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, next.Body, &played)
+	if next.Code != http.StatusOK || played.Cast.Title != "Episode C" || len(played.Queue.Items) != 2 || played.Queue.Items[1].Title != "Episode B" {
+		t.Fatalf("repeat-all manual next status=%d response=%+v", next.Code, played)
+	}
+
+	application.Close()
+	reloaded, err := store.New(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.CastQueuePlaybackMode(); got != "repeat_all" {
+		t.Fatalf("persisted mode=%q", got)
+	}
+}
+
+func TestCastQueueRepeatOneRestartsMediaWithoutConsumingQueue(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/repeat.mp4", "title": "Repeat", "mode": "media",
+	})
+	var before CastStatus
+	decodeCastTestJSON(t, start.Body, &before)
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/next.mp4", "title": "Next", "mode": "media",
+	})
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "repeat_one"})
+	queueBefore := application.currentCastQueue()
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{
+		"id": before.ID, "status": "ended", "positionSeconds": 90, "durationSeconds": 90,
+	})
+	var after CastStatus
+	decodeCastTestJSON(t, ended.Body, &after)
+	queueAfter := application.currentCastQueue()
+	if ended.Code != http.StatusOK || !after.Active || after.ID == before.ID || after.URL != before.URL || after.PositionSeconds != 0 {
+		t.Fatalf("repeat-one status=%d before=%+v after=%+v", ended.Code, before, after)
+	}
+	if queueAfter.Revision != queueBefore.Revision || len(queueAfter.Items) != 1 || queueAfter.Items[0].Title != "Next" {
+		t.Fatalf("repeat-one consumed queue: before=%+v after=%+v", queueBefore, queueAfter)
+	}
+}
+
+func TestCastQueueRepeatOneRestartsBrowserPageInPlace(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	pageURL := "https://www.bilibili.com/video/BVrepeat"
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": pageURL, "title": "Bilibili Repeat", "mode": "page",
+	})
+	var before CastStatus
+	decodeCastTestJSON(t, start.Body, &before)
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "repeat_one"})
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": pageURL, "pageId": "repeat-page", "title": "Bilibili Repeat",
+		"player": map[string]any{"present": true, "status": "ended", "positionSeconds": 120, "durationSeconds": 120},
+	})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("browser ended status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	after := application.currentCastStatus()
+	command := application.currentBrowserCommandSince("0")
+	if after.ID != before.ID || !after.Active || after.Command != "restart" || after.Status != "loading" || command == nil || command.Action != "restart" {
+		t.Fatalf("browser repeat after=%+v command=%+v", after, command)
+	}
+	seq := command.Seq
+	doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", map[string]any{
+		"url": pageURL, "pageId": "repeat-page", "title": "Bilibili Repeat",
+		"player": map[string]any{"present": true, "status": "ended", "positionSeconds": 120, "durationSeconds": 120},
+	})
+	if duplicate := application.currentBrowserCommandSince("0"); duplicate == nil || duplicate.Seq != seq {
+		t.Fatalf("duplicate ended queued another restart: before=%d after=%+v", seq, duplicate)
+	}
+}
+
+func TestCastQueuePlaybackModeRejectsInvalidValueAndKeepsUndo(t *testing.T) {
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	queued := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/undo.mp4", "title": "Undo", "mode": "media",
+	})
+	var queue CastQueueResponse
+	decodeCastTestJSON(t, queued.Body, &queue)
+	removed := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/remove", map[string]any{"id": queue.Items[0].ID})
+	decodeCastTestJSON(t, removed.Body, &queue)
+	if invalid := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "shuffle"}); invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid mode status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+	if valid := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "repeat_one"}); valid.Code != http.StatusOK {
+		t.Fatalf("valid mode status=%d body=%s", valid.Code, valid.Body.String())
+	}
+	undo := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": queue.Revision})
+	decodeCastTestJSON(t, undo.Body, &queue)
+	if undo.Code != http.StatusOK || len(queue.Items) != 1 || queue.PlaybackMode != "repeat_one" {
+		t.Fatalf("mode invalidated queue undo status=%d queue=%+v", undo.Code, queue)
+	}
+}
+
 func TestCastHistoryRemoveAndClear(t *testing.T) {
 	t.Parallel()
 

@@ -177,6 +177,9 @@ func TestEndOfContentTimerStopsBeforeQueuedCast(t *testing.T) {
 	if queued.Code != http.StatusOK {
 		t.Fatalf("queue status=%d body=%s", queued.Code, queued.Body.String())
 	}
+	if mode := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/playback-mode", map[string]any{"mode": "repeat_all"}); mode.Code != http.StatusOK {
+		t.Fatalf("playback mode status=%d body=%s", mode.Code, mode.Body.String())
+	}
 	if err := application.performAction(context.Background(), actionRequest{
 		Type: "playback_timer", Action: "schedule_end", Text: "cast", TargetID: current.ID,
 	}); err != nil {

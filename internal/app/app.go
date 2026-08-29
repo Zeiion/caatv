@@ -98,24 +98,28 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castMu                 sync.RWMutex
-	castSession            CastStatus
-	castQueue              []CastQueueItem
-	castBackStack          []CastQueueItem
-	castQueueRevision      uint64
-	castQueueLastChange    *CastQueueChange
-	castQueueUndo          *castQueueUndoState
-	castReceiverRelaunchAt time.Time
-	mpv                    *mpvBackend
-	browserMu              sync.RWMutex
-	browserSource          BrowserSource
-	browserSources         map[string]BrowserSource
-	browserCommand         BrowserCommand
-	browserAutomationMu    sync.Mutex
-	browserAutomationState map[string]string
-	browserRuleOverrides   map[string]browserPlaybackRuleOverride
-	dlnaUUID               string
-	dialUUID               string
+	castMu                    sync.RWMutex
+	castPlaybackModeMu        sync.Mutex
+	castSession               CastStatus
+	castQueue                 []CastQueueItem
+	castBackStack             []CastQueueItem
+	castQueueRevision         uint64
+	castQueueLastChange       *CastQueueChange
+	castQueueUndo             *castQueueUndoState
+	castQueuePlaybackMode     string
+	castPlaybackModeActor     string
+	castPlaybackModeChangedAt time.Time
+	castReceiverRelaunchAt    time.Time
+	mpv                       *mpvBackend
+	browserMu                 sync.RWMutex
+	browserSource             BrowserSource
+	browserSources            map[string]BrowserSource
+	browserCommand            BrowserCommand
+	browserAutomationMu       sync.Mutex
+	browserAutomationState    map[string]string
+	browserRuleOverrides      map[string]browserPlaybackRuleOverride
+	dlnaUUID                  string
+	dialUUID                  string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -574,6 +578,7 @@ func New(opts Options) (*App, error) {
 		fcastStatus:            "未启动",
 		fcastSessions:          map[*fcastSession]struct{}{},
 		fcastUpdate:            make(chan struct{}, 1),
+		castQueuePlaybackMode:  opts.Store.CastQueuePlaybackMode(),
 	}
 	app.mpv = newMPVBackend(app)
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
@@ -682,6 +687,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/queue/move", a.handleCastQueueMove)
 	mux.HandleFunc("/api/cast/queue/batch", a.handleCastQueueBatch)
 	mux.HandleFunc("/api/cast/queue/undo", a.handleCastQueueUndo)
+	mux.HandleFunc("/api/cast/queue/playback-mode", a.handleCastQueuePlaybackMode)
 	mux.HandleFunc("/api/cast/queue/display", a.handleCastQueueDisplay)
 	mux.HandleFunc("/api/cast/queue/clear", a.handleCastQueueClear)
 	mux.HandleFunc("/api/cast/history/remove", a.handleCastHistoryRemove)

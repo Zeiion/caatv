@@ -2339,3 +2339,44 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 接收器与资源 | TCP 4545 / 46899 正常；DLNA / DIAL SSDP、FCast、mpv、Bonjour 可用；Remote、Desktop、Host 与 Service Worker 均加载 v77。 |
 
 交互取舍、并发语义、真实双设备步骤、尺寸和下一批候选见 `exp/queue-batch-management-2026-08-30.md`。
+
+## 2026-08-30 共享播放方式与可靠自然下一条、v78 / Desktop 0.1.9
+
+实现内容：
+
+- Remote、Desktop 与 Host 共享“顺序播放 / 单集循环 / 列表循环”；最后一次修改立即对所有设备生效，不取得控制权，也不停止当前播放。
+- 原“本集结束后暂停”保持为一次性最高优先级。自然结束时：顺序播放取队首、单集循环重播当前、列表循环取队首并把播完内容放回队尾；列表为空时列表循环重播当前。
+- 手动“下一集”保持用户显式意图：即使处于单集循环也会前进；列表循环时当前内容进入队尾。上一集、±10 / ±30 秒、进度、倍速与播放器全屏继续保留在当前播放控制区。
+- 修复 mpv 自然结束后仅改变状态、未实际启动下一条的缺口；浏览器页面单集循环通过助手在原标签回到 0 秒继续播放，不重新打开页面。
+- 播放方式不推进队列修订，因此不使已有队列撤销失效；设置写入本地状态，并被配置备份 / 导入覆盖。
+- Remote / Desktop 使用渐进式原生弹层与 `aria-pressed`，Host 在原队列预览中使用三枚紧凑按钮；继续采用 `#0B0B0C` 黑色与 `#32D583` 绿色。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.9_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过；27 组契约通过，Remote JS 120、Remote CSS 43、Desktop JS 87、Desktop CSS 29、Host JS 46、Host HTML 11、Host CSS 源 11、cast helper 11；主 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.331s、`internal/app` 2.661s、`internal/control` 0.261s、`internal/store` 0.259s；总计约 3.91s。 |
+| Rust / release | Desktop 0.1.9 的 1 项测试通过；测试 3.41s、编译 3.22s；release 编译 20.99s。 |
+| 播放方式矩阵 | 顺序、单集、列表循环，队列有项 / 无项、一次性结束暂停、mpv、HTML5 receiver、浏览器页面和手动下一集路径均有定向覆盖。 |
+| 多设备一致性 | Desktop 设置列表循环后 Host 即时读到；Host 改回顺序播放后共享状态更新。方式修改不改变队列修订，既有撤销仍可用。 |
+| Remote 响应式 | 375×812 下弹层宽 360px、关闭按钮 52×44px、选项约 322×62px，无横向溢出；812×375 下弹层 460×315.6px，内容和说明完整可达。 |
+| Desktop / Host 实页 | Desktop 1440×900 的弹层选择态与摘要同步；Host 原位三按钮选择态同步；三端浏览器控制台均为 0 warning / error。 |
+| Tauri / NSIS | 8,250,445 bytes；SHA-256 `B14A5106D8BA43831AA66A5F75401B57C6B5B1507B233C439E7D9D64DDD4A1C3`。 |
+| 已安装桌面壳 | FileVersion 0.1.9，23,267,328 bytes；PID 202828，已启动。 |
+| 已安装服务 | PID 166504；14,264,320 bytes；SHA-256 `AAFE7EA2EC3D44A854C4B17C807A262643F8D1C1EECDB49C1B229A3CE68354E5`。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；`/api/host` 返回 CAATV Desktop，默认顺序播放；临时 QA 队列已清除。 |
+
+状态机、交互取舍、自动启动修复、实页尺寸和下一批候选见 `exp/shared-playback-modes-2026-08-30.md`。

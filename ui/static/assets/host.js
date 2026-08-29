@@ -106,6 +106,7 @@ function cacheHostUI() {
   hostUI.queuePreview = document.getElementById("hostQueuePreview");
   hostUI.queuePreviewCount = document.getElementById("hostQueuePreviewCount");
   hostUI.queuePreviewList = document.getElementById("hostQueuePreviewList");
+	hostUI.queuePlaybackModeButtons = [...document.querySelectorAll("[data-host-playback-mode]")];
   hostUI.eventList = document.getElementById("eventList");
   hostUI.logStatus = document.getElementById("hostLogStatus");
   hostUI.logRefreshButton = document.getElementById("hostLogRefreshButton");
@@ -157,6 +158,7 @@ function bindHostEvents() {
   hostUI.fileSortSelect?.addEventListener("change", () => renderHostFiles(lastHostInfo?.files || []));
   hostUI.logRefreshButton?.addEventListener("click", refreshHostLogs);
   hostUI.queueUndoButton?.addEventListener("click", undoHostQueueChange);
+	hostUI.queuePlaybackModeButtons.forEach((button) => button.addEventListener("click", () => setHostQueuePlaybackMode(button)));
   hostUI.diagnosticsRunButton?.addEventListener("click", runHostDiagnostics);
   hostUI.diagnosticsCopyReportButton?.addEventListener("click", copyHostDiagnosticsReport);
   hostUI.diagnosticsCopyCompatibilityButton?.addEventListener("click", copyHostCompatibilityReport);
@@ -923,8 +925,13 @@ function renderHostQueuePreview(queue = {}) {
     return;
   }
   const items = Array.isArray(queue?.items) ? queue.items : [];
-  hostUI.queuePreview.classList.toggle("hidden", items.length === 0);
-  hostUI.queuePreviewCount.textContent = items.length ? `${items.length} 条` : "";
+	hostUI.queuePreview.classList.remove("hidden");
+	hostUI.queuePreviewCount.textContent = `${items.length} 条 · ${queue.playbackModeLabel || "顺序播放"}`;
+	const activeMode = queue.playbackMode || "sequence";
+	hostUI.queuePlaybackModeButtons?.forEach((button) => {
+	  const selected = button.dataset.hostPlaybackMode === activeMode;
+	  button.setAttribute("aria-pressed", String(selected));
+	});
   hostUI.queuePreviewList.replaceChildren(...items.slice(0, 3).map((item, index) => {
     const row = document.createElement("li");
     const order = document.createElement("span");
@@ -940,6 +947,21 @@ function renderHostQueuePreview(queue = {}) {
     row.append(order, copy);
     return row;
   }));
+}
+
+async function setHostQueuePlaybackMode(button) {
+	const controls = hostUI.queuePlaybackModeButtons || [];
+	controls.forEach((control) => { control.disabled = true; });
+	try {
+	  const queue = await hostRequest("/api/cast/queue/playback-mode", { method: "POST", body: { mode: button.dataset.hostPlaybackMode } });
+	  if (lastHostInfo) lastHostInfo.castQueue = queue;
+	  renderHostQueueChange(queue);
+	  hostUI.hostMetaValue.textContent = `已设为${queue.playbackModeLabel || button.textContent}`;
+	} catch (error) {
+	  hostUI.hostMetaValue.textContent = error.message || "播放方式设置失败";
+	} finally {
+	  controls.forEach((control) => { control.disabled = false; });
+	}
 }
 
 function hostQueueURLLabel(value) {

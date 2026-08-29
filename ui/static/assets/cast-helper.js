@@ -426,6 +426,12 @@
           applyKeyboardFallback(action);
         }
         break;
+      case "restart":
+        setElementTime(element, 0);
+        if (!await playElement(element)) {
+          applyKeyboardFallback("resume");
+        }
+        break;
       case "seek":
         setElementTime(element, Number(command.value || 0));
         break;

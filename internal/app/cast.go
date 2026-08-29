@@ -59,7 +59,17 @@ const (
 	castReceiverWatchInterval   = 5 * time.Second
 	castReceiverRecoverAfter    = 20 * time.Second
 	castReceiverRecoverCooldown = 30 * time.Second
+	castQueuePlaybackSequence   = "sequence"
+	castQueuePlaybackRepeatOne  = "repeat_one"
+	castQueuePlaybackRepeatAll  = "repeat_all"
 )
+
+type castAutomaticTransition struct {
+	Before   CastStatus
+	Status   CastStatus
+	Prepared preparedCastStart
+	At       time.Time
+}
 
 type CastQueueItem struct {
 	ID                string    `json:"id"`
@@ -75,10 +85,14 @@ type CastQueueItem struct {
 }
 
 type CastQueueResponse struct {
-	Items      []CastQueueItem  `json:"items"`
-	Max        int              `json:"max"`
-	Revision   uint64           `json:"revision"`
-	LastChange *CastQueueChange `json:"lastChange,omitempty"`
+	Items                 []CastQueueItem  `json:"items"`
+	Max                   int              `json:"max"`
+	Revision              uint64           `json:"revision"`
+	LastChange            *CastQueueChange `json:"lastChange,omitempty"`
+	PlaybackMode          string           `json:"playbackMode"`
+	PlaybackModeLabel     string           `json:"playbackModeLabel"`
+	PlaybackModeActor     string           `json:"playbackModeActor,omitempty"`
+	PlaybackModeChangedAt time.Time        `json:"playbackModeChangedAt,omitempty"`
 }
 
 type CastQueueChange struct {
@@ -136,6 +150,10 @@ type castQueueBatchRequest struct {
 
 type castQueueUndoRequest struct {
 	Revision uint64 `json:"revision"`
+}
+
+type castQueuePlaybackModeRequest struct {
+	Mode string `json:"mode"`
 }
 
 type castQueueDisplayRequest struct {
@@ -416,6 +434,31 @@ func (a *App) handleCastQueueUndo(w http.ResponseWriter, r *http.Request) {
 	queue, err := a.undoCastQueue(req.Revision, actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if actor.Token != "" {
+		_ = a.store.TouchDevice(actor.Token)
+	}
+	writeJSON(w, http.StatusOK, queue)
+}
+
+func (a *App) handleCastQueuePlaybackMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actor, ok := a.authorizeCastWrite(w, r)
+	if !ok {
+		return
+	}
+	var req castQueuePlaybackModeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	queue, err := a.setCastQueuePlaybackMode(req.Mode, actor.Label)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	if actor.Token != "" {
@@ -1346,36 +1389,122 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
 	}
+	var transition *castAutomaticTransition
 	holdAtEnd := status == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
 	if holdAtEnd {
 		a.castSession.Active = false
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"
-	} else if status == "ended" && len(a.castQueue) > 0 {
-		previousTitle := a.castSession.Title
-		beforeQueue := cloneCastQueue(a.castQueue)
-		next := a.popQueuedCastLocked(0)
-		a.recordCastQueueChangeLocked(beforeQueue, "电脑", "自动播放下一条", firstNonEmpty(next.Title, next.URL), false)
-		a.startCastPreparedLocked(preparedCastStart{
-			URL:               next.URL,
-			Title:             next.Title,
-			Source:            next.Source,
-			Mode:              next.Mode,
-			AudioDeviceID:     next.AudioDeviceID,
-			ReceiverDisplayID: next.ReceiverDisplayID,
-			StartTime:         next.StartTime,
-		}, time.Now(), true)
-		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
-	} else if status == "ended" && strings.EqualFold(a.castSession.Mode, "media") {
-		a.castSession.Active = false
-		a.castSession.CommandSeq++
-		a.castSession.Command = "stop"
+	} else if status == "ended" {
+		transition = a.advanceCastAtEndLocked(time.Now())
+		if transition == nil && strings.EqualFold(a.castSession.Mode, "media") {
+			a.castSession.Active = false
+			a.castSession.CommandSeq++
+			a.castSession.Command = "stop"
+		}
 	}
 	response := a.castStatusResponseLocked()
 	notify := castReceiverUpdateShouldNotifyAVTransport(before, a.castSession)
 	a.castMu.Unlock()
 	a.rememberCastProgress(progressStatus, progressCompleted, forceProgress)
+	if transition != nil {
+		response = a.completeAutomaticCastTransition(*transition)
+	}
 	return response, notify
+}
+
+func (a *App) advanceCastAtEndLocked(now time.Time) *castAutomaticTransition {
+	before := a.castSession
+	mode := normalizeCastQueuePlaybackMode(a.castQueuePlaybackMode)
+	prepared := preparedCastFromStatus(before, 0)
+	rememberPrevious := false
+
+	if mode != castQueuePlaybackRepeatOne {
+		if len(a.castQueue) == 0 {
+			if mode != castQueuePlaybackRepeatAll {
+				return nil
+			}
+		} else {
+			beforeQueue := cloneCastQueue(a.castQueue)
+			next := a.popQueuedCastLocked(0)
+			prepared = preparedCastFromQueueItem(next)
+			rememberPrevious = true
+			if mode == castQueuePlaybackRepeatAll {
+				a.appendFinishedCastForLoopLocked(before, prepared.URL, now)
+			}
+			a.recordCastQueueChangeLocked(beforeQueue, "电脑", castAutomaticQueueAction(mode), firstNonEmpty(next.Title, next.URL), false)
+		}
+	}
+
+	status := a.startCastPreparedLocked(prepared, now, rememberPrevious)
+	a.logEvent("投屏结束推进：%s -> %s（%s）", before.Title, status.Title, castQueuePlaybackModeLabel(mode))
+	return &castAutomaticTransition{Before: before, Status: status, Prepared: prepared, At: now}
+}
+
+func (a *App) completeAutomaticCastTransition(transition castAutomaticTransition) CastStatus {
+	launchBefore := transition.Before
+	if strings.EqualFold(transition.Before.Backend, "mpv") || strings.EqualFold(transition.Before.Mode, "page") {
+		launchBefore = CastStatus{}
+	}
+	a.launchCastTargetIfNeeded(context.Background(), launchBefore, transition.At, transition.Status, transition.Prepared)
+	status := a.currentCastStatus()
+	status = a.handoffStartedCastToDisplay(context.Background(), transition.Prepared.ReceiverDisplayID, status)
+	a.rememberCastHistory(status, "自动播放")
+	a.signalFCastState()
+	return status
+}
+
+func preparedCastFromStatus(status CastStatus, startTime float64) preparedCastStart {
+	return preparedCastStart{
+		URL:               status.URL,
+		Title:             status.Title,
+		Source:            status.Source,
+		Mode:              status.Mode,
+		AudioDeviceID:     status.AudioDeviceID,
+		ReceiverDisplayID: status.ReceiverDisplayID,
+		StartTime:         startTime,
+	}
+}
+
+func preparedCastFromQueueItem(item CastQueueItem) preparedCastStart {
+	return preparedCastStart{
+		URL:               item.URL,
+		Title:             item.Title,
+		Source:            item.Source,
+		Mode:              item.Mode,
+		AudioDeviceID:     item.AudioDeviceID,
+		ReceiverDisplayID: item.ReceiverDisplayID,
+		StartTime:         item.StartTime,
+	}
+}
+
+func castAutomaticQueueAction(mode string) string {
+	if mode == castQueuePlaybackRepeatAll {
+		return "列表循环下一条"
+	}
+	return "自动播放下一条"
+}
+
+func (a *App) appendFinishedCastForLoopLocked(status CastStatus, nextURL string, now time.Time) {
+	if strings.TrimSpace(status.URL) == "" || status.URL == nextURL || len(a.castQueue) >= maxCastQueueItems {
+		return
+	}
+	for _, queued := range a.castQueue {
+		if queued.URL == status.URL {
+			return
+		}
+	}
+	a.castQueue = append(a.castQueue, CastQueueItem{
+		ID:                newCastQueueItemID("loop-"),
+		URL:               status.URL,
+		Title:             status.Title,
+		Source:            status.Source,
+		AddedBy:           "列表循环",
+		Mode:              status.Mode,
+		AudioDeviceID:     status.AudioDeviceID,
+		ReceiverDisplayID: status.ReceiverDisplayID,
+		AddedAt:           now,
+	})
 }
 
 func castReceiverUpdateShouldNotifyAVTransport(before, after CastStatus) bool {
@@ -1788,6 +1917,9 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	now := time.Now()
 	beforeQueue := cloneCastQueue(a.castQueue)
 	item := a.popQueuedCastLocked(index)
+	if normalizeCastQueuePlaybackMode(a.castQueuePlaybackMode) == castQueuePlaybackRepeatAll && before.Active {
+		a.appendFinishedCastForLoopLocked(before, item.URL, now)
+	}
 	a.recordCastQueueChangeLocked(beforeQueue, origin, "开始播放", firstNonEmpty(item.Title, item.URL), false)
 	prepared := preparedCastStart{
 		URL:               item.URL,
@@ -1854,10 +1986,72 @@ func (a *App) castQueueResponseLocked() CastQueueResponse {
 		lastChange.UndoAvailable = a.castQueueUndo != nil && a.castQueueUndo.Revision == a.castQueueRevision
 	}
 	return CastQueueResponse{
-		Items:      cloneCastQueue(a.castQueue),
-		Max:        maxCastQueueItems,
-		Revision:   a.castQueueRevision,
-		LastChange: lastChange,
+		Items:                 cloneCastQueue(a.castQueue),
+		Max:                   maxCastQueueItems,
+		Revision:              a.castQueueRevision,
+		LastChange:            lastChange,
+		PlaybackMode:          normalizeCastQueuePlaybackMode(a.castQueuePlaybackMode),
+		PlaybackModeLabel:     castQueuePlaybackModeLabel(a.castQueuePlaybackMode),
+		PlaybackModeActor:     a.castPlaybackModeActor,
+		PlaybackModeChangedAt: a.castPlaybackModeChangedAt,
+	}
+}
+
+func (a *App) setCastQueuePlaybackMode(mode string, origin string) (CastQueueResponse, error) {
+	mode, ok := validateCastQueuePlaybackMode(mode)
+	if !ok {
+		return CastQueueResponse{}, errors.New("投屏播放方式无效")
+	}
+	a.castPlaybackModeMu.Lock()
+	defer a.castPlaybackModeMu.Unlock()
+	if err := a.store.SetCastQueuePlaybackMode(mode); err != nil {
+		return CastQueueResponse{}, err
+	}
+	a.castMu.Lock()
+	a.castQueuePlaybackMode = mode
+	a.castPlaybackModeActor = normalizedCastActorLabel(origin)
+	a.castPlaybackModeChangedAt = time.Now()
+	response := a.castQueueResponseLocked()
+	a.castMu.Unlock()
+	a.logEvent("投屏播放方式：%s -> %s", origin, castQueuePlaybackModeLabel(mode))
+	return response, nil
+}
+
+func (a *App) reloadCastQueuePlaybackMode(origin string) {
+	a.castPlaybackModeMu.Lock()
+	defer a.castPlaybackModeMu.Unlock()
+	a.castMu.Lock()
+	a.castQueuePlaybackMode = a.store.CastQueuePlaybackMode()
+	a.castPlaybackModeActor = normalizedCastActorLabel(origin)
+	a.castPlaybackModeChangedAt = time.Now()
+	a.castMu.Unlock()
+}
+
+func normalizeCastQueuePlaybackMode(mode string) string {
+	if normalized, ok := validateCastQueuePlaybackMode(mode); ok {
+		return normalized
+	}
+	return castQueuePlaybackSequence
+}
+
+func validateCastQueuePlaybackMode(mode string) (string, bool) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case castQueuePlaybackSequence, castQueuePlaybackRepeatOne, castQueuePlaybackRepeatAll:
+		return mode, true
+	default:
+		return "", false
+	}
+}
+
+func castQueuePlaybackModeLabel(mode string) string {
+	switch normalizeCastQueuePlaybackMode(mode) {
+	case castQueuePlaybackRepeatOne:
+		return "单集循环"
+	case castQueuePlaybackRepeatAll:
+		return "列表循环"
+	default:
+		return "顺序播放"
 	}
 }
 
