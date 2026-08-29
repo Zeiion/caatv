@@ -2140,3 +2140,44 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 接收器与资源 | FCast、mpv、SSDP、局域网发现均可用；Remote、Desktop、Host 与 Service Worker 均加载 v69；安装态非法位置返回预期 400 且不改队列。 |
 
 原子语义、交互取舍、实测尺寸和下一批功能候选见 `exp/play-next-without-takeover-2026-08-30.md`。
+
+## 2026-08-30 多设备共享队列撤销、v70 / Desktop 0.1.4
+
+实现内容：
+
+- Host 队列新增单调修订号、最近操作者 / 动作 / 内容和一次性变更前快照；加入、移除、移动、重排、清空和目标屏修改都进入同一套原子语义。
+- `/api/cast/queue/undo` 只接受全局最新且仍可逆的修订。任何后续真实变更、开始播放、自动下一条或源文件删除都会使旧撤销返回 HTTP 409，避免一台手机覆盖另一台的新操作。
+- Remote、Desktop 和 Host Web 原位置入黑绿状态条与撤销按钮，不增加页面、导航或设备控制锁；清空最后一项后仍保留恢复入口。
+- 共享文件改名会同步撤销快照标题；文件删除会使撤销失效，不能把已不存在的文件恢复回队列。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestCastQueue(Undo|Automatic)|TestFileDeleteRemoves' -count=1 -v
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+cargo test --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.4_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 队列 / 文件定向回归 | 4 项通过，0.183s；覆盖最新撤销、过期冲突、播放 / 自动下一条失效和源文件删除失效。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.331s、`internal/app` 2.379s、`internal/control` 0.276s、`internal/store` 0.272s。 |
+| CSS 与前端契约 | Tailwind 构建通过；26 组契约通过，Remote JS 104、Remote CSS 36、Desktop JS 71、Desktop CSS 22、Host JS 39；三份主 JavaScript 语法通过。 |
+| Rust / release | `cargo test` 1 项通过；release 21.53s。 |
+| Remote 375×812 / 667×375 | 无横向溢出；状态条 56–57.6px，撤销 58×44px；实际撤销加入、清空并从空队列恢复成功。 |
+| Desktop 1280×720 / 375×812 | 无横向溢出；撤销 58×44px；实际撤销“设为下一条”后恢复原顺序。 |
+| Host Web 1280×720 / 375×812 | 无横向溢出；撤销 56×44px；计算色确认为 `#32D583` 绿色；实际撤销后入口正确失效。 |
+| 浏览器控制台 | Remote、Desktop、Host Web 均为 0 warning / error。 |
+| Tauri / NSIS | 0.1.4；8,228,646 bytes；SHA-256 `E19765219E823D3EA83D91B53258772656DF9D7998910BCBEE983FAF47017E72`。 |
+| 已安装桌面壳 | FileVersion 0.1.4，23,180,288 bytes；PID 184932，已启动。 |
+| 已安装服务 | PID 176212；14,176,768 bytes，SHA-256 `C1E64934D185CC50AF1BB4ED9DB527F929F8F42374172579437446C62904B302`，与打包输入一致；TCP 4545 / 46899 正常监听。 |
+| 接收器与资源 | SSDP、FCast、mpv、Bonjour 发现均可用；Remote、Desktop、Host 与 Service Worker 均加载 v70；安装态修订 0 撤销返回预期 409。 |
+
+并发不变量、实测尺寸和下一批功能候选见 `exp/shared-queue-undo-2026-08-30.md`。

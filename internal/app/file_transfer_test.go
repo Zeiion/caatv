@@ -511,6 +511,8 @@ func TestFileDeleteRemovesLocalMediaCastReferences(t *testing.T) {
 	if queue.Code != http.StatusOK {
 		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
 	}
+	var queuedState CastQueueResponse
+	decodeCastTestJSON(t, queue.Body, &queuedState)
 	start := doJSONTestRequest(t, handler, http.MethodPost, "/api/cast/start", device.Token, map[string]any{
 		"url":    mediaURL,
 		"title":  file.Name,
@@ -546,8 +548,12 @@ func TestFileDeleteRemovesLocalMediaCastReferences(t *testing.T) {
 	if history := application.store.CastHistory(); len(history) != 1 || history[0].URL != "https://example.com/keep-history.mp4" {
 		t.Fatalf("only local media history should be removed after file delete: %+v", history)
 	}
-	if queue := application.currentCastQueue(); len(queue.Items) != 0 {
-		t.Fatalf("local media queue item should be removed after file delete: %+v", queue)
+	if queue := application.currentCastQueue(); len(queue.Items) != 0 || queue.LastChange == nil || queue.LastChange.Action != "清理失效内容" || queue.LastChange.UndoAvailable {
+		t.Fatalf("local media queue item should be removed and undo invalidated after file delete: %+v", queue)
+	}
+	undo := doJSONTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", device.Token, map[string]any{"revision": queuedState.Revision})
+	if undo.Code != http.StatusConflict {
+		t.Fatalf("deleted file queue undo status=%d body=%s", undo.Code, undo.Body.String())
 	}
 	if status := application.currentCastStatus(); status.Active || status.URL != "" || status.Title != "" || status.Error != "源文件已删除" {
 		t.Fatalf("local media active cast should be stopped and cleared after file delete: %+v", status)

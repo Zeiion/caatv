@@ -1746,6 +1746,26 @@
     @apply min-w-0 [overflow-wrap:anywhere];
   }
 
+  .host-queue-change {
+    @apply mb-3 flex min-h-14 items-center justify-between gap-3 rounded-lg border border-[rgba(50,213,131,0.25)] bg-[rgba(50,213,131,0.075)] p-2 pl-3;
+  }
+
+  .host-queue-change > span {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .host-queue-change small {
+    @apply text-[11px] text-caa-muted;
+  }
+
+  .host-queue-change strong {
+    @apply overflow-hidden text-ellipsis whitespace-nowrap text-[13px];
+  }
+
+  .host-queue-change > .action-button {
+    @apply min-h-11 shrink-0 border-[rgba(50,213,131,0.3)] bg-[rgba(50,213,131,0.15)] text-[#32d583];
+  }
+
   .host-playback-rule-head {
     @apply mb-2 flex min-w-0 items-baseline justify-between gap-3;
   }

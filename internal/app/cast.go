@@ -74,8 +74,24 @@ type CastQueueItem struct {
 }
 
 type CastQueueResponse struct {
-	Items []CastQueueItem `json:"items"`
-	Max   int             `json:"max"`
+	Items      []CastQueueItem  `json:"items"`
+	Max        int              `json:"max"`
+	Revision   uint64           `json:"revision"`
+	LastChange *CastQueueChange `json:"lastChange,omitempty"`
+}
+
+type CastQueueChange struct {
+	Revision      uint64    `json:"revision"`
+	Actor         string    `json:"actor"`
+	Action        string    `json:"action"`
+	ItemTitle     string    `json:"itemTitle,omitempty"`
+	ChangedAt     time.Time `json:"changedAt"`
+	UndoAvailable bool      `json:"undoAvailable"`
+}
+
+type castQueueUndoState struct {
+	Revision uint64
+	Items    []CastQueueItem
 }
 
 type CastQueuePlayResponse struct {
@@ -109,6 +125,10 @@ type castQueueReorderRequest struct {
 type castQueueMoveRequest struct {
 	ID     string `json:"id"`
 	Action string `json:"action"`
+}
+
+type castQueueUndoRequest struct {
+	Revision uint64 `json:"revision"`
 }
 
 type castQueueDisplayRequest struct {
@@ -339,6 +359,31 @@ func (a *App) handleCastQueueMove(w http.ResponseWriter, r *http.Request) {
 	queue, err := a.moveQueuedCast(req.ID, req.Action, actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if actor.Token != "" {
+		_ = a.store.TouchDevice(actor.Token)
+	}
+	writeJSON(w, http.StatusOK, queue)
+}
+
+func (a *App) handleCastQueueUndo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actor, ok := a.authorizeCastWrite(w, r)
+	if !ok {
+		return
+	}
+	var req castQueueUndoRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	queue, err := a.undoCastQueue(req.Revision, actor.Label)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	if actor.Token != "" {
@@ -1255,7 +1300,9 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		a.castSession.Command = "stop"
 	} else if status == "ended" && len(a.castQueue) > 0 {
 		previousTitle := a.castSession.Title
+		beforeQueue := cloneCastQueue(a.castQueue)
 		next := a.popQueuedCastLocked(0)
+		a.recordCastQueueChangeLocked(beforeQueue, "电脑", "自动播放下一条", firstNonEmpty(next.Title, next.URL), false)
 		a.startCastPreparedLocked(preparedCastStart{
 			URL:               next.URL,
 			Title:             next.Title,
@@ -1378,6 +1425,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 	}
 
 	a.castMu.Lock()
+	beforeQueue := cloneCastQueue(a.castQueue)
 	for index, queued := range a.castQueue {
 		if queued.URL == prepared.URL {
 			if !explicitPosition {
@@ -1392,6 +1440,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 			} else {
 				a.castQueue = append(a.castQueue, item)
 			}
+			a.recordCastQueueChangeLocked(beforeQueue, origin, castQueuePositionAction(requestedPosition), prepared.Title, true)
 			queue := a.castQueueResponseLocked()
 			a.castMu.Unlock()
 			a.logEvent("投屏队列位置已更新：%s -> %s", origin, prepared.Title)
@@ -1407,6 +1456,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 	} else {
 		a.castQueue = append(a.castQueue, item)
 	}
+	a.recordCastQueueChangeLocked(beforeQueue, origin, castQueuePositionAction(requestedPosition), prepared.Title, true)
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
 	if requestedPosition == "next" {
@@ -1423,6 +1473,13 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	}, origin)
 	return queue, nil
+}
+
+func castQueuePositionAction(position string) string {
+	if position == "next" {
+		return "设为下一条"
+	}
+	return "加入队尾"
 }
 
 func newCastQueueItemID(prefix string) string {
@@ -1444,7 +1501,9 @@ func (a *App) removeQueuedCast(id string, origin string) (CastQueueResponse, err
 	if index < 0 {
 		return CastQueueResponse{}, errors.New("队列项不存在")
 	}
+	beforeQueue := cloneCastQueue(a.castQueue)
 	item := a.popQueuedCastLocked(index)
+	a.recordCastQueueChangeLocked(beforeQueue, origin, "移出队列", firstNonEmpty(item.Title, item.URL), true)
 	a.logEvent("投屏移出队列：%s -> %s", origin, item.Title)
 	return a.castQueueResponseLocked(), nil
 }
@@ -1453,8 +1512,10 @@ func (a *App) clearCastQueue(origin string) CastQueueResponse {
 	a.castMu.Lock()
 	defer a.castMu.Unlock()
 	count := len(a.castQueue)
+	beforeQueue := cloneCastQueue(a.castQueue)
 	a.castQueue = nil
 	if count > 0 {
+		a.recordCastQueueChangeLocked(beforeQueue, origin, "清空队列", fmt.Sprintf("%d 条内容", count), true)
 		a.logEvent("投屏清空队列：%s -> %d 条", origin, count)
 	}
 	return a.castQueueResponseLocked()
@@ -1477,6 +1538,7 @@ func (a *App) reorderCastQueue(ids []string, origin string) (CastQueueResponse, 
 
 	a.castMu.Lock()
 	defer a.castMu.Unlock()
+	beforeQueue := cloneCastQueue(a.castQueue)
 	if len(cleaned) != len(a.castQueue) {
 		return CastQueueResponse{}, errors.New("队列顺序不完整")
 	}
@@ -1498,6 +1560,7 @@ func (a *App) reorderCastQueue(ids []string, origin string) (CastQueueResponse, 
 	}
 	a.castQueue = ordered
 	if changed {
+		a.recordCastQueueChangeLocked(beforeQueue, origin, "调整顺序", fmt.Sprintf("%d 条内容", len(ordered)), true)
 		a.logEvent("投屏队列顺序已更新：%s", origin)
 	}
 	return a.castQueueResponseLocked(), nil
@@ -1536,11 +1599,13 @@ func (a *App) moveQueuedCast(id string, action string, origin string) (CastQueue
 		return a.castQueueResponseLocked(), nil
 	}
 
+	beforeQueue := cloneCastQueue(a.castQueue)
 	item := a.castQueue[index]
 	a.castQueue = append(a.castQueue[:index], a.castQueue[index+1:]...)
 	a.castQueue = append(a.castQueue, CastQueueItem{})
 	copy(a.castQueue[target+1:], a.castQueue[target:])
 	a.castQueue[target] = item
+	a.recordCastQueueChangeLocked(beforeQueue, origin, map[string]string{"first": "设为下一条", "up": "上移一位", "down": "下移一位"}[action], firstNonEmpty(item.Title, item.URL), true)
 	a.logEvent("投屏队列项目已移动：%s -> %s", origin, firstNonEmpty(item.Title, item.URL))
 	return a.castQueueResponseLocked(), nil
 }
@@ -1562,7 +1627,9 @@ func (a *App) updateQueuedCastDisplay(id string, target string, origin string) (
 		return CastQueueResponse{}, errors.New("队列项不存在")
 	}
 	if a.castQueue[index].ReceiverDisplayID != receiverDisplayID {
+		beforeQueue := cloneCastQueue(a.castQueue)
 		a.castQueue[index].ReceiverDisplayID = receiverDisplayID
+		a.recordCastQueueChangeLocked(beforeQueue, origin, "更换目标屏", firstNonEmpty(a.castQueue[index].Title, a.castQueue[index].URL), true)
 		a.logEvent("待播目标屏已更新：%s -> %s", origin, firstNonEmpty(receiverDisplayID, "自动"))
 	}
 	return a.castQueueResponseLocked(), nil
@@ -1585,7 +1652,9 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	}
 	before := a.castSession
 	now := time.Now()
+	beforeQueue := cloneCastQueue(a.castQueue)
 	item := a.popQueuedCastLocked(index)
+	a.recordCastQueueChangeLocked(beforeQueue, origin, "开始播放", firstNonEmpty(item.Title, item.URL), false)
 	prepared := preparedCastStart{
 		URL:               item.URL,
 		Title:             item.Title,
@@ -1642,17 +1711,71 @@ func (a *App) rememberCastProgress(status CastStatus, completed, force bool) {
 func (a *App) currentCastQueue() CastQueueResponse {
 	a.castMu.RLock()
 	defer a.castMu.RUnlock()
-	return CastQueueResponse{
-		Items: cloneCastQueue(a.castQueue),
-		Max:   maxCastQueueItems,
-	}
+	return a.castQueueResponseLocked()
 }
 
 func (a *App) castQueueResponseLocked() CastQueueResponse {
-	return CastQueueResponse{
-		Items: cloneCastQueue(a.castQueue),
-		Max:   maxCastQueueItems,
+	lastChange := cloneCastQueueChange(a.castQueueLastChange)
+	if lastChange != nil {
+		lastChange.UndoAvailable = a.castQueueUndo != nil && a.castQueueUndo.Revision == a.castQueueRevision
 	}
+	return CastQueueResponse{
+		Items:      cloneCastQueue(a.castQueue),
+		Max:        maxCastQueueItems,
+		Revision:   a.castQueueRevision,
+		LastChange: lastChange,
+	}
+}
+
+func (a *App) recordCastQueueChangeLocked(before []CastQueueItem, origin string, action string, itemTitle string, undoable bool) {
+	a.castQueueRevision++
+	a.castQueueLastChange = &CastQueueChange{
+		Revision:  a.castQueueRevision,
+		Actor:     firstNonEmpty(strings.TrimSpace(origin), "电脑"),
+		Action:    strings.TrimSpace(action),
+		ItemTitle: strings.TrimSpace(itemTitle),
+		ChangedAt: time.Now(),
+	}
+	if undoable {
+		a.castQueueUndo = &castQueueUndoState{Revision: a.castQueueRevision, Items: cloneCastQueue(before)}
+	} else {
+		a.castQueueUndo = nil
+	}
+}
+
+func (a *App) undoCastQueue(revision uint64, origin string) (CastQueueResponse, error) {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if revision == 0 || a.castQueueUndo == nil || a.castQueueUndo.Revision != revision || a.castQueueRevision != revision {
+		return CastQueueResponse{}, errors.New("队列已被其他操作更新，请刷新后重试")
+	}
+	undone := cloneCastQueueChange(a.castQueueLastChange)
+	undoneAction := "上一步"
+	undoneTitle := ""
+	if undone != nil {
+		undoneAction = firstNonEmpty(undone.Action, undoneAction)
+		undoneTitle = undone.ItemTitle
+	}
+	a.castQueue = cloneCastQueue(a.castQueueUndo.Items)
+	a.castQueueUndo = nil
+	a.castQueueRevision++
+	a.castQueueLastChange = &CastQueueChange{
+		Revision:  a.castQueueRevision,
+		Actor:     firstNonEmpty(strings.TrimSpace(origin), "电脑"),
+		Action:    "撤销上一步",
+		ItemTitle: firstNonEmpty(undoneTitle, undoneAction),
+		ChangedAt: time.Now(),
+	}
+	a.logEvent("投屏队列操作已撤销：%s -> %s", origin, undoneAction)
+	return a.castQueueResponseLocked(), nil
+}
+
+func cloneCastQueueChange(change *CastQueueChange) *CastQueueChange {
+	if change == nil {
+		return nil
+	}
+	cloned := *change
+	return &cloned
 }
 
 func (a *App) findQueuedCastLocked(id string) int {

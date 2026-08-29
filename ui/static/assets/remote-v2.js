@@ -232,7 +232,7 @@
             ${actionTile("停止", "结束本次播放", "stop", "cast", "stop")}
           </div>
         </section>
-        ${queue.length ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
+        ${queue.length || state.data?.castQueue?.lastChange ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
     } else {
       const launcherTiles = (state.data?.tvProfiles || []).slice(0, 4).map((item) =>
         actionTile(item.name, "全屏启动", "play", "tv", item.id)
@@ -978,21 +978,32 @@
     const favorites = state.data?.castFavorites || [];
     const history = state.data?.castHistory || [];
     $("#castCollections").innerHTML = `
-      ${queue.length ? collectionHTML("待播队列", queue, "queue") : ""}
+      ${queue.length || state.data?.castQueue?.lastChange ? collectionHTML("待播队列", queue, "queue") : ""}
       ${favorites.length ? collectionHTML("收藏", favorites, "favorite") : ""}
       ${history.length ? collectionHTML("最近投过", history.slice(0, 8), "history") : `<section class="collection"><div class="section-row"><h2>最近投过</h2></div><div class="empty-state">投过的内容会出现在这里</div></section>`}`;
   }
 
   function collectionHTML(title, items, kind) {
-    const headerAction = kind === "queue" ? `<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button>` : "";
-    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div><div class="collection-list">${items.map((item, index) => {
+    const headerAction = kind === "queue" && items.length ? `<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button>` : "";
+    const change = kind === "queue" ? queueChangeHTML() : "";
+    const list = items.length ? `<div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
       const meta = [item.source || shortURL(item.url), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
       const actions = kind === "queue"
         ? queueActionsHTML(item, index, items.length)
         : libraryItemActionsHTML(item, kind, resume);
       return `<article class="list-item"><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
-    }).join("")}</div></section>`;
+    }).join("")}</div>` : `<div class="empty-state compact">待播队列现在为空</div>`;
+    return `<section class="collection"><div class="section-row"><h2>${escapeHTML(title)}</h2>${headerAction}</div>${change}${list}</section>`;
+  }
+
+  function queueChangeHTML() {
+    const queue = state.data?.castQueue || {};
+    const change = queue.lastChange;
+    if (!change) return "";
+    const title = change.itemTitle ? ` · ${escapeHTML(change.itemTitle)}` : "";
+    const undo = change.undoAvailable ? `<button type="button" data-queue-undo="${Number(change.revision) || Number(queue.revision) || 0}">撤销</button>` : "";
+    return `<div class="queue-change"><span><small>最近队列操作</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
   }
 
   function queueActionsHTML(item, index, total) {
@@ -1288,6 +1299,23 @@
     }
   }
 
+  async function undoCastQueueChange(button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    vibrate();
+    try {
+      await request("/api/cast/queue/undo", { method: "POST", body: JSON.stringify({ revision: Number(button.dataset.queueUndo) || 0 }) });
+      showToast("已撤销最近一次队列操作");
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+      await bootstrap({ quiet: true });
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
   function openQueueManager(button) {
     const queue = state.data?.castQueue?.items || [];
     const index = queue.findIndex((item) => item.id === button.dataset.queueMenu);
@@ -1567,6 +1595,8 @@
     if (libraryMenuButton) return openLibraryItemMenu(libraryMenuButton);
     const libraryActionButton = event.target.closest("[data-library-item-action]");
     if (libraryActionButton) return manageLibraryItem(libraryActionButton);
+    const queueUndoButton = event.target.closest("[data-queue-undo]");
+    if (queueUndoButton) return undoCastQueueChange(queueUndoButton);
     const queueMenuButton = event.target.closest("[data-queue-menu]");
     if (queueMenuButton) return openQueueManager(queueMenuButton);
     const queueButton = event.target.closest("[data-queue-action]");

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/app.css?v=69">
+  <link rel="stylesheet" href="/assets/app.css?v=70">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -291,6 +291,10 @@
           <h3>最近事件</h3>
           <p class="subline">便于确认配对、连接和动作是否送达。</p>
         </div>
+        <div id="hostQueueChange" class="host-queue-change hidden" aria-label="最近队列操作">
+          <span><small>最近队列操作</small><strong id="hostQueueChangeSummary"></strong></span>
+          <button id="hostQueueUndoButton" class="action-button" type="button">撤销</button>
+        </div>
         <div id="eventList" class="stack-list"></div>
       </section>
 
@@ -306,6 +310,6 @@
       </section>
     </section>
   </main>
-  <script defer src="/assets/host.js?v=69"></script>
+  <script defer src="/assets/host.js?v=70"></script>
 </body>
 </html>

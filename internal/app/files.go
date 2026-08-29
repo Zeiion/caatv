@@ -458,8 +458,19 @@ func (a *App) syncSharedFileCastTitles(file SharedFile) (sharedFileCastTitleSync
 		if !castFavoriteURLMatchesSharedFile(a.castQueue[index].URL, file.ID) || a.castQueue[index].Title == name {
 			continue
 		}
+		oldTitle := a.castQueue[index].Title
 		a.castQueue[index].Title = name
+		if a.castQueueLastChange != nil && a.castQueueLastChange.ItemTitle == oldTitle {
+			a.castQueueLastChange.ItemTitle = name
+		}
 		summary.Queue++
+	}
+	if a.castQueueUndo != nil {
+		for index := range a.castQueueUndo.Items {
+			if castFavoriteURLMatchesSharedFile(a.castQueueUndo.Items[index].URL, file.ID) {
+				a.castQueueUndo.Items[index].Title = name
+			}
+		}
 	}
 	for index := range a.castBackStack {
 		if !castFavoriteURLMatchesSharedFile(a.castBackStack[index].URL, file.ID) || a.castBackStack[index].Title == name {
@@ -527,7 +538,11 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 		summary.Current = true
 		notifyAVTransport = true
 	}
+	beforeQueue := cloneCastQueue(a.castQueue)
 	a.castQueue, summary.Queue = removeSharedFileCastQueueItems(a.castQueue, fileID)
+	if summary.Queue > 0 {
+		a.recordCastQueueChangeLocked(beforeQueue, "电脑", "清理失效内容", fmt.Sprintf("%d 条内容", summary.Queue), false)
+	}
 	a.castBackStack, summary.BackStack = removeSharedFileCastQueueItems(a.castBackStack, fileID)
 	a.castMu.Unlock()
 

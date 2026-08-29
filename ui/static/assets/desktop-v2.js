@@ -676,7 +676,7 @@
         </article>
         <aside class="side-stack">
           <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
-          <section class="side-panel"><div class="side-panel-heading"><h3>接下来</h3>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue", queue.length)).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
+          <section class="side-panel"><div class="side-panel-heading"><h3>接下来</h3>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue", queue.length)).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
         </aside>
       </div>`;
   }
@@ -704,6 +704,15 @@
     return `<span class="list-actions queue-primary-actions"><button class="list-button primary" data-library-kind="queue" data-item-id="${id}">播放</button><button class="list-button" type="button" data-desktop-queue-menu="${id}" aria-haspopup="dialog" aria-controls="desktopQueueManageDialog" aria-label="管理 ${title}">管理</button></span>`;
   }
 
+  function desktopQueueChangeHTML() {
+    const queue = state.data?.castQueue || {};
+    const change = queue.lastChange;
+    if (!change) return "";
+    const title = change.itemTitle ? ` · ${escapeHTML(change.itemTitle)}` : "";
+    const undo = change.undoAvailable ? `<button type="button" data-desktop-queue-undo="${Number(change.revision) || Number(queue.revision) || 0}">撤销</button>` : "";
+    return `<div class="queue-change"><span><small>最近队列操作</small><strong>${escapeHTML(change.actor || "电脑")} · ${escapeHTML(change.action || "已更新")}${title}</strong></span>${undo}</div>`;
+  }
+
   function desktopLibraryActionsHTML(item, kind, resume) {
     const id = escapeHTML(item.id || "");
     const url = escapeHTML(item.url || "");
@@ -717,7 +726,7 @@
     const favorites = state.data.castFavorites || [];
     const history = state.data.castHistory || [];
     return `
-      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
@@ -948,6 +957,22 @@
     }
   }
 
+  async function undoDesktopQueueChange(button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/cast/queue/undo", { method: "POST", body: JSON.stringify({ revision: Number(button.dataset.desktopQueueUndo) || 0 }) });
+      toast("已撤销最近一次队列操作");
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+      await refresh({ quiet: true });
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
   function openDesktopQueueManager(button) {
     const queue = state.data?.castQueue?.items || [];
     const index = queue.findIndex((item) => item.id === button.dataset.desktopQueueMenu);
@@ -1009,6 +1034,8 @@
     if (libraryMenuButton) return openDesktopLibraryMenu(libraryMenuButton);
     const libraryActionButton = event.target.closest("[data-desktop-library-action]");
     if (libraryActionButton) return manageDesktopLibraryItem(libraryActionButton);
+    const queueUndoButton = event.target.closest("[data-desktop-queue-undo]");
+    if (queueUndoButton) return undoDesktopQueueChange(queueUndoButton);
     const queueMenuButton = event.target.closest("[data-desktop-queue-menu]");
     if (queueMenuButton) return openDesktopQueueManager(queueMenuButton);
     const queueButton = event.target.closest("[data-desktop-queue-action]");

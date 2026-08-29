@@ -94,6 +94,9 @@ function cacheHostUI() {
   hostUI.wakePortInput = document.getElementById("hostWakePortInput");
   hostUI.wakeSaveButton = document.getElementById("hostWakeSaveButton");
   hostUI.discoveryList = document.getElementById("hostDiscoveryList");
+  hostUI.queueChange = document.getElementById("hostQueueChange");
+  hostUI.queueChangeSummary = document.getElementById("hostQueueChangeSummary");
+  hostUI.queueUndoButton = document.getElementById("hostQueueUndoButton");
   hostUI.eventList = document.getElementById("eventList");
   hostUI.logStatus = document.getElementById("hostLogStatus");
   hostUI.logRefreshButton = document.getElementById("hostLogRefreshButton");
@@ -144,6 +147,7 @@ function bindHostEvents() {
   hostUI.fileFolderFilter?.addEventListener("change", () => renderHostFiles(lastHostInfo?.files || []));
   hostUI.fileSortSelect?.addEventListener("change", () => renderHostFiles(lastHostInfo?.files || []));
   hostUI.logRefreshButton?.addEventListener("click", refreshHostLogs);
+  hostUI.queueUndoButton?.addEventListener("click", undoHostQueueChange);
   hostUI.diagnosticsRunButton?.addEventListener("click", runHostDiagnostics);
   hostUI.diagnosticsCopyReportButton?.addEventListener("click", copyHostDiagnosticsReport);
   hostUI.diagnosticsCopyCompatibilityButton?.addEventListener("click", copyHostCompatibilityReport);
@@ -254,6 +258,7 @@ function renderHostInfo(data) {
 
   renderHostWake(data.wakeTargets || [], data.wakeAdapters || [], data.deviceName || "CAATV");
   renderDiscovery(hostUI.discoveryList, data.discovery);
+  renderHostQueueChange(data.castQueue);
 
   renderStack(hostUI.eventList, data.events || [], (event) => {
     return createStackItem(event.message, [formatTime(event.at)]);
@@ -837,6 +842,43 @@ function hostCompatibilityRouteLines(routes = []) {
     return ["- -"];
   }
   return routes.map((route) => `- ${route.label || route.id || "Route"} [${route.status || "info"}]: ${route.useCase || "-"} Boundary: ${route.boundary || "-"}`);
+}
+
+function renderHostQueueChange(queue = {}) {
+  const change = queue?.lastChange;
+  if (!hostUI.queueChange || !hostUI.queueChangeSummary || !hostUI.queueUndoButton) {
+    return;
+  }
+  hostUI.queueChange.classList.toggle("hidden", !change);
+  if (!change) {
+    hostUI.queueChangeSummary.textContent = "";
+    hostUI.queueUndoButton.hidden = true;
+    hostUI.queueUndoButton.dataset.revision = "";
+    return;
+  }
+  hostUI.queueChangeSummary.textContent = [change.actor || "电脑", change.action || "已更新", change.itemTitle || ""].filter(Boolean).join(" · ");
+  hostUI.queueUndoButton.hidden = !change.undoAvailable;
+  hostUI.queueUndoButton.dataset.revision = String(Number(change.revision) || Number(queue.revision) || 0);
+}
+
+async function undoHostQueueChange() {
+  const button = hostUI.queueUndoButton;
+  if (!button || !button.dataset.revision) {
+    return;
+  }
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/cast/queue/undo", { method: "POST", body: { revision: Number(button.dataset.revision) || 0 } });
+    hostUI.hostMetaValue.textContent = "已撤销最近一次队列操作";
+    await refreshHostInfo();
+  } catch (error) {
+    hostUI.hostMetaValue.textContent = error.message || "撤销失败";
+    await refreshHostInfo();
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
 }
 
 function hostMediaSessionAppLabel(appID) {

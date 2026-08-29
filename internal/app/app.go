@@ -102,6 +102,9 @@ type App struct {
 	castSession            CastStatus
 	castQueue              []CastQueueItem
 	castBackStack          []CastQueueItem
+	castQueueRevision      uint64
+	castQueueLastChange    *CastQueueChange
+	castQueueUndo          *castQueueUndoState
 	castReceiverRelaunchAt time.Time
 	mpv                    *mpvBackend
 	browserMu              sync.RWMutex
@@ -677,6 +680,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/queue/next", a.handleCastQueueNext)
 	mux.HandleFunc("/api/cast/queue/reorder", a.handleCastQueueReorder)
 	mux.HandleFunc("/api/cast/queue/move", a.handleCastQueueMove)
+	mux.HandleFunc("/api/cast/queue/undo", a.handleCastQueueUndo)
 	mux.HandleFunc("/api/cast/queue/display", a.handleCastQueueDisplay)
 	mux.HandleFunc("/api/cast/queue/clear", a.handleCastQueueClear)
 	mux.HandleFunc("/api/cast/history/remove", a.handleCastHistoryRemove)

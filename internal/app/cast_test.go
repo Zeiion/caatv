@@ -1534,6 +1534,124 @@ func TestCastQueuePositionAddsOrMovesWithoutDuplicates(t *testing.T) {
 	}
 }
 
+func TestCastQueueUndoRestoresOnlyLatestSharedMutation(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	var queue CastQueueResponse
+	for _, title := range []string{"First", "Second"} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url": "https://example.com/" + strings.ToLower(title) + ".mp4", "title": title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	secondID := queue.Items[1].ID
+	move := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/move", map[string]any{"id": secondID, "action": "first"})
+	if move.Code != http.StatusOK {
+		t.Fatalf("move status=%d body=%s", move.Code, move.Body.String())
+	}
+	decodeCastTestJSON(t, move.Body, &queue)
+	if queue.Revision == 0 || queue.LastChange == nil || !queue.LastChange.UndoAvailable || queue.LastChange.Action != "设为下一条" || queue.LastChange.Actor == "" {
+		t.Fatalf("move change=%+v revision=%d", queue.LastChange, queue.Revision)
+	}
+	moveRevision := queue.Revision
+
+	undo := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": moveRevision})
+	if undo.Code != http.StatusOK {
+		t.Fatalf("undo status=%d body=%s", undo.Code, undo.Body.String())
+	}
+	decodeCastTestJSON(t, undo.Body, &queue)
+	if got := []string{queue.Items[0].Title, queue.Items[1].Title}; !slices.Equal(got, []string{"First", "Second"}) {
+		t.Fatalf("undo order=%v", got)
+	}
+	if queue.Revision <= moveRevision || queue.LastChange == nil || queue.LastChange.Action != "撤销上一步" || queue.LastChange.UndoAvailable {
+		t.Fatalf("undo change=%+v revision=%d", queue.LastChange, queue.Revision)
+	}
+
+	repeat := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": moveRevision})
+	if repeat.Code != http.StatusConflict {
+		t.Fatalf("repeat undo status=%d body=%s", repeat.Code, repeat.Body.String())
+	}
+}
+
+func TestCastQueueUndoRejectsStaleAndPlaybackMutations(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	queueItem := func(title string) CastQueueResponse {
+		t.Helper()
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url": "https://example.com/" + strings.ToLower(title) + ".mp4", "title": title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		var queue CastQueueResponse
+		decodeCastTestJSON(t, response.Body, &queue)
+		return queue
+	}
+	first := queueItem("First")
+	second := queueItem("Second")
+	stale := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": first.Revision})
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale undo status=%d body=%s", stale.Code, stale.Body.String())
+	}
+
+	play := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/play", map[string]any{"id": second.Items[0].ID})
+	if play.Code != http.StatusOK {
+		t.Fatalf("play status=%d body=%s", play.Code, play.Body.String())
+	}
+	var played CastQueuePlayResponse
+	decodeCastTestJSON(t, play.Body, &played)
+	if played.Queue.LastChange == nil || played.Queue.LastChange.Action != "开始播放" || played.Queue.LastChange.UndoAvailable {
+		t.Fatalf("play change=%+v", played.Queue.LastChange)
+	}
+	undoAfterPlay := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": second.Revision})
+	if undoAfterPlay.Code != http.StatusConflict {
+		t.Fatalf("undo after play status=%d body=%s", undoAfterPlay.Code, undoAfterPlay.Body.String())
+	}
+}
+
+func TestCastQueueAutomaticNextInvalidatesUndo(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	start := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/start", map[string]any{
+		"url": "https://example.com/current.mp4", "title": "Current",
+	})
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var status CastStatus
+	decodeCastTestJSON(t, start.Body, &status)
+	queued := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+		"url": "https://example.com/next.mp4", "title": "Next", "queuePosition": "next",
+	})
+	if queued.Code != http.StatusOK {
+		t.Fatalf("queue status=%d body=%s", queued.Code, queued.Body.String())
+	}
+	var before CastQueueResponse
+	decodeCastTestJSON(t, queued.Body, &before)
+	ended := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/receiver", map[string]any{"id": status.ID, "status": "ended"})
+	if ended.Code != http.StatusOK {
+		t.Fatalf("ended status=%d body=%s", ended.Code, ended.Body.String())
+	}
+	after := application.currentCastQueue()
+	if after.LastChange == nil || after.LastChange.Action != "自动播放下一条" || after.LastChange.UndoAvailable || len(after.Items) != 0 {
+		t.Fatalf("automatic next queue=%+v", after)
+	}
+	undo := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": before.Revision})
+	if undo.Code != http.StatusConflict {
+		t.Fatalf("undo automatic next status=%d body=%s", undo.Code, undo.Body.String())
+	}
+}
+
 func TestCastQueueReorderRejectsInvalidIDs(t *testing.T) {
 	t.Parallel()
 

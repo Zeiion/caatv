@@ -372,7 +372,9 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 		a.castSession.Command = "stop"
 	} else if playerStatus == "ended" && len(a.castQueue) > 0 {
 		previousTitle := a.castSession.Title
+		beforeQueue := cloneCastQueue(a.castQueue)
 		next := a.popQueuedCastLocked(0)
+		a.recordCastQueueChangeLocked(beforeQueue, "电脑", "自动播放下一条", firstNonEmpty(next.Title, next.URL), false)
 		a.startCastPreparedLocked(preparedCastStart{
 			URL:               next.URL,
 			Title:             next.Title,
