@@ -27,11 +27,6 @@ function cacheHostUI() {
   hostUI.hostMetaValue = document.getElementById("hostMetaValue");
   hostUI.trustedLanToggle = document.getElementById("trustedLanToggle");
   hostUI.trustedLanNote = document.getElementById("trustedLanNote");
-  hostUI.takeoverCard = document.getElementById("takeoverRequestCard");
-  hostUI.takeoverRequester = document.getElementById("takeoverRequester");
-  hostUI.takeoverMeta = document.getElementById("takeoverMeta");
-  hostUI.approveTakeoverButton = document.getElementById("approveTakeoverButton");
-  hostUI.rejectTakeoverButton = document.getElementById("rejectTakeoverButton");
   hostUI.urlList = document.getElementById("urlList");
   hostUI.pairedDeviceList = document.getElementById("pairedDeviceList");
   hostUI.launcherList = document.getElementById("launcherList");
@@ -116,8 +111,6 @@ function bindHostEvents() {
       hostUI.trustedLanToggle.disabled = false;
     }
   });
-  hostUI.approveTakeoverButton.addEventListener("click", () => respondTakeover(true));
-  hostUI.rejectTakeoverButton.addEventListener("click", () => respondTakeover(false));
   hostUI.displayCopyMapButton?.addEventListener("click", copyHostDisplayMap);
   hostUI.displayIdentifyAllButton?.addEventListener("click", identifyAllHostDisplays);
   hostUI.previewRefreshButton?.addEventListener("click", refreshHostPreview);
@@ -174,13 +167,11 @@ function renderHostInfo(data) {
   hostUI.pairUrlValue.href = data.pairURL;
   hostUI.pairUrlValue.textContent = data.pairURL;
   hostUI.qrImage.src = `${data.qrCodeURL}?pair=${encodeURIComponent(data.pairCode)}&ts=${Date.now()}`;
-  hostUI.activeControllerValue.textContent = data.activeController || "空闲";
+  hostUI.activeControllerValue.textContent = data.activeController || "暂无在线设备";
   hostUI.hostMetaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform} · ${data.trustedLAN ? "可信局域网" : "验证码模式"}`;
   hostUI.trustedLanToggle.checked = Boolean(data.trustedLAN);
   hostUI.trustedLanNote.textContent = data.trustedLAN ? "开启后局域网设备免配对码连接" : "关闭后新设备需要输入配对码";
   hostUI.refreshPairCodeButton.disabled = Boolean(data.trustedLAN);
-  renderTakeoverRequest(data.controlTakeover);
-
   renderURLList(data.urls || []);
   renderStack(hostUI.pairedDeviceList, data.pairedDevices || [], (device) => {
     return createDeviceItem(device);
@@ -1666,7 +1657,7 @@ function renderHostLogs(lines) {
 
 function createDeviceItem(device) {
   const element = createStackItem(device.label || "未命名设备", [
-    device.active ? "当前主控" : "已配对",
+    device.active ? "在线控制" : "已配对",
     `配对时间：${formatTime(device.pairedAt)}`,
     `最近活跃：${formatTime(device.lastSeen)}`,
   ]);
@@ -2885,37 +2876,6 @@ function renderDiscovery(container, discovery) {
       `来源：${device.source || "Bonjour"} · 最近发现：${formatTime(device.lastSeen)}`,
     ]);
   }, status);
-}
-
-function renderTakeoverRequest(takeover) {
-  const active = Boolean(takeover?.active);
-  hostUI.takeoverCard.classList.toggle("hidden", !active);
-  if (!active) {
-    hostUI.takeoverCard.dataset.takeoverId = "";
-    return;
-  }
-  hostUI.takeoverCard.dataset.takeoverId = takeover.id || "";
-  hostUI.takeoverRequester.textContent = `${takeover.requesterLabel || "未知设备"} 请求接管`;
-  hostUI.takeoverMeta.textContent = `当前主控：${takeover.currentController || "未知"} · ${formatTime(takeover.requestedAt)}`;
-}
-
-async function respondTakeover(approve) {
-  const id = hostUI.takeoverCard.dataset.takeoverId;
-  if (!id) {
-    return;
-  }
-  hostUI.approveTakeoverButton.disabled = true;
-  hostUI.rejectTakeoverButton.disabled = true;
-  try {
-    await hostRequest("/api/control/takeover/respond", {
-      method: "POST",
-      body: { id, approve },
-    });
-    await refreshHostInfo();
-  } finally {
-    hostUI.approveTakeoverButton.disabled = false;
-    hostUI.rejectTakeoverButton.disabled = false;
-  }
 }
 
 function renderURLList(urls) {

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -720,7 +722,7 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 		return
 	}
 	item := CastQueueItem{
-		ID:                fmt.Sprintf("previous-%d", now.UnixNano()),
+		ID:                newCastQueueItemID("previous-"),
 		URL:               status.URL,
 		Title:             status.Title,
 		Source:            status.Source,
@@ -1246,7 +1248,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		}
 	}
 	a.castQueue = append(a.castQueue, CastQueueItem{
-		ID:                fmt.Sprintf("%d", now.UnixNano()),
+		ID:                newCastQueueItemID("queue-"),
 		URL:               prepared.URL,
 		Title:             prepared.Title,
 		Source:            prepared.Source,
@@ -1265,6 +1267,14 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	}, origin)
 	return queue, nil
+}
+
+func newCastQueueItemID(prefix string) string {
+	buffer := make([]byte, 8)
+	if _, err := rand.Read(buffer); err == nil {
+		return prefix + hex.EncodeToString(buffer)
+	}
+	return fmt.Sprintf("%s%d", prefix, time.Now().UnixNano())
 }
 
 func (a *App) removeQueuedCast(id string, origin string) (CastQueueResponse, error) {

@@ -9,7 +9,7 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 手机端：内嵌静态 H5 / PWA
 - 电脑端：Go 本地 HTTP + WebSocket 服务
 - 通信：扫码配对 + WebSocket 高频指针事件 + HTTP 低频动作指令
-- 一期范围：局域网、单主控、Windows 优先
+- 一期范围：局域网、多设备协同控制、Windows 优先
 
 ## 当前实现
 
@@ -42,12 +42,12 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 手机端防息屏：支持 Screen Wake Lock 的浏览器可在遥控 / 投屏时保持屏幕常亮，不支持时在设置页明确提示
 - 手机剪贴板 / 文本投递：读剪贴板、投前台、地址栏打开和本机常用片段
 - 前台场景识别：根据当前窗口推荐浏览器、视频、键盘等手机面板
-- 大屏 OSD 状态提示：Desktop / Cast 显示手机动作、投屏、定时、接管等短反馈，并对媒体 / 音量动作显示状态条
+- 大屏 OSD 状态提示：Desktop / Cast 显示手机动作、投屏、定时、设备连接等短反馈，并对媒体 / 音量动作显示状态条
 - 三指拖动与控制端持久化触控配置
 - 定时关机 / 定时重启自定义分钟数 / 状态 / 取消
 - 显示器亮度预设、全局开关屏幕和兼容 DDC/CI 的指定 E 屏亮度 / 开关
 - 锁屏 / 睡眠 / 重启 / 关机二次确认
-- 桌面 Host Console：二维码、地址、配对设备管理、主控状态、局域网发现、最近事件、真机自检、可复制诊断报告，并支持 Host 配置备份 / 导入
+- 桌面 Host Console：二维码、地址、配对设备管理、在线控制状态、局域网发现、最近事件、真机自检、可复制诊断报告，并支持 Host 配置备份 / 导入
 - 桌面大屏页：`/desktop`，展示启动器、宏命令、已配对设备、局域网发现、本机动作与 Host 配置备份 / 导入；配置导入会先预检，并在导入区域展示来源、合并数量和错误状态
 - Tauri 桌面壳：`desktop/tauri-shell`，内置 sidecar、系统托盘、隐藏到托盘和 Windows 开机自启开关
 
@@ -87,7 +87,7 @@ caatv_requirements_for_codex.md
 - 浏览器 H5 不能直接发起 mDNS 查询；当前由电脑端服务发布、查询、缓存和处理 Bonjour / mDNS goodbye，Host / Desktop / 手机遥控页通过 `/api/discovery` 展示附近 CAATV 主机
 - 手机端会保存当前主机、历史主机和 Bonjour 发现结果；跨主机跳转时会携带历史快照到目标主机
 - 配对成功后持久化到 `.caatv/state.json`
-- 同时仅允许一个手机持有主控 WebSocket；其他手机可请求接管，由 Host Console / Desktop 确认切换
+- 多个已配对手机可同时保持控制 WebSocket 和发送 HTTP 动作，新设备加入不会断开或抢占旧设备
 - 主控通道有双向保活：服务端发送协议级 ping，手机端发送应用层 `ping` 并等待 `pong`；超时会提示并自动重连
 
 ### 核心页面清单
@@ -136,7 +136,7 @@ caatv_requirements_for_codex.md
 - 自定义宏：把快捷键、媒体键、系统动作、文本步骤、启动器和 TV Mode 组合成一个按钮，每个步骤可调延时、排序和失败策略，按钮可按视频 / 浏览器 / 系统等分组筛选
 - 启动器管理：手机端启动面板优先展示最近启动、TV Mode 和直接打开，可新增、编辑、删除并手动排序网页或本地命令入口，勾选 TV Mode 全屏会同步生成电视模式入口
 - TV Mode：启动后手机端自动进入视频遥控面板，保留播放、快进快退、音量和全屏入口
-- 多设备管理：Host Console 可重命名 / 解绑已配对手机，Desktop 只读展示当前主控和最近活跃设备
+- 多设备管理：Host Console 可重命名 / 解绑已配对手机，Host Console / Desktop 会同时标记所有在线控制设备
 - 多主机切换：手机端“主机”设置展示最近与附近主机，当前主机有明确标识，其他主机可直接切换
 
 ### 局域网投屏
@@ -301,7 +301,7 @@ macOS / Linux：
 
 脚本启动过程中会输出阶段日志、PID、日志文件位置和 `/api/host` 健康检查进度。若启动失败，会直接打印最近的 stdout / stderr 日志，避免 Windows 端看起来“卡住但不知道发生了什么”。
 
-Go 服务也会追加写入 `<data-dir>/logs/caatv.log`。这个日志包含服务启动信息、HTTP panic 堆栈、WebSocket 断开原因和主控连接事件；监听端口占用等启动致命错误会同步写入 stderr，Windows 脚本的 stderr 日志仍会保留底层 panic 输出。
+Go 服务也会追加写入 `<data-dir>/logs/caatv.log`。这个日志包含服务启动信息、HTTP panic 堆栈、WebSocket 断开原因和控制设备连接事件；监听端口占用等启动致命错误会同步写入 stderr，Windows 脚本的 stderr 日志仍会保留底层 panic 输出。
 Host Console 在本机打开时可以查看最近运行日志；日志接口只允许本机访问。
 Host Console 和 Desktop 大屏页的“真机自检”会集中检查服务 API、执行层、显示器枚举、DDC/CI、运行日志、投屏入口、WOL 网卡和 Bonjour 状态，适合 Windows 现场联调时快速判断 E 屏和网络能力是否真正可用。`/api/diagnostics` 会同时生成结构化诊断报告 `report` 和 Windows 现场验收清单 `validationChecklist`，Host Console 与 Desktop 可一键触发 DDC/CI 探测并复制完整报告，也可复制同一份验收清单，把桌面壳、托盘、自启、Host 配置备份预检导入、复制 E 屏映射、E 屏核对条、快捷入口固定、DDC/CI、投屏、DLNA / DIAL 和 WOL 逐项核对；手机端投屏兼容卡也可复制报告和同一份验收清单。本机日志内容只在本机访问时包含，配对手机只看到日志受限说明。
 
@@ -515,7 +515,7 @@ go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 ## 大屏 OSD
 
 - `/api/events` 返回最近事件，Desktop 和 Cast 轮询这个轻量接口显示短提示。
-- OSD 覆盖手机动作、桌面动作、投屏开始 / 停止、定时电源、主控接管、文件和 WOL 等事件。
+- OSD 覆盖手机动作、桌面动作、投屏开始 / 停止、定时电源、控制设备连接、文件和 WOL 等事件。
 - OSD 会识别播放 / 暂停、全屏、快进快退、音量、亮度和 Cast 进度类事件，显示电视式短状态条。
 - OSD 只在大屏角落短暂出现，不替代 Host Console 的完整事件列表。
 
@@ -530,7 +530,7 @@ go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 - 画面预览可能短暂消耗 CPU / GPU，且会暴露当前屏幕内容；只对本机 Host 或已配对设备开放。
 - Bonjour / mDNS 依赖系统网络权限和局域网组播；goodbye 离线公告是正常退出时的最佳努力行为，不可用时通过二维码和局域网地址兜底。
 - Wake-on-LAN 依赖目标设备 BIOS / 网卡 / 系统电源策略开启 WOL，且广播包可能被路由器或跨 VLAN 网络丢弃。
-- 当前单主控策略已支持桌面确认接管；手机端历史主机列表和多主机切换已接入 H5，移动原生壳后续可直接消费 Bonjour。
+- 当前采用无抢占的多设备协同控制策略；手机端历史主机列表和多主机切换已接入 H5，移动原生壳后续可直接消费 Bonjour。
 - 当前 TV Mode 以“启动目标 + F11”落地，不做复杂应用识别。
 
 ## 后续扩展

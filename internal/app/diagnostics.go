@@ -186,7 +186,7 @@ func (a *App) diagnosticDisplayProbes(ctx context.Context, displays []control.Di
 				TargetID: displayTargetForDiagnostics(display),
 				Display:  display,
 				Status:   "skipped",
-				Error:    "需要本机 Host Console 或当前主控设备才能执行 DDC/CI 探测",
+				Error:    "需要本机 Host Console 或已配对设备才能执行 DDC/CI 探测",
 			})
 		}
 		return out
@@ -246,7 +246,7 @@ func buildDiagnosticChecks(resp DiagnosticsResponse) []DiagnosticCheck {
 			Label:  "安全模式",
 			Status: "ok",
 			Value:  boolCN(resp.TrustedLAN, "可信局域网", "验证码模式"),
-			Detail: fmt.Sprintf("已配对 %d 台设备，当前主控：%s", resp.PairedDeviceCount, blankDash(resp.ActiveController)),
+			Detail: fmt.Sprintf("已配对 %d 台设备，在线控制：%s", resp.PairedDeviceCount, blankDash(resp.ActiveController)),
 		},
 	}
 	if resp.DisplayError != "" {
@@ -355,7 +355,7 @@ func castRouteDiagnosticValue(status string) string {
 
 func ddcDiagnosticCheck(probes []DisplayProbeDiagnostic, allowed bool) DiagnosticCheck {
 	if !allowed {
-		return DiagnosticCheck{Label: "DDC/CI", Status: "warn", Value: "已跳过", Detail: "需要本机 Host Console 或当前主控设备"}
+		return DiagnosticCheck{Label: "DDC/CI", Status: "warn", Value: "已跳过", Detail: "需要本机 Host Console 或已配对设备"}
 	}
 	if len(probes) == 0 {
 		return DiagnosticCheck{Label: "DDC/CI", Status: "warn", Value: "未探测", Detail: "未读取到可探测显示器"}

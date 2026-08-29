@@ -58,10 +58,8 @@ type App struct {
 	pairCode string
 
 	controlMu       sync.RWMutex
-	activeToken     string
-	activeLabel     string
 	activeConnCount map[string]int
-	takeoverRequest *controlTakeoverRequest
+	activeLabels    map[string]string
 
 	eventMu sync.Mutex
 	events  []Event
@@ -132,15 +130,6 @@ type ControlTakeoverInfo struct {
 	CurrentController string    `json:"currentController,omitempty"`
 	RequestedAt       time.Time `json:"requestedAt,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt,omitempty"`
-}
-
-type controlTakeoverRequest struct {
-	ID           string
-	Token        string
-	Label        string
-	CurrentLabel string
-	RequestedAt  time.Time
-	ExpiresAt    time.Time
 }
 
 type SceneSuggestion struct {
@@ -469,6 +458,7 @@ func New(opts Options) (*App, error) {
 			},
 		},
 		activeConnCount:        map[string]int{},
+		activeLabels:           map[string]string{},
 		renderingVolume:        50,
 		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
 		done:                   make(chan struct{}),
@@ -748,9 +738,6 @@ func (a *App) shareTargetDevice(r *http.Request) (store.PairedDevice, bool, stri
 	device, ok := a.store.ValidateToken(token)
 	if !ok {
 		return store.PairedDevice{}, false, "设备令牌无效，请重新配对"
-	}
-	if ok, controllerLabel := a.canControl(device.Token); !ok {
-		return store.PairedDevice{}, false, "当前已被 " + firstNonEmpty(controllerLabel, "其他设备") + " 控制"
 	}
 	return device, true, ""
 }
@@ -1762,9 +1749,7 @@ func (a *App) handleTakeoverRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	info := a.requestControlTakeover(device.Token, device.Label)
 	_ = a.store.TouchDevice(device.Token)
-	if info.Active {
-		a.logEvent("主控接管请求：%s 请求接管 %s", info.RequesterLabel, info.CurrentController)
-	}
+	a.logEvent("协同控制已启用：%s 无需接管", device.Label)
 	writeJSON(w, http.StatusOK, info)
 }
 
@@ -1783,15 +1768,10 @@ func (a *App) handleTakeoverRespond(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 		return
 	}
-	info, err := a.respondControlTakeover(req.ID, req.Approve)
+	_, err := a.respondControlTakeover(req.ID, req.Approve)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
-	}
-	if req.Approve {
-		a.logEvent("主控接管已允许：%s", info.RequesterLabel)
-	} else {
-		a.logEvent("主控接管已拒绝：%s", info.RequesterLabel)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "approved": req.Approve})
 }
@@ -2373,11 +2353,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.acquireControl(device.Token, device.Label) {
-		_, controllerLabel := a.activeController()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "当前已被其他设备控制", "controller": controllerLabel})
-		return
-	}
+	a.acquireControl(device.Token, device.Label)
 
 	conn, err := a.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -2401,10 +2377,10 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		pingTicker.Stop()
 		_ = conn.Close()
 		a.releaseControl(device.Token)
-		a.logEvent("主控断开：%s（%s）", device.Label, disconnectReason)
+		a.logEvent("控制设备断开：%s（%s）", device.Label, disconnectReason)
 	}()
 
-	a.logEvent("主控连接：%s", device.Label)
+	a.logEvent("控制设备连接：%s", device.Label)
 	_ = a.store.TouchDevice(device.Token)
 
 	conn.SetReadLimit(2048)
@@ -2448,11 +2424,6 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		if _, stillPaired := a.store.ValidateToken(device.Token); !stillPaired {
 			_ = writeWSJSON(map[string]string{"type": "device_removed"})
 			disconnectReason = "配对设备已解绑"
-			break
-		}
-		if ok, controllerLabel := a.canControl(device.Token); !ok {
-			_ = writeWSJSON(map[string]string{"type": "control_lost", "controller": controllerLabel})
-			disconnectReason = "主控已切换给其他设备"
 			break
 		}
 		if response, ok := wsHeartbeatResponse(msg); ok {
@@ -2605,28 +2576,18 @@ func (a *App) currentDevice(r *http.Request) (store.PairedDevice, bool) {
 }
 
 func (a *App) assertControllable(w http.ResponseWriter, token string) bool {
-	ok, controllerLabel := a.canControl(token)
-	if ok {
-		return true
-	}
-	writeJSON(w, http.StatusConflict, map[string]string{
-		"error":      "当前已被其他设备控制",
-		"controller": controllerLabel,
-	})
-	return false
+	ok, _ := a.canControl(token)
+	return ok
 }
 
 func (a *App) acquireControl(token, label string) bool {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
-	a.pruneTakeoverLocked(time.Now())
-
-	if a.activeToken != "" && a.activeToken != token {
+	if strings.TrimSpace(token) == "" {
 		return false
 	}
-	a.activeToken = token
-	a.activeLabel = label
 	a.activeConnCount[token]++
+	a.activeLabels[token] = firstNonEmpty(strings.TrimSpace(label), "未命名设备")
 	return true
 }
 
@@ -2639,36 +2600,20 @@ func (a *App) releaseControl(token string) {
 		return
 	}
 	delete(a.activeConnCount, token)
-	if a.activeToken == token {
-		a.activeToken = ""
-		a.activeLabel = ""
-	}
+	delete(a.activeLabels, token)
 }
 
 func (a *App) canControl(token string) (bool, string) {
 	a.controlMu.RLock()
 	defer a.controlMu.RUnlock()
-
-	if a.activeToken == "" || a.activeToken == token {
-		return true, a.activeLabel
-	}
-	return false, a.activeLabel
+	return true, a.activeControllerSummaryLocked()
 }
 
 func (a *App) renameActiveController(token, label string) {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
-	oldActiveLabel := a.activeLabel
-	if a.activeToken == token {
-		a.activeLabel = label
-	}
-	if a.takeoverRequest != nil {
-		if a.takeoverRequest.Token == token {
-			a.takeoverRequest.Label = label
-		}
-		if a.activeToken == token && (a.takeoverRequest.CurrentLabel == "" || a.takeoverRequest.CurrentLabel == oldActiveLabel) {
-			a.takeoverRequest.CurrentLabel = a.activeLabel
-		}
+	if a.activeConnCount[token] > 0 {
+		a.activeLabels[token] = firstNonEmpty(strings.TrimSpace(label), "未命名设备")
 	}
 }
 
@@ -2676,94 +2621,62 @@ func (a *App) dropPairedDeviceControl(token string) {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
 	delete(a.activeConnCount, token)
-	if a.activeToken == token {
-		a.activeToken = ""
-		a.activeLabel = ""
-	}
-	if a.takeoverRequest != nil && a.takeoverRequest.Token == token {
-		a.takeoverRequest = nil
-	}
+	delete(a.activeLabels, token)
 }
 
 func (a *App) activeController() (string, string) {
 	a.controlMu.RLock()
 	defer a.controlMu.RUnlock()
-	return a.activeToken, a.activeLabel
+	if len(a.activeConnCount) == 1 {
+		for token := range a.activeConnCount {
+			return token, a.activeLabels[token]
+		}
+	}
+	return "", a.activeControllerSummaryLocked()
 }
 
 func (a *App) requestControlTakeover(token, label string) ControlTakeoverInfo {
-	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
-	now := time.Now()
-	a.pruneTakeoverLocked(now)
-	if a.activeToken == "" || a.activeToken == token {
-		return ControlTakeoverInfo{Active: false}
-	}
-	if a.takeoverRequest != nil && a.takeoverRequest.Token == token {
-		return takeoverInfoFromRequest(*a.takeoverRequest)
-	}
-	a.takeoverRequest = &controlTakeoverRequest{
-		ID:           fmt.Sprintf("%d", now.UnixNano()),
-		Token:        token,
-		Label:        label,
-		CurrentLabel: a.activeLabel,
-		RequestedAt:  now,
-		ExpiresAt:    now.Add(90 * time.Second),
-	}
-	return takeoverInfoFromRequest(*a.takeoverRequest)
+	return ControlTakeoverInfo{Active: false}
 }
 
 func (a *App) respondControlTakeover(id string, approve bool) (ControlTakeoverInfo, error) {
-	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
-	a.pruneTakeoverLocked(time.Now())
-	if a.takeoverRequest == nil || a.takeoverRequest.ID != strings.TrimSpace(id) {
-		return ControlTakeoverInfo{}, errors.New("接管请求不存在或已过期")
-	}
-	request := *a.takeoverRequest
-	a.takeoverRequest = nil
-	if approve {
-		a.activeToken = request.Token
-		a.activeLabel = request.Label
-		a.activeConnCount = map[string]int{}
-	}
-	return takeoverInfoFromRequest(request), nil
+	return ControlTakeoverInfo{Active: false}, nil
 }
 
 func (a *App) currentTakeoverInfo() *ControlTakeoverInfo {
-	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
-	a.pruneTakeoverLocked(time.Now())
-	if a.takeoverRequest == nil {
-		return nil
-	}
-	info := takeoverInfoFromRequest(*a.takeoverRequest)
-	return &info
+	return nil
 }
 
-func (a *App) pruneTakeoverLocked(now time.Time) {
-	if a.takeoverRequest != nil && now.After(a.takeoverRequest.ExpiresAt) {
-		a.takeoverRequest = nil
+func (a *App) activeControllerSummaryLocked() string {
+	labels := make([]string, 0, len(a.activeConnCount))
+	for token, count := range a.activeConnCount {
+		if count <= 0 {
+			continue
+		}
+		labels = append(labels, firstNonEmpty(a.activeLabels[token], "未命名设备"))
 	}
-}
-
-func takeoverInfoFromRequest(request controlTakeoverRequest) ControlTakeoverInfo {
-	return ControlTakeoverInfo{
-		Active:            true,
-		ID:                request.ID,
-		RequesterLabel:    request.Label,
-		CurrentController: request.CurrentLabel,
-		RequestedAt:       request.RequestedAt,
-		ExpiresAt:         request.ExpiresAt,
+	slices.Sort(labels)
+	if len(labels) == 0 {
+		return ""
 	}
+	if len(labels) <= 3 {
+		return strings.Join(labels, "、")
+	}
+	return strings.Join(labels[:3], "、") + fmt.Sprintf(" 等 %d 台设备", len(labels))
 }
 
 func (a *App) pairedDevicesSnapshot() []store.PairedDevice {
 	devices := a.store.ListPairedDevices()
-	activeToken, _ := a.activeController()
-	activeID := store.DeviceID(activeToken)
+	a.controlMu.RLock()
+	activeIDs := make(map[string]bool, len(a.activeConnCount))
+	for token, count := range a.activeConnCount {
+		if count > 0 {
+			activeIDs[store.DeviceID(token)] = true
+		}
+	}
+	a.controlMu.RUnlock()
 	for idx := range devices {
-		devices[idx].Active = devices[idx].ID != "" && devices[idx].ID == activeID
+		devices[idx].Active = devices[idx].ID != "" && activeIDs[devices[idx].ID]
 	}
 	return devices
 }

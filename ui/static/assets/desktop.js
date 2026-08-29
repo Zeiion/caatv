@@ -70,11 +70,6 @@ function cacheDesktopUI() {
   desktopUI.qrImage = document.getElementById("desktopQrImage");
   desktopUI.controllerValue = document.getElementById("desktopControllerValue");
   desktopUI.metaValue = document.getElementById("desktopMetaValue");
-  desktopUI.takeoverCard = document.getElementById("desktopTakeoverRequestCard");
-  desktopUI.takeoverRequester = document.getElementById("desktopTakeoverRequester");
-  desktopUI.takeoverMeta = document.getElementById("desktopTakeoverMeta");
-  desktopUI.approveTakeoverButton = document.getElementById("desktopApproveTakeoverButton");
-  desktopUI.rejectTakeoverButton = document.getElementById("desktopRejectTakeoverButton");
   desktopUI.urlList = document.getElementById("desktopUrlList");
   desktopUI.tvGrid = document.getElementById("desktopTvGrid");
   desktopUI.launchGrid = document.getElementById("desktopLaunchGrid");
@@ -147,8 +142,6 @@ function bindDesktopEvents() {
   desktopUI.displayCopyMapButton?.addEventListener("click", copyDesktopDisplayMap);
   desktopUI.displayIdentifyAllButton?.addEventListener("click", identifyAllDesktopDisplays);
   desktopUI.previewRefreshButton?.addEventListener("click", refreshDesktopPreview);
-  desktopUI.approveTakeoverButton.addEventListener("click", () => respondDesktopTakeover(true));
-  desktopUI.rejectTakeoverButton.addEventListener("click", () => respondDesktopTakeover(false));
   desktopUI.wakeSaveButton?.addEventListener("click", saveDesktopWakeTarget);
   desktopUI.fileSelectVisibleButton?.addEventListener("click", selectVisibleDesktopFiles);
   desktopUI.fileClearSelectionButton?.addEventListener("click", clearDesktopFileSelection);
@@ -251,9 +244,8 @@ function renderDesktopInfo(data) {
   desktopUI.pairUrlValue.href = data.pairURL;
   desktopUI.pairUrlValue.textContent = data.pairURL;
   desktopUI.qrImage.src = `${data.qrCodeURL}?pair=${encodeURIComponent(data.pairCode)}&ts=${Date.now()}`;
-  desktopUI.controllerValue.textContent = data.activeController || "空闲";
+  desktopUI.controllerValue.textContent = data.activeController || "暂无在线设备";
   desktopUI.metaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform}`;
-  renderDesktopTakeoverRequest(data.controlTakeover);
   const primary = (data.displays || []).find((display) => display.primary) || (data.displays || [])[0];
   if (primary && !desktopPreviewDisplayID) {
     desktopPreviewDisplayID = primary.id || `display-${primary.index}`;
@@ -273,37 +265,6 @@ function renderDesktopInfo(data) {
   handleDesktopOsdEvents(data.events || []);
   if (!desktopDiagnosticsHasRun) {
     renderDesktopDiagnostics(buildBaseDesktopDiagnostics(data), "主机状态同步中");
-  }
-}
-
-function renderDesktopTakeoverRequest(takeover) {
-  const active = Boolean(takeover?.active);
-  desktopUI.takeoverCard.classList.toggle("hidden", !active);
-  if (!active) {
-    desktopUI.takeoverCard.dataset.takeoverId = "";
-    return;
-  }
-  desktopUI.takeoverCard.dataset.takeoverId = takeover.id || "";
-  desktopUI.takeoverRequester.textContent = `${takeover.requesterLabel || "未知设备"} 请求接管`;
-  desktopUI.takeoverMeta.textContent = `当前主控：${takeover.currentController || "未知"} · ${formatTime(takeover.requestedAt)}`;
-}
-
-async function respondDesktopTakeover(approve) {
-  const id = desktopUI.takeoverCard.dataset.takeoverId;
-  if (!id) {
-    return;
-  }
-  desktopUI.approveTakeoverButton.disabled = true;
-  desktopUI.rejectTakeoverButton.disabled = true;
-  try {
-    await desktopRequest("/api/control/takeover/respond", {
-      method: "POST",
-      body: { id, approve },
-    });
-    await refreshDesktopInfo();
-  } finally {
-    desktopUI.approveTakeoverButton.disabled = false;
-    desktopUI.rejectTakeoverButton.disabled = false;
   }
 }
 
@@ -1747,7 +1708,7 @@ function renderDesktopDevices(devices) {
   }
   desktopUI.deviceList.replaceChildren(...devices.map((device) => {
     const item = createDesktopStackItem(device.label || "未命名设备", [
-      device.active ? "当前主控" : "已配对",
+      device.active ? "在线控制" : "已配对",
       `配对时间：${formatTime(device.pairedAt)}`,
       `最近活跃：${formatTime(device.lastSeen)}`,
     ]);

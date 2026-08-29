@@ -868,3 +868,53 @@ Get-NetTCPConnection -State Listen -LocalPort 4545,46899
 
 - FCast 接收端已经可被 FCast / Grayjay 类发送端使用，但 Bilibili / 抖音原生投屏按钮是否展示 CAATV，仍取决于它们各自的 DLNA / Nirvana 发现与筛选逻辑；需要真实手机最终点投屏验收。
 - mpv 是 Windows 实播主路径，本机已安装；若另一台机器没有 mpv，CAATV 会明确显示 HTML5 降级，不会假报 mpv 可用。
+
+## 2026-08-29 多设备无抢占协同控制
+
+实现内容：
+
+- 后端由单一 `activeToken` 租约改为 `activeConnCount + activeLabels` 多设备在线集合；每个已配对 token 独立登记连接数。
+- HTTP 控制权限不再取决于其他设备是否在线；WebSocket 新连接不会抢占旧连接，服务端也不再发送 `control_lost`。
+- Host / Desktop 的在线摘要按设备名稳定排序，设备列表可同时把多台手机标为“在线控制”。
+- 手机端、Host Console、Desktop 移除接管入口及独占文案；PWA cache 升级为 `caatv-shell-v25`。
+- `/api/control/takeover/request` 和 `/respond` 保留为无操作兼容端点，旧缓存客户端会收到 `active=false`，不会破坏现有连接。
+- 全量测试发现并修复一个独立的 Windows 投屏队列缺陷：连续入队时系统时钟可能返回相同 `UnixNano()`，现改用随机 64-bit 队列 ID。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./internal/app -run 'TestCastQueueReorderMovesItems|TestPairedDevicesControlConcurrentlyWithoutTakeover|TestTwoPairedDevicesKeepWebSocketsConnected' -count=20 -timeout 120s
+go test ./... -count=1 -timeout 120s
+node --check ui\static\assets\app.js
+node --check ui\static\assets\host.js
+node --check ui\static\assets\desktop.js
+node --check ui\static\sw.js
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| 双设备定向回归 | 通过；HTTP + 两条真实 WebSocket + 队列 ID 用例连续 20 轮，总墙钟 0.58s |
+| Go 全量回归 | 通过；`go test ./... -count=1 -timeout 120s` 总墙钟 3.66s，`internal/app` 1.765s |
+| JavaScript 语法 | 通过；手机端、Host、Desktop 和 Service Worker 均通过 `node --check` |
+| Go race | 未执行；当前 Windows Go 环境 `CGO_ENABLED=0`，工具链明确返回 `-race requires cgo` |
+| Go vet | 存在既有警告；`internal/control/windows.go:1215` 报 `possible misuse of unsafe.Pointer`，与本次多设备改动无关 |
+| 正式 NSIS 构建 | 通过；总墙钟 27.73s，Rust release 编译 18.32s |
+| 覆盖安装 / 启动 | 通过；silent install exit `0`，耗时 3.31s；桌面 PID 72264，sidecar PID 70492 |
+| 安装版端口 | 通过；正式 sidecar 同时监听 `[::]:4545` 和 `[::]:46899` |
+| sidecar 一致性 | 通过；打包输入与已安装文件 SHA-256 一致，为 `AA88055FEC02ABBE5377BBCF7B146F7DDF752482104B0841BD20000C3F553A42` |
+| 安装版双 WebSocket | 通过；临时配对 A/B 同时收到 ready，第二条连接建立后两条连接分别 ping/pong 成功 |
+| 安装版在线状态 | 通过；Host 汇总为 `CAATV 并发验收 A、CAATV 并发验收 B`，两条设备记录均为 active |
+| 验收清理 | 通过；两台临时配对设备已解绑，剩余 0；正式应用继续运行 |
+| PWA 更新 | 通过；安装版 `/sw.js` 返回 `caatv-shell-v25` |
+
+边界：
+
+- 多设备动作会按服务端收到的先后顺序交错执行，这是协同控制的预期；系统不会为某台设备创建排他锁或自动抢回焦点。
+- 解绑任一设备只会让该 token 在下一条 WebSocket 消息时收到 `device_removed` 并断开，不影响其他在线设备。
+- 本轮未把 `go vet` 的 Windows `unsafe.Pointer` 既有告警扩展为控制层重构，避免混入与多设备需求无关的高风险 Win32 改动。

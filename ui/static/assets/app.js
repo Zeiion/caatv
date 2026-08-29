@@ -253,7 +253,6 @@ const state = {
   toastTimer: 0,
   shutdownStatusTimer: 0,
   smartBatch: 0,
-  takeoverRequesting: false,
   confirmResolve: null,
   confirmHoldTimer: 0,
   confirmProgressTimer: 0,
@@ -6129,7 +6128,7 @@ async function handlePairSubmit(event) {
     localStorage.setItem(STORAGE_KEYS.deviceLabel, state.deviceLabel);
     syncAuthCookie();
     ui.deviceLabelInput.value = state.deviceLabel;
-    showToast("配对成功，正在建立主控通道");
+    showToast("配对成功，正在建立协同控制通道");
     await refreshBootstrap();
   } catch (error) {
     setPairError(error.message);
@@ -6228,19 +6227,16 @@ function renderBootstrap(data) {
     ui.pairScreen.classList.add("hidden");
     ui.remoteScreen.classList.remove("hidden");
     document.body.classList.add("is-remote-active");
-    ui.controllerState.textContent = data.canControl ? `已配对：${data.deviceLabel || state.deviceLabel}` : `主控被 ${data.controllerLabel || "其他设备"} 占用`;
+    ui.controllerState.textContent = data.canControl ? `协同控制：${data.deviceLabel || state.deviceLabel}` : `控制暂不可用`;
     if (data.canControl) {
-      state.takeoverRequesting = false;
-      setConnectionState(state.wsReady ? "主控已连接" : "等待主控连接", state.wsReady ? "status-ok" : "status-pending");
+      setConnectionState(state.wsReady ? "协同控制已连接" : "等待控制通道", state.wsReady ? "status-ok" : "status-pending");
       ui.lockBanner.classList.add("hidden");
       ui.lockBanner.replaceChildren();
       renderSceneSuggestion(data);
     } else {
-      if (state.takeoverRequesting && !isOwnTakeoverPending(data)) {
-        state.takeoverRequesting = false;
-      }
-      setConnectionState("主控被占用", "status-danger");
-      renderControlLockBanner(data);
+      setConnectionState("控制暂不可用", "status-danger");
+      ui.lockBanner.classList.add("hidden");
+      ui.lockBanner.replaceChildren();
       renderSceneSuggestion(null);
     }
   } else {
@@ -6946,50 +6942,6 @@ function setHostRefreshState(loading) {
     button.disabled = loading;
     button.textContent = loading ? "刷新中" : "刷新";
   });
-}
-
-function isOwnTakeoverPending(data) {
-  const takeover = data.controlTakeover;
-  if (!takeover?.active) {
-    return false;
-  }
-  const label = data.deviceLabel || state.deviceLabel;
-  return Boolean(label && takeover.requesterLabel === label);
-}
-
-function renderControlLockBanner(data) {
-  ui.lockBanner.replaceChildren();
-  const text = document.createElement("span");
-  text.textContent = `当前主控：${data.controllerLabel || "其他设备"}`;
-  ui.lockBanner.appendChild(text);
-
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "takeover-request-button";
-  button.textContent = state.takeoverRequesting ? "已请求" : "请求接管";
-  button.disabled = state.takeoverRequesting;
-  button.addEventListener("click", requestControlTakeover);
-  ui.lockBanner.appendChild(button);
-  ui.lockBanner.classList.remove("hidden");
-}
-
-async function requestControlTakeover() {
-  if (state.takeoverRequesting) {
-    return;
-  }
-  state.takeoverRequesting = true;
-  try {
-    const info = await request("/api/control/takeover/request", { method: "POST", auth: true });
-    if (info.active) {
-      showToast("接管请求已发送到桌面端");
-    } else {
-      showToast("当前已可接管");
-    }
-    await refreshBootstrap(true);
-  } catch (error) {
-    state.takeoverRequesting = false;
-    showToast(error.message);
-  }
 }
 
 function renderLaunchers(launchers, tvProfiles, syncPanel = true) {
@@ -13474,7 +13426,7 @@ function controlActionBlockReason() {
     return "当前设备尚未配对";
   }
   if (!state.bootstrap?.canControl) {
-    return "当前设备尚未取得主控";
+    return "当前设备控制暂不可用";
   }
   return "";
 }
@@ -13495,12 +13447,12 @@ function ensureSocket() {
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${protocol}://${window.location.host}/ws?token=${encodeURIComponent(state.token)}`);
   state.ws = socket;
-  setConnectionState("连接主控中", "status-pending");
+  setConnectionState("连接协同控制中", "status-pending");
 
   socket.addEventListener("open", () => {
     state.wsReady = true;
-    setConnectionState("主控已连接", "status-ok");
-    ui.controllerState.textContent = `已配对：${state.bootstrap?.deviceLabel || state.deviceLabel || "本机"}`;
+    setConnectionState("协同控制已连接", "status-ok");
+    ui.controllerState.textContent = `协同控制：${state.bootstrap?.deviceLabel || state.deviceLabel || "本机"}`;
     startWSHeartbeat();
     if (state.dragLocked) {
       sendPointer({ type: "pointer.down", button: "left" }, true);
@@ -13519,7 +13471,7 @@ function ensureSocket() {
         closeSocket();
         refreshBootstrap(true);
       } else if (message.type === "control_lost") {
-        showToast(message.controller ? `主控已切换给 ${message.controller}` : "主控已切换");
+        showToast("控制权限已变化，请重新连接");
         closeSocket();
         refreshBootstrap(true);
       }
@@ -13537,15 +13489,15 @@ function ensureSocket() {
       syncDragState();
     }
     if (state.bootstrap?.paired && state.bootstrap.canControl) {
-      setConnectionState("主控通道断开", "status-danger");
+      setConnectionState("控制通道断开", "status-danger");
       scheduleReconnect();
     }
   });
 
   socket.addEventListener("error", () => {
     state.wsReady = false;
-    setConnectionState("主控通道异常", "status-danger");
-    reconnectSocket("主控通道异常");
+    setConnectionState("控制通道异常", "status-danger");
+    reconnectSocket("控制通道异常");
   });
 }
 
@@ -13590,9 +13542,9 @@ function sendWSHeartbeat() {
   clearWSPongTimer();
   try {
     state.ws.send(JSON.stringify({ type: "ping" }));
-    state.wsPongTimer = window.setTimeout(() => reconnectSocket("主控心跳超时"), WS_PONG_TIMEOUT_MS);
+    state.wsPongTimer = window.setTimeout(() => reconnectSocket("控制心跳超时"), WS_PONG_TIMEOUT_MS);
   } catch {
-    reconnectSocket("主控心跳发送失败");
+    reconnectSocket("控制心跳发送失败");
   }
 }
 
@@ -13611,7 +13563,7 @@ function reconnectSocket(reason) {
     state.dragLocked = false;
     syncDragState();
   }
-  setConnectionState(reason || "主控通道异常", "status-danger");
+  setConnectionState(reason || "控制通道异常", "status-danger");
   scheduleReconnect();
 }
 
@@ -15109,7 +15061,7 @@ function sendPointer(payload, quiet = false) {
       return true;
     }
     if (!quiet) {
-      showToast("主控通道未连接");
+      showToast("控制通道未连接");
     }
     return false;
   }
@@ -15117,10 +15069,10 @@ function sendPointer(payload, quiet = false) {
     state.ws.send(JSON.stringify(payload));
   } catch {
     state.wsReady = false;
-    setConnectionState("主控通道异常", "status-danger");
+    setConnectionState("控制通道异常", "status-danger");
     scheduleReconnect();
     if (!quiet) {
-      showToast("主控通道异常，正在重连");
+      showToast("控制通道异常，正在重连");
     }
     return false;
   }
@@ -15137,7 +15089,7 @@ function canPostPointerFallback(payload) {
 async function postPointerFallback(payload, quiet = false) {
   if (!state.token || !state.bootstrap?.paired || !state.bootstrap?.canControl) {
     if (!quiet) {
-      showToast("当前设备尚未取得主控");
+      showToast("当前设备控制暂不可用");
     }
     return false;
   }
@@ -15153,7 +15105,7 @@ async function postPointerFallback(payload, quiet = false) {
       },
     });
     if (!quiet) {
-      setConnectionState("主控通道重连中，点击已发送", "status-pending");
+      setConnectionState("控制通道重连中，点击已发送", "status-pending");
       vibrate(8);
     }
     return true;
