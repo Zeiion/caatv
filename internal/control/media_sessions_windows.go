@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -40,6 +41,8 @@ foreach ($session in $manager.GetSessions()) {
     $controls = $playback.Controls
     $duration = ($timeline.EndTime - $timeline.StartTime).TotalSeconds
     if ($duration -lt 0) { $duration = 0 }
+    $position = ($timeline.Position - $timeline.StartTime).TotalSeconds
+    if ($position -lt 0) { $position = 0 }
     $audioMatches = @($audioSessions | Where-Object { [CAATV.CoreAudio]::Matches($session.SourceAppUserModelId, [string]$_.ProcessName) })
     $volumeAvailable = $audioMatches.Count -gt 0
     $volume = if ($volumeAvailable) { [math]::Round([double](($audioMatches | Measure-Object -Property Volume -Average).Average), 3) } else { 0 }
@@ -52,13 +55,14 @@ foreach ($session in $manager.GetSessions()) {
       artist = [string]$props.Artist
       albumTitle = [string]$props.AlbumTitle
       status = $playback.PlaybackStatus.ToString().ToLowerInvariant()
-      positionSeconds = [math]::Round($timeline.Position.TotalSeconds, 3)
+      positionSeconds = [math]::Round($position, 3)
       durationSeconds = [math]::Round($duration, 3)
       canPlay = [bool]$controls.IsPlayEnabled
       canPause = [bool]$controls.IsPauseEnabled
       canStop = [bool]$controls.IsStopEnabled
       canNext = [bool]$controls.IsNextEnabled
       canPrevious = [bool]$controls.IsPreviousEnabled
+      canSeek = [bool]$controls.IsPlaybackPositionEnabled
       active = ($session.SourceAppUserModelId -eq $currentID)
       volumeAvailable = [bool]$volumeAvailable
       volume = $volume
@@ -100,6 +104,17 @@ switch ($action) {
     $seconds = $timeline.Position.TotalSeconds + 10
     if ($end -gt 0) { $seconds = [math]::Min($end, $seconds) }
     $operation = $session.TryChangePlaybackPositionAsync([TimeSpan]::FromSeconds($seconds).Ticks)
+  }
+  "set_position" {
+    $controls = $session.GetPlaybackInfo().Controls
+    if (-not $controls.IsPlaybackPositionEnabled) { throw "media session does not support seeking" }
+    $seconds = [double]::Parse(([string]$env:CAATV_MEDIA_SESSION_POSITION), [Globalization.CultureInfo]::InvariantCulture)
+    $seconds = [math]::Max(0, $seconds)
+    $timeline = $session.GetTimelineProperties()
+    $duration = ($timeline.EndTime - $timeline.StartTime).TotalSeconds
+    if ($duration -gt 0) { $seconds = [math]::Min($duration, $seconds) }
+    $absoluteSeconds = $timeline.StartTime.TotalSeconds + $seconds
+    $operation = $session.TryChangePlaybackPositionAsync([TimeSpan]::FromSeconds($absoluteSeconds).Ticks)
   }
   default { throw "unsupported media session action" }
 }
@@ -169,6 +184,25 @@ func (w *WindowsExecutor) ControlMediaSessionVolume(ctx context.Context, session
 		"CAATV_MEDIA_SESSION_ID":     sessionID,
 		"CAATV_MEDIA_SESSION_ACTION": action,
 		"CAATV_MEDIA_SESSION_VALUE":  fmt.Sprintf("%.4f", value),
+	})
+	return err
+}
+
+func (w *WindowsExecutor) ControlMediaSessionPosition(ctx context.Context, sessionID string, seconds float64) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return errors.New("media session ID is required")
+	}
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return errors.New("media session position must be finite")
+	}
+	if seconds < 0 {
+		seconds = 0
+	}
+	_, err := runMediaSessionPowerShell(ctx, controlMediaSessionPowerShell, map[string]string{
+		"CAATV_MEDIA_SESSION_ID":       sessionID,
+		"CAATV_MEDIA_SESSION_ACTION":   "set_position",
+		"CAATV_MEDIA_SESSION_POSITION": fmt.Sprintf("%.3f", seconds),
 	})
 	return err
 }

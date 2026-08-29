@@ -1626,6 +1626,22 @@
     @apply min-h-11 w-full cursor-pointer accent-caa-cool;
   }
 
+  .host-source-timeline {
+    @apply grid min-h-[58px] content-center gap-1 border-t border-caa-line pt-2 text-xs text-caa-muted;
+  }
+
+  .host-source-timeline > span {
+    @apply flex items-center justify-between gap-3;
+  }
+
+  .host-source-timeline output {
+    @apply text-caa-text tabular-nums;
+  }
+
+  .host-source-timeline input[type="range"] {
+    @apply min-h-11 w-full cursor-pointer accent-caa-cool;
+  }
+
   .host-browser-player-settings {
     @apply border-t border-caa-line pt-1;
   }

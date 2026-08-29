@@ -532,6 +532,15 @@
     return `<div class="source-volume ${muted ? "is-muted" : ""}"><button type="button" aria-label="${muted ? "取消静音" : "静音"}" aria-pressed="${muted ? "true" : "false"}" data-action-type="${actionType}" data-action="${muteAction}" data-target-id="${target}" data-refresh="true">${muted ? "已静音" : "静音"}</button><label><span><span>${escapeHTML(label)}</span><output data-volume-output>${value}%</output></span><input type="range" min="0" max="100" step="1" value="${value}" aria-label="${escapeHTML(label)}" data-source-volume="${session ? "media_session" : "browser"}" data-volume-target-id="${target}"></label></div>`;
   }
 
+  function mediaSessionTimelineHTML(session = {}) {
+    const duration = Math.max(0, Math.floor(Number(session.durationSeconds) || 0));
+    if (!session.canSeek || duration <= 0) return "";
+    const position = Math.max(0, Math.min(duration, Math.floor(Number(session.positionSeconds) || 0)));
+    const target = escapeHTML(session.id || "");
+    const label = `${mediaSessionLabel(session)} 播放进度`;
+    return `<label class="source-timeline"><span><span>播放进度</span><output data-media-position-output>${formatTime(position)} / ${formatTime(duration)}</output></span><input type="range" min="0" max="${duration}" step="1" value="${position}" aria-label="${escapeHTML(label)}" data-media-session-position data-target-id="${target}" data-current-position="${position}"></label>`;
+  }
+
   function selectedMediaSession() {
     const sessions = state.data?.mediaSessions || [];
     const selected = sessions.find((session) => session.id === state.mediaSessionId);
@@ -586,10 +595,11 @@
       const session = context.session || selectedMediaSession() || {};
       const playing = session.status === "playing";
       const canToggle = playing ? session.canPause : session.canPlay;
-      const hasTimeline = Number(session.durationSeconds) > 0;
+      const hasTimeline = Boolean(session.canSeek) && Number(session.durationSeconds) > 0;
       const meta = [session.artist, mediaSessionLabel(session), `${formatTime(session.positionSeconds)} / ${formatTime(session.durationSeconds)}`].filter(Boolean).join(" · ");
+      const timeline = mediaSessionTimelineHTML(session);
       const volume = session.volumeAvailable ? sourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button></div>${volume}</article>`;
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button></div>${timeline}${volume}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
@@ -1021,6 +1031,12 @@
   });
 
   document.addEventListener("input", (event) => {
+    const position = event.target.closest?.("[data-media-session-position]");
+    if (position) {
+      const output = position.closest(".source-timeline")?.querySelector("[data-media-position-output]");
+      if (output) output.textContent = `${formatTime(position.value)} / ${formatTime(position.max)}`;
+      return;
+    }
     const slider = event.target.closest?.("[data-source-volume]");
     if (!slider) return;
     const output = slider.closest(".source-volume")?.querySelector("[data-volume-output]");
@@ -1062,6 +1078,29 @@
         showToast("应用声音去向已更新");
       }
       route.disabled = false;
+      return;
+    }
+    const position = event.target.closest?.("[data-media-session-position]");
+    if (position) {
+      const previous = position.dataset.currentPosition || "0";
+      position.disabled = true;
+      const ok = await performAction({
+        type: "media_session",
+        action: "set_position",
+        targetId: position.dataset.targetId || "",
+        value: Number(position.value),
+      });
+      if (!ok) {
+        position.value = previous;
+        const output = position.closest(".source-timeline")?.querySelector("[data-media-position-output]");
+        if (output) output.textContent = `${formatTime(previous)} / ${formatTime(position.max)}`;
+      } else {
+        position.dataset.currentPosition = position.value;
+        showToast(`已跳到 ${formatTime(position.value)}`);
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        await bootstrap({ quiet: true });
+      }
+      position.disabled = false;
       return;
     }
     const slider = event.target.closest?.("[data-source-volume]");

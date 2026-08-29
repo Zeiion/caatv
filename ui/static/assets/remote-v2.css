@@ -148,6 +148,10 @@ button:active { opacity: .72; }
 .source-volume label > span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; }
 .source-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
 .source-volume input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+.source-timeline { min-width: 0; min-height: 58px; margin-top: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255,255,255,.025); display: grid; align-content: center; gap: 3px; }
+.source-timeline > span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; }
+.source-timeline output { color: var(--text); font-variant-numeric: tabular-nums; }
+.source-timeline input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .common-controls { display: grid; gap: 14px; margin-top: 14px; }
 .remote-control-group { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .remote-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

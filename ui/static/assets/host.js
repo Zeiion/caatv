@@ -838,6 +838,14 @@ function hostMediaSessionAppLabel(appID) {
   return String(appID || "媒体").replace(/\.exe$/i, "");
 }
 
+function formatHostMediaTime(value) {
+  const seconds = Math.max(0, Math.floor(Number(value) || 0));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = String(seconds % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
 function renderHostMediaSessions(sessions, errorMessage) {
   if (!hostUI.mediaSessionPanel || !hostUI.mediaSessionList) return;
   hostUI.mediaSessionPanel.hidden = sessions.length === 0;
@@ -873,10 +881,48 @@ function createHostMediaSessionItem(session) {
     actions.appendChild(button);
   });
   item.appendChild(actions);
+  if (session.canSeek && Number(session.durationSeconds) > 0) {
+    item.appendChild(createHostMediaSessionTimeline(session));
+  }
   if (session.volumeAvailable) {
     item.appendChild(createHostMediaSessionVolume(session));
   }
   return item;
+}
+
+function createHostMediaSessionTimeline(session) {
+  const control = document.createElement("label");
+  control.className = "host-source-timeline";
+  const duration = Math.max(0, Math.floor(Number(session.durationSeconds) || 0));
+  const position = Math.max(0, Math.min(duration, Math.floor(Number(session.positionSeconds) || 0)));
+  const title = document.createElement("span");
+  title.textContent = "播放进度";
+  const output = document.createElement("output");
+  output.textContent = `${formatHostMediaTime(position)} / ${formatHostMediaTime(duration)}`;
+  title.appendChild(output);
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = String(duration);
+  slider.step = "1";
+  slider.value = String(position);
+  slider.dataset.currentPosition = String(position);
+  slider.setAttribute("aria-label", `${hostMediaSessionAppLabel(session.appId)} 播放进度`);
+  slider.addEventListener("input", () => {
+    output.textContent = `${formatHostMediaTime(slider.value)} / ${formatHostMediaTime(duration)}`;
+  });
+  slider.addEventListener("change", async () => {
+    const previous = slider.dataset.currentPosition || "0";
+    const ok = await controlHostMediaSession(session, "set_position", slider, Number(slider.value));
+    if (!ok) {
+      slider.value = previous;
+      output.textContent = `${formatHostMediaTime(previous)} / ${formatHostMediaTime(duration)}`;
+      return;
+    }
+    slider.dataset.currentPosition = slider.value;
+  });
+  control.append(title, slider);
+  return control;
 }
 
 function createHostMediaSessionVolume(session) {
@@ -917,8 +963,10 @@ async function controlHostMediaSession(session, action, control, value = 0) {
       body: { type: "media_session", targetId: session.id, action, value },
     });
     await refreshHostInfo({ force: true });
+    return true;
   } catch (error) {
     hostUI.mediaSessionStatus.textContent = error.message;
+    return false;
   } finally {
     control.disabled = false;
   }

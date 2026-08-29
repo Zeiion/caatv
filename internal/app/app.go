@@ -2264,6 +2264,17 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "media_session":
+		if isMediaSessionPositionAction(req.Action) {
+			executor, ok := a.executor.(control.MediaSessionPositionExecutor)
+			if !ok {
+				return errors.New("系统媒体精确进度不可用")
+			}
+			if err := executor.ControlMediaSessionPosition(ctx, strings.TrimSpace(req.TargetID), req.Value); err != nil {
+				return err
+			}
+			a.invalidateMediaSessions()
+			return nil
+		}
 		if isMediaSessionVolumeAction(req.Action) {
 			executor, ok := a.executor.(control.MediaSessionVolumeExecutor)
 			if !ok {
@@ -2380,6 +2391,10 @@ func isMediaSessionVolumeAction(action string) bool {
 	default:
 		return false
 	}
+}
+
+func isMediaSessionPositionAction(action string) bool {
+	return strings.EqualFold(strings.TrimSpace(action), "set_position")
 }
 
 func (a *App) performSceneAction(ctx context.Context, req actionRequest) error {

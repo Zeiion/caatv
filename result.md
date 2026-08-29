@@ -1628,3 +1628,45 @@ go test -p 1 ./...
 | 真实音频路由集成 | 2 个端点、3 个活动应用；固定、读取 `routeDeviceId`、恢复默认 3.01s，通过 |
 | Go 全量回归 | 全部通过；`internal/app` 2.150s，含真实集成的 `internal/control` 5.074s |
 | 前端回归 | 19 组通过；Remote 45、Remote CSS 14、Desktop 26、Host 19 |
+
+## 2026-08-29 系统媒体精确进度与 v54 安装
+
+实现内容：
+
+- `MediaSessionInfo` 新增 `canSeek`，Windows 枚举直接读取 GSMTC `IsPlaybackPositionEnabled`。UI 不再根据“有时长”猜测是否可拖动。
+- 新增可选 `MediaSessionPositionExecutor`；Windows 实现把相对进度加上 `StartTime`，按 100ns ticks 调用 `TryChangePlaybackPositionAsync`，并处理时长钳制、空 ID、NaN / Infinity 与来源拒绝。
+- `/api/action` 与 `/api/host/action` 的 `media_session / set_position` 路由到目标会话，不依赖前台窗口。成功后立即使媒体会话缓存失效。
+- Remote、Desktop V2、Host Console 都加入逐来源精确进度；拖动时实时显示时间，提交中禁用，失败恢复原值。Bilibili / 抖音浏览器助手原有快进、播放器全屏、倍速、字幕、清晰度和标签页音量继续保留。
+- `ui-ux-pro-max` 的紧凑渐进披露、原生 range、明确时间文本、44px 触控目标、异步禁用与失败回滚规则用于本轮；颜色继续使用原来的纯黑 + 蓝色体系。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+npm run mobile:verify
+go test ./...
+$env:CAATV_MEDIA_SESSION_POSITION_INTEGRATION='1'
+go test ./internal/control -run TestMediaSessionPositionLiveNoOp -v -count=1
+Remove-Item Env:CAATV_MEDIA_SESSION_POSITION_INTEGRATION
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；`cmd/caatv-server`、`internal/app`、`internal/control`、`internal/store` 全绿 |
+| Windows 位置合约 | 通过；capability、绝对定位 action / env、StartTime 换算、空 ID 和非有限数值均有测试 |
+| PlayBridge 真实定位 | 通过；`com.playbridge.playbridgeDesktop` 无感设置为自身当前 3.023s / 2115.079s，0.67s |
+| 安装版位置 API | 通过；识别 2 个可定位来源；PlayBridge 3s / 2115.079s 定位返回 `ok=true` |
+| 前端构建与契约 | Tailwind 构建通过；19 组 contract，Remote 49、Remote CSS 14、Desktop 29、Host 21；三份主脚本语法通过 |
+| Remote 375×812 | Chrome 精确进度 12:09 / 45:33，range 44px，无横向溢出；同值提交提示“已跳到 12:09”，无 console error |
+| Remote 812×375 | 进度可见且 44px，底部导航完整，无横向溢出 |
+| Desktop 1280×800 | PlayBridge / Chrome 两个独立进度均为 44px；原纯黑背景与蓝色主色，无横向溢出 |
+| Host 375×812 | 两个会话进度均为 44px，无横向溢出、无 console error |
+| Tauri release | 33.80s；NSIS 8,123,288 bytes，SHA-256 `DC0BF596A0BB875970E098C907EF25203F0B299174B6AEAE09A649DFC05A1BB6` |
+| 静默覆盖安装 | 退出码 0；桌面壳 PID 132368，sidecar PID 113400；TCP 4545 / 46899 正常监听 |
+| 已安装 sidecar | 13,831,168 bytes，SHA-256 `105173EFF848349517B7144AF42AF4C6A1ADBCE26933F05AA6DDD216E067E184` |
+| 安装版缓存 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部确认加载 v54 |
+
+详细设计、官方接口依据和边界见 `exp/system-media-exact-seek-2026-08-29.md`。

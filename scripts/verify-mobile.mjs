@@ -101,6 +101,10 @@ includes("ui/static/assets/remote-v2.js", [
   'data-playback-rule-form',
   'autoFullscreen',
   "function sourceVolumeHTML",
+  "function mediaSessionTimelineHTML",
+  "session.canSeek",
+  "data-media-session-position",
+  'action: "set_position"',
   'data-source-volume="${session ? "media_session" : "browser"}"',
   'action: mediaSession ? "set_volume" : "video_set_volume"',
   "audioDevices().length > 1",
@@ -138,8 +142,8 @@ includes("ui/static/index.html", [
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=53',
-  'remote-v2.js?v=53',
+  'remote-v2.css?v=54',
+  'remote-v2.js?v=54',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -159,6 +163,9 @@ includes("ui/static/assets/desktop-v2.js", [
   "function desktopPlaybackRuleEditorHTML",
   'data-desktop-playback-rule-form',
   "function desktopSourceVolumeHTML",
+  "function desktopMediaSessionTimelineHTML",
+  "data-desktop-media-session-position",
+  'desktopAction("media_session", "set_position"',
   'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
   'session ? "set_volume" : "video_set_volume"',
   "desktopAudioDevices().length > 1",
@@ -176,6 +183,8 @@ includes("ui/static/assets/host.js", [
   "function renderHostMediaSessions",
   'type: "media_session", targetId: session.id, action, value',
   "function createHostMediaSessionVolume",
+  "function createHostMediaSessionTimeline",
+  'controlHostMediaSession(session, "set_position"',
   "function createHostBrowserSourceItem",
   'body: { type: "video", action, targetId: source.pageId, value }',
   "function createHostBrowserVolume",
@@ -209,13 +218,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v53',
-  'remote-v2.css?v=53',
-  'remote-v2.js?v=53',
-  'app.css?v=52',
-  'host.js?v=52',
-  'desktop-v2.css?v=52',
-  'desktop-v2.js?v=52',
+  'caatv-shell-v54',
+  'remote-v2.css?v=54',
+  'remote-v2.js?v=54',
+  'app.css?v=54',
+  'host.js?v=54',
+  'desktop-v2.css?v=54',
+  'desktop-v2.js?v=54',
 ]);
 
 const syntax = spawnSync(

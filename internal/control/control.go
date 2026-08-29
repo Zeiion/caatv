@@ -72,6 +72,7 @@ type MediaSessionInfo struct {
 	CanStop         bool    `json:"canStop,omitempty"`
 	CanNext         bool    `json:"canNext,omitempty"`
 	CanPrevious     bool    `json:"canPrevious,omitempty"`
+	CanSeek         bool    `json:"canSeek,omitempty"`
 	Active          bool    `json:"active,omitempty"`
 	VolumeAvailable bool    `json:"volumeAvailable,omitempty"`
 	Volume          float64 `json:"volume,omitempty"`
@@ -86,6 +87,12 @@ type MediaSessionExecutor interface {
 
 type MediaSessionVolumeExecutor interface {
 	ControlMediaSessionVolume(ctx context.Context, sessionID, action string, value float64) error
+}
+
+// MediaSessionPositionExecutor changes one system media session to an absolute
+// playback position without depending on whichever window currently has focus.
+type MediaSessionPositionExecutor interface {
+	ControlMediaSessionPosition(ctx context.Context, sessionID string, seconds float64) error
 }
 
 // AudioDeviceInfo describes a Windows render endpoint that can receive audio.

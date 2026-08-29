@@ -171,8 +171,8 @@ func (n *NoopExecutor) MediaCommand(_ context.Context, action string) error {
 
 func (n *NoopExecutor) MediaSessions(context.Context) ([]MediaSessionInfo, error) {
 	return []MediaSessionInfo{
-		{ID: "demo-video", AppID: "Chrome", Title: "CAATV 演示视频", Artist: "Bilibili", Status: "playing", PositionSeconds: 125, DurationSeconds: 1800, CanPlay: true, CanPause: true, CanNext: true, CanPrevious: true, Active: true, VolumeAvailable: true, Volume: 0.72},
-		{ID: "demo-music", AppID: "Spotify", Title: "演示音乐", Artist: "CAATV", Status: "paused", PositionSeconds: 42, DurationSeconds: 240, CanPlay: true, CanPause: true, CanNext: true, CanPrevious: true, VolumeAvailable: true, Volume: 0.48, Muted: true},
+		{ID: "demo-video", AppID: "Chrome", Title: "CAATV 演示视频", Artist: "Bilibili", Status: "playing", PositionSeconds: 125, DurationSeconds: 1800, CanPlay: true, CanPause: true, CanNext: true, CanPrevious: true, CanSeek: true, Active: true, VolumeAvailable: true, Volume: 0.72},
+		{ID: "demo-music", AppID: "Spotify", Title: "演示音乐", Artist: "CAATV", Status: "paused", PositionSeconds: 42, DurationSeconds: 240, CanPlay: true, CanPause: true, CanNext: true, CanPrevious: true, CanSeek: true, VolumeAvailable: true, Volume: 0.48, Muted: true},
 	}, nil
 }
 
@@ -183,6 +183,11 @@ func (n *NoopExecutor) ControlMediaSession(_ context.Context, sessionID, action 
 
 func (n *NoopExecutor) ControlMediaSessionVolume(_ context.Context, sessionID, action string, value float64) error {
 	n.logger.Printf("noop: media session volume id=%s action=%s value=%.2f", sessionID, action, value)
+	return nil
+}
+
+func (n *NoopExecutor) ControlMediaSessionPosition(_ context.Context, sessionID string, seconds float64) error {
+	n.logger.Printf("noop: media session position id=%s seconds=%.3f", sessionID, seconds)
 	return nil
 }
 

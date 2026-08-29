@@ -195,6 +195,12 @@ func TestHostExposesAndControlsMediaSessions(t *testing.T) {
 		t.Fatalf("control media session volume: %v", err)
 	}
 	executor.assertCalls(t, []string{"media-session:Spotify:play_pause", "media-session-volume:Spotify:set_volume:0.42"})
+
+	err = application.performAction(context.Background(), actionRequest{Type: "media_session", TargetID: "Chrome", Action: "set_position", Value: 125.5})
+	if err != nil {
+		t.Fatalf("control media session position: %v", err)
+	}
+	executor.assertCalls(t, []string{"media-session:Spotify:play_pause", "media-session-volume:Spotify:set_volume:0.42", "media-session-position:Chrome:125.50"})
 }
 
 func TestPresentDisplaySceneRequiresTarget(t *testing.T) {

@@ -138,6 +138,13 @@
     return `<div class="desktop-source-volume ${muted ? "is-muted" : ""}"><button type="button" aria-label="${muted ? "取消静音" : "静音"}" aria-pressed="${muted ? "true" : "false"}" data-desktop-action-type="${session ? "media_session" : "video"}" data-desktop-action="${session ? "toggle_mute" : "video_page_mute"}" data-desktop-target-id="${target}">${muted ? "已静音" : "静音"}</button><label><span>${escapeHTML(label)} <output data-desktop-volume-output>${value}%</output></span><input type="range" min="0" max="100" step="1" value="${value}" aria-label="${escapeHTML(label)}" data-desktop-source-volume="${session ? "media_session" : "browser"}" data-desktop-volume-target-id="${target}"></label></div>`;
   }
 
+  function desktopMediaSessionTimelineHTML(session = {}) {
+    const duration = Math.max(0, Math.floor(Number(session.durationSeconds) || 0));
+    if (!session.canSeek || duration <= 0) return "";
+    const position = Math.max(0, Math.min(duration, Math.floor(Number(session.positionSeconds) || 0)));
+    return `<label class="desktop-session-timeline"><span><span>播放进度</span><output data-desktop-media-position-output>${time(position)} / ${time(duration)}</output></span><input type="range" min="0" max="${duration}" step="1" value="${position}" aria-label="${escapeHTML(mediaSessionLabel(session))} 播放进度" data-desktop-media-session-position data-desktop-target-id="${escapeHTML(session.id || "")}" data-current-position="${position}"></label>`;
+  }
+
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
@@ -274,8 +281,9 @@
       const playing = session.status === "playing";
       const canToggle = playing ? session.canPause : session.canPlay;
       const meta = [session.artist, mediaSessionLabel(session), Number(session.durationSeconds) > 0 ? `${time(session.positionSeconds)} / ${time(session.durationSeconds)}` : ""].filter(Boolean).join(" · ");
+      const timeline = desktopMediaSessionTimelineHTML(session);
       const volume = session.volumeAvailable ? desktopSourceVolumeHTML("media_session", session.id, session.volume, session.muted, `${mediaSessionLabel(session)} 应用音量`) : "";
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span>${volume}</article>`;
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button></span>${timeline}${volume}</article>`;
     }).join("")}</div></section>`;
   }
 
@@ -437,7 +445,11 @@
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
         await refresh({ quiet: true });
       }
-    } catch (error) { toast(error.message); }
+      return true;
+    } catch (error) {
+      toast(error.message);
+      return false;
+    }
   }
 
   async function saveDesktopPlaybackRule(form) {
@@ -530,6 +542,12 @@
   });
 
   document.addEventListener("input", (event) => {
+    const position = event.target.closest?.("[data-desktop-media-session-position]");
+    if (position) {
+      const output = position.closest(".desktop-session-timeline")?.querySelector("[data-desktop-media-position-output]");
+      if (output) output.textContent = `${time(position.value)} / ${time(position.max)}`;
+      return;
+    }
     const slider = event.target.closest?.("[data-desktop-source-volume]");
     if (!slider) return;
     const output = slider.closest(".desktop-source-volume")?.querySelector("[data-desktop-volume-output]");
@@ -568,6 +586,21 @@
       } finally {
         route.disabled = false;
       }
+      return;
+    }
+    const position = event.target.closest?.("[data-desktop-media-session-position]");
+    if (position) {
+      const previous = position.dataset.currentPosition || "0";
+      position.disabled = true;
+      const ok = await desktopAction("media_session", "set_position", position.dataset.desktopTargetId || "", Number(position.value));
+      if (!ok) {
+        position.value = previous;
+        const output = position.closest(".desktop-session-timeline")?.querySelector("[data-desktop-media-position-output]");
+        if (output) output.textContent = `${time(previous)} / ${time(position.max)}`;
+      } else {
+        position.dataset.currentPosition = position.value;
+      }
+      position.disabled = false;
       return;
     }
     const slider = event.target.closest?.("[data-desktop-source-volume]");

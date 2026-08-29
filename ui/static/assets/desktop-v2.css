@@ -134,6 +134,10 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-source-volume label > span { display: flex; justify-content: space-between; gap: 10px; }
 .desktop-source-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
 .desktop-source-volume input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+.desktop-session-timeline { grid-column: 2 / -1; min-width: 0; min-height: 58px; padding-top: 8px; border-top: 1px solid var(--border); display: grid; align-content: center; gap: 3px; color: var(--muted); font-size: 11px; }
+.desktop-session-timeline > span { display: flex; justify-content: space-between; gap: 10px; }
+.desktop-session-timeline output { color: var(--text); font-variant-numeric: tabular-nums; }
+.desktop-session-timeline input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .playing-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr); gap: 16px; }
 .now-card { min-height: calc(100vh - 220px); padding: clamp(34px, 5vw, 60px); border: 1px solid var(--border); border-radius: 20px; background: var(--surface); display: flex; flex-direction: column; }
 .playing-source { display: flex; align-items: center; gap: 10px; color: var(--primary); font-size: 12px; font-weight: 750; }
@@ -194,6 +198,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .desktop-task-row { grid-template-columns: 42px minmax(0,1fr); }
   .desktop-task-actions, .desktop-task-protected { grid-column: 1 / -1; margin-left: 54px; }
   .desktop-source-volume { grid-column: 1 / -1; }
+  .desktop-session-timeline { grid-column: 1 / -1; }
 }
 
 @media (max-width: 680px) {
