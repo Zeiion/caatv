@@ -11,3 +11,7 @@ desktop/tauri-shell/src-tauri/binaries/*
 desktop/tauri-shell/src-tauri/gen/
 desktop/tauri-shell/src-tauri/target/
 .caatv-verify
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/ios/CAATVMobile.xcodeproj/
+mobile/ios/DerivedData/

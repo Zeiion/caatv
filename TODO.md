@@ -476,3 +476,14 @@
 - [x] 完成桌面与手机响应式浏览器可视化验收。
 - [x] 完成 Go / 前端静态检查、NSIS 覆盖安装并启动正式桌面端。
 - [x] 将重构依据、复现命令、验收结果和耗时写入 result.md / exp。
+
+## 2026-08-29 原生移动 App 与自动发现
+
+- [x] 对齐 PlayBridge 的接收器 chip、mDNS 自动发现、首次配对和已配对自动重连模型。
+- [x] 定义 CAATV Mobile discovery contract：`_caatv._tcp` + stable receiver ID + remote/api/path/version TXT。
+- [x] 实现 Android App：NsdManager、Wi-Fi multicast、发现列表、手动地址、记住设备、自动重连和 WebView 文件选择。
+- [x] 实现 iOS App：Bonjour、Local Network 权限、发现列表、手动地址、记住设备、自动重连和 WKWebView bridge。
+- [x] 手机 V2 接收器 chip 调用原生设备选择器，浏览器模式继续进入“更多”。
+- [x] 增加发现协议回归、Android 静态校验和 iOS project 生成配置校验。
+- [x] 更新 README、`mobile/README.md`、架构记录和 `result.md`，重新安装启动桌面端并提交代码。
+- [ ] 在 Android 8+ 真机与 iOS 16+ 真机完成权限弹窗、Bonjour 发现、手动连接、上传文件和冷启动自动重连验收；当前 Windows 主机没有 Android / iOS 构建工具链。

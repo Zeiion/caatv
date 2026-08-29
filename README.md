@@ -67,6 +67,8 @@ internal/app/          HTTP / WebSocket 服务与动作路由
 internal/control/      Windows 执行层与非 Windows 降级实现
 internal/store/        配对设备、启动器、TV Mode 配置持久化
 ui/static/             手机端 PWA 与桌面 Host Console 静态资源
+mobile/android/        Android 原生发现壳（NsdManager + WebView）
+mobile/ios/            iOS / iPadOS 原生发现壳（Bonjour + WKWebView）
 TODO.md                需求拆解与迭代清单
 caatv_requirements_for_codex.md
 ```
@@ -77,6 +79,7 @@ caatv_requirements_for_codex.md
 
 - `Go`：直接做本地常驻服务、配对、路由和静态资源托管，部署最轻。
 - `原生 H5 / PWA`：本轮优先把 MVP 闭环做通，不引入前端构建链；后续可平滑迁移到 React。
+- `Android / iOS 原生发现壳`：系统 DNS-SD / Bonjour 负责局域网自动发现和记住电脑，选择后复用同一套 V2 手机界面，避免维护两套遥控业务逻辑。
 - `WebSocket`：处理触摸板鼠标移动、滚动、拖拽等高频指令，并通过 ping / pong 心跳保持主控通道可恢复。
 - `HTTP JSON API`：处理配对、快捷键、文本输入、启动器和系统动作等低频指令。
 
@@ -91,8 +94,10 @@ caatv_requirements_for_codex.md
 
 ### 设备发现与配对方案
 
-- 一期实现：二维码 + 手动访问局域网地址 + 配对码 + Bonjour / mDNS 广播
-- 浏览器 H5 不能直接发起 mDNS 查询；当前由电脑端服务发布、查询、缓存和处理 Bonjour / mDNS goodbye，Host / Desktop / 手机遥控页通过 `/api/discovery` 展示附近 CAATV 主机
+- 电脑端发布 `_caatv._tcp.local`，TXT 携带稳定 receiver ID、`/remote`、健康检查入口和协议版本。
+- Android 使用 `NsdManager`，iOS 使用 `NetServiceBrowser` 自动列出同一 Wi-Fi 下的电脑；记住上次设备并在下次冷启动探测后自动重连。
+- 浏览器 H5 不能直接发起 mDNS 查询，仍支持二维码、局域网地址与配对码；原生 App 的 WebView 通过 `CAATVNative.openDevicePicker()` 返回设备选择器。
+- 原生 App 的工程、权限、构建方式和无工具链验证见 [`mobile/README.md`](mobile/README.md)。
 - 手机端会保存当前主机、历史主机和 Bonjour 发现结果；跨主机跳转时会携带历史快照到目标主机
 - 配对成功后持久化到 `.caatv/state.json`
 - 多个已配对手机可同时保持控制 WebSocket 和发送 HTTP 动作，新设备加入不会断开或抢占旧设备

@@ -1002,3 +1002,44 @@ npm run tauri:build
 - 已经被 v25 等旧 Service Worker 控制的某个打开中页面，升级发生的那一刻仍可能保留旧文档；v28 激活后再次打开 / 刷新会使用网络 HTML 和带版本指纹的静态资源，以后的升级不再重复同名资源回放问题。
 - 手机主界面有意不再承载完整文件管理、显示器 DDC、配置迁移和协议诊断；这些能力没有从后端删除，统一在 Host Console 中继续使用。
 - PlayBridge 只作为成熟交互模型参考，CAATV 保留自己的投屏协议、mpv、DLNA / NVA / FCast、多设备协同和 Windows 控制边界。完整设计记录见 `exp/ux-playbridge-refactor-2026-08-29.md`。
+
+## 2026-08-29 原生移动 App 与 PlayBridge 式自动发现
+
+实现内容：
+
+- 新增 Android 8+ 原生 App 工程：使用 `NsdManager` 浏览 `_caatv._tcp`、持有 Wi-Fi `MulticastLock`、展示附近电脑、支持刷新与手动 IP、保存 receiver ID / URL、冷启动健康探测和自动重连。
+- 新增 iOS / iPadOS 16+ 原生 App 工程：使用 `NetServiceBrowser` Bonjour、声明 Local Network / Bonjour 权限、提供相同的发现列表、手动连接、记住设备、自动重连和 `WKWebView` 壳。
+- Android WebView 与 iOS WKWebView 都复用电脑提供的 `/remote` V2 UI、持久化 Cookie / Web Storage；顶部接收器 chip 通过 `CAATVNative.openDevicePicker()` 回到原生电脑选择器。
+- 自动重连只在冷启动恢复阶段生效；用户主动打开选择器或连接失败后不会被旧设备自动抢回。
+- 桌面 mDNS TXT contract 升级为 `id/device/proto/path/api/url/ver=2`。Android 优先使用本次 DNS-SD 解析出的 LAN 地址，避免多网卡电脑把 VPN / 另一接口 URL 返回给手机。
+- Service Worker 与 Remote V2 指纹升级为 v29；普通手机浏览器没有原生 bridge 时，接收器 chip 仍进入“更多”，不会破坏 PWA 路径。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run mobile:verify
+go test ./... -count=1 -timeout 120s
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Mobile contract | 通过；9 组检查覆盖服务端 TXT、Android 权限 / NsdManager / MulticastLock / WebView、iOS Bonjour / 权限 / WKWebView bridge 与 Remote V2 JS，0.36s |
+| Android XML | 通过；Manifest、network security 和 styles 均可被 XML parser 解析 |
+| JavaScript / Service Worker | 通过；Remote V2 与 sw.js 均通过 `node --check` |
+| Go 全量回归 | 通过；总墙钟 2.84s，`internal/app` 1.745s、`internal/control` 0.174s |
+| 正式 NSIS 构建 | 通过；总墙钟 29.24s，Rust release 编译 19.59s，安装包 8,020,442 bytes |
+| 覆盖安装 / 启动 | 通过；silent installer 启动后在 4 秒检查窗口内完成；桌面 PID 69472，sidecar PID 81384 |
+| 安装版端口 | 通过；正式 sidecar 监听 `[::]:4545` 和 `[::]:46899` |
+| 安装版资源 | 通过；`/remote` 引用 v29，`/sw.js` 为 `caatv-shell-v29`，Remote V2 包含原生选择器 bridge |
+| sidecar 一致性 | 通过；打包输入和安装文件 SHA-256 均为 `77DE6FE1284B4E67243FF15DC96CDF2E34BAE4CE3F03FA67D67843A34ADDC21B` |
+
+当前边界：
+
+- 当前 Windows 主机没有 `java`、Gradle、Android SDK / `adb`，因此本轮没有生成或安装 APK；Android Studio + JDK 17 + SDK 35 的构建步骤记录在 `mobile/README.md`。
+- iOS 工程生成、签名和真机运行必须在 macOS/Xcode 完成；当前已提供 XcodeGen `project.yml` 和完整 Swift 源码，但不能把静态检查表述成真机通过。
+- 真机仍需分别验证本地网络权限弹窗、访客网络 / AP isolation 边界、发现耗时、WebView 文件上传和冷启动自动重连。失败时可直接输入桌面显示的 `IP:4545`，不依赖组播。
+- 设计决策和平台映射见 `exp/mobile-auto-discovery-architecture-2026-08-29.md`。

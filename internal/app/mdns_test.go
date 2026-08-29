@@ -33,7 +33,12 @@ func TestMDNSResponseAdvertisesCAATVService(t *testing.T) {
 		case dnsTypeSRV:
 			hasSRV = hasSRV || (record.Port == 4545 && stringsHasSuffix(record.Name, "."+mdnsServiceName))
 		case dnsTypeTXT:
-			hasTXT = hasTXT || (record.TXT["id"] == application.mdnsID && record.TXT["url"] != "")
+			hasTXT = hasTXT || (record.TXT["id"] == application.mdnsID &&
+				record.TXT["proto"] == "caatv" &&
+				record.TXT["path"] == "/remote" &&
+				record.TXT["api"] == "/api/bootstrap" &&
+				record.TXT["ver"] == "2" &&
+				record.TXT["url"] != "")
 		}
 	}
 	if !hasPTR || !hasSRV || !hasTXT {

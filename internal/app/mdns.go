@@ -412,10 +412,13 @@ func (a *App) mdnsServiceInfo() mdnsServiceInfo {
 		TXT: map[string]string{
 			"id":     a.mdnsID,
 			"device": a.deviceName,
+			"proto":  "caatv",
+			"path":   "/remote",
+			"api":    "/api/bootstrap",
 			"url":    primaryURL,
 			"host":   a.primaryURL + "/host",
 			"cast":   a.primaryURL + "/cast",
-			"ver":    "0.1",
+			"ver":    "2",
 		},
 	}
 }

@@ -1,0 +1,465 @@
+package com.zeiion.caatv.mobile
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+class MainActivity : Activity(), ReceiverDiscovery.Callback {
+    companion object {
+        private const val PREFS = "caatv-mobile"
+        private const val LAST_ID = "last-receiver-id"
+        private const val LAST_NAME = "last-receiver-name"
+        private const val LAST_URL = "last-receiver-url"
+        private const val FILE_CHOOSER_REQUEST = 4401
+        private const val LOCAL_NETWORK_REQUEST = 4402
+        private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+
+        private const val BG = 0xFF0D0B20.toInt()
+        private const val SURFACE = 0xFF1A1638.toInt()
+        private const val SURFACE_2 = 0xFF2B2555.toInt()
+        private const val PRIMARY = 0xFFA8ADFF.toInt()
+        private const val PRIMARY_INK = 0xFF141330.toInt()
+        private const val TEXT = 0xFFF3EFFF.toInt()
+        private const val MUTED = 0xFFAAA4C4.toInt()
+        private const val GREEN = 0xFF66E0B0.toInt()
+    }
+
+    private lateinit var root: FrameLayout
+    private lateinit var picker: View
+    private lateinit var receiverList: LinearLayout
+    private lateinit var status: TextView
+    private lateinit var manualAddress: EditText
+    private lateinit var webView: WebView
+    private lateinit var discovery: ReceiverDiscovery
+    private var currentReceivers = emptyList<Receiver>()
+    private var currentURL = ""
+    private var allowDiscoveryAutoConnect = true
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val networkExecutor = Executors.newSingleThreadExecutor()
+    private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+        root = FrameLayout(this).also {
+            it.setBackgroundColor(BG)
+            setContentView(it)
+        }
+        webView = createWebView()
+        picker = createPicker()
+        root.addView(webView, FrameLayout.LayoutParams(-1, -1))
+        root.addView(picker, FrameLayout.LayoutParams(-1, -1))
+
+        discovery = ReceiverDiscovery(this, this)
+        requestLocalNetworkIfNeeded()
+        reconnectLastReceiver()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        discovery.start()
+        webView.onResume()
+    }
+
+    override fun onPause() {
+        webView.onPause()
+        discovery.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        discovery.stop()
+        networkExecutor.shutdownNow()
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        webView.removeJavascriptInterface("CAATVNative")
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    override fun onReceiversChanged(receivers: List<Receiver>) {
+        currentReceivers = receivers
+        renderReceivers()
+        val lastID = preferences.getString(LAST_ID, "").orEmpty()
+        if (allowDiscoveryAutoConnect && currentURL.isEmpty() && lastID.isNotEmpty()) {
+            receivers.firstOrNull { it.id == lastID }?.let { connect(it) }
+        }
+    }
+
+    override fun onDiscoveryStatus(message: String) {
+        status.text = message
+    }
+
+    private fun createPicker(): View {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(32))
+            setBackgroundColor(BG)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content, ViewGroup.LayoutParams(-1, -2))
+        }
+
+        content.addView(TextView(this).apply {
+            text = "C  CAATV"
+            textSize = 20f
+            setTextColor(TEXT)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        content.addView(TextView(this).apply {
+            text = "选择要控制的电脑"
+            textSize = 34f
+            setTextColor(TEXT)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(58), 0, dp(8))
+        })
+        content.addView(TextView(this).apply {
+            text = "CAATV 会自动发现同一 Wi-Fi 下的接收器。第一次输入电脑上的配对码，以后会自动重连。"
+            textSize = 15f
+            setTextColor(MUTED)
+            setLineSpacing(0f, 1.2f)
+        })
+
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(32), 0, dp(12))
+        }
+        status = TextView(this).apply {
+            text = "正在自动发现…"
+            textSize = 13f
+            setTextColor(GREEN)
+        }
+        statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        statusRow.addView(makeButton("刷新", false) { discovery.refresh() })
+        content.addView(statusRow)
+
+        receiverList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        content.addView(receiverList, LinearLayout.LayoutParams(-1, -2))
+
+        content.addView(TextView(this).apply {
+            text = "没有发现？手动连接"
+            textSize = 16f
+            setTextColor(TEXT)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(34), 0, dp(10))
+        })
+        manualAddress = EditText(this).apply {
+            hint = "例如 192.168.1.20:4545"
+            setHintTextColor(0xFF77718F.toInt())
+            setTextColor(TEXT)
+            setSingleLine(true)
+            setPadding(dp(15), 0, dp(15), 0)
+            background = rounded(SURFACE, 16)
+        }
+        content.addView(manualAddress, LinearLayout.LayoutParams(-1, dp(52)))
+        content.addView(makeButton("连接这个地址", true) {
+            val url = normalizeManualURL(manualAddress.text.toString())
+            if (url == null) {
+                status.text = "请输入有效的电脑 IP 或 URL"
+            } else {
+                connect(Receiver(url, url, "手动连接", Uri.parse(url).host.orEmpty(), Uri.parse(url).port, url))
+            }
+        }.apply {
+            val params = LinearLayout.LayoutParams(-1, dp(54))
+            params.topMargin = dp(10)
+            layoutParams = params
+        })
+
+        content.addView(TextView(this).apply {
+            text = "自动发现依赖同一局域网、系统本地网络权限和路由器组播。手动地址始终可用。"
+            textSize = 12f
+            setTextColor(MUTED)
+            setPadding(0, dp(18), 0, 0)
+        })
+        return scroll
+    }
+
+    private fun renderReceivers() {
+        receiverList.removeAllViews()
+        if (currentReceivers.isEmpty()) {
+            receiverList.addView(TextView(this).apply {
+                text = "附近暂时没有发现 CAATV 电脑"
+                textSize = 14f
+                setTextColor(MUTED)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(27), dp(16), dp(27))
+                background = rounded(SURFACE, 22)
+            }, LinearLayout.LayoutParams(-1, -2))
+            return
+        }
+        currentReceivers.forEachIndexed { index, receiver ->
+            receiverList.addView(makeButton(
+                receiver.name + "\n" + receiver.host + ":" + receiver.port,
+                index == 0,
+            ) { connect(receiver) }.apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(18), 0, dp(18), 0)
+                isAllCaps = false
+                textSize = 15f
+            }, LinearLayout.LayoutParams(-1, dp(72)).apply {
+                bottomMargin = dp(9)
+            })
+        }
+    }
+
+    @Suppress("SetJavaScriptEnabled")
+    private fun createWebView(): WebView {
+        return WebView(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(BG)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = true
+            settings.allowContentAccess = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            addJavascriptInterface(NativeBridge(), "CAATVNative")
+            val targetWebView = this
+            android.webkit.CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(targetWebView, true)
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    status.text = "已连接"
+                }
+
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: WebResourceError,
+                ) {
+                    if (request.isForMainFrame) {
+                        runOnUiThread {
+                            status.text = "电脑暂时无法连接，正在继续发现…"
+                            showPicker(allowAutoConnect = false)
+                        }
+                    }
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams,
+                ): Boolean {
+                    fileCallback?.onReceiveValue(null)
+                    fileCallback = filePathCallback
+                    return try {
+                        startActivityForResult(fileChooserParams.createIntent().apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }, FILE_CHOOSER_REQUEST)
+                        true
+                    } catch (_: Exception) {
+                        fileCallback = null
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun connect(receiver: Receiver) {
+        val url = ensureRemotePath(receiver.remoteURL)
+        allowDiscoveryAutoConnect = false
+        currentURL = url
+        preferences.edit()
+            .putString(LAST_ID, receiver.id)
+            .putString(LAST_NAME, receiver.name)
+            .putString(LAST_URL, url)
+            .apply()
+        picker.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        if (webView.url != url) webView.loadUrl(url)
+    }
+
+    private fun reconnectLastReceiver() {
+        val lastURL = preferences.getString(LAST_URL, "").orEmpty()
+        if (lastURL.isEmpty()) {
+            showPicker(allowAutoConnect = true)
+            return
+        }
+        status.text = "正在重连 " + preferences.getString(LAST_NAME, "上次的电脑") + "…"
+        networkExecutor.execute {
+            val available = probe(lastURL)
+            runOnUiThread {
+                if (available && currentURL.isEmpty()) {
+                    connect(Receiver(
+                        preferences.getString(LAST_ID, lastURL).orEmpty(),
+                        lastURL,
+                        preferences.getString(LAST_NAME, "CAATV").orEmpty(),
+                        Uri.parse(lastURL).host.orEmpty(),
+                        Uri.parse(lastURL).port,
+                        lastURL,
+                    ))
+                } else if (currentURL.isEmpty()) {
+                    showPicker(allowAutoConnect = true)
+                    status.text = "上次的电脑不在线，正在发现附近设备…"
+                }
+            }
+        }
+    }
+
+    private fun probe(remoteURL: String): Boolean {
+        return try {
+            val base = URL(remoteURL)
+            val api = URL(base.protocol, base.host, base.port.takeIf { it > 0 } ?: 4545, "/api/bootstrap")
+            (api.openConnection() as HttpURLConnection).run {
+                connectTimeout = 1400
+                readTimeout = 1400
+                requestMethod = "GET"
+                useCaches = false
+                val ok = responseCode in 200..299
+                disconnect()
+                ok
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun showPicker(allowAutoConnect: Boolean) {
+        allowDiscoveryAutoConnect = allowAutoConnect
+        currentURL = ""
+        picker.visibility = View.VISIBLE
+        webView.visibility = View.GONE
+        discovery.start()
+        renderReceivers()
+    }
+
+    private fun normalizeManualURL(raw: String): String? {
+        var value = raw.trim()
+        if (value.isEmpty()) return null
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            value = "http://" + value
+        }
+        val parsed = Uri.parse(value)
+        if (parsed.host.isNullOrBlank()) return null
+        val scheme = parsed.scheme ?: "http"
+        val port = if (parsed.port > 0) parsed.port else 4545
+        return scheme + "://" + parsed.host + ":" + port + "/remote"
+    }
+
+    private fun ensureRemotePath(raw: String): String {
+        val parsed = Uri.parse(raw)
+        if (parsed.path.isNullOrBlank() || parsed.path == "/") {
+            return parsed.buildUpon().path("/remote").build().toString()
+        }
+        return raw
+    }
+
+    private fun requestLocalNetworkIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 37 &&
+            checkSelfPermission(LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(LOCAL_NETWORK_PERMISSION), LOCAL_NETWORK_REQUEST)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCAL_NETWORK_REQUEST) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                discovery.refresh()
+            } else {
+                status.text = "未允许本地网络；可在系统设置开启，或尝试手动地址"
+            }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            val result = if (resultCode == RESULT_OK) {
+                data?.clipData?.let { clip ->
+                    Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
+                } ?: WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else null
+            fileCallback?.onReceiveValue(result)
+            fileCallback = null
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            webView.visibility == View.VISIBLE && webView.canGoBack() -> webView.goBack()
+            webView.visibility == View.VISIBLE -> showPicker(allowAutoConnect = false)
+            else -> super.onBackPressed()
+        }
+    }
+
+    inner class NativeBridge {
+        @JavascriptInterface
+        fun openDevicePicker() {
+            runOnUiThread { showPicker(allowAutoConnect = false) }
+        }
+
+        @JavascriptInterface
+        fun openLocalNetworkSettings() {
+            runOnUiThread {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:" + packageName)
+                })
+            }
+        }
+    }
+
+    private fun makeButton(label: String, primary: Boolean, action: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(if (primary) PRIMARY_INK else TEXT)
+            background = rounded(if (primary) PRIMARY else SURFACE_2, 15)
+            setOnClickListener { action() }
+        }
+    }
+
+    private fun rounded(color: Int, radiusDP: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = dp(radiusDP).toFloat()
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}

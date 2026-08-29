@@ -602,6 +602,13 @@
   $("#queueCastButton").addEventListener("click", () => addQueue(castPayload()));
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
+  $("#receiverButton").addEventListener("click", (event) => {
+    const openNativePicker = window.CAATVNative?.openDevicePicker;
+    if (typeof openNativePicker !== "function") return;
+    event.preventDefault();
+    event.stopPropagation();
+    openNativePicker.call(window.CAATVNative);
+  });
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) bootstrap({ quiet: true });
