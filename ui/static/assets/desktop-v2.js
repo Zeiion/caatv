@@ -20,7 +20,7 @@
 
   function foregroundVideoInfo(data = state.data) {
     const window = data?.currentPlayback?.window || data?.foregroundWindow || {};
-    const text = `${window.process || ""} ${window.title || ""}`.toLowerCase();
+    const text = `${window.processName || window.process || ""} ${window.title || ""}`.toLowerCase();
     if (/bilibili|哔哩哔哩/.test(text)) return { site: "Bilibili", bilibili: true, title: window.title || "Bilibili 当前播放" };
     if (/youtube/.test(text)) return { site: "YouTube", title: window.title || "YouTube 当前播放" };
     if (/douyin|抖音/.test(text)) return { site: "抖音", title: window.title || "抖音当前播放" };
@@ -46,6 +46,108 @@
   function freshBrowserSources() {
     const sources = state.data?.browserSources?.length ? state.data.browserSources : (state.data?.browserSource ? [state.data.browserSource] : []);
     return sources.filter((source) => source?.pageId && source.player?.present && Date.now() - new Date(source.updatedAt || 0).getTime() <= 25000);
+  }
+
+  function desktopBrowserMiniModel(source = {}) {
+    const player = source.player || {};
+    const count = freshBrowserSources().length;
+    return {
+      kind: "browser",
+      title: source.title || "网页播放器",
+      meta: [browserSourceSite(source), count > 1 ? `${count} 个网页播放器` : "", statusLabel(player.status)].filter(Boolean).join(" · "),
+      position: Number(player.positionSeconds) || 0,
+      duration: Number(player.durationSeconds) || 0,
+      playing: player.status === "playing",
+      canToggle: Boolean(source.pageId),
+      toggleAttributes: `data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${escapeHTML(source.pageId || "")}"`,
+    };
+  }
+
+  function desktopMediaMiniModel(session = {}) {
+    const sessions = state.data?.mediaSessions || [];
+    const playing = session.status === "playing";
+    return {
+      kind: "media",
+      title: session.title || "系统媒体",
+      meta: [mediaSessionLabel(session), sessions.length > 1 ? `${sessions.length} 个播放来源` : "", statusLabel(session.status)].filter(Boolean).join(" · "),
+      position: Number(session.positionSeconds) || 0,
+      duration: Number(session.durationSeconds) || 0,
+      playing,
+      canToggle: Boolean(session.id) && Boolean(playing ? session.canPause : session.canPlay),
+      toggleAttributes: `data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id || "")}"`,
+    };
+  }
+
+  function desktopMiniPlaybackModel() {
+    const cast = state.data?.cast || {};
+    if (cast.active) {
+      const paused = cast.status === "paused";
+      return {
+        kind: "cast",
+        title: cast.title || "正在投屏",
+        meta: [cast.source || hostFromURL(cast.url), statusLabel(cast.status)].filter(Boolean).join(" · "),
+        position: Number(cast.positionSeconds) || 0,
+        duration: Number(cast.durationSeconds) || 0,
+        playing: !paused,
+        canToggle: cast.status !== "error",
+        toggleAttributes: `data-cast-control="${paused ? "resume" : "pause"}"`,
+      };
+    }
+
+    const foregroundBrowser = browserPlayerForForegroundVideo();
+    if (foregroundBrowser) return desktopBrowserMiniModel(foregroundBrowser.source);
+    const video = foregroundVideoInfo();
+    if (video) {
+      return {
+        kind: "video",
+        title: video.title || "当前视频",
+        meta: `${video.site || "视频"} · 前台播放`,
+        position: 0,
+        duration: 0,
+        playing: null,
+        canToggle: true,
+        toggleAttributes: 'data-desktop-action-type="video" data-desktop-action="space"',
+      };
+    }
+
+    const browsers = freshBrowserSources();
+    const sessions = state.data?.mediaSessions || [];
+    const playingBrowser = browsers.find((source) => source.player?.status === "playing");
+    if (playingBrowser) return desktopBrowserMiniModel(playingBrowser);
+    const playingSession = sessions.find((session) => session.status === "playing");
+    if (playingSession) return desktopMediaMiniModel(playingSession);
+    if (browsers[0]) return desktopBrowserMiniModel(browsers[0]);
+    const session = sessions.find((item) => item.active) || sessions[0];
+    return session ? desktopMediaMiniModel(session) : null;
+  }
+
+  function desktopTransportIcon(playing) {
+    return playing
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>';
+  }
+
+  function renderDesktopMiniPlayer() {
+    const root = $("#desktopMiniPlayer");
+    if (!root) return;
+    const model = desktopMiniPlaybackModel();
+    const fullControlVisible = model?.kind === "cast" ? state.view === "playing" : state.view === "receive";
+    const shouldShow = Boolean(model) && !fullControlVisible;
+    root.classList.toggle("hidden", !shouldShow);
+    if (!shouldShow) {
+      root.replaceChildren();
+      return;
+    }
+    const progress = model.duration > 0 ? Math.min(100, Math.max(0, (model.position / model.duration) * 100)) : 0;
+    const timeMeta = model.duration > 0 ? `${time(model.position)} / ${time(model.duration)}` : "";
+    const toggleLabel = model.playing === null ? "播放或暂停" : (model.playing ? "暂停" : "播放");
+    root.innerHTML = `
+      <span class="desktop-mini-progress ${model.duration > 0 ? "" : "hidden"}" aria-hidden="true"><i style="width:${progress}%"></i></span>
+      <button class="desktop-mini-copy" type="button" data-desktop-mini-open="${model.kind}" aria-label="打开完整控制：${escapeHTML(model.title)}">
+        <span><strong>${escapeHTML(model.title)}</strong><small>${escapeHTML([model.meta, timeMeta].filter(Boolean).join(" · "))}</small></span>
+        <em aria-hidden="true">打开控制</em>
+      </button>
+      <button class="desktop-mini-toggle" type="button" ${model.toggleAttributes} aria-label="${toggleLabel}" ${model.canToggle ? "" : "disabled"}>${desktopTransportIcon(model.playing)}</button>`;
   }
 
   function browserSourceSite(source = {}) {
@@ -279,6 +381,7 @@
     const controller = state.data?.activeController;
     const devices = (state.data?.pairedDevices || []).filter((item) => item.active);
     $("#controllerPill").textContent = controller || (devices.length ? `${devices.length} 台手机在线` : "暂无手机在线");
+    renderDesktopMiniPlayer();
   }
 
   function render() {
@@ -426,7 +529,7 @@
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -609,6 +712,8 @@
   }
 
   document.addEventListener("click", async (event) => {
+    const miniPlayerButton = event.target.closest("[data-desktop-mini-open]");
+    if (miniPlayerButton) return setView(miniPlayerButton.dataset.desktopMiniOpen === "cast" ? "playing" : "receive");
     const viewButton = event.target.closest("[data-view], [data-view-action]");
     if (viewButton) return setView(viewButton.dataset.view || viewButton.dataset.viewAction);
     const actionButton = event.target.closest("[data-host-action]");

@@ -34,6 +34,8 @@
 - iOS touch target at least 44pt; Android at least 48dp; WebView primary controls at least 44 CSS px.
 - Bottom navigation has four destinations maximum, sits on the safe-area edge, and uses one consistent outline icon family.
 - Playing screen: source/status, title, progress, transport, then secondary actions. It must fit on a small phone without a decorative hero.
+- Persistent now playing: when full playback controls are outside the current destination, show one compact bar above the bottom navigation. It contains one title, one source/status line, a thin progress indicator, and one play/pause control. Tapping the copy opens the existing full control surface; never create a second playback page.
+- Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area; watch-class layouts use their dedicated controls instead.
 - Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.
 - Press feedback changes color/opacity/ripple without moving layout. Reduced motion removes non-essential transitions.
 - Icons are SVG, SF Symbols, or Android vector/platform primitives; no emoji as structural controls.
@@ -49,5 +51,6 @@
 - Purple/pink gradient, glowing blobs, bento cards for every action.
 - Oversized 34–48px mobile headings that push P0 controls below the fold.
 - Floating pill navigation with heavy blur/shadow.
+- Large floating mini-player cards, duplicate transports on the same screen, or a compact bar that obscures the final list row.
 - Mixing text glyphs, emoji and vectors at the same icon level.
 - Color-only online/offline indication, sub-44pt controls, or placeholder-only form labels.

@@ -1908,3 +1908,42 @@ npm run tauri:build
 | 安装版资源 / 能力 | `/remote`、`/desktop`、`/host` 与 Service Worker 均为 v61；Host API 返回 `executor=windows`、FCast v3 可用，mpv 路径可用 |
 
 详细优先级、覆盖边界与后续功能候选见 `exp/playback-manual-override-2026-08-29.md`。
+
+## 2026-08-30 跨页面正在播放条与 B 站完整控制 v63
+
+实现内容：
+
+- Remote 与 Desktop 使用同一“当前播放”决策顺序，识别 CAATV Cast、与前台精确匹配的浏览器助手、Bilibili / 抖音等前台视频、正在播放的浏览器页面和 Windows 系统媒体会话。
+- 用户离开完整控制页后显示紧凑播放条：标题区回到已有完整控制，右侧直接播放 / 暂停；完整控制已在当前页时自动隐藏，不新建页面、不抢占其它播放来源。
+- Remote 播放条位于底部导航上方并补足安全区 / 页面底部空间；平板横屏移到侧栏之外；圆表模式不叠加手机播放条。Desktop 播放条在标题下吸顶。
+- Desktop 的 Bilibili 浏览器助手来源补齐 `video_helper_fullscreen`，与按标签页快退、播放 / 暂停、快进一起控制页面播放器，不是普通浏览器窗口全屏。
+- Remote / Desktop 恢复并锁定 `#0B0B0C` 原黑色与系统蓝；播放按钮 48–50px。Desktop 窄窗隐藏导航文字时仍保留 `aria-label`。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -count=1 ./...
+npm run build:css
+npm run mobile:verify
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+Invoke-RestMethod http://127.0.0.1:4545/api/host
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.481s、`internal/app` 2.811s、`internal/control` 0.328s、`internal/store` 0.337s；总墙钟 5.926s |
+| CSS 与前端契约 | Tailwind 1.246s、墙钟 2.444s；最终 26 组契约通过，Remote 75、Remote CSS 24、Desktop 46、Desktop CSS 12、PWA manifest 2 项，三份主 JavaScript 语法通过 |
+| Desktop 1280×720 | 播放条 900×70px，黑色 `rgba(28, 28, 30, .98)`，播放按钮 50×50px；Bilibili 标题、播放中、5:22 / 21:00 进度可见，无横向溢出 |
+| Desktop 375×812 | 播放条 326×70px，播放按钮 50×50px；与底部导航无重叠，无横向溢出；窄窗导航可访问名称为“接收 / 媒体库 / 设备 / 设置” |
+| Desktop 812×375 | 播放条 629.6×70px，左侧导航 86px，无横向溢出 |
+| Bilibili helper 闭环 | 设置页播放条点击后回到接收页，播放条隐藏；同一来源的“快进”和“播放器全屏”各 1 个，均按页面 `pageId` 定向 |
+| 安装版 Remote 375×812 | v63、纯黑 `rgb(11, 11, 12)`；播放条 336×64px、按钮 48×48px、距底部导航 8px，无横向溢出；点击后回到遥控智能上下文 |
+| 安装版 Remote 横屏 / 圆表 | 812×375 播放条距侧栏 36px且无横向溢出；320×320 圆表不叠加播放条，文档无横向 / 纵向溢出；console 无 warning / error |
+| Tauri / NSIS | 最终 Rust release 21.86s，总墙钟 34.599s；NSIS 8,176,168 bytes，SHA-256 `91057208A3BF19CABBA4F23395FA725F0FAB3314C32AA8DDA0155E4E72DE97B2` |
+| 静默覆盖安装 | 最终精确停止桌面壳 PID 160120 / sidecar PID 147704；安装退出码 0，5.038s；新桌面壳 PID 130708 / sidecar PID 158936 |
+| 已安装服务 | TCP 4545 / 46899 正常监听；FCast v3 与 mpv 可用；sidecar 14,005,760 bytes，SHA-256 `7DB5D1B0BC6ACB5F9B893DCEEEA749905A4C84B87E4D32CD3A84C5625F338E22` |
+| 安装版资源 | `/remote`、`/desktop`、`/host` 与 Service Worker 全部确认加载 v63；PWA manifest 背景 / 主题色为 `#0B0B0C` |
+
+设计语义、来源优先级、Bilibili 能力边界和下一批高价值功能见 `exp/persistent-now-playing-2026-08-29.md`。

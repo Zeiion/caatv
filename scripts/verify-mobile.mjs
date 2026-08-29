@@ -175,6 +175,10 @@ includes("ui/static/assets/remote-v2.js", [
   "localStorage.setItem(WATCH_ENABLED_KEY",
   "watch-mode-disabled",
   "data-watch-mode-disable",
+  "function miniPlaybackModel",
+  "function renderMiniPlayer",
+  "data-mini-player-open",
+  "function openMiniPlayer",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -198,14 +202,18 @@ includes("ui/static/assets/remote-v2.css", [
   ".playback-rule-session",
   'button[aria-pressed="true"]',
   "@media (prefers-reduced-motion: reduce)",
+  ".mini-player",
+  ".mini-player-progress",
+  ".remote-shell.has-mini-player",
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
   'data-watch-mode="other"',
-  'remote-v2.css?v=61',
-  'remote-v2.js?v=61',
+  'id="miniPlayer"',
+  'remote-v2.css?v=63',
+  'remote-v2.js?v=63',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -214,6 +222,7 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-action-type="video"',
   'data-desktop-action="video_seek_forward"',
   'data-desktop-action="video_player_fullscreen"',
+  'data-desktop-action="video_helper_fullscreen"',
   'data-desktop-action="present_display"',
   'data-desktop-action-type="scene"',
   "function mediaSessionsHTML",
@@ -250,6 +259,9 @@ includes("ui/static/assets/desktop-v2.js", [
   "function applicationsHTML",
   "function controlDesktopApplication",
   'data-desktop-application-action="force_kill"',
+  "function desktopMiniPlaybackModel",
+  "function renderDesktopMiniPlayer",
+  "data-desktop-mini-open",
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -295,6 +307,16 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-media-group-actions",
   ".desktop-rule-session",
   'button[aria-pressed="true"]',
+  ".desktop-mini-player",
+  ".desktop-mini-progress",
+  "@media (prefers-reduced-motion: reduce)",
+]);
+includes("ui/static/desktop.html", [
+  'id="desktopMiniPlayer"',
+  'data-view="settings" aria-label="设置"',
+  'desktop-v2.css?v=63',
+  'desktop-v2.js?v=63',
+  'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
   'id="hostMediaGroupActions"',
@@ -323,13 +345,17 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v61',
-  'remote-v2.css?v=61',
-  'remote-v2.js?v=61',
-  'app.css?v=61',
-  'host.js?v=61',
-  'desktop-v2.css?v=61',
-  'desktop-v2.js?v=61',
+  'caatv-shell-v63',
+  'remote-v2.css?v=63',
+  'remote-v2.js?v=63',
+  'app.css?v=63',
+  'host.js?v=63',
+  'desktop-v2.css?v=63',
+  'desktop-v2.js?v=63',
+]);
+includes("ui/static/manifest.webmanifest", [
+  '"background_color": "#0b0b0c"',
+  '"theme_color": "#0b0b0c"',
 ]);
 
 const syntax = spawnSync(

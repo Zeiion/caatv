@@ -33,6 +33,7 @@
     bootstrapSeq: 0,
   };
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
+  const compactWatchViewport = window.matchMedia("(max-width: 451px) and (max-height: 500px)");
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -152,7 +153,10 @@
     $$(".tab-panel").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.tab !== tab));
     $$("[data-tab-target]", $("#bottomNav")).forEach((button) => button.classList.toggle("active", button.dataset.tabTarget === tab));
     if (options.scroll !== false) scrollTo({ top: 0, behavior: "smooth" });
-    if (options.render !== false) renderCurrentTab();
+    if (options.render !== false) {
+      renderCurrentTab();
+      renderMiniPlayer();
+    }
   }
 
   function render() {
@@ -168,6 +172,7 @@
     renderWatch({ preserveStage: state.watchMode === "mouse" && Boolean($("#watchTouchpad")) });
     renderCast();
     renderMore();
+    renderMiniPlayer();
   }
 
   function renderCurrentTab() {
@@ -284,6 +289,7 @@
     document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
     renderWatch();
     renderMore();
+    renderMiniPlayer();
     showToast(state.watchEnabled ? "圆表模式已开启" : "圆表模式已关闭");
   }
 
@@ -670,6 +676,119 @@
     return { kind: "desktop", label: "电脑" };
   }
 
+  function miniPlaybackModel() {
+    const cast = state.data?.cast || {};
+    if (cast.active) {
+      const paused = cast.status === "paused";
+      return {
+        kind: "cast",
+        title: cast.title || "正在投屏",
+        meta: [cast.source || shortURL(cast.url), statusLabel(cast.status)].filter(Boolean).join(" · "),
+        position: Number(cast.positionSeconds) || 0,
+        duration: Number(cast.durationSeconds) || 0,
+        playing: !paused,
+        canToggle: cast.status !== "error",
+        toggleAttributes: `data-cast-control="${paused ? "resume" : "pause"}"`,
+      };
+    }
+
+    const context = contextKind();
+    if (context.kind === "browser_player") {
+      const source = context.browserSource || selectedBrowserSource() || {};
+      const player = source.player || {};
+      const count = freshBrowserSources().length;
+      const playing = player.status === "playing";
+      return {
+        kind: "browser",
+        targetId: source.pageId || "",
+        title: source.title || "网页播放器",
+        meta: [browserSourceSite(source).label, count > 1 ? `${count} 个网页播放器` : "", statusLabel(player.status)].filter(Boolean).join(" · "),
+        position: Number(player.positionSeconds) || 0,
+        duration: Number(player.durationSeconds) || 0,
+        playing,
+        canToggle: Boolean(source.pageId),
+        toggleAttributes: `data-action-type="video" data-action="space" data-target-id="${escapeHTML(source.pageId || "")}" data-refresh="true"`,
+      };
+    }
+
+    if (context.kind === "video") {
+      const video = context.video || foregroundVideoContext() || {};
+      return {
+        kind: "video",
+        title: video.title || "当前视频",
+        meta: `${video.site || "视频"} · 前台播放`,
+        position: 0,
+        duration: 0,
+        playing: null,
+        canToggle: true,
+        toggleAttributes: 'data-action-type="video" data-action="space" data-refresh="true"',
+      };
+    }
+
+    if (context.kind === "media_session") {
+      const session = context.session || selectedMediaSession() || {};
+      const sessions = state.data?.mediaSessions || [];
+      const playing = session.status === "playing";
+      const canToggle = playing ? session.canPause : session.canPlay;
+      return {
+        kind: "media",
+        targetId: session.id || "",
+        title: session.title || "系统媒体",
+        meta: [mediaSessionLabel(session), sessions.length > 1 ? `${sessions.length} 个播放来源` : "", statusLabel(session.status)].filter(Boolean).join(" · "),
+        position: Number(session.positionSeconds) || 0,
+        duration: Number(session.durationSeconds) || 0,
+        playing,
+        canToggle: Boolean(session.id) && Boolean(canToggle),
+        toggleAttributes: `data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id || "")}" data-refresh="true"`,
+      };
+    }
+    return null;
+  }
+
+  function renderMiniPlayer() {
+    const root = $("#miniPlayer");
+    const shell = $("#remoteScreen");
+    if (!root || !shell) return;
+    const model = miniPlaybackModel();
+    const fullControlVisible = model?.kind === "cast"
+      ? state.tab === "home" || (state.tab === "remote" && state.mode === "context")
+      : state.tab === "remote" && state.mode === "context";
+    const compactWatchActive = state.watchEnabled && compactWatchViewport.matches;
+    const shouldShow = Boolean(model) && !fullControlVisible && !compactWatchActive;
+    root.classList.toggle("hidden", !shouldShow);
+    shell.classList.toggle("has-mini-player", shouldShow);
+    if (!shouldShow) {
+      root.replaceChildren();
+      return;
+    }
+
+    const progress = model.duration > 0 ? Math.min(100, Math.max(0, (model.position / model.duration) * 100)) : 0;
+    const timeMeta = model.duration > 0 ? `${formatTime(model.position)} / ${formatTime(model.duration)}` : "";
+    const toggleLabel = model.playing === null ? "播放或暂停" : (model.playing ? "暂停" : "播放");
+    root.innerHTML = `
+      <span class="mini-player-progress ${model.duration > 0 ? "" : "hidden"}" aria-hidden="true"><i style="width:${progress}%"></i></span>
+      <button class="mini-player-copy" type="button" data-mini-player-open="${model.kind}" data-mini-target-id="${escapeHTML(model.targetId || "")}" aria-label="打开完整控制：${escapeHTML(model.title)}">
+        <strong>${escapeHTML(model.title)}</strong>
+        <span>${escapeHTML([model.meta, timeMeta].filter(Boolean).join(" · "))}</span>
+      </button>
+      <button class="mini-player-toggle" type="button" ${model.toggleAttributes} aria-label="${toggleLabel}" ${model.canToggle ? "" : "disabled"}>${iconSVG(model.playing ? "pause" : "play")}</button>`;
+  }
+
+  function openMiniPlayer(kind, targetId = "") {
+    vibrate();
+    if (kind === "cast") return setTab("home");
+    if (kind === "browser") {
+      state.browserSourcePageId = targetId;
+      state.mediaSessionId = "";
+    } else if (kind === "media") {
+      state.mediaSessionId = targetId;
+      state.browserSourcePageId = "";
+    }
+    state.mode = "context";
+    localStorage.setItem(MODE_KEY, state.mode);
+    setTab("remote");
+  }
+
   function contextHTML(context) {
     const kind = context.kind;
     if (kind === "player") {
@@ -1043,6 +1162,8 @@
   }
 
   document.addEventListener("click", (event) => {
+    const miniPlayerButton = event.target.closest("[data-mini-player-open]");
+    if (miniPlayerButton) return openMiniPlayer(miniPlayerButton.dataset.miniPlayerOpen, miniPlayerButton.dataset.miniTargetId || "");
     const watchDisableButton = event.target.closest("[data-watch-mode-disable]");
     if (watchDisableButton) {
       setWatchEnabled(false);
@@ -1065,7 +1186,8 @@
       state.mode = modeButton.dataset.mode;
       localStorage.setItem(MODE_KEY, state.mode);
       vibrate();
-      return renderRemote();
+      renderRemote();
+      return renderMiniPlayer();
     }
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl);
@@ -1268,6 +1390,8 @@
   $("#watchRefreshButton").addEventListener("click", () => bootstrap());
   setupWatchSwipe($("#watchSwipeHeader"));
   setupWatchSwipe($("#watchModeNav"));
+  if (compactWatchViewport.addEventListener) compactWatchViewport.addEventListener("change", renderMiniPlayer);
+  else compactWatchViewport.addListener?.(renderMiniPlayer);
   $("#receiverButton").addEventListener("click", (event) => {
     const openNativePicker = window.CAATVNative?.openDevicePicker;
     if (typeof openNativePicker !== "function") return;

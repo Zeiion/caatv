@@ -286,6 +286,24 @@ button:active { opacity: .72; }
 .launcher-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
 .launcher-grid button { min-height: 72px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 12px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
 .danger { color: var(--red) !important; }
+.mini-player {
+  position: fixed; z-index: 31; left: 50%; bottom: calc(70px + env(safe-area-inset-bottom)); width: min(calc(100% - 24px), 656px); min-height: 64px;
+  padding: 5px 6px 5px 14px; border: 1px solid var(--border); border-radius: 14px; background: rgba(28,28,30,.98); box-shadow: 0 16px 44px rgba(0,0,0,.38);
+  display: grid; grid-template-columns: minmax(0,1fr) 48px; align-items: center; gap: 8px; transform: translateX(-50%); overflow: hidden;
+}
+.mini-player-progress { position: absolute; top: 0; left: 12px; right: 12px; height: 2px; border-radius: 0 0 99px 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+.mini-player-progress i { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.mini-player-copy { min-width: 0; min-height: 52px; padding: 7px 3px; border: 0; background: transparent; display: grid; align-content: center; gap: 3px; text-align: left; }
+.mini-player-copy strong, .mini-player-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-player-copy strong { font-size: 14px; letter-spacing: -.012em; }
+.mini-player-copy span { color: var(--muted); font-size: 11px; }
+.mini-player-toggle { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 12px; background: var(--surface-3); display: grid; place-items: center; }
+.mini-player-toggle:disabled { opacity: .38; cursor: default; }
+.mini-player-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mini-player-copy:focus-visible, .mini-player-toggle:focus-visible { outline: 3px solid rgba(10,132,255,.7); outline-offset: -3px; }
+.mini-player-copy:active, .mini-player-toggle:active:not(:disabled) { background: rgba(255,255,255,.055); }
+.remote-shell.has-mini-player { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
+.remote-shell.has-mini-player + .toast { bottom: calc(148px + env(safe-area-inset-bottom)); }
 .bottom-nav {
   position: fixed; z-index: 30; left: 0; right: 0; bottom: 0;
   max-width: none; margin: auto; height: calc(62px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(4,1fr);
@@ -303,6 +321,9 @@ button:active { opacity: .72; }
   .remote-shell { padding: 0 0 30px 106px; }
   .receiver-bar { padding-inline: 18px 30px; }
   .page { padding-top: 35px; }
+  .remote-shell.has-mini-player { padding-bottom: 108px; }
+  .mini-player { left: calc(50% + 53px); bottom: 20px; width: min(calc(100% - 146px), 680px); }
+  .remote-shell.has-mini-player + .toast { bottom: 98px; }
   .bottom-nav { left: 18px; right: auto; top: 50%; bottom: auto; width: 72px; height: 300px; transform: translateY(-50%); grid-template: repeat(4, 1fr)/1fr; border: 1px solid var(--border); border-radius: 16px; padding: 6px; }
 }
 
@@ -325,6 +346,7 @@ button:active { opacity: .72; }
 @media (max-width: 451px) and (max-height: 500px) {
   .remote-shell { min-height: 0; height: 100dvh; padding: 0; overflow: hidden; overscroll-behavior: none; }
   .remote-shell > .receiver-bar, .remote-shell > .page, .remote-shell > .bottom-nav { display: none; }
+  html:not(.watch-mode-disabled) .remote-shell > .mini-player { display: none !important; }
   .watch-remote {
     height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) 48px; overflow: hidden;
     padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
@@ -372,11 +394,13 @@ button:active { opacity: .72; }
   html:not(.watch-mode-disabled) .watch-mode-nav { padding-bottom: 2vh; }
 
   html.watch-mode-disabled .remote-shell { min-height: 100dvh; height: auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); overflow: visible; overscroll-behavior: auto; }
+  html.watch-mode-disabled .remote-shell.has-mini-player { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
   html.watch-mode-disabled .remote-shell > .receiver-bar { display: flex; }
   html.watch-mode-disabled .remote-shell > .page { display: block; }
   html.watch-mode-disabled .remote-shell > .bottom-nav { display: grid; }
   html.watch-mode-disabled .watch-remote { display: none; }
   html.watch-mode-disabled .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  html.watch-mode-disabled .remote-shell.has-mini-player + .toast { bottom: calc(148px + env(safe-area-inset-bottom)); }
 }
 
 @media (shape: round) and (max-width: 451px) and (max-height: 500px) {

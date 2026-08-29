@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0b20">
+  <meta name="theme-color" content="#0b0b0c">
   <title>CAATV Receiver</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/desktop-v2.css?v=61">
+  <link rel="stylesheet" href="/assets/desktop-v2.css?v=63">
 </head>
 <body>
   <div class="desktop-app">
     <aside class="sidebar">
       <a class="brand" href="/desktop" aria-label="CAATV"><span>C</span><strong>CAATV</strong></a>
       <nav id="desktopNav">
-        <button class="active" data-view="receive"><span class="nav-icon">⌁</span><span>接收</span></button>
-        <button id="nowPlayingNav" class="hidden" data-view="playing"><span class="nav-icon">▶</span><span>正在播放</span><i></i></button>
-        <button data-view="library"><span class="nav-icon">▤</span><span>媒体库</span></button>
-        <button data-view="devices"><span class="nav-icon">⌘</span><span>设备</span></button>
-        <button data-view="settings"><span class="nav-icon">⚙</span><span>设置</span></button>
+        <button class="active" data-view="receive" aria-label="接收"><span class="nav-icon">⌁</span><span>接收</span></button>
+        <button id="nowPlayingNav" class="hidden" data-view="playing" aria-label="正在播放"><span class="nav-icon">▶</span><span>正在播放</span><i></i></button>
+        <button data-view="library" aria-label="媒体库"><span class="nav-icon">▤</span><span>媒体库</span></button>
+        <button data-view="devices" aria-label="设备"><span class="nav-icon">⌘</span><span>设备</span></button>
+        <button data-view="settings" aria-label="设置"><span class="nav-icon">⚙</span><span>设置</span></button>
       </nav>
       <div class="sidebar-status"><span id="serviceDot"></span><div><strong id="serviceLabel">服务运行中</strong><small id="serviceMeta">正在读取状态</small></div></div>
     </aside>
@@ -30,10 +30,11 @@
           <button id="refreshDesktop" class="icon-button" aria-label="刷新">↻</button>
         </div>
       </header>
+      <aside id="desktopMiniPlayer" class="desktop-mini-player hidden" aria-label="正在播放"></aside>
       <section id="desktopContent" class="content"><div class="loading">正在准备接收器…</div></section>
     </main>
     <div id="desktopToast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/desktop-v2.js?v=61" defer></script>
+  <script src="/assets/desktop-v2.js?v=63" defer></script>
 </body>
 </html>

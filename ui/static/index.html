@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0b20">
+  <meta name="theme-color" content="#0b0b0c">
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/remote-v2.css?v=61">
+  <link rel="stylesheet" href="/assets/remote-v2.css?v=63">
 </head>
 <body>
   <div id="app" class="app">
@@ -103,6 +103,8 @@
         </section>
       </main>
 
+      <aside id="miniPlayer" class="mini-player hidden" aria-label="正在播放"></aside>
+
       <nav id="bottomNav" class="bottom-nav" aria-label="主导航">
         <button class="active" type="button" data-tab-target="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V21h-6v-6H9v6H3Z"/></svg><span>首页</span></button>
         <button type="button" data-tab-target="remote"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="5"/><circle cx="12" cy="8" r="2"/><path d="M9 14h6M12 11v6"/></svg><span>遥控</span></button>
@@ -113,6 +115,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/remote-v2.js?v=61" defer></script>
+  <script src="/assets/remote-v2.js?v=63" defer></script>
 </body>
 </html>
