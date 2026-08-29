@@ -103,6 +103,19 @@ includes("ui/static/assets/remote-v2.js", [
   "function sourceVolumeHTML",
   'data-source-volume="${session ? "media_session" : "browser"}"',
   'action: mediaSession ? "set_volume" : "video_set_volume"',
+  "audioDevices().length > 1",
+  'data-current-device-id=',
+  'type: "audio_route"',
+  'action: "set_audio_device"',
+  "function applicationManagerHTML",
+  'data-application-action="force_kill"',
+  'type: "application"',
+  "window.confirm(message)",
+  'const WATCH_MODES = ["mouse", "controller", "other"]',
+  "function setupWatchSwipe",
+  'id="watchTouchpad"',
+  'class="watch-dpad"',
+  'class="watch-other-grid"',
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -111,7 +124,22 @@ includes("ui/static/assets/remote-v2.css", [
   ".dpad .dpad-ok",
   ".remote-control-group",
   "-webkit-line-clamp: 2",
+  ".audio-route-row",
+  ".task-manager",
+  ".task-actions button",
+  ".watch-remote",
+  "@media (max-width: 451px) and (max-height: 500px)",
+  ".watch-mode-nav button",
+  "min-width: 44px",
   "@media (prefers-reduced-motion: reduce)",
+]);
+includes("ui/static/index.html", [
+  'id="watchRemote"',
+  'data-watch-mode="mouse"',
+  'data-watch-mode="controller"',
+  'data-watch-mode="other"',
+  'remote-v2.css?v=53',
+  'remote-v2.js?v=53',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -133,6 +161,13 @@ includes("ui/static/assets/desktop-v2.js", [
   "function desktopSourceVolumeHTML",
   'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
   'session ? "set_volume" : "video_set_volume"',
+  "desktopAudioDevices().length > 1",
+  'data-current-device-id=',
+  'type: "audio_route"',
+  'action: "set_audio_device"',
+  "function applicationsHTML",
+  "function controlDesktopApplication",
+  'data-desktop-application-action="force_kill"',
 ]);
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
@@ -147,11 +182,21 @@ includes("ui/static/assets/host.js", [
   "data.browserSources?.length",
   "function createHostPlaybackRuleForm",
   '"/api/playback/rules"',
+  "function renderHostAudioRouting",
+  "function createHostAudioRoutingItem",
+  'type: "audio_route"',
+  "devices.length <= 1",
+  "function renderHostApplications",
+  "function controlHostApplication",
+  'action === "force_kill"',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
   "--bg: #0b0b0c",
   "--primary: #0a84ff",
   ".desktop-video-card",
+  ".desktop-audio-route-row",
+  ".desktop-task-row",
+  ".desktop-task-actions button",
 ]);
 includes("ui/static/assets/cast-helper.js", [
   "const pageID = stablePageID()",
@@ -164,13 +209,13 @@ includes("ui/static/assets/cast-helper.js", [
   'case "set_volume"',
 ]);
 includes("ui/static/sw.js", [
-  'caatv-shell-v48',
-  'remote-v2.css?v=48',
-  'remote-v2.js?v=48',
-  'app.css?v=48',
-  'host.js?v=48',
-  'desktop-v2.css?v=48',
-  'desktop-v2.js?v=48',
+  'caatv-shell-v53',
+  'remote-v2.css?v=53',
+  'remote-v2.js?v=53',
+  'app.css?v=52',
+  'host.js?v=52',
+  'desktop-v2.css?v=52',
+  'desktop-v2.js?v=52',
 ]);
 
 const syntax = spawnSync(

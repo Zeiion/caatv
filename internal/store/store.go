@@ -74,6 +74,7 @@ type CastHistoryItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	LastCastAt        time.Time `json:"lastCastAt"`
 	Count             int       `json:"count,omitempty"`
@@ -85,6 +86,7 @@ type CastFavoriteItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	SavedAt           time.Time `json:"savedAt"`
 	LastUsedAt        time.Time `json:"lastUsedAt,omitempty"`
@@ -482,6 +484,7 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 	item.Title = strings.TrimSpace(item.Title)
 	item.Source = strings.TrimSpace(item.Source)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.AudioDeviceID = strings.TrimSpace(item.AudioDeviceID)
 	item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
 	item.LastCastAt = time.Now()
 	if item.Count <= 0 {
@@ -505,6 +508,9 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
+		}
+		if item.AudioDeviceID == "" {
+			item.AudioDeviceID = existing.AudioDeviceID
 		}
 		item.Count = existing.Count + 1
 	}
@@ -659,6 +665,7 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 	item.Title = strings.TrimSpace(item.Title)
 	item.Source = strings.TrimSpace(item.Source)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.AudioDeviceID = strings.TrimSpace(item.AudioDeviceID)
 	item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
 	now := time.Now()
 	item.SavedAt = now
@@ -680,6 +687,9 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
+		}
+		if item.AudioDeviceID == "" {
+			item.AudioDeviceID = existing.AudioDeviceID
 		}
 		if !existing.LastUsedAt.IsZero() {
 			item.LastUsedAt = existing.LastUsedAt

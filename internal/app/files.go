@@ -517,6 +517,8 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 		a.castSession.PositionSeconds = 0
 		a.castSession.DurationSeconds = 0
 		a.castSession.PlaybackRate = 0
+		a.castSession.AudioDeviceID = ""
+		a.castSession.AudioDeviceName = ""
 		a.castSession.ReceiverDisplayID = ""
 		a.castSession.ReceiverDisplayName = ""
 		a.castSession.UpdatedAt = now

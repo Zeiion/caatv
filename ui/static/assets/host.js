@@ -57,6 +57,12 @@ function cacheHostUI() {
   hostUI.mediaSessionPanel = document.getElementById("hostMediaSessionPanel");
   hostUI.mediaSessionStatus = document.getElementById("hostMediaSessionStatus");
   hostUI.mediaSessionList = document.getElementById("hostMediaSessionList");
+  hostUI.audioRoutingPanel = document.getElementById("hostAudioRoutingPanel");
+  hostUI.audioRoutingStatus = document.getElementById("hostAudioRoutingStatus");
+  hostUI.audioRoutingList = document.getElementById("hostAudioRoutingList");
+  hostUI.applicationPanel = document.getElementById("hostApplicationPanel");
+  hostUI.applicationStatus = document.getElementById("hostApplicationStatus");
+  hostUI.applicationList = document.getElementById("hostApplicationList");
   hostUI.diagnosticsStatus = document.getElementById("hostDiagnosticsStatus");
   hostUI.diagnosticsRunButton = document.getElementById("hostDiagnosticsRunButton");
   hostUI.diagnosticsCopyReportButton = document.getElementById("hostDiagnosticsCopyReportButton");
@@ -206,6 +212,8 @@ function renderHostInfo(data) {
   renderHostFiles(data.files || []);
   renderCastHelper(data);
   renderHostMediaSessions(data.mediaSessions || [], data.mediaSessionError || "");
+  renderHostAudioRouting(data.audioRouting || {}, data.audioRoutingError || "");
+  renderHostApplications(data.runningApplications || [], data.applicationError || "");
 
   if (data.displayError) {
     if (hostUI.displayCopyMapButton) {
@@ -913,6 +921,134 @@ async function controlHostMediaSession(session, action, control, value = 0) {
     hostUI.mediaSessionStatus.textContent = error.message;
   } finally {
     control.disabled = false;
+  }
+}
+
+function renderHostAudioRouting(routing, errorMessage) {
+  if (!hostUI.audioRoutingPanel || !hostUI.audioRoutingList) return;
+  const devices = routing.devices || [];
+  const applications = routing.applications || [];
+  hostUI.audioRoutingPanel.hidden = devices.length <= 1 && !errorMessage;
+  hostUI.audioRoutingStatus.textContent = errorMessage || routing.status || `${devices.length} 个输出设备`;
+  if (!applications.length) {
+    renderStack(hostUI.audioRoutingList, [], () => null, "打开一个正在播放声音的应用后，可在这里选择它的扬声器");
+    return;
+  }
+  hostUI.audioRoutingList.replaceChildren(...applications.map((application) => createHostAudioRoutingItem(application, devices)));
+}
+
+function createHostAudioRoutingItem(application, devices) {
+  const label = hostAudioApplicationLabel(application);
+  const volume = Math.round(Math.max(0, Math.min(1, Number(application.volume) || 0)) * 100);
+  const item = createStackItem(label, [
+    `当前从 ${application.deviceName || "系统默认"} 播放 · ${volume}%${application.muted ? " · 静音" : ""}`,
+  ]);
+  item.classList.add("host-audio-route-item");
+  const route = document.createElement("label");
+  route.className = "host-audio-route-control";
+  const title = document.createElement("span");
+  title.textContent = "播放扬声器";
+  const select = document.createElement("select");
+  const defaultOption = document.createElement("option");
+  defaultOption.value = "";
+  defaultOption.textContent = "跟随系统默认";
+  select.appendChild(defaultOption);
+  devices.forEach((device) => {
+    const option = document.createElement("option");
+    option.value = device.id;
+    option.textContent = `${device.name || "音频输出"}${device.default ? "（默认）" : ""}`;
+    select.appendChild(option);
+  });
+  select.value = application.routeDeviceId || "";
+  select.addEventListener("change", async () => {
+    select.disabled = true;
+    try {
+      await hostRequest("/api/host/action", {
+        method: "POST",
+        body: { type: "audio_route", targetId: String(application.processId), text: select.value },
+      });
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await refreshHostInfo({ force: true });
+    } catch (error) {
+      hostUI.audioRoutingStatus.textContent = error.message;
+      select.value = application.routeDeviceId || "";
+    } finally {
+      select.disabled = false;
+    }
+  });
+  route.append(title, select);
+  item.appendChild(route);
+  return item;
+}
+
+function hostAudioApplicationLabel(application = {}) {
+  const process = String(application.processName || "").trim();
+  const key = process.toLowerCase().replace(/\.exe$/, "");
+  const known = { chrome: "Chrome", msedge: "Edge", firefox: "Firefox", playbridge_desktop: "PlayBridge", spotify: "Spotify", steam: "Steam", vlc: "VLC" };
+  if (known[key]) return known[key];
+  const display = String(application.displayName || "").trim();
+  if (display && !/^(package:|@\{|\{)/i.test(display)) return display;
+  return process || `进程 ${application.processId}`;
+}
+
+function renderHostApplications(applications, errorMessage) {
+  if (!hostUI.applicationList || !hostUI.applicationStatus) return;
+  hostUI.applicationStatus.textContent = errorMessage || `${applications.length} 个窗口应用 · 优先正常关闭`;
+  renderStack(hostUI.applicationList, applications, (application) => createHostApplicationItem(application), errorMessage || "当前没有可管理的窗口应用");
+}
+
+function createHostApplicationItem(application) {
+  const process = String(application.processName || "应用");
+  const title = String(application.title || process);
+  const detail = application.protectedReason || `${process} · PID ${Number(application.processId) || 0}${Number(application.windowCount) > 1 ? ` · ${Number(application.windowCount)} 个窗口` : ""}`;
+  const item = createStackItem(title, [detail]);
+  item.classList.add("host-application-item");
+  if (application.protected) {
+    item.classList.add("is-protected");
+    const protectedLabel = document.createElement("span");
+    protectedLabel.className = "host-application-protected";
+    protectedLabel.textContent = "已保护";
+    item.appendChild(protectedLabel);
+    return item;
+  }
+  const actions = document.createElement("div");
+  actions.className = "host-application-actions";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "action-button";
+  close.textContent = "正常关闭";
+  close.addEventListener("click", () => controlHostApplication(application, "close", actions));
+  const force = document.createElement("button");
+  force.type = "button";
+  force.className = "action-button action-danger";
+  force.textContent = "强制结束";
+  force.addEventListener("click", () => controlHostApplication(application, "force_kill", actions));
+  actions.append(close, force);
+  item.appendChild(actions);
+  return item;
+}
+
+async function controlHostApplication(application, action, controls) {
+  const title = application.title || application.processName || "这个应用";
+  const force = action === "force_kill";
+  const message = force
+    ? `强制结束“${title}”？\n\n未保存内容会丢失，仅在普通关闭无响应时使用。`
+    : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
+  if (!window.confirm(message)) return;
+  const buttons = controls.querySelectorAll("button");
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "application", action, targetId: String(application.processId || ""), text: application.processName || "", confirm: true },
+    });
+    hostUI.applicationStatus.textContent = force ? "应用已强制结束" : "已请求应用正常关闭";
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.applicationStatus.textContent = error.message;
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
   }
 }
 

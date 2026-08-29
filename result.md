@@ -1457,3 +1457,174 @@ npm run tauri:build
 - 网页音量和应用音量是两层能力。网页滑杆只影响目标标签的媒体元素；Chrome 应用音量可能覆盖该进程创建的多个 Core Audio 会话，因此界面不会把它描述成“当前网页音量”。
 - 未创建音频流的应用不会出现在 Core Audio 枚举器中。它仍可作为 GSMTC 来源播放 / 暂停，但要在开始输出声音并刷新后才出现应用音量条。
 - 本轮没有默认启用自动压低其他来源。后续若增加音量聚焦，应作为显式偏好，记录触发原因并提供一键撤销，继续满足多设备共同控制时“不抢占”的产品原则。
+
+## 2026-08-29 按内容与按应用选择扬声器（v50）
+
+实现内容：
+
+- Windows 控制层新增活动播放端点与跨设备音频会话枚举。返回扬声器 ID / 名称、默认角色，以及每个音频进程的当前设备、音量和静音状态；结果做短时缓存，路由完成后立即失效刷新。
+- 新增按进程音频路由：使用 Windows Audio Policy 接口为 Console、Multimedia、Communications 三种角色设置目标端点，空设备 ID 可恢复为系统默认。路由失败会原样返回，不修改防火墙、安全中心或全局默认设备。
+- 直链媒体和本地文件的投屏请求新增 `audioDeviceId`。设备选择会贯穿当前播放、待播队列、历史、收藏、自动下一条和配置备份；非法换行 / NUL 输入会被拒绝。
+- mpv 启动时使用 `--audio-device=wasapi/{GUID}`，播放中通过 JSON IPC 更新 `audio-device`。指定设备时若 mpv 不可用或启动失败，状态明确进入错误，不会静默回退到另一个扬声器。
+- 网页模式继续由浏览器窗口播放。浏览器安全模型无法可靠地让同一浏览器的不同标签页直接绑定不同物理端点，因此页面模式拒绝“按内容设备”，并引导用户在“应用声音”中为 Chrome / Edge 等浏览器进程选择扬声器。
+- Remote、Desktop V2 和 Host Console 均新增应用声音列表；投屏表单和当前 mpv 播放卡新增声音去向选择。控件触控高度至少 44px，窄屏改为单列，切换期间禁用，失败后回滚到真实设备。
+- 应用音频快照同时返回当前实际端点和 Audio Policy 持久端点。三端选择器以持久端点为准，空值明确显示“跟随系统默认”，下方说明仍展示声音此刻实际经过的扬声器。
+- 应用名称优先识别 Chrome、Edge、Firefox、PlayBridge、Spotify、Steam 和 VLC；过滤 `package:media_kit` 一类框架内部名称。
+- 手机与 Desktop V2 保持原有纯黑背景和蓝色交互色；当前播放继续覆盖 Bilibili 前台窗口快进 / 快退 / 播放器与网页全屏，以及 mpv / DLNA / FCast / 哔哩必连接收会话的播控。
+- `ui-ux-pro-max` 的渐进披露、表单标签、触控尺寸、窄屏重排、焦点状态和异步失败回滚规则用于本轮三端实现。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+npm run mobile:verify
+go test -p 1 ./...
+go build ./cmd/caatv-server
+$env:CAATV_AUDIO_ROUTING_INTEGRATION='1'
+$env:CAATV_AUDIO_ROUTING_ROUTE_INTEGRATION='1'
+go test -count=1 -run TestAudioRoutingLiveEnumeration -v ./internal/control
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Windows 真实设备枚举 | 通过；Windows 11 build 22631，识别 2 个输出设备：JBL Go 3 默认设备、NVIDIA 显示器音频通信设备 |
+| 跨设备应用枚举 | 通过；识别 4 个活动音频应用，Chrome / PlayBridge / 游戏位于 JBL，Steam 位于 NVIDIA 输出 |
+| 真实应用路由与恢复 | 通过；启动隔离 PowerShell `SoundPlayer` 循环播放系统提示音，固定到指定端点后快照返回对应 `routeDeviceId`，恢复系统默认后该字段回到空值；测试进程随后清理，未改用户应用 |
+| 路由集成测试 | 通过；`TestAudioRoutingLiveEnumeration` 包含真实写入、读取持久路由和恢复复核，4.14s |
+| Go 全量回归 | 通过；`cmd` 0.386s、`internal/app` 1.958s、`internal/control` 0.325s、`internal/store` 0.336s |
+| 前端构建与契约 | 通过；Tailwind CSS 构建及 18 组 mobile contract，Remote 36 项、Desktop 23 项、Host 16 项、SW 7 项，完整命令 2.66s |
+| JavaScript 语法 | 通过；Remote、Desktop V2、Host 三份主界面脚本均通过 `node --check` |
+| Mobile 375×812 实页 | 通过；实际显示 4 个应用声音选择器，行宽 330px / 页面宽 360px，无横向溢出；4 个选择器高度均为 44px，底部主导航固定在安全区内 |
+| Mobile 812×375 横屏 | 通过；导航自适应到左侧，音频行宽 646px / 页面宽 797px，无横向溢出；4 个选择器高度均为 44px |
+| Go 发布构建 | 通过；`caatv-server.exe` 13,761,536 bytes，构建 0.90s |
+| 安全输入 | 通过；设备 ID 只接受 Windows 端点 GUID 形态用于 mpv，CR / LF / NUL 输入及命令注入字符串被拒绝 |
+| 375px 手机 Remote | 通过；纯黑 `rgb(11, 11, 12)`、无渐变、无横向溢出，应用声音选择器 44px，投屏表单声音选择器 48px |
+| 812×375 手机横屏 | 通过；纯黑背景、页面宽度与滚动宽度一致，无横向溢出 |
+| 1280px Desktop V2 | 通过；纯黑 `rgb(11, 11, 12)`、无渐变、无横向溢出，应用声音选择器 44px；系统媒体多来源卡保持独立控制 |
+| Host Console 窄屏 | 通过；375px 下无横向溢出，应用声音选择器 44px |
+| PWA 缓存升级 | 首轮实机发现同一 v49 URL 命中旧 Service Worker 缓存；升级 `caatv-shell-v50` 及所有静态资源查询版本后，Remote / Desktop / Host 均确认加载 v50 |
+| 正式安装包 | 静默覆盖安装通过；8,105,761 bytes，SHA-256 `CD0FDE3D2FA3929FB0083EDE2E4C80D2114CFED4005B568B54EA8B2201482CB7` |
+| 已安装 sidecar | 13,767,168 bytes，SHA-256 `2024F097750968ED2D46D755B8DECE414C35B7FD2F1F238434153FAE8198CE7F`；TCP 4545 与 FCast 46899 正常监听 |
+
+开发中修复记录：
+
+- 初版 MMDevice collection COM GUID 写错导致 `E_NOINTERFACE`，改为官方 `IMMDeviceCollection` GUID 后枚举通过。
+- 初版 Audio Policy vtable 占位方法数不匹配导致 PowerShell 进程 `AccessViolation`，按 EarTrumpet 的 Windows 10 / 11 接口布局校正后真实路由通过。
+- 对没有音频流的普通 Go 测试进程调用路由会返回 `E_INVALIDARG`；集成测试改为创建实际播放 WAV 的隔离进程，避免错误地把“无音频会话”判断成路由实现失败。
+- 初版三端选择器按“当前实际端点”选中选项，无法区分跟随默认与固定设备；增加持久路由读取并把选项语义改为“跟随系统默认”。
+- 首个 v49 正式包在同一浏览器中仍会命中较早的 v49 JavaScript；改用 v50 Service Worker 缓存名和资源 URL 后重新构建、安装与实机复核。
+
+边界：
+
+- 本机没有可执行的 mpv，因此本轮没有完成“两个真实扬声器之间播放中热切换”的听感验收；启动参数、端点 ID 规范化、运行中 IPC 和失败不降级均已有自动化测试，正式安装包带 mpv 后仍需一次双设备真机复核。
+- Windows 只会枚举已经创建音频流的应用。应用静音但会话仍存活时可以路由；从未播放过声音的应用需先开始输出后刷新。
+- 按应用路由依赖 Windows 未公开但已被成熟开源音频工具采用的 Audio Policy COM 接口；实现按系统版本选择接口并隔离在短生命周期 PowerShell 进程中，未来 Windows 版本不兼容时会明确失败，不影响系统默认声音。
+
+## 2026-08-29 电脑应用管理与安全关闭（v52）
+
+实现内容：
+
+- Windows 控制层新增窗口应用枚举，只收集有标题的可见顶层窗口，并按 PID 聚合。响应包含主标题、所有窗口标题、进程名、PID、窗口数及保护原因，不暴露普通后台服务为结束目标。
+- “正常关闭”会在操作瞬间重新枚举并校验 PID + 进程名，然后向目标进程的所有可见窗口发送 `WM_CLOSE`。应用仍可显示“是否保存”等自身退出确认，不会直接丢弃文档。
+- “强制结束”同样要求目标仍在可见应用列表、PID 与进程名一致，并由服务端强制检查 `confirm=true` 后才调用 `TerminateProcess`。不能通过构造任意后台 PID 绕过可见应用边界。
+- CAATV 服务、CAATV Desktop、Windows Explorer 和系统关键进程被标记为保护目标。保护目标仍可在列表中说明原因，但没有关闭按钮。
+- 应用列表使用 4 秒短缓存，关闭后立即失效并刷新，同时让媒体会话和音频路由缓存失效，避免界面保留已经退出应用的播放 / 扬声器状态。
+- Remote 将应用管理放在“更多”的渐进披露区；Desktop V2 和 Host Console 展示完整列表。正常关闭与强制结束均有差异化说明、二次确认、执行中禁用和结果反馈。
+- `ui-ux-pro-max` 的危险操作确认、渐进披露、44px 触控目标、异步按钮禁用和明确成功 / 错误反馈规则用于本轮实现。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -p 1 ./...
+$env:CAATV_APPLICATION_MANAGER_INTEGRATION='1'
+go test -count=1 -run TestRunningApplicationsLiveEnumeration -v ./internal/control
+$env:CAATV_APPLICATION_MANAGER_CONTROL_INTEGRATION='1'
+go test -count=1 -run TestControlApplicationLiveCloseAndForce -v ./internal/control
+npm run build:css
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+npm run mobile:verify
+go build ./cmd/caatv-server
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Windows 真实应用枚举 | 通过；复核时识别 14 个有可见窗口的应用，10 个可管理，CAATV Desktop、Windows Explorer、Windows 输入体验与 UWP 窗口宿主 4 个保护目标 |
+| 正常关闭真实验证 | 通过；隔离的最小化 WinForms 测试窗口收到 `WM_CLOSE` 后正常退出 |
+| 强制结束真实验证 | 通过；第二个隔离测试窗口经 PID + 进程名复核后由 `TerminateProcess` 结束 |
+| 用户应用安全 | 通过；集成测试只创建和清理两个独立测试进程，没有关闭或修改现有用户应用 |
+| 服务端安全校验 | 通过；无确认、PID 为 0、进程名缺失 / 变化、目标无可见窗口、保护进程和未知动作均不能执行 |
+| 应用管理集成测试 | 通过；正常关闭 + 强制结束共 0.47s |
+| Go 全量回归 | 通过；`internal/app` 1.930s、`internal/control` 0.250s，完整命令 5.92s |
+| 前端构建与契约 | 通过；Tailwind CSS 构建及 19 组 contract，Remote 45 项、Desktop 26 项、Host 19 项，完整命令 2.20s |
+| JavaScript 语法 | 通过；Remote、Desktop V2、Host 三份脚本均通过 `node --check` |
+| Go 发布构建 | 通过；`caatv-server.exe` 13,818,368 bytes，构建 0.76s |
+| `go vet ./...` | 未全绿；命中既有 `internal/control/windows.go:1313 possible misuse of unsafe.Pointer`，不在本轮应用管理代码，Go 测试和发布构建均通过，未阻塞本任务 |
+
+边界：
+
+- “关闭应用”针对窗口应用，不是面向系统服务的完整 Windows Task Manager 替代品。刻意不提供服务、驱动和所有后台进程的结束能力，避免手机误触导致系统或遥控服务失效。
+- 一个进程有多个窗口时，正常关闭会向该进程的所有可见顶层窗口发出退出请求。例如 Chrome 有多个窗口时会请求关闭全部 Chrome 窗口，界面会明确显示窗口数量。
+- 普通关闭只代表请求已经送达；若应用弹出保存确认或自身无响应，它仍会留在列表中。此时用户可以完成保存确认，或明确选择“强制结束”。
+
+## 2026-08-29 手表基础遥控适配（v53）
+
+实现内容：
+
+- Remote 在宽度约 450px 以内且高度 500px 以内时进入手表专用视图，隐藏首页、投屏、完整设置和手机底栏，只保留连接状态、刷新与基础遥控。
+- 手表功能分为“鼠标 / 控制器 / 其他”：鼠标复用现有指针 WebSocket；控制器提供方向、确定、返回和桌面；其他提供上一项、播放 / 暂停、下一项、音量、静音。
+- 顶部标题和底部分页区支持左右滑动；三个 44×44px 分页按钮提供点击与键盘替代。滑动阈值为 38px，并校验横向位移占优，降低误触。
+- 横向切页不覆盖鼠标触控板区域，避免“移动鼠标”和“切换功能”争抢同一手势。轮询刷新时保留已挂载的触控板，避免中断 pointer capture。
+- 适配方形表和支持 CSS `shape: round` 的圆形表，固定头尾均使用 safe-area inset；焦点环、按压反馈、深色对比和 `prefers-reduced-motion` 沿用现有设计系统。
+- 450px 浏览器实测暴露媒体查询浮点边界未命中，断点修正为 `max-width: 451px`；452px 已确认恢复标准手机 Remote。
+- Remote 静态资源升级为 v53，Service Worker 缓存名同步为 `caatv-shell-v53`，避免继续命中断点修复前的缓存。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go run ./cmd/caatv-server -addr 127.0.0.1:4551 -assets-dir ui -data-dir "$env:TEMP\caatv-watch-verify" -name "CAATV Watch QA"
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+npm run mobile:verify
+go test -p 1 ./...
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 320×320 鼠标 | 通过；页面与滚动尺寸均为 320×320，触控板完整可见，无溢出 |
+| 320×320 控制器 | 通过；刷新、返回、桌面、分页按钮均至少 44×44px；方向按钮最小边 55px |
+| 320×320 其他 | 通过；6 个快捷键为 87×61px，播放键有明确主状态，无溢出 |
+| 360×360 / 450×450 | 通过；均进入手表视图；450×450 控制器方向按钮最小边 71px |
+| 断点边界 | 通过；450×450 命中手表视图，452×450 恢复标准 Remote |
+| 左右滑动 | 通过；在底部分页区右滑从“其他”切换到“控制器”，`aria-current` 与标题同步更新 |
+| 手机回归 | 通过；375×812 与 812×375 均保持标准 Remote，无横向溢出 |
+| 浏览器日志 | 通过；最终 320×320 页面无 warning / error，文档滚动尺寸与客户区一致 |
+| 前端契约 | 通过；19 组，Remote 45 项、Remote CSS 14 项、手表 HTML 6 项，三份主脚本语法通过；0.42s |
+| Go 全量回归 | 通过；`internal/app` 2.176s，完整命令 4.87s |
+
+详细设计与断点选择记录见 `exp/watch-remote-adaptation-2026-08-29.md`。
+
+## 2026-08-29 v50 / v52 / v53 最终整合安装
+
+- 最终工作树合并按内容 / 应用选择扬声器、Windows 安全应用管理和手表小屏遥控；重新执行真实路由写入 / 恢复、隔离窗口关闭 / 强制结束、Go 全量测试、CSS 构建和 19 组前端契约。
+- Tauri release 构建 19.43s；NSIS 静默覆盖安装退出码为 0。安装后桌面壳 PID 145608，sidecar PID 155308；TCP 4545 与 FCast TCP 46899 正常监听。
+- `/remote` 加载 `remote-v2.js?v=53`，`/desktop` 与 `/host` 加载 v52 资源。首次 `/api/host` 返回应用声音和运行中应用，无取消错误缓存。
+- 浏览器复核：375×812 保持标准纯黑 Remote、无横向溢出；320×320 自动进入手表视图且文档滚动尺寸等于客户区；1280×900 Desktop 保持纯黑、无横向溢出并展示受保护的应用管理列表。
+- 验收后 JBL Go 3 因蓝牙空闲断开，系统只剩 NVIDIA HDMI 一个活动输出端点；三端按设计隐藏多设备选择器，重新连接第二个端点后会在下一次音频快照中自动恢复。
+
+| 产物 | 结果 |
+| --- | --- |
+| NSIS 安装包 | 8,122,152 bytes；SHA-256 `87A17FD0D508434C60F7513C4F165311601724EA3F17978DF436FD2563117749` |
+| 已安装 sidecar | 13,826,048 bytes；SHA-256 `DA6B4D1557B00C777D38323803E1785D43DE61C24D9D3EED80BEAB95702378A3` |
+| 真实应用管理集成 | 14 个窗口应用；隔离正常关闭与强制结束 0.46s，通过 |
+| 真实音频路由集成 | 2 个端点、3 个活动应用；固定、读取 `routeDeviceId`、恢复默认 3.01s，通过 |
+| Go 全量回归 | 全部通过；`internal/app` 2.150s，含真实集成的 `internal/control` 5.074s |
+| 前端回归 | 19 组通过；Remote 45、Remote CSS 14、Desktop 26、Host 19 |

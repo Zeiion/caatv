@@ -9,10 +9,11 @@ func TestMPVArgumentsCarryFCastPlaybackOptions(t *testing.T) {
 	volume := 0.42
 	speed := 1.25
 	args := mpvArguments(`\\.\pipe\caatv-test`, mpvPlayOptions{
-		URL:       "https://example.com/video.m3u8",
-		StartTime: 12.5,
-		Volume:    &volume,
-		Speed:     &speed,
+		URL:           "https://example.com/video.m3u8",
+		StartTime:     12.5,
+		Volume:        &volume,
+		Speed:         &speed,
+		AudioDeviceID: `{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}`,
 		Headers: map[string]string{
 			"Referer":    "https://example.com/",
 			"User-Agent": "CAATV Test",
@@ -25,12 +26,21 @@ func TestMPVArgumentsCarryFCastPlaybackOptions(t *testing.T) {
 		"--start=12.500",
 		"--volume=42.00",
 		"--speed=1.250",
+		"--audio-device=wasapi/{01234567-89ab-cdef-0123-456789abcdef}",
 		"Referer: https://example.com/",
 		"User-Agent: CAATV Test",
 		"https://example.com/video.m3u8",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing %q in args: %v", expected, args)
+		}
+	}
+}
+
+func TestMPVAudioDeviceRejectsUntrustedEndpoint(t *testing.T) {
+	for _, value := range []string{"", "speaker", "{not-a-guid}", "{01234567-89ab-cdef-0123-456789abcdef}\n--script=bad"} {
+		if got := mpvAudioDeviceName(value); got != "" {
+			t.Fatalf("mpvAudioDeviceName(%q) = %q", value, got)
 		}
 	}
 }

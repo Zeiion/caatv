@@ -106,6 +106,19 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-session-list { display: grid; gap: 8px; }
 .desktop-session-row { min-width: 0; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items: center; gap: 12px; }
 .desktop-session-row.active { border-color: rgba(10,132,255,.45); }
+.desktop-audio-route-row { min-width: 0; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; grid-template-columns: 42px minmax(0,1fr) minmax(210px,28%); align-items: center; gap: 12px; }
+.desktop-audio-route-row > label { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+.desktop-audio-route-row select, .desktop-cast-output select { min-height: 44px; padding: 0 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text); }
+.desktop-task-list { display: grid; gap: 8px; }
+.desktop-task-row { min-width: 0; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items: center; gap: 12px; }
+.desktop-task-row.protected { opacity: .58; }
+.desktop-task-row .desktop-session-copy strong { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.desktop-task-actions { display: flex; gap: 8px; }
+.desktop-task-actions button { min-height: 44px; padding: 0 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); font-weight: 700; }
+.desktop-task-actions button.force { border-color: rgba(255,69,58,.24); color: var(--red); }
+.desktop-task-actions button:disabled { opacity: .38; cursor: default; }
+.desktop-task-protected { color: var(--muted); font-size: 12px; }
+.desktop-task-warning { margin: 9px 2px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .desktop-session-app { width: 42px; height: 42px; border-radius: 10px; background: var(--surface-3); color: var(--primary); display: grid; place-items: center; font-weight: 800; }
 .desktop-session-copy { min-width: 0; display: grid; gap: 4px; }
 .desktop-session-copy strong, .desktop-session-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -127,6 +140,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .playing-source span { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
 .now-card h2 { max-width: 900px; margin: auto 0 12px; font-size: clamp(40px, 5vw, 64px); line-height: 1.04; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .playing-meta { color: var(--muted); }
+.desktop-cast-output { max-width: 480px; margin-top: 15px; display: grid; grid-template-columns: auto minmax(220px,1fr); align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
 .progress { height: 6px; margin: 34px 0 10px; border-radius: 8px; background: rgba(255,255,255,.09); overflow: hidden; }
 .progress span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
 .time-row { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -174,7 +188,11 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .desktop-playback-setting-actions { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .desktop-rule-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .desktop-session-row { grid-template-columns: 42px minmax(0,1fr); }
+  .desktop-audio-route-row { grid-template-columns: 42px minmax(0,1fr); }
+  .desktop-audio-route-row > label { grid-column: 1 / -1; grid-template-columns: auto minmax(210px,1fr); align-items: center; }
   .desktop-session-actions { grid-column: 1 / -1; }
+  .desktop-task-row { grid-template-columns: 42px minmax(0,1fr); }
+  .desktop-task-actions, .desktop-task-protected { grid-column: 1 / -1; margin-left: 54px; }
   .desktop-source-volume { grid-column: 1 / -1; }
 }
 
@@ -191,4 +209,6 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .hero-footer { align-items: start; flex-direction: column; }
   .settings-grid { grid-template-columns: 1fr; }
   .desktop-source-volume { grid-template-columns: auto minmax(0,1fr); }
+  .desktop-cast-output { grid-template-columns: 1fr; }
+  .desktop-task-actions { margin-left: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 }

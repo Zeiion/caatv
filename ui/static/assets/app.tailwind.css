@@ -3178,6 +3178,10 @@
 
   }
   @media (max-width: 760px) {
+    .host-audio-route-control {
+      @apply grid-cols-1;
+    }
+
     .app-shell {
       @apply w-[calc(100%_-_18px)] max-w-[1440px] pt-4;
     }
@@ -4165,5 +4169,37 @@
   .command-drawer.hidden,
   .mobile-tab-sheet.hidden {
     display: none;
+  }
+
+  .host-audio-route-item {
+    @apply grid gap-3;
+  }
+
+  .host-audio-route-control {
+    @apply grid grid-cols-[auto_minmax(220px,1fr)] items-center gap-3 border-t border-caa-line pt-3 text-sm text-caa-muted;
+  }
+
+  .host-audio-route-control select {
+    @apply min-h-11 w-full rounded-lg border border-caa-line bg-white/[0.04] px-3 text-caa-text outline-none transition focus:border-caa-accent/60;
+  }
+
+  .host-application-item {
+    @apply grid gap-3;
+  }
+
+  .host-application-item.is-protected {
+    @apply opacity-60;
+  }
+
+  .host-application-actions {
+    @apply flex flex-wrap gap-2 border-t border-caa-line pt-3;
+  }
+
+  .host-application-actions button {
+    @apply min-h-11 min-w-[112px];
+  }
+
+  .host-application-protected {
+    @apply border-t border-caa-line pt-3 text-sm text-caa-muted;
   }
 }

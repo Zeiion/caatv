@@ -31,6 +31,8 @@ type CastStatus struct {
 	PositionSeconds     float64   `json:"positionSeconds,omitempty"`
 	DurationSeconds     float64   `json:"durationSeconds,omitempty"`
 	PlaybackRate        float64   `json:"playbackRate,omitempty"`
+	AudioDeviceID       string    `json:"audioDeviceId,omitempty"`
+	AudioDeviceName     string    `json:"audioDeviceName,omitempty"`
 	ReceiverDisplayID   string    `json:"receiverDisplayId,omitempty"`
 	ReceiverDisplayName string    `json:"receiverDisplayName,omitempty"`
 	ReceiverUpdatedAt   time.Time `json:"receiverUpdatedAt,omitempty"`
@@ -65,6 +67,7 @@ type CastQueueItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	AddedAt           time.Time `json:"addedAt"`
 }
@@ -84,6 +87,7 @@ type castStartRequest struct {
 	Title             string            `json:"title"`
 	Source            string            `json:"source"`
 	Mode              string            `json:"mode"`
+	AudioDeviceID     string            `json:"audioDeviceId"`
 	ReceiverDisplayID string            `json:"receiverDisplayId"`
 	Container         string            `json:"container,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
@@ -136,6 +140,7 @@ type preparedCastStart struct {
 	Title             string
 	Source            string
 	Mode              string
+	AudioDeviceID     string
 	ReceiverDisplayID string
 	Container         string
 	Headers           map[string]string
@@ -454,6 +459,7 @@ func (a *App) handleCastFavoriteSave(w http.ResponseWriter, r *http.Request) {
 		Title:             prepared.Title,
 		Source:            prepared.Source,
 		Mode:              prepared.Mode,
+		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	})
 	if err != nil {
@@ -704,6 +710,8 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		Title:               prepared.Title,
 		Source:              prepared.Source,
 		Mode:                prepared.Mode,
+		AudioDeviceID:       prepared.AudioDeviceID,
+		AudioDeviceName:     a.describeAudioDevice(prepared.AudioDeviceID),
 		Status:              "loading",
 		PositionSeconds:     prepared.StartTime,
 		PlaybackRate:        valueOrZero(prepared.Speed),
@@ -728,6 +736,7 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 		Title:             status.Title,
 		Source:            status.Source,
 		Mode:              status.Mode,
+		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		AddedAt:           now,
 	}
@@ -763,6 +772,30 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	}
 	if action == "handoff_display" {
 		return a.handoffCastToDisplay(ctx, req.TargetID)
+	}
+	if action == "set_audio_device" {
+		deviceID := sanitizeAudioDeviceID(req.TargetID)
+		if strings.TrimSpace(req.TargetID) != "" && deviceID == "" {
+			return CastStatus{}, errors.New("播放扬声器无效")
+		}
+		a.castMu.RLock()
+		active := a.castSession.Active
+		backend := a.castSession.Backend
+		a.castMu.RUnlock()
+		if !active {
+			return CastStatus{}, errors.New("当前没有投屏内容")
+		}
+		if a.mpv == nil || !strings.EqualFold(backend, "mpv") || !a.mpv.ControlAudioDevice(deviceID) {
+			return CastStatus{}, errors.New("当前播放后端不能切换扬声器，请用 mpv 重新播放")
+		}
+		a.castMu.Lock()
+		a.castSession.AudioDeviceID = deviceID
+		a.castSession.AudioDeviceName = a.describeAudioDevice(deviceID)
+		a.castSession.UpdatedAt = time.Now()
+		status := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		a.logEvent("投屏扬声器已切换：%s", status.AudioDeviceName)
+		return status, nil
 	}
 	if action == "queue_next" {
 		response, err := a.playQueuedCast(ctx, "", "投屏控制")
@@ -897,12 +930,13 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
+		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}, now, false)
 	a.castMu.Unlock()
 
 	a.logEvent("投屏上一条：%s -> %s", origin, status.Title)
-	a.launchCastTargetIfNeeded(ctx, before, now, status, preparedCastStart{URL: status.URL})
+	a.launchCastTargetIfNeeded(ctx, before, now, status, preparedCastStart{URL: status.URL, AudioDeviceID: item.AudioDeviceID})
 	status = a.currentCastStatus()
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
@@ -990,7 +1024,7 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 	if a.mpv != nil {
 		options := mpvPlayOptions{
 			URL: status.URL, StartTime: prepared.StartTime, Volume: prepared.Volume,
-			Speed: prepared.Speed, Headers: prepared.Headers,
+			Speed: prepared.Speed, Headers: prepared.Headers, AudioDeviceID: prepared.AudioDeviceID,
 		}
 		if err := a.mpv.Start(status.ID, options); err == nil {
 			a.castMu.Lock()
@@ -1004,8 +1038,28 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 			a.logEvent("投屏已交给 mpv：%s", status.Title)
 			return
 		} else {
+			if prepared.AudioDeviceID != "" {
+				a.castMu.Lock()
+				if a.castSession.ID == status.ID {
+					a.castSession.Status = "error"
+					a.castSession.Error = "指定扬声器播放需要可用的 mpv：" + err.Error()
+					a.castSession.UpdatedAt = time.Now()
+				}
+				a.castMu.Unlock()
+				return
+			}
 			a.logger.Printf("mpv unavailable, falling back to HTML5 receiver: %v", err)
 		}
+	}
+	if prepared.AudioDeviceID != "" {
+		a.castMu.Lock()
+		if a.castSession.ID == status.ID {
+			a.castSession.Status = "error"
+			a.castSession.Error = "指定扬声器播放需要可用的 mpv"
+			a.castSession.UpdatedAt = time.Now()
+		}
+		a.castMu.Unlock()
+		return
 	}
 	a.castMu.Lock()
 	if a.castSession.ID == status.ID {
@@ -1152,6 +1206,7 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 			Title:             next.Title,
 			Source:            next.Source,
 			Mode:              next.Mode,
+			AudioDeviceID:     next.AudioDeviceID,
 			ReceiverDisplayID: next.ReceiverDisplayID,
 		}, time.Now(), true)
 		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)
@@ -1188,6 +1243,8 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.PositionSeconds = 0
 	a.castSession.DurationSeconds = 0
 	a.castSession.PlaybackRate = 0
+	a.castSession.AudioDeviceID = ""
+	a.castSession.AudioDeviceName = ""
 	a.castSession.ReceiverDisplayID = ""
 	a.castSession.ReceiverDisplayName = ""
 	a.castSession.UpdatedAt = time.Now()
@@ -1254,6 +1311,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		Title:             prepared.Title,
 		Source:            prepared.Source,
 		Mode:              prepared.Mode,
+		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 		AddedAt:           now,
 	})
@@ -1265,6 +1323,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		Title:             prepared.Title,
 		Source:            prepared.Source,
 		Mode:              prepared.Mode,
+		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	}, origin)
 	return queue, nil
@@ -1394,6 +1453,7 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
+		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}
 	status := a.startCastPreparedLocked(prepared, now, true)
@@ -1420,6 +1480,7 @@ func (a *App) rememberCastHistory(status CastStatus, origin string) {
 		Title:             status.Title,
 		Source:            firstNonEmpty(status.Source, origin),
 		Mode:              status.Mode,
+		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 	}); err != nil {
 		a.logger.Printf("remember cast history failed: %v", err)
@@ -1616,11 +1677,19 @@ func prepareCastStart(req castStartRequest, fallbackSource string) (preparedCast
 	if strings.TrimSpace(req.ReceiverDisplayID) != "" && receiverDisplayID == "" {
 		return preparedCastStart{}, errors.New("投屏显示器无效")
 	}
+	audioDeviceID := sanitizeAudioDeviceID(req.AudioDeviceID)
+	if strings.TrimSpace(req.AudioDeviceID) != "" && audioDeviceID == "" {
+		return preparedCastStart{}, errors.New("播放扬声器无效")
+	}
+	if audioDeviceID != "" && !strings.EqualFold(mode, "media") {
+		return preparedCastStart{}, errors.New("指定扬声器仅支持直链媒体和本地文件；网页内容请在“应用声音”中为浏览器选择扬声器")
+	}
 	return preparedCastStart{
 		URL:               normalizedURL,
 		Title:             title,
 		Source:            source,
 		Mode:              mode,
+		AudioDeviceID:     audioDeviceID,
 		ReceiverDisplayID: receiverDisplayID,
 		Container:         strings.TrimSpace(req.Container),
 		Headers:           req.Headers,
@@ -1628,6 +1697,32 @@ func prepareCastStart(req castStartRequest, fallbackSource string) (preparedCast
 		Volume:            req.Volume,
 		Speed:             req.Speed,
 	}, nil
+}
+
+func sanitizeAudioDeviceID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	if len(value) > 512 || strings.ContainsAny(value, "\r\n\x00") {
+		return ""
+	}
+	return value
+}
+
+func (a *App) describeAudioDevice(deviceID string) string {
+	deviceID = sanitizeAudioDeviceID(deviceID)
+	if deviceID == "" {
+		return "系统默认"
+	}
+	a.audioRoutingMu.Lock()
+	defer a.audioRoutingMu.Unlock()
+	for _, device := range a.audioRouting.Devices {
+		if device.ID == deviceID {
+			return firstNonEmpty(strings.TrimSpace(device.Name), "指定扬声器")
+		}
+	}
+	return "指定扬声器"
 }
 
 func castTitleFromURL(parsed *url.URL) string {

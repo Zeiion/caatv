@@ -88,6 +88,68 @@ type MediaSessionVolumeExecutor interface {
 	ControlMediaSessionVolume(ctx context.Context, sessionID, action string, value float64) error
 }
 
+// AudioDeviceInfo describes a Windows render endpoint that can receive audio.
+// ID is the stable MMDevice endpoint ID used by Windows; MPVDevice is the
+// corresponding mpv --audio-device value when one can be derived.
+type AudioDeviceInfo struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	MPVDevice      string `json:"mpvDevice,omitempty"`
+	Default        bool   `json:"default,omitempty"`
+	Communications bool   `json:"communications,omitempty"`
+}
+
+// AudioApplicationInfo represents an active Windows audio session. Windows
+// persists output routing by process, so ProcessID is the routing target while
+// DeviceID identifies the endpoint currently carrying the session.
+type AudioApplicationInfo struct {
+	ProcessID     uint32  `json:"processId"`
+	ProcessName   string  `json:"processName"`
+	DisplayName   string  `json:"displayName,omitempty"`
+	DeviceID      string  `json:"deviceId,omitempty"`
+	DeviceName    string  `json:"deviceName,omitempty"`
+	RouteDeviceID string  `json:"routeDeviceId,omitempty"`
+	Volume        float64 `json:"volume"`
+	Muted         bool    `json:"muted,omitempty"`
+}
+
+type AudioRoutingSnapshot struct {
+	Available    bool                   `json:"available"`
+	Policy       string                 `json:"policy,omitempty"`
+	Devices      []AudioDeviceInfo      `json:"devices"`
+	Applications []AudioApplicationInfo `json:"applications"`
+	Status       string                 `json:"status"`
+}
+
+// AudioRoutingExecutor is optional because per-application output routing is a
+// Windows capability. RouteAudioApplication accepts an empty device ID to
+// restore the application's system-default output.
+type AudioRoutingExecutor interface {
+	AudioRouting(ctx context.Context) (AudioRoutingSnapshot, error)
+	RouteAudioApplication(ctx context.Context, processID uint32, deviceID string) error
+}
+
+// RunningApplicationInfo describes a user-facing Windows application with at
+// least one visible top-level window. Background services are deliberately not
+// exposed as task-manager targets.
+type RunningApplicationInfo struct {
+	ProcessID       uint32   `json:"processId"`
+	ProcessName     string   `json:"processName"`
+	Title           string   `json:"title"`
+	WindowTitles    []string `json:"windowTitles,omitempty"`
+	WindowCount     int      `json:"windowCount"`
+	Protected       bool     `json:"protected,omitempty"`
+	ProtectedReason string   `json:"protectedReason,omitempty"`
+}
+
+// ApplicationManagerExecutor is optional because application enumeration and
+// WM_CLOSE / TerminateProcess are Windows capabilities. expectedProcessName is
+// checked immediately before the action to reduce PID-reuse risk.
+type ApplicationManagerExecutor interface {
+	RunningApplications(ctx context.Context) ([]RunningApplicationInfo, error)
+	ControlApplication(ctx context.Context, processID uint32, expectedProcessName, action string) error
+}
+
 type ForegroundWindowInfo struct {
 	Title        string `json:"title"`
 	Process      string `json:"process,omitempty"`

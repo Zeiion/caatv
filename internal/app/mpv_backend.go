@@ -28,11 +28,12 @@ type MPVStatus struct {
 }
 
 type mpvPlayOptions struct {
-	URL       string
-	StartTime float64
-	Volume    *float64
-	Speed     *float64
-	Headers   map[string]string
+	URL           string
+	StartTime     float64
+	Volume        *float64
+	Speed         *float64
+	Headers       map[string]string
+	AudioDeviceID string
 }
 
 type mpvBackend struct {
@@ -190,6 +191,9 @@ func mpvArguments(ipcPath string, options mpvPlayOptions) []string {
 	if options.Speed != nil && *options.Speed > 0 {
 		args = append(args, "--speed="+strconv.FormatFloat(*options.Speed, 'f', 3, 64))
 	}
+	if audioDevice := mpvAudioDeviceName(options.AudioDeviceID); audioDevice != "" {
+		args = append(args, "--audio-device="+audioDevice)
+	}
 	if len(options.Headers) > 0 {
 		keys := make([]string, 0, len(options.Headers))
 		for key := range options.Headers {
@@ -209,6 +213,36 @@ func mpvArguments(ipcPath string, options mpvPlayOptions) []string {
 		}
 	}
 	return append(args, "--", options.URL)
+}
+
+func mpvAudioDeviceName(endpointID string) string {
+	endpointID = sanitizeAudioDeviceID(endpointID)
+	open := strings.LastIndex(endpointID, "{")
+	if open < 0 || !strings.HasSuffix(endpointID, "}") {
+		return ""
+	}
+	guid := endpointID[open:]
+	if len(guid) != 38 {
+		return ""
+	}
+	for index, char := range guid {
+		if index == 0 {
+			if char != '{' {
+				return ""
+			}
+			continue
+		}
+		if index == len(guid)-1 {
+			if char != '}' {
+				return ""
+			}
+			continue
+		}
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') && (char < 'A' || char > 'F') && char != '-' {
+			return ""
+		}
+	}
+	return "wasapi/" + strings.ToLower(guid)
 }
 
 func (m *mpvBackend) connectAndMonitor(cmd *exec.Cmd, sessionID, ipcPath string) {
@@ -386,6 +420,18 @@ func (m *mpvBackend) Control(action string, value float64) bool {
 		return false
 	}
 	_, err := m.request(command)
+	return err == nil
+}
+
+func (m *mpvBackend) ControlAudioDevice(endpointID string) bool {
+	device := "auto"
+	if strings.TrimSpace(endpointID) != "" {
+		device = mpvAudioDeviceName(endpointID)
+		if device == "" {
+			return false
+		}
+	}
+	_, err := m.request([]any{"set_property", "audio-device", device})
 	return err == nil
 }
 

@@ -350,6 +350,7 @@ func (a *App) updateCastFromBrowserSource(source BrowserSource) (CastStatus, boo
 			Title:             next.Title,
 			Source:            next.Source,
 			Mode:              next.Mode,
+			AudioDeviceID:     next.AudioDeviceID,
 			ReceiverDisplayID: next.ReceiverDisplayID,
 		}, time.Now(), true)
 		a.logEvent("投屏自动下一条：%s -> %s", previousTitle, a.castSession.Title)

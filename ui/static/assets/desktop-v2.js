@@ -109,8 +109,26 @@
     return id.split(/[.!]/).filter(Boolean).pop() || "媒体应用";
   }
 
+  function audioApplicationLabel(application = {}) {
+    const process = String(application.processName || "").trim();
+    const key = process.toLowerCase().replace(/\.exe$/, "");
+    const known = { chrome: "Chrome", msedge: "Edge", firefox: "Firefox", playbridge_desktop: "PlayBridge", spotify: "Spotify", steam: "Steam", vlc: "VLC" };
+    if (known[key]) return known[key];
+    const display = String(application.displayName || "").trim();
+    if (display && !/^(package:|@\{|\{)/i.test(display)) return display;
+    return process || `进程 ${application.processId}`;
+  }
+
   function volumePercent(value) {
     return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+  }
+
+  function desktopAudioDevices() {
+    return state.data?.audioRouting?.devices || [];
+  }
+
+  function desktopAudioOptionsHTML(selected = "") {
+    return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${desktopAudioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
   }
 
   function desktopSourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
@@ -192,11 +210,11 @@
     if (!state.data) return;
     const renderKey = JSON.stringify([
       state.view,
-      state.view === "playing" ? state.data.cast : null,
+      state.view === "playing" ? [state.data.cast, state.data.audioRouting?.devices] : null,
       state.data.castQueue,
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
-      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
+      state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.displays] : null,
       state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
     ]);
     if (renderKey === state.renderKey) return;
@@ -223,6 +241,8 @@
       ${foregroundVideoHTML()}
       ${browserSourcesHTML()}
       ${mediaSessionsHTML()}
+      ${audioRoutingHTML()}
+      ${applicationsHTML()}
       ${profiles.length ? `<section class="section"><div class="section-heading"><div><h2>电视模式</h2><p>一键启动并进入全屏</p></div></div><div class="cards">${profiles.slice(0, 6).map((item) => `<button class="card" data-host-action="tv" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">▶</span><h3>${escapeHTML(item.name)}</h3><p>全屏启动</p></button>`).join("")}</div></section>` : ""}
       ${!profiles.length && launchers.length ? `<section class="section"><div class="section-heading"><div><h2>快速打开</h2><p>从电脑继续</p></div></div><div class="cards">${launchers.slice(0, 5).map((item) => `<button class="card" data-host-action="launcher" data-target-id="${escapeHTML(item.id)}"><span class="card-icon">↗</span><h3>${escapeHTML(item.name)}</h3><p>${escapeHTML(item.description || item.category || "启动器")}</p></button>`).join("")}</div></section>` : ""}`;
   }
@@ -259,6 +279,61 @@
     }).join("")}</div></section>`;
   }
 
+  function audioRoutingHTML() {
+    const routing = state.data?.audioRouting || {};
+    const applications = routing.applications || [];
+    if (desktopAudioDevices().length <= 1) return "";
+    const content = applications.length ? applications.map((application) => {
+      const label = audioApplicationLabel(application);
+      const selected = application.routeDeviceId || "";
+      return `<article class="desktop-audio-route-row"><span class="desktop-session-app">${escapeHTML(label.slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(label)}</strong><small>当前从 ${escapeHTML(application.deviceName || "系统默认")} 播放 · ${volumePercent(application.volume)}%${application.muted ? " · 静音" : ""}</small></span><label><span>声音去向</span><select data-desktop-audio-route data-process-id="${Number(application.processId) || 0}" data-current-device-id="${escapeHTML(selected)}">${desktopAudioOptionsHTML(selected)}</select></label></article>`;
+    }).join("") : `<div class="empty">打开一个正在播放声音的应用后，可在这里选择它的扬声器。</div>`;
+    return `<section class="section"><div class="section-heading"><div><h2>应用声音</h2><p>${escapeHTML(routing.status || "给不同应用分配不同扬声器")}</p></div></div><div class="desktop-session-list">${content}</div></section>`;
+  }
+
+  function applicationsHTML() {
+    const applications = state.data?.runningApplications || [];
+    const error = state.data?.applicationError || "";
+    const content = applications.length ? applications.map((application) => {
+      const process = String(application.processName || "应用");
+      const title = String(application.title || process);
+      const meta = application.protectedReason || `${process} · PID ${Number(application.processId) || 0}${Number(application.windowCount) > 1 ? ` · ${Number(application.windowCount)} 个窗口` : ""}`;
+      const actions = application.protected
+        ? `<span class="desktop-task-protected">已保护</span>`
+        : `<span class="desktop-task-actions"><button data-desktop-application-action="close" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">关闭</button><button class="force" data-desktop-application-action="force_kill" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">强制结束</button></span>`;
+      return `<article class="desktop-task-row ${application.protected ? "protected" : ""}"><span class="desktop-session-app">${escapeHTML(title.slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(title)}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
+    }).join("") : `<div class="empty">${escapeHTML(error || "当前没有可管理的窗口应用")}</div>`;
+    return `<section class="section"><div class="section-heading"><div><h2>应用管理</h2><p>${escapeHTML(error || `${applications.length} 个窗口应用 · 优先正常关闭`)}</p></div></div><div class="desktop-task-list">${content}</div><p class="desktop-task-warning">强制结束可能丢失未保存内容，仅在普通关闭无响应时使用。</p></section>`;
+  }
+
+  async function controlDesktopApplication(button) {
+    const action = button.dataset.desktopApplicationAction;
+    const title = button.dataset.applicationTitle || button.dataset.processName || "这个应用";
+    const force = action === "force_kill";
+    const message = force
+      ? `强制结束“${title}”？\n\n未保存内容会丢失，仅在普通关闭无响应时使用。`
+      : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
+    if (!window.confirm(message)) return;
+    const controls = button.closest(".desktop-task-row")?.querySelectorAll("button") || [button];
+    controls.forEach((control) => { control.disabled = true; });
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({
+        type: "application",
+        action,
+        targetId: button.dataset.processId || "",
+        text: button.dataset.processName || "",
+        confirm: true,
+      }) });
+      toast(force ? "应用已强制结束" : "已请求应用正常关闭");
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+    }
+  }
+
   function browserSourcesHTML() {
     const sources = freshBrowserSources();
     if (!sources.length || (sources.length === 1 && foregroundVideoInfo())) return "";
@@ -280,12 +355,15 @@
     const duration = Number(cast.durationSeconds) || 0;
     const progress = duration ? Math.min(100, position / duration * 100) : 0;
     const paused = cast.status === "paused";
+    const canRouteCastAudio = desktopAudioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
+    const audioSelector = canRouteCastAudio ? `<label class="desktop-cast-output"><span>声音去向</span><select data-desktop-cast-audio data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${desktopAudioOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
     return `
       <div class="playing-layout">
         <article class="now-card">
           <div class="playing-source"><span></span>${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2>${escapeHTML(cast.title || "未命名内容")}</h2>
           <div class="playing-meta">${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
+          ${audioSelector}
           <div class="progress"><span style="width:${progress}%"></span></div>
           <div class="time-row"><span>${time(position)}</span><span>${duration ? time(duration) : "直播 / 未知"}</span></div>
           <div class="transport">
@@ -426,6 +504,8 @@
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
     if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId);
+    const applicationButton = event.target.closest("[data-desktop-application-action]");
+    if (applicationButton) return controlDesktopApplication(applicationButton);
     const deleteRuleButton = event.target.closest("[data-desktop-playback-rule-delete]");
     if (deleteRuleButton) return deleteDesktopPlaybackRule(deleteRuleButton.dataset.desktopPlaybackRuleDelete);
     const castButton = event.target.closest("[data-cast-control]");
@@ -456,7 +536,40 @@
     if (output) output.textContent = `${slider.value}%`;
   });
 
-  document.addEventListener("change", (event) => {
+  document.addEventListener("change", async (event) => {
+    const castAudio = event.target.closest?.("[data-desktop-cast-audio]");
+    if (castAudio) {
+      const previous = castAudio.dataset.currentDeviceId || "";
+      castAudio.disabled = true;
+      try {
+        await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_audio_device", targetId: castAudio.value }) });
+        await refresh({ quiet: true });
+        toast("声音去向已切换");
+      } catch (error) {
+        castAudio.value = previous;
+        toast(error.message);
+      } finally {
+        castAudio.disabled = false;
+      }
+      return;
+    }
+    const route = event.target.closest?.("[data-desktop-audio-route]");
+    if (route) {
+      const previous = route.dataset.currentDeviceId || "";
+      route.disabled = true;
+      try {
+        await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "audio_route", targetId: route.dataset.processId || "", text: route.value }) });
+        await new Promise((resolve) => window.setTimeout(resolve, 900));
+        await refresh({ quiet: true });
+        toast("应用声音去向已更新");
+      } catch (error) {
+        route.value = previous;
+        toast(error.message);
+      } finally {
+        route.disabled = false;
+      }
+      return;
+    }
     const slider = event.target.closest?.("[data-desktop-source-volume]");
     if (!slider) return;
     const session = slider.dataset.desktopSourceVolume === "media_session";

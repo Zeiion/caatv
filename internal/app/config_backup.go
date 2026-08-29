@@ -416,6 +416,7 @@ func sanitizeConfigCastFavorite(item store.CastFavoriteItem) (store.CastFavorite
 	item.Title = trimRunes(item.Title, 80)
 	item.Source = trimRunes(item.Source, 64)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.AudioDeviceID = sanitizeAudioDeviceID(item.AudioDeviceID)
 	item.ReceiverDisplayID = sanitizeCastTargetID(item.ReceiverDisplayID)
 	return item, nil
 }
@@ -432,6 +433,7 @@ func sanitizeConfigCastHistory(item store.CastHistoryItem) (store.CastHistoryIte
 	item.Title = trimRunes(item.Title, 80)
 	item.Source = trimRunes(item.Source, 64)
 	item.Mode = strings.TrimSpace(item.Mode)
+	item.AudioDeviceID = sanitizeAudioDeviceID(item.AudioDeviceID)
 	item.ReceiverDisplayID = sanitizeCastTargetID(item.ReceiverDisplayID)
 	if item.Count <= 0 {
 		item.Count = 1

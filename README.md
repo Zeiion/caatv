@@ -58,6 +58,10 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 桌面 Host Console：二维码、地址、配对设备管理、在线控制状态、局域网发现、最近事件、真机自检、可复制诊断报告，并支持 Host 配置备份 / 导入
 - 桌面接收页：`/desktop`，展示待机接收、动态 Now Playing、待播 / 收藏 / 历史、手机配对和核心接收状态；高级操作统一链接到 Host Console
 - Windows 系统媒体会话：手机、Desktop 和 Host Console 可同时发现并区分浏览器、PlayBridge、Spotify 等后台播放来源，按来源独立播放 / 暂停、上一首、下一首、跳转、调节应用音量和静音；Bilibili 等网站继续保留页面级快进、弹幕、选集与播放器全屏
+- Windows 应用声音去向：手机、Desktop 和 Host Console 可查看音频当前实际从哪个扬声器播放，并把 Chrome、PlayBridge、Steam 等应用固定到指定输出或恢复为跟随系统默认；直链 / 本地媒体还可在投屏前选择 mpv 扬声器并在播放中切换
+- 统一“当前播放”：Bilibili / 抖音等前台视频可直接快退、快进和全屏，浏览器助手在线时升级为按标签页的精确控制；手机经 DLNA、FCast、哔哩必连或 CAATV Cast 投来的内容则通过接收端播放会话控制，不依赖浏览器前台
+- 安全应用管理：三端只列出有可见窗口的用户应用，优先发送 `WM_CLOSE` 保留应用自己的保存提示；强制结束需要再次确认、重新校验 PID 与进程名，并保护 CAATV、Explorer 和系统关键进程
+- 手表小屏遥控：约 451×500px 以下自动进入“鼠标 / 控制器 / 其他”三页紧凑模式，支持分页点和左右滑动，手机尺寸仍保持标准 Remote
 - Tauri 桌面壳：`desktop/tauri-shell`，内置 sidecar、系统托盘、隐藏到托盘和 Windows 开机自启开关
 
 ## 项目结构

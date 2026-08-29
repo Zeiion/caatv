@@ -7,7 +7,7 @@
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/remote-v2.css?v=48">
+  <link rel="stylesheet" href="/assets/remote-v2.css?v=53">
 </head>
 <body>
   <div id="app" class="app">
@@ -35,6 +35,21 @@
     </main>
 
     <section id="remoteScreen" class="remote-shell hidden">
+      <section id="watchRemote" class="watch-remote" aria-label="手表遥控器">
+        <header id="watchSwipeHeader" class="watch-header">
+          <span class="watch-title"><span id="watchConnectionDot" class="status-dot"></span><strong id="watchModeTitle">鼠标</strong></span>
+          <button id="watchRefreshButton" class="watch-icon-button" type="button" aria-label="刷新状态">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg>
+          </button>
+        </header>
+        <main id="watchStage" class="watch-stage"></main>
+        <nav id="watchModeNav" class="watch-mode-nav" aria-label="手表功能；可左右滑动切换">
+          <button class="active" type="button" data-watch-mode="mouse" aria-label="鼠标"><span></span></button>
+          <button type="button" data-watch-mode="controller" aria-label="控制器"><span></span></button>
+          <button type="button" data-watch-mode="other" aria-label="其他"><span></span></button>
+        </nav>
+      </section>
+
       <header class="receiver-bar">
         <button id="receiverButton" class="receiver-chip" type="button" data-tab-target="more">
           <span id="connectionDot" class="status-dot"></span>
@@ -68,6 +83,7 @@
           <form id="castForm" class="cast-composer surface">
             <label>视频或直播链接<textarea id="castUrl" rows="3" placeholder="粘贴 Bilibili、抖音、HLS、MP4 等链接"></textarea></label>
             <label>标题（可选）<input id="castTitle" placeholder="会显示在正在播放中"></label>
+            <label id="castAudioField" class="hidden">播放扬声器<select id="castAudioDevice"><option value="">系统默认</option></select><small class="field-help">仅影响这条内容；指定设备由 mpv 播放。</small></label>
             <label id="castDisplayField" class="hidden">接收显示器<select id="castDisplay"></select></label>
             <div class="two-actions">
               <button class="primary" type="submit">立即播放</button>
@@ -97,6 +113,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
-  <script src="/assets/remote-v2.js?v=48" defer></script>
+  <script src="/assets/remote-v2.js?v=53" defer></script>
 </body>
 </html>

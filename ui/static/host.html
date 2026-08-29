@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/app.css?v=48">
+  <link rel="stylesheet" href="/assets/app.css?v=52">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -197,6 +197,27 @@
         <div id="hostMediaSessionList" class="stack-list"></div>
       </section>
 
+      <section id="hostAudioRoutingPanel" class="host-panel" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>应用声音</h3>
+            <p id="hostAudioRoutingStatus" class="subline">检测扬声器与活动音频应用</p>
+          </div>
+        </div>
+        <div id="hostAudioRoutingList" class="stack-list"></div>
+      </section>
+
+      <section id="hostApplicationPanel" class="host-panel">
+        <div class="panel-header">
+          <div>
+            <h3>应用管理</h3>
+            <p id="hostApplicationStatus" class="subline">检测有可见窗口的电脑应用</p>
+          </div>
+        </div>
+        <div id="hostApplicationList" class="stack-list"></div>
+        <p class="inline-note">优先正常关闭；强制结束可能丢失未保存内容。系统关键进程与 CAATV 自身不可结束。</p>
+      </section>
+
       <section class="host-panel">
         <div class="panel-header">
           <div>
@@ -280,6 +301,6 @@
       </section>
     </section>
   </main>
-  <script defer src="/assets/host.js?v=48"></script>
+  <script defer src="/assets/host.js?v=52"></script>
 </body>
 </html>

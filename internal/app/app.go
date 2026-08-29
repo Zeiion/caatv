@@ -70,6 +70,16 @@ type App struct {
 	mediaSessionError     string
 	mediaSessionsUpdated  time.Time
 	mediaSessionsFetching bool
+	audioRoutingMu        sync.Mutex
+	audioRouting          control.AudioRoutingSnapshot
+	audioRoutingError     string
+	audioRoutingUpdated   time.Time
+	audioRoutingFetching  bool
+	applicationMu         sync.Mutex
+	runningApplications   []control.RunningApplicationInfo
+	applicationError      string
+	applicationsUpdated   time.Time
+	applicationsFetching  bool
 
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
@@ -158,91 +168,99 @@ type CurrentPlaybackInfo struct {
 }
 
 type bootstrapResponse struct {
-	HostID            string                       `json:"hostId"`
-	DeviceName        string                       `json:"deviceName"`
-	Executor          string                       `json:"executor"`
-	Platform          string                       `json:"platform"`
-	PairCode          string                       `json:"pairCode"`
-	PairURL           string                       `json:"pairURL"`
-	PrimaryURL        string                       `json:"primaryURL"`
-	URLs              []string                     `json:"urls"`
-	Paired            bool                         `json:"paired"`
-	DeviceLabel       string                       `json:"deviceLabel,omitempty"`
-	CanControl        bool                         `json:"canControl"`
-	ControllerLabel   string                       `json:"controllerLabel,omitempty"`
-	ControlTakeover   *ControlTakeoverInfo         `json:"controlTakeover,omitempty"`
-	TrustedLAN        bool                         `json:"trustedLAN"`
-	RequiresPairCode  bool                         `json:"requiresPairCode"`
-	Launchers         []store.Launcher             `json:"launchers"`
-	TVProfiles        []store.TVProfile            `json:"tvProfiles"`
-	Macros            []store.Macro                `json:"macros"`
-	WakeTargets       []store.WakeTarget           `json:"wakeTargets"`
-	WakeAdapters      []WakeAdapter                `json:"wakeAdapters"`
-	Files             []SharedFile                 `json:"files"`
-	Displays          []control.DisplayInfo        `json:"displays"`
-	DisplayError      string                       `json:"displayError,omitempty"`
-	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
-	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
-	MediaSessions     []control.MediaSessionInfo   `json:"mediaSessions,omitempty"`
-	MediaSessionError string                       `json:"mediaSessionError,omitempty"`
-	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
-	ForegroundError   string                       `json:"foregroundError,omitempty"`
-	NoopDescription   string                       `json:"noopDescription,omitempty"`
-	HostConsoleURL    string                       `json:"hostConsoleURL"`
-	SupportsHaptics   bool                         `json:"supportsHaptics"`
-	DefaultTouchMode  string                       `json:"defaultTouchMode"`
-	ScheduledShutdown ScheduledShutdownInfo        `json:"scheduledShutdown"`
-	Cast              CastStatus                   `json:"cast"`
-	CastQueue         CastQueueResponse            `json:"castQueue"`
-	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
-	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
-	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
-	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
-	PlaybackRules     []store.PlaybackRule         `json:"playbackRules,omitempty"`
-	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
-	Discovery         DiscoveryInfo                `json:"discovery"`
+	HostID              string                           `json:"hostId"`
+	DeviceName          string                           `json:"deviceName"`
+	Executor            string                           `json:"executor"`
+	Platform            string                           `json:"platform"`
+	PairCode            string                           `json:"pairCode"`
+	PairURL             string                           `json:"pairURL"`
+	PrimaryURL          string                           `json:"primaryURL"`
+	URLs                []string                         `json:"urls"`
+	Paired              bool                             `json:"paired"`
+	DeviceLabel         string                           `json:"deviceLabel,omitempty"`
+	CanControl          bool                             `json:"canControl"`
+	ControllerLabel     string                           `json:"controllerLabel,omitempty"`
+	ControlTakeover     *ControlTakeoverInfo             `json:"controlTakeover,omitempty"`
+	TrustedLAN          bool                             `json:"trustedLAN"`
+	RequiresPairCode    bool                             `json:"requiresPairCode"`
+	Launchers           []store.Launcher                 `json:"launchers"`
+	TVProfiles          []store.TVProfile                `json:"tvProfiles"`
+	Macros              []store.Macro                    `json:"macros"`
+	WakeTargets         []store.WakeTarget               `json:"wakeTargets"`
+	WakeAdapters        []WakeAdapter                    `json:"wakeAdapters"`
+	Files               []SharedFile                     `json:"files"`
+	Displays            []control.DisplayInfo            `json:"displays"`
+	DisplayError        string                           `json:"displayError,omitempty"`
+	ForegroundWindow    control.ForegroundWindowInfo     `json:"foregroundWindow,omitempty"`
+	CurrentPlayback     *CurrentPlaybackInfo             `json:"currentPlayback,omitempty"`
+	MediaSessions       []control.MediaSessionInfo       `json:"mediaSessions,omitempty"`
+	MediaSessionError   string                           `json:"mediaSessionError,omitempty"`
+	AudioRouting        control.AudioRoutingSnapshot     `json:"audioRouting"`
+	AudioRoutingError   string                           `json:"audioRoutingError,omitempty"`
+	RunningApplications []control.RunningApplicationInfo `json:"runningApplications"`
+	ApplicationError    string                           `json:"applicationError,omitempty"`
+	SceneSuggestion     *SceneSuggestion                 `json:"sceneSuggestion,omitempty"`
+	ForegroundError     string                           `json:"foregroundError,omitempty"`
+	NoopDescription     string                           `json:"noopDescription,omitempty"`
+	HostConsoleURL      string                           `json:"hostConsoleURL"`
+	SupportsHaptics     bool                             `json:"supportsHaptics"`
+	DefaultTouchMode    string                           `json:"defaultTouchMode"`
+	ScheduledShutdown   ScheduledShutdownInfo            `json:"scheduledShutdown"`
+	Cast                CastStatus                       `json:"cast"`
+	CastQueue           CastQueueResponse                `json:"castQueue"`
+	CastHistory         []store.CastHistoryItem          `json:"castHistory"`
+	CastFavorites       []store.CastFavoriteItem         `json:"castFavorites"`
+	BrowserSource       *BrowserSource                   `json:"browserSource,omitempty"`
+	BrowserSources      []BrowserSource                  `json:"browserSources,omitempty"`
+	PlaybackRules       []store.PlaybackRule             `json:"playbackRules,omitempty"`
+	CastCompatibility   CastCompatibilityInfo            `json:"castCompatibility"`
+	Discovery           DiscoveryInfo                    `json:"discovery"`
 }
 
 type hostResponse struct {
-	HostID            string                       `json:"hostId"`
-	DeviceName        string                       `json:"deviceName"`
-	Executor          string                       `json:"executor"`
-	Platform          string                       `json:"platform"`
-	PairCode          string                       `json:"pairCode"`
-	PairURL           string                       `json:"pairURL"`
-	QRCodeURL         string                       `json:"qrCodeURL"`
-	PrimaryURL        string                       `json:"primaryURL"`
-	URLs              []string                     `json:"urls"`
-	ActiveController  string                       `json:"activeController,omitempty"`
-	ControlTakeover   *ControlTakeoverInfo         `json:"controlTakeover,omitempty"`
-	TrustedLAN        bool                         `json:"trustedLAN"`
-	RequiresPairCode  bool                         `json:"requiresPairCode"`
-	PairedDevices     []store.PairedDevice         `json:"pairedDevices"`
-	Launchers         []store.Launcher             `json:"launchers"`
-	TVProfiles        []store.TVProfile            `json:"tvProfiles"`
-	Macros            []store.Macro                `json:"macros"`
-	WakeTargets       []store.WakeTarget           `json:"wakeTargets"`
-	WakeAdapters      []WakeAdapter                `json:"wakeAdapters"`
-	Files             []SharedFile                 `json:"files"`
-	Displays          []control.DisplayInfo        `json:"displays"`
-	DisplayError      string                       `json:"displayError,omitempty"`
-	ForegroundWindow  control.ForegroundWindowInfo `json:"foregroundWindow,omitempty"`
-	CurrentPlayback   *CurrentPlaybackInfo         `json:"currentPlayback,omitempty"`
-	MediaSessions     []control.MediaSessionInfo   `json:"mediaSessions,omitempty"`
-	MediaSessionError string                       `json:"mediaSessionError,omitempty"`
-	SceneSuggestion   *SceneSuggestion             `json:"sceneSuggestion,omitempty"`
-	ForegroundError   string                       `json:"foregroundError,omitempty"`
-	Events            []Event                      `json:"events"`
-	ScheduledShutdown ScheduledShutdownInfo        `json:"scheduledShutdown"`
-	Cast              CastStatus                   `json:"cast"`
-	CastQueue         CastQueueResponse            `json:"castQueue"`
-	CastHistory       []store.CastHistoryItem      `json:"castHistory"`
-	CastFavorites     []store.CastFavoriteItem     `json:"castFavorites"`
-	BrowserSource     *BrowserSource               `json:"browserSource,omitempty"`
-	BrowserSources    []BrowserSource              `json:"browserSources,omitempty"`
-	PlaybackRules     []store.PlaybackRule         `json:"playbackRules,omitempty"`
-	CastCompatibility CastCompatibilityInfo        `json:"castCompatibility"`
-	Discovery         DiscoveryInfo                `json:"discovery"`
+	HostID              string                           `json:"hostId"`
+	DeviceName          string                           `json:"deviceName"`
+	Executor            string                           `json:"executor"`
+	Platform            string                           `json:"platform"`
+	PairCode            string                           `json:"pairCode"`
+	PairURL             string                           `json:"pairURL"`
+	QRCodeURL           string                           `json:"qrCodeURL"`
+	PrimaryURL          string                           `json:"primaryURL"`
+	URLs                []string                         `json:"urls"`
+	ActiveController    string                           `json:"activeController,omitempty"`
+	ControlTakeover     *ControlTakeoverInfo             `json:"controlTakeover,omitempty"`
+	TrustedLAN          bool                             `json:"trustedLAN"`
+	RequiresPairCode    bool                             `json:"requiresPairCode"`
+	PairedDevices       []store.PairedDevice             `json:"pairedDevices"`
+	Launchers           []store.Launcher                 `json:"launchers"`
+	TVProfiles          []store.TVProfile                `json:"tvProfiles"`
+	Macros              []store.Macro                    `json:"macros"`
+	WakeTargets         []store.WakeTarget               `json:"wakeTargets"`
+	WakeAdapters        []WakeAdapter                    `json:"wakeAdapters"`
+	Files               []SharedFile                     `json:"files"`
+	Displays            []control.DisplayInfo            `json:"displays"`
+	DisplayError        string                           `json:"displayError,omitempty"`
+	ForegroundWindow    control.ForegroundWindowInfo     `json:"foregroundWindow,omitempty"`
+	CurrentPlayback     *CurrentPlaybackInfo             `json:"currentPlayback,omitempty"`
+	MediaSessions       []control.MediaSessionInfo       `json:"mediaSessions,omitempty"`
+	MediaSessionError   string                           `json:"mediaSessionError,omitempty"`
+	AudioRouting        control.AudioRoutingSnapshot     `json:"audioRouting"`
+	AudioRoutingError   string                           `json:"audioRoutingError,omitempty"`
+	RunningApplications []control.RunningApplicationInfo `json:"runningApplications"`
+	ApplicationError    string                           `json:"applicationError,omitempty"`
+	SceneSuggestion     *SceneSuggestion                 `json:"sceneSuggestion,omitempty"`
+	ForegroundError     string                           `json:"foregroundError,omitempty"`
+	Events              []Event                          `json:"events"`
+	ScheduledShutdown   ScheduledShutdownInfo            `json:"scheduledShutdown"`
+	Cast                CastStatus                       `json:"cast"`
+	CastQueue           CastQueueResponse                `json:"castQueue"`
+	CastHistory         []store.CastHistoryItem          `json:"castHistory"`
+	CastFavorites       []store.CastFavoriteItem         `json:"castFavorites"`
+	BrowserSource       *BrowserSource                   `json:"browserSource,omitempty"`
+	BrowserSources      []BrowserSource                  `json:"browserSources,omitempty"`
+	PlaybackRules       []store.PlaybackRule             `json:"playbackRules,omitempty"`
+	CastCompatibility   CastCompatibilityInfo            `json:"castCompatibility"`
+	Discovery           DiscoveryInfo                    `json:"discovery"`
 }
 
 type CastCompatibilityInfo struct {
@@ -589,6 +607,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/action", a.handleAction)
+	mux.HandleFunc("/api/audio/routing", a.handleAudioRouting)
+	mux.HandleFunc("/api/applications", a.handleApplications)
 	mux.HandleFunc("/api/cast/status", a.handleCastStatus)
 	mux.HandleFunc("/api/cast/probe", a.handleCastProbe)
 	mux.HandleFunc("/api/cast/start", a.handleCastStart)
@@ -822,6 +842,8 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := control.ForegroundWindowInfo{}, (*SceneSuggestion)(nil), ""
 	mediaSessions, mediaSessionError := []control.MediaSessionInfo(nil), ""
+	audioRouting, audioRoutingError := control.AudioRoutingSnapshot{Devices: []control.AudioDeviceInfo{}, Applications: []control.AudioApplicationInfo{}, Status: "当前平台不支持应用音频路由"}, ""
+	runningApplications, applicationError := []control.RunningApplicationInfo{}, ""
 	wakeTargets := []store.WakeTarget{}
 	wakeAdapters := []WakeAdapter{}
 	files := []SharedFile{}
@@ -831,50 +853,56 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		files = a.listSharedFiles()
 		foreground, sceneSuggestion, foregroundError = a.foregroundSnapshot(r.Context())
 		mediaSessions, mediaSessionError = a.mediaSessionsSnapshot(r.Context())
+		audioRouting, audioRoutingError = a.audioRoutingSnapshot(r.Context())
+		runningApplications, applicationError = a.runningApplicationsSnapshot(r.Context())
 	}
 
 	resp := bootstrapResponse{
-		HostID:            a.mdnsID,
-		DeviceName:        a.deviceName,
-		Executor:          a.executor.Name(),
-		Platform:          runtime.GOOS,
-		PairCode:          a.pairCodeValue(),
-		PairURL:           a.pairURL(),
-		PrimaryURL:        a.primaryURL,
-		URLs:              a.ListenURLs(),
-		Paired:            paired,
-		CanControl:        canControl,
-		ControllerLabel:   controllerLabel,
-		ControlTakeover:   a.currentTakeoverInfo(),
-		TrustedLAN:        trustedLAN,
-		RequiresPairCode:  requiresPairCode,
-		Launchers:         a.store.Launchers(),
-		TVProfiles:        a.store.TVProfiles(),
-		Macros:            a.macrosSnapshot(),
-		WakeTargets:       wakeTargets,
-		WakeAdapters:      wakeAdapters,
-		Files:             files,
-		Displays:          displays,
-		DisplayError:      displayError,
-		ForegroundWindow:  foreground,
-		CurrentPlayback:   a.currentPlaybackSnapshot(),
-		MediaSessions:     mediaSessions,
-		MediaSessionError: mediaSessionError,
-		SceneSuggestion:   sceneSuggestion,
-		ForegroundError:   foregroundError,
-		HostConsoleURL:    a.primaryURL + "/host",
-		SupportsHaptics:   true,
-		DefaultTouchMode:  "button",
-		ScheduledShutdown: a.currentScheduledShutdown(),
-		Cast:              a.currentCastStatus(),
-		CastQueue:         a.currentCastQueue(),
-		CastHistory:       a.store.CastHistory(),
-		CastFavorites:     a.store.CastFavorites(),
-		BrowserSource:     a.currentBrowserSource(),
-		BrowserSources:    a.currentBrowserSources(),
-		PlaybackRules:     a.store.PlaybackRules(),
-		CastCompatibility: a.currentCastCompatibility(),
-		Discovery:         a.currentDiscovery(),
+		HostID:              a.mdnsID,
+		DeviceName:          a.deviceName,
+		Executor:            a.executor.Name(),
+		Platform:            runtime.GOOS,
+		PairCode:            a.pairCodeValue(),
+		PairURL:             a.pairURL(),
+		PrimaryURL:          a.primaryURL,
+		URLs:                a.ListenURLs(),
+		Paired:              paired,
+		CanControl:          canControl,
+		ControllerLabel:     controllerLabel,
+		ControlTakeover:     a.currentTakeoverInfo(),
+		TrustedLAN:          trustedLAN,
+		RequiresPairCode:    requiresPairCode,
+		Launchers:           a.store.Launchers(),
+		TVProfiles:          a.store.TVProfiles(),
+		Macros:              a.macrosSnapshot(),
+		WakeTargets:         wakeTargets,
+		WakeAdapters:        wakeAdapters,
+		Files:               files,
+		Displays:            displays,
+		DisplayError:        displayError,
+		ForegroundWindow:    foreground,
+		CurrentPlayback:     a.currentPlaybackSnapshot(),
+		MediaSessions:       mediaSessions,
+		MediaSessionError:   mediaSessionError,
+		AudioRouting:        audioRouting,
+		AudioRoutingError:   audioRoutingError,
+		RunningApplications: runningApplications,
+		ApplicationError:    applicationError,
+		SceneSuggestion:     sceneSuggestion,
+		ForegroundError:     foregroundError,
+		HostConsoleURL:      a.primaryURL + "/host",
+		SupportsHaptics:     true,
+		DefaultTouchMode:    "button",
+		ScheduledShutdown:   a.currentScheduledShutdown(),
+		Cast:                a.currentCastStatus(),
+		CastQueue:           a.currentCastQueue(),
+		CastHistory:         a.store.CastHistory(),
+		CastFavorites:       a.store.CastFavorites(),
+		BrowserSource:       a.currentBrowserSource(),
+		BrowserSources:      a.currentBrowserSources(),
+		PlaybackRules:       a.store.PlaybackRules(),
+		CastCompatibility:   a.currentCastCompatibility(),
+		Discovery:           a.currentDiscovery(),
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -892,46 +920,52 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	displays, displayError := a.displaySnapshot(r.Context())
 	foreground, sceneSuggestion, foregroundError := a.foregroundSnapshot(r.Context())
 	mediaSessions, mediaSessionError := a.mediaSessionsSnapshot(r.Context())
+	audioRouting, audioRoutingError := a.audioRoutingSnapshot(r.Context())
+	runningApplications, applicationError := a.runningApplicationsSnapshot(r.Context())
 	resp := hostResponse{
-		HostID:            a.mdnsID,
-		DeviceName:        a.deviceName,
-		Executor:          a.executor.Name(),
-		Platform:          runtime.GOOS,
-		PairCode:          a.pairCodeValue(),
-		PairURL:           a.pairURL(),
-		QRCodeURL:         "/api/pair/qr.png",
-		PrimaryURL:        a.primaryURL,
-		URLs:              a.ListenURLs(),
-		ActiveController:  controllerLabel,
-		ControlTakeover:   a.currentTakeoverInfo(),
-		TrustedLAN:        trustedLAN,
-		RequiresPairCode:  !trustedLAN,
-		PairedDevices:     a.pairedDevicesSnapshot(),
-		Launchers:         a.store.Launchers(),
-		TVProfiles:        a.store.TVProfiles(),
-		Macros:            a.macrosSnapshot(),
-		WakeTargets:       a.store.WakeTargets(),
-		WakeAdapters:      listWakeAdapters(),
-		Files:             a.listSharedFiles(),
-		Displays:          displays,
-		DisplayError:      displayError,
-		ForegroundWindow:  foreground,
-		CurrentPlayback:   a.currentPlaybackSnapshot(),
-		MediaSessions:     mediaSessions,
-		MediaSessionError: mediaSessionError,
-		SceneSuggestion:   sceneSuggestion,
-		ForegroundError:   foregroundError,
-		Events:            a.listEvents(),
-		ScheduledShutdown: a.currentScheduledShutdown(),
-		Cast:              a.currentCastStatus(),
-		CastQueue:         a.currentCastQueue(),
-		CastHistory:       a.store.CastHistory(),
-		CastFavorites:     a.store.CastFavorites(),
-		BrowserSource:     a.currentBrowserSource(),
-		BrowserSources:    a.currentBrowserSources(),
-		PlaybackRules:     a.store.PlaybackRules(),
-		CastCompatibility: a.currentCastCompatibility(),
-		Discovery:         a.currentDiscovery(),
+		HostID:              a.mdnsID,
+		DeviceName:          a.deviceName,
+		Executor:            a.executor.Name(),
+		Platform:            runtime.GOOS,
+		PairCode:            a.pairCodeValue(),
+		PairURL:             a.pairURL(),
+		QRCodeURL:           "/api/pair/qr.png",
+		PrimaryURL:          a.primaryURL,
+		URLs:                a.ListenURLs(),
+		ActiveController:    controllerLabel,
+		ControlTakeover:     a.currentTakeoverInfo(),
+		TrustedLAN:          trustedLAN,
+		RequiresPairCode:    !trustedLAN,
+		PairedDevices:       a.pairedDevicesSnapshot(),
+		Launchers:           a.store.Launchers(),
+		TVProfiles:          a.store.TVProfiles(),
+		Macros:              a.macrosSnapshot(),
+		WakeTargets:         a.store.WakeTargets(),
+		WakeAdapters:        listWakeAdapters(),
+		Files:               a.listSharedFiles(),
+		Displays:            displays,
+		DisplayError:        displayError,
+		ForegroundWindow:    foreground,
+		CurrentPlayback:     a.currentPlaybackSnapshot(),
+		MediaSessions:       mediaSessions,
+		MediaSessionError:   mediaSessionError,
+		AudioRouting:        audioRouting,
+		AudioRoutingError:   audioRoutingError,
+		RunningApplications: runningApplications,
+		ApplicationError:    applicationError,
+		SceneSuggestion:     sceneSuggestion,
+		ForegroundError:     foregroundError,
+		Events:              a.listEvents(),
+		ScheduledShutdown:   a.currentScheduledShutdown(),
+		Cast:                a.currentCastStatus(),
+		CastQueue:           a.currentCastQueue(),
+		CastHistory:         a.store.CastHistory(),
+		CastFavorites:       a.store.CastFavorites(),
+		BrowserSource:       a.currentBrowserSource(),
+		BrowserSources:      a.currentBrowserSources(),
+		PlaybackRules:       a.store.PlaybackRules(),
+		CastCompatibility:   a.currentCastCompatibility(),
+		Discovery:           a.currentDiscovery(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1041,7 +1075,11 @@ func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSess
 	}
 
 	a.mediaSessionMu.Lock()
-	if !a.mediaSessionsUpdated.IsZero() && time.Since(a.mediaSessionsUpdated) < 8*time.Second {
+	mediaSessionTTL := 8 * time.Second
+	if a.mediaSessionError != "" {
+		mediaSessionTTL = 2 * time.Second
+	}
+	if !a.mediaSessionsUpdated.IsZero() && time.Since(a.mediaSessionsUpdated) < mediaSessionTTL {
 		sessions := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
 		errText := a.mediaSessionError
 		a.mediaSessionMu.Unlock()
@@ -1067,9 +1105,13 @@ func (a *App) mediaSessionsSnapshot(parent context.Context) ([]control.MediaSess
 	a.mediaSessionMu.Lock()
 	if err == nil {
 		a.mediaSessions = append([]control.MediaSessionInfo(nil), sessions...)
+		a.mediaSessionsUpdated = time.Now()
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || parent.Err() != nil {
+		a.mediaSessionsUpdated = time.Time{}
+	} else {
+		a.mediaSessionsUpdated = time.Now()
 	}
 	a.mediaSessionError = errText
-	a.mediaSessionsUpdated = time.Now()
 	a.mediaSessionsFetching = false
 	cached := append([]control.MediaSessionInfo(nil), a.mediaSessions...)
 	a.mediaSessionMu.Unlock()
@@ -1080,6 +1122,173 @@ func (a *App) invalidateMediaSessions() {
 	a.mediaSessionMu.Lock()
 	a.mediaSessionsUpdated = time.Time{}
 	a.mediaSessionMu.Unlock()
+}
+
+func (a *App) audioRoutingSnapshot(parent context.Context) (control.AudioRoutingSnapshot, string) {
+	executor, ok := a.executor.(control.AudioRoutingExecutor)
+	if !ok {
+		return control.AudioRoutingSnapshot{
+			Devices: []control.AudioDeviceInfo{}, Applications: []control.AudioApplicationInfo{},
+			Status: "当前平台不支持应用音频路由",
+		}, ""
+	}
+
+	a.audioRoutingMu.Lock()
+	audioRoutingTTL := 8 * time.Second
+	if a.audioRoutingError != "" {
+		audioRoutingTTL = 2 * time.Second
+	}
+	if !a.audioRoutingUpdated.IsZero() && time.Since(a.audioRoutingUpdated) < audioRoutingTTL {
+		snapshot := cloneAudioRoutingSnapshot(a.audioRouting)
+		errText := a.audioRoutingError
+		a.audioRoutingMu.Unlock()
+		return snapshot, errText
+	}
+	if a.audioRoutingFetching {
+		snapshot := cloneAudioRoutingSnapshot(a.audioRouting)
+		errText := a.audioRoutingError
+		a.audioRoutingMu.Unlock()
+		return snapshot, errText
+	}
+	a.audioRoutingFetching = true
+	a.audioRoutingMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	snapshot, err := executor.AudioRouting(ctx)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+
+	a.audioRoutingMu.Lock()
+	if err == nil {
+		a.audioRouting = cloneAudioRoutingSnapshot(snapshot)
+		a.audioRoutingUpdated = time.Now()
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || parent.Err() != nil {
+		a.audioRoutingUpdated = time.Time{}
+	} else {
+		a.audioRoutingUpdated = time.Now()
+	}
+	a.audioRoutingError = errText
+	a.audioRoutingFetching = false
+	cached := cloneAudioRoutingSnapshot(a.audioRouting)
+	a.audioRoutingMu.Unlock()
+	return cached, errText
+}
+
+func cloneAudioRoutingSnapshot(snapshot control.AudioRoutingSnapshot) control.AudioRoutingSnapshot {
+	copy := snapshot
+	copy.Devices = append([]control.AudioDeviceInfo(nil), snapshot.Devices...)
+	copy.Applications = append([]control.AudioApplicationInfo(nil), snapshot.Applications...)
+	if copy.Devices == nil {
+		copy.Devices = []control.AudioDeviceInfo{}
+	}
+	if copy.Applications == nil {
+		copy.Applications = []control.AudioApplicationInfo{}
+	}
+	return copy
+}
+
+func (a *App) invalidateAudioRouting() {
+	a.audioRoutingMu.Lock()
+	a.audioRoutingUpdated = time.Time{}
+	a.audioRoutingMu.Unlock()
+}
+
+func (a *App) handleAudioRouting(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		if _, ok := a.requirePairedDevice(w, r); !ok {
+			return
+		}
+	}
+	snapshot, errText := a.audioRoutingSnapshot(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"audioRouting": snapshot, "audioRoutingError": errText})
+}
+
+func (a *App) runningApplicationsSnapshot(parent context.Context) ([]control.RunningApplicationInfo, string) {
+	executor, ok := a.executor.(control.ApplicationManagerExecutor)
+	if !ok {
+		return []control.RunningApplicationInfo{}, "当前平台不支持应用管理"
+	}
+
+	a.applicationMu.Lock()
+	ttl := 4 * time.Second
+	if a.applicationError != "" {
+		ttl = 2 * time.Second
+	}
+	if !a.applicationsUpdated.IsZero() && time.Since(a.applicationsUpdated) < ttl {
+		applications := cloneRunningApplications(a.runningApplications)
+		errText := a.applicationError
+		a.applicationMu.Unlock()
+		return applications, errText
+	}
+	if a.applicationsFetching {
+		applications := cloneRunningApplications(a.runningApplications)
+		errText := a.applicationError
+		a.applicationMu.Unlock()
+		return applications, errText
+	}
+	a.applicationsFetching = true
+	a.applicationMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+	defer cancel()
+	applications, err := executor.RunningApplications(ctx)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+
+	a.applicationMu.Lock()
+	if err == nil {
+		a.runningApplications = cloneRunningApplications(applications)
+		a.applicationsUpdated = time.Now()
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || parent.Err() != nil {
+		a.applicationsUpdated = time.Time{}
+	} else {
+		a.applicationsUpdated = time.Now()
+	}
+	a.applicationError = errText
+	a.applicationsFetching = false
+	cached := cloneRunningApplications(a.runningApplications)
+	a.applicationMu.Unlock()
+	return cached, errText
+}
+
+func cloneRunningApplications(applications []control.RunningApplicationInfo) []control.RunningApplicationInfo {
+	cloned := append([]control.RunningApplicationInfo(nil), applications...)
+	if cloned == nil {
+		return []control.RunningApplicationInfo{}
+	}
+	for index := range cloned {
+		cloned[index].WindowTitles = append([]string(nil), applications[index].WindowTitles...)
+	}
+	return cloned
+}
+
+func (a *App) invalidateRunningApplications() {
+	a.applicationMu.Lock()
+	a.applicationsUpdated = time.Time{}
+	a.applicationMu.Unlock()
+}
+
+func (a *App) handleApplications(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		if _, ok := a.requirePairedDevice(w, r); !ok {
+			return
+		}
+	}
+	applications, errText := a.runningApplicationsSnapshot(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"runningApplications": applications, "applicationError": errText})
 }
 
 func applyDisplayAliases(displays []control.DisplayInfo, aliases map[string]string) {
@@ -2075,6 +2284,44 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		}
 		a.invalidateMediaSessions()
 		return nil
+	case "audio_route":
+		executor, ok := a.executor.(control.AudioRoutingExecutor)
+		if !ok {
+			return errors.New("应用音频路由不可用")
+		}
+		processID, err := strconv.ParseUint(strings.TrimSpace(req.TargetID), 10, 32)
+		if err != nil || processID == 0 {
+			return errors.New("音频应用进程无效")
+		}
+		if err := executor.RouteAudioApplication(ctx, uint32(processID), strings.TrimSpace(req.Text)); err != nil {
+			return err
+		}
+		a.invalidateAudioRouting()
+		a.invalidateMediaSessions()
+		return nil
+	case "application":
+		executor, ok := a.executor.(control.ApplicationManagerExecutor)
+		if !ok {
+			return errors.New("应用管理不可用")
+		}
+		if !req.Confirm {
+			return errors.New("关闭应用需要确认")
+		}
+		processID, err := strconv.ParseUint(strings.TrimSpace(req.TargetID), 10, 32)
+		if err != nil || processID == 0 {
+			return errors.New("应用进程无效")
+		}
+		action := strings.ToLower(strings.TrimSpace(req.Action))
+		if action != "close" && action != "force_kill" {
+			return errors.New("不支持的应用管理动作")
+		}
+		if err := executor.ControlApplication(ctx, uint32(processID), strings.TrimSpace(req.Text), action); err != nil {
+			return err
+		}
+		a.invalidateRunningApplications()
+		a.invalidateAudioRouting()
+		a.invalidateMediaSessions()
+		return nil
 	case "cast":
 		return a.performCastAction(ctx, req)
 	case "pointer":
@@ -2343,6 +2590,7 @@ func castRequestFromFavorite(item store.CastFavoriteItem) castStartRequest {
 		Title:             item.Title,
 		Source:            firstNonEmpty(item.Source, "投屏收藏"),
 		Mode:              item.Mode,
+		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}
 }
@@ -2353,6 +2601,7 @@ func castRequestFromHistory(item store.CastHistoryItem) castStartRequest {
 		Title:             item.Title,
 		Source:            firstNonEmpty(item.Source, "最近投屏"),
 		Mode:              item.Mode,
+		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 	}
 }

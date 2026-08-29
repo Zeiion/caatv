@@ -5,7 +5,9 @@
   const LABEL_KEY = "caatv.deviceLabel";
   const TAB_KEY = "caatv.v2.tab";
   const MODE_KEY = "caatv.v2.remoteMode";
+  const WATCH_MODE_KEY = "caatv.v2.watchMode";
   const HAPTIC_KEY = "caatv.v2.haptics";
+  const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
 
   const initialParams = new URLSearchParams(location.search);
   const state = {
@@ -15,6 +17,8 @@
       ? "cast"
       : (localStorage.getItem(TAB_KEY) || "home"),
     mode: localStorage.getItem(MODE_KEY) || "context",
+    watchMode: localStorage.getItem(WATCH_MODE_KEY) || "mouse",
+    watchSwipeAt: 0,
     online: true,
     wasCasting: false,
     ws: null,
@@ -131,6 +135,7 @@
     if (!dot) return;
     dot.classList.toggle("offline", !state.online);
     $("#receiverName").textContent = state.data?.deviceName || "CAATV";
+    $("#watchConnectionDot")?.classList.toggle("offline", !state.online);
   }
 
   function setTab(tab, options = {}) {
@@ -153,6 +158,7 @@
     if (!(state.tab === "remote" && state.mode === "touchpad" && $("#touchpad"))) {
       renderRemote();
     }
+    renderWatch({ preserveStage: state.watchMode === "mouse" && Boolean($("#watchTouchpad")) });
     renderCast();
     renderMore();
   }
@@ -174,12 +180,15 @@
       const position = Number(cast.positionSeconds) || 0;
       const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
       const paused = cast.status === "paused";
+      const canRouteCastAudio = audioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
+      const audioSelector = canRouteCastAudio ? `<label class="now-output"><span>声音去向</span><select data-cast-audio-device data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${audioDeviceOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
       root.innerHTML = `
         <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
         <article class="hero now-playing">
           <div class="source-line"><span class="live-dot"></span>${escapeHTML(cast.source || shortURL(cast.url))}</div>
           <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
           <p class="now-meta">${escapeHTML(cast.receiverDisplayName || "电脑主显示器")} · ${escapeHTML(statusLabel(cast.status))}</p>
+          ${audioSelector}
           <div class="progress"><span style="width:${progress}%"></span></div>
           <div class="time-row"><span>${formatTime(position)}</span><span>${duration ? formatTime(duration) : "直播 / 未知"}</span></div>
           <div class="transport">
@@ -258,6 +267,77 @@
       setupTouchpad($("#touchpad"));
     } else if (state.mode === "keyboard") stage.innerHTML = keyboardHTML();
     else stage.innerHTML = `${contextHTML(context)}${commonControlsHTML(context.kind)}`;
+  }
+
+  const WATCH_MODES = ["mouse", "controller", "other"];
+
+  function setWatchMode(mode) {
+    if (!WATCH_MODES.includes(mode)) mode = "mouse";
+    state.watchMode = mode;
+    localStorage.setItem(WATCH_MODE_KEY, mode);
+    renderWatch();
+  }
+
+  function shiftWatchMode(direction) {
+    const current = Math.max(0, WATCH_MODES.indexOf(state.watchMode));
+    const next = Math.max(0, Math.min(WATCH_MODES.length - 1, current + direction));
+    if (next === current) return;
+    setWatchMode(WATCH_MODES[next]);
+    vibrate();
+  }
+
+  function renderWatch({ preserveStage = false } = {}) {
+    if (!WATCH_MODES.includes(state.watchMode)) state.watchMode = "mouse";
+    const title = ({ mouse: "鼠标", controller: "控制器", other: "其他" })[state.watchMode] || "鼠标";
+    $("#watchModeTitle").textContent = title;
+    $("#watchConnectionDot")?.classList.toggle("offline", !state.online);
+    $$('[data-watch-mode]', $("#watchModeNav")).forEach((button) => {
+      const active = button.dataset.watchMode === state.watchMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-current", active ? "page" : "false");
+    });
+    if (preserveStage) return;
+    const stage = $("#watchStage");
+    if (state.watchMode === "mouse") {
+      stage.innerHTML = `<div id="watchTouchpad" class="touchpad watch-touchpad" aria-label="鼠标触控板"><div class="watch-touchpad-mark" aria-hidden="true"></div><div class="touchpad-hint">滑动移动 · 轻点单击</div></div>`;
+      setupTouchpad($("#watchTouchpad"));
+      return;
+    }
+    if (state.watchMode === "controller") {
+      stage.innerHTML = `<div class="watch-controller"><div class="watch-dpad" aria-label="方向控制器"><button class="watch-dpad-up" aria-label="向上" data-action-type="key" data-key="up">${iconSVG("chevron-up")}</button><button class="watch-dpad-left" aria-label="向左" data-action-type="key" data-key="left">${iconSVG("chevron-left")}</button><button class="watch-dpad-ok" aria-label="确定" data-action-type="key" data-key="enter">OK</button><button class="watch-dpad-right" aria-label="向右" data-action-type="key" data-key="right">${iconSVG("chevron-right")}</button><button class="watch-dpad-down" aria-label="向下" data-action-type="key" data-key="down">${iconSVG("chevron-down")}</button></div><div class="watch-secondary-actions"><button data-action-type="key" data-key="escape">返回</button><button data-action-type="shortcut" data-action="desktop">桌面</button></div></div>`;
+      return;
+    }
+    const playing = state.data?.cast?.active && state.data.cast.status !== "paused";
+    const transport = state.data?.cast?.active
+      ? `<button data-cast-control="previous">上一项</button><button class="watch-primary-action" data-cast-control="${playing ? "pause" : "resume"}">${playing ? "暂停" : "播放"}</button><button data-cast-control="queue_next">下一项</button>`
+      : `<button data-action-type="media" data-action="previous">上一项</button><button class="watch-primary-action" data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="next">下一项</button>`;
+    stage.innerHTML = `<div class="watch-other-grid">${transport}<button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button></div>`;
+  }
+
+  function setupWatchSwipe(element) {
+    let start = null;
+    element.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("#watchRefreshButton")) return;
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      element.setPointerCapture?.(event.pointerId);
+    });
+    element.addEventListener("pointermove", (event) => {
+      if (!start || start.id !== event.pointerId) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) event.preventDefault();
+    });
+    const finish = (event) => {
+      if (!start || start.id !== event.pointerId) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) < 38 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+      state.watchSwipeAt = performance.now();
+      shiftWatchMode(dx < 0 ? 1 : -1);
+    };
+    element.addEventListener("pointerup", finish);
+    element.addEventListener("pointercancel", () => { start = null; });
   }
 
   function foregroundVideoContext() {
@@ -395,8 +475,52 @@
     return id.split(/[.!]/).filter(Boolean).pop() || "媒体应用";
   }
 
+  function audioApplicationLabel(application = {}) {
+    const process = String(application.processName || "").trim();
+    const key = process.toLowerCase().replace(/\.exe$/, "");
+    const known = { chrome: "Chrome", msedge: "Edge", firefox: "Firefox", playbridge_desktop: "PlayBridge", spotify: "Spotify", steam: "Steam", vlc: "VLC" };
+    if (known[key]) return known[key];
+    const display = String(application.displayName || "").trim();
+    if (display && !/^(package:|@\{|\{)/i.test(display)) return display;
+    return process || `进程 ${application.processId}`;
+  }
+
   function volumePercent(value) {
     return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+  }
+
+  function audioDevices() {
+    return state.data?.audioRouting?.devices || [];
+  }
+
+  function audioDeviceOptionsHTML(selected = "") {
+    return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${audioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
+  }
+
+  function audioApplicationHTML(application) {
+    const label = audioApplicationLabel(application);
+    const selected = application.routeDeviceId || "";
+    return `<article class="audio-route-row"><span><strong>${escapeHTML(label)}</strong><small>当前从 ${escapeHTML(application.deviceName || "系统默认")} 播放 · ${volumePercent(application.volume)}%${application.muted ? " · 静音" : ""}</small></span><label><span class="sr-only">${escapeHTML(label)} 声音去向</span><select data-audio-route data-process-id="${Number(application.processId) || 0}" data-current-device-id="${escapeHTML(selected)}">${audioDeviceOptionsHTML(selected)}</select></label></article>`;
+  }
+
+  function runningApplicationHTML(application) {
+    const process = String(application.processName || "应用");
+    const title = String(application.title || process);
+    const meta = `${process} · PID ${Number(application.processId) || 0}${Number(application.windowCount) > 1 ? ` · ${Number(application.windowCount)} 个窗口` : ""}`;
+    const actions = application.protected
+      ? `<em class="task-protected">已保护</em>`
+      : `<div class="task-actions"><button type="button" data-application-action="close" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">关闭</button><button type="button" class="force" data-application-action="force_kill" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">强制结束</button></div>`;
+    return `<article class="task-row ${application.protected ? "protected" : ""}"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(application.protectedReason || meta)}</small></span>${actions}</article>`;
+  }
+
+  function applicationManagerHTML() {
+    const applications = state.data?.runningApplications || [];
+    const error = state.data?.applicationError || "";
+    const summary = error || `${applications.length} 个窗口应用`;
+    const content = applications.length
+      ? `<div class="task-list">${applications.map(runningApplicationHTML).join("")}</div>`
+      : `<div class="empty-state compact">${escapeHTML(error || "当前没有可管理的窗口应用")}</div>`;
+    return `<section class="more-group"><details class="task-manager"><summary><span><strong>应用管理</strong><small>关闭无响应或暂时不用的电脑应用</small></span><em>${escapeHTML(summary)}</em></summary>${content}<p class="task-warning">优先使用“关闭”；强制结束可能丢失未保存内容。</p></details></section>`;
   }
 
   function sourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
@@ -517,6 +641,12 @@
     if ([...$("#castDisplay").options].some((option) => option.value === selectedDisplay)) {
       $("#castDisplay").value = selectedDisplay;
     }
+    const devices = audioDevices();
+    const audioSelect = $("#castAudioDevice");
+    const selectedAudio = audioSelect.value || localStorage.getItem(CAST_AUDIO_KEY) || "";
+    $("#castAudioField").classList.toggle("hidden", devices.length <= 1);
+    audioSelect.innerHTML = audioDeviceOptionsHTML(selectedAudio);
+    if ([...audioSelect.options].some((option) => option.value === selectedAudio)) audioSelect.value = selectedAudio;
     const queue = state.data?.castQueue?.items || [];
     const favorites = state.data?.castFavorites || [];
     const history = state.data?.castHistory || [];
@@ -534,7 +664,12 @@
     const launchers = state.data?.launchers || [];
     const profiles = state.data?.tvProfiles || [];
     const macros = state.data?.macros || [];
+    const audioRouting = state.data?.audioRouting || {};
+    const audioApplications = audioRouting.applications || [];
+    const audioRoutingSection = audioDevices().length > 1 ? `<section class="more-group"><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRouting.status || "按应用选择声音去向")}</span></div>${audioApplications.length ? `<div class="audio-route-list">${audioApplications.map(audioApplicationHTML).join("")}</div>` : `<div class="empty-state compact">${escapeHTML(state.data?.audioRoutingError || "播放声音后，可在这里让不同应用使用不同扬声器。")}</div>`}</section>` : "";
     $("#moreContent").innerHTML = `
+      ${audioRoutingSection}
+      ${applicationManagerHTML()}
       ${profiles.length ? `<section class="more-group"><h2>电视模式</h2><div class="launcher-grid">${profiles.map((item) => `<button data-action-type="tv" data-target-id="${escapeHTML(item.id)}">▶<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
       ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
       ${macros.length ? `<section class="more-group"><h2>自动化</h2><div class="settings-list">${macros.slice(0, 8).map((item) => `<button class="setting-row" data-action-type="macro" data-target-id="${escapeHTML(item.id)}"><span><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.description || "执行一组动作")}</small></span><em>运行</em></button>`).join("")}</div></section>` : ""}
@@ -557,8 +692,10 @@
       await request("/api/action", { method: "POST", body: JSON.stringify(payload) });
       if (options.success) showToast(options.success);
       if (options.refresh) setTimeout(() => bootstrap({ quiet: true }), 900);
+      return true;
     } catch (error) {
       showToast(error.message);
+      return false;
     } finally {
       if (button) {
         button.disabled = false;
@@ -583,6 +720,7 @@
       title: item.title || $("#castTitle")?.value.trim() || "",
       source: item.source || state.data?.deviceLabel || "手机",
       mode: item.mode || "",
+      audioDeviceId: item.audioDeviceId || $("#castAudioDevice")?.value || "",
       receiverDisplayId: item.receiverDisplayId || $("#castDisplay")?.value || "",
     };
   }
@@ -620,6 +758,7 @@
         title: file.name || "本地媒体",
         source: state.data?.deviceLabel || "手机文件",
         mode: "media",
+        audioDeviceId: $("#castAudioDevice")?.value || "",
       });
       await request("/api/cast/start", { method: "POST", body: JSON.stringify(payloadFor(castable[0])) });
       for (const file of castable.slice(1)) {
@@ -650,6 +789,7 @@
           title: file.name || "分享媒体",
           source: "手机分享",
           mode: "media",
+          audioDeviceId: $("#castAudioDevice")?.value || "",
         });
         try {
           await request("/api/cast/start", { method: "POST", body: JSON.stringify(payloadFor(files[0])) });
@@ -791,6 +931,12 @@
   }
 
   document.addEventListener("click", (event) => {
+    const watchModeButton = event.target.closest("[data-watch-mode]");
+    if (watchModeButton) {
+      if (performance.now() - state.watchSwipeAt < 260) return;
+      vibrate();
+      return setWatchMode(watchModeButton.dataset.watchMode);
+    }
     const tabButton = event.target.closest("[data-tab-target]");
     if (tabButton) return setTab(tabButton.dataset.tabTarget);
     const modeButton = event.target.closest("[data-mode]");
@@ -820,6 +966,27 @@
     if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
     const itemButton = event.target.closest("[data-cast-item-kind]");
     if (itemButton) return playCollectionItem(itemButton);
+    const applicationButton = event.target.closest("[data-application-action]");
+    if (applicationButton) {
+      const action = applicationButton.dataset.applicationAction;
+      const title = applicationButton.dataset.applicationTitle || applicationButton.dataset.processName || "这个应用";
+      const force = action === "force_kill";
+      const message = force
+        ? `强制结束“${title}”？\n\n未保存内容会丢失，仅在普通关闭无响应时使用。`
+        : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
+      if (!window.confirm(message)) return;
+      return performAction({
+        type: "application",
+        action,
+        targetId: applicationButton.dataset.processId || "",
+        text: applicationButton.dataset.processName || "",
+        confirm: true,
+      }, {
+        button: applicationButton,
+        success: force ? "应用已强制结束" : "已请求应用正常关闭",
+        refresh: true,
+      });
+    }
     const actionButton = event.target.closest("[data-action-type]");
     if (actionButton) {
       const type = actionButton.dataset.actionType;
@@ -860,7 +1027,43 @@
     if (output) output.textContent = `${slider.value}%`;
   });
 
-  document.addEventListener("change", (event) => {
+  document.addEventListener("change", async (event) => {
+    const castAudio = event.target.closest?.("#castAudioDevice");
+    if (castAudio) {
+      localStorage.setItem(CAST_AUDIO_KEY, castAudio.value);
+      return;
+    }
+    const activeCastAudio = event.target.closest?.("[data-cast-audio-device]");
+    if (activeCastAudio) {
+      const previous = activeCastAudio.dataset.currentDeviceId || "";
+      activeCastAudio.disabled = true;
+      try {
+        await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_audio_device", targetId: activeCastAudio.value }) });
+        await bootstrap({ quiet: true });
+        showToast("声音去向已切换");
+      } catch (error) {
+        activeCastAudio.value = previous;
+        showToast(error.message);
+      } finally {
+        activeCastAudio.disabled = false;
+      }
+      return;
+    }
+    const route = event.target.closest?.("[data-audio-route]");
+    if (route) {
+      const previous = route.dataset.currentDeviceId || "";
+      route.disabled = true;
+      const ok = await performAction({ type: "audio_route", targetId: route.dataset.processId || "", text: route.value });
+      if (!ok) {
+        route.value = previous;
+      } else {
+        await new Promise((resolve) => window.setTimeout(resolve, 900));
+        await bootstrap({ quiet: true });
+        showToast("应用声音去向已更新");
+      }
+      route.disabled = false;
+      return;
+    }
     const slider = event.target.closest?.("[data-source-volume]");
     if (!slider) return;
     const mediaSession = slider.dataset.sourceVolume === "media_session";
@@ -910,6 +1113,9 @@
   $("#queueCastButton").addEventListener("click", () => addQueue(castPayload()));
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
+  $("#watchRefreshButton").addEventListener("click", () => bootstrap());
+  setupWatchSwipe($("#watchSwipeHeader"));
+  setupWatchSwipe($("#watchModeNav"));
   $("#receiverButton").addEventListener("click", (event) => {
     const openNativePicker = window.CAATVNative?.openDevicePicker;
     if (typeof openNativePicker !== "function") return;
