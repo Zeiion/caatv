@@ -21,6 +21,7 @@ func TestMPVArgumentsCarryFCastPlaybackOptions(t *testing.T) {
 	joined := strings.Join(args, "\n")
 	for _, expected := range []string{
 		"--input-ipc-server=\\\\.\\pipe\\caatv-test",
+		"--fullscreen=yes",
 		"--start=12.500",
 		"--volume=42.00",
 		"--speed=1.250",

@@ -20,7 +20,7 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 浏览器快捷控制
 - 音量 / 媒体控制
 - TV Mode 启动入口
-- CAATV Cast 局域网内容投屏：媒体 URL 以 mpv 为主播放内核，找不到 mpv 时才降级到 `/cast` HTML5 接收页；PWA 支持链接、本地音视频、收藏、待播和浏览器候选
+- CAATV Cast 局域网内容投屏：媒体 URL 以 mpv 为主播放内核，找不到 mpv 时才降级到 `/cast` HTML5 接收页；投屏启动后自动全屏；PWA 支持链接、本地音视频、收藏、待播和浏览器候选
 - Cast handoff：投屏控制面板可把当前投屏窗口移到指定 E 显示器
 - Bonjour / mDNS 自动发现：发布 `_caatv._tcp.local`，并通过 `/api/discovery` 缓存附近 CAATV 主机
 - FCast v3 接收端：发布 `_fcast._tcp.local`，监听 TCP `46899`，支持 HLS / DASH / MP4、URL / inline content、请求头、暂停 / 恢复 / 停止 / 拖动 / 音量 / 倍速和多发送端状态同步

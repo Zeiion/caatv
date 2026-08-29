@@ -46,6 +46,7 @@ type CastStatus struct {
 const (
 	maxCastQueueItems       = 24
 	maxCastBackStackItems   = 24
+	castFullscreenKey       = "f11"
 	castReceiverStaleAfter  = 12 * time.Second
 	castReceiverStartGrace  = 18 * time.Second
 	castReceiverLostMessage = "投屏接收页心跳超时"
@@ -960,13 +961,13 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 	if !status.Active || strings.TrimSpace(status.URL) == "" {
 		return errors.New("当前没有可打开的投屏内容")
 	}
-	return a.executor.Launch(ctx, store.Launcher{
+	return a.executor.StartTVMode(ctx, store.Launcher{
 		ID:       "cast-external",
 		Name:     firstNonEmpty(strings.TrimSpace(status.Title), "CAATV Cast"),
 		Kind:     "url",
 		Target:   status.URL,
 		Category: "cast",
-	})
+	}, castFullscreenKey)
 }
 
 // launchCastTargetIfNeeded deliberately uses two delivery paths. Direct media
@@ -1092,13 +1093,13 @@ func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 	if receiverURL == "" {
 		receiverURL = a.primaryURL + "/cast"
 	}
-	return a.executor.Launch(ctx, store.Launcher{
+	return a.executor.StartTVMode(ctx, store.Launcher{
 		ID:       "cast-receiver",
 		Name:     "CAATV Cast Receiver",
 		Kind:     "url",
 		Target:   receiverURL,
 		Category: "cast",
-	})
+	}, castFullscreenKey)
 }
 
 func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus, bool) {

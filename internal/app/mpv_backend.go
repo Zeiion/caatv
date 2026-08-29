@@ -175,6 +175,7 @@ func mpvIPCPath(sessionID string) string {
 func mpvArguments(ipcPath string, options mpvPlayOptions) []string {
 	args := []string{
 		"--force-window=immediate",
+		"--fullscreen=yes",
 		"--keep-open=no",
 		"--no-terminal",
 		"--input-ipc-server=" + ipcPath,

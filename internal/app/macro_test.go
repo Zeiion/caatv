@@ -253,7 +253,7 @@ func TestMacroCastControlStep(t *testing.T) {
 	if run.Code != http.StatusOK {
 		t.Fatalf("run status=%d body=%s", run.Code, run.Body.String())
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver", "media:play_pause"})
+	executor.assertCalls(t, []string{"tv:cast-receiver:f11", "media:play_pause"})
 }
 
 func TestMacroCastQueueNextStep(t *testing.T) {
@@ -299,7 +299,7 @@ func TestMacroCastQueueNextStep(t *testing.T) {
 	if !status.Active || status.Title != "Episode 2" {
 		t.Fatalf("unexpected cast status after macro next: %+v", status)
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver"})
+	executor.assertCalls(t, []string{"tv:cast-receiver:f11"})
 }
 
 func TestMacroCastFavoriteStartStep(t *testing.T) {
@@ -348,7 +348,7 @@ func TestMacroCastFavoriteStartStep(t *testing.T) {
 	if !status.Active || status.Title != "Favorite" || status.URL != "https://example.com/favorite.mp4" {
 		t.Fatalf("unexpected cast status after favorite macro: %+v", status)
 	}
-	executor.assertCalls(t, []string{"launch:cast-receiver"})
+	executor.assertCalls(t, []string{"tv:cast-receiver:f11"})
 }
 
 func TestMacroCastHistoryQueueStep(t *testing.T) {
@@ -654,7 +654,7 @@ func (r *recordingExecutor) Launch(_ context.Context, launcher store.Launcher) e
 }
 
 func (r *recordingExecutor) StartTVMode(ctx context.Context, launcher store.Launcher, fullscreenKey string) error {
-	call := "tv:" + launcher.ID
+	call := "tv:" + launcher.ID + ":" + fullscreenKey
 	r.record(call)
 	return r.errFor(call)
 }

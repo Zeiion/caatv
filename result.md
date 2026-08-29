@@ -918,3 +918,42 @@ npm run tauri:build
 - 多设备动作会按服务端收到的先后顺序交错执行，这是协同控制的预期；系统不会为某台设备创建排他锁或自动抢回焦点。
 - 解绑任一设备只会让该 token 在下一条 WebSocket 消息时收到 `device_removed` 并断开，不影响其他在线设备。
 - 本轮未把 `go vet` 的 Windows `unsafe.Pointer` 既有告警扩展为控制层重构，避免混入与多设备需求无关的高风险 Win32 改动。
+
+## 2026-08-29 投屏后自动全屏
+
+实现内容：
+
+- mpv 主播放路径固定加入 `--fullscreen=yes`，DLNA、FCast、哔哩必连 NVA 和 CAATV 媒体投屏进入 mpv 后自动全屏。
+- HTML5 降级接收页从普通 `Launch` 改为 `StartTVMode(..., "f11")`，Chromium app window 或默认浏览器出现后自动发送 F11。
+- 普通网页投屏同样通过 `StartTVMode(..., "f11")` 启动，因此网页候选不再停留在普通窗口。
+- 测试记录器保存实际全屏键，接收页和网页路径均明确断言 `f11`，避免只验证启动而漏掉全屏参数。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test ./... -count=1 -timeout 120s
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+```
+
+正式实播使用 FCast v3 向 `127.0.0.1:46899` 发送 Version 和 Mozilla CC0 `flower.mp4` Play 帧，随后读取 `Win32_Process.CommandLine` 验证 mpv 参数，并发送 Stop。
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；总墙钟 3.34s，`internal/app` 1.337s |
+| mpv 参数回归 | 通过；`TestMPVArgumentsCarryFCastPlaybackOptions` 明确覆盖 `--fullscreen=yes` |
+| 浏览器投屏回归 | 通过；接收页断言 `tv:cast-receiver:f11`，网页断言 `tv:cast-external:f11` |
+| 正式 NSIS 构建 | 通过；总墙钟 29.79s，Rust release 编译 20.02s |
+| 覆盖安装 / 启动 | 通过；silent install exit `0`，耗时 3.40s；桌面 PID 74160，sidecar PID 68880 |
+| 安装版端口 | 通过；正式 sidecar 监听 `[::]:4545` 与 `[::]:46899` |
+| FCast → mpv 实播 | 通过；backend=`mpv`，mpv PID 74916 |
+| 安装版自动全屏 | 通过；正式 mpv 进程命令行包含 `--fullscreen=yes` |
+| 实播停止 | 通过；发送 FCast Stop 后 `active=false` |
+| sidecar 一致性 | 通过；打包输入与安装文件 SHA-256 均为 `CE32EA8B6ADE001D7E298346EBA8884367FA1AC31C637426FE6AA122F43E6464` |
+
+边界：
+
+- 浏览器安全模型不允许无用户手势的网页直接调用 Fullscreen API，因此 HTML5 / 网页路径使用桌面 TV Mode 的 F11，而不是依赖 `requestFullscreen()` 假成功。
+- 用户仍可通过手机“全屏”按钮或电脑 F11 退出 / 再次进入全屏；自动全屏只在投屏目标启动时执行一次，不会在暂停、恢复或状态轮询时反复切换。

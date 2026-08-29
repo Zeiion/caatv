@@ -445,6 +445,14 @@
 - [x] 增加双设备 HTTP / WebSocket 自动化回归并在正式安装版做真实双连接验收。
 - [x] 修复 Windows 下投屏队列以 `UnixNano()` 生成 ID 时的碰撞，改为随机 64-bit ID。
 - [x] 构建 NSIS、覆盖安装并启动正式桌面端。
+
+## 2026-08-29 投屏后自动全屏
+
+- [x] mpv 投屏启动参数增加 `--fullscreen=yes`。
+- [x] HTML5 Cast 接收页通过 TV Mode 启动并自动发送 F11。
+- [x] 普通网页投屏通过 TV Mode 启动并自动发送 F11。
+- [x] 更新投屏 / 宏测试记录器，明确断言 `cast-receiver:f11` 与 `cast-external:f11`。
+- [x] 全量回归、NSIS 构建、覆盖安装和正式 FCast → mpv 实播验证。
 ## 2026-08-29 手机 Bilibili / 抖音投屏兼容
 
 - [x] 修复 Cast 兼容面板 `externalDLNASearches is not defined` 运行时异常
