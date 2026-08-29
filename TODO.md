@@ -8,7 +8,7 @@
 - [x] Windows NSIS 改为一次性管理员安装，安装 / 卸载时维护仅限 `LocalSubnet` 的 TCP 4545、UDP 1900、UDP 5353 规则，减少安全中心反复询问。
 - [x] 完成 Go、Rust、JavaScript、Tailwind、NSIS 全量构建和 390×844 / 1280×900 浏览器视觉与交互验证，结果写入 `result.md`。
 - [ ] 用新 NSIS 在干净 Windows 账户做一次真实升级安装与重启验证；当前账户已完成系统级覆盖安装、稳定 sidecar 哈希和接口验证，并补齐程序路径规则，仍需手动关闭第一次启动遗留的安全中心窗口后再重启确认不再出现。
-- [ ] FCast / mpv 后端技术验证继续作为下一阶段；go2tv“从 CAATV 投到电视”的发送端集成按用户要求暂缓。
+- [x] FCast v3 接收端与 mpv 主播放后端已落地；go2tv“从 CAATV 投到电视”的发送端集成仍按用户要求暂缓。
 
 ## 2026-08-29 同类开源项目调研
 
@@ -16,7 +16,7 @@
 - [x] 按遥控输入、投屏接收、开放投屏协议、TV 媒体中心、连续桌面串流五个方向筛选同类项目，并记录活跃度、许可证和可复用边界。
 - [x] 形成对比结论与建议，详见 `exp/opensource-landscape-2026-08-29.md`。
 - [ ] 优先做 PlayBridge Desktop、FCast Receiver、Macast 的同局域网真机对测，记录发现成功率、首帧时间、拖动/续播、字幕和错误恢复。
-- [ ] 设计 CAATV 的 FCast 兼容层和 mpv 播放后端小型技术验证；保留现有 HTML5 接收页作为免依赖降级路径。
+- [x] 实现 CAATV 的 FCast v3 兼容层和 mpv JSON IPC 播放后端；保留现有 HTML5 接收页作为免依赖降级路径。
 - [ ] 评估引入 go2tv 的“从 CAATV 投到真实电视”发送能力，优先复用 MIT 许可的设备发现、SOAP / Chromecast 与转码模块。
 - [ ] 在继续扩展局域网控制前收紧安全基线：WSS/TLS、WebSocket Origin 校验、token 不进入 URL、Cookie 安全属性和配对限速。
 
@@ -443,3 +443,4 @@
 - [x] 增加 NVA listener / frame codec / 服务描述与直链播放自动化测试
 - [x] 重新构建 NSIS、覆盖安装并启动正式桌面端
 - [ ] 用真实手机分别复核 Bilibili 与抖音设备列表、下发播放与电脑端出画
+- [x] 参照 Macast / FCast：以 mpv 为媒体投屏主内核（HTML5 降级），实现 FCast v3 TCP 46899、mDNS、播控和多发送端状态同步，并完成 Windows 重装运行验证。

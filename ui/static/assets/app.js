@@ -9339,6 +9339,7 @@ function renderRemoteCast(status) {
   ui.castStatusMeta.textContent = active
     ? [
       status.source || "CAATV Cast",
+      status.backend === "mpv" ? "mpv" : status.backend === "html5" ? "HTML5 降级" : "",
       status.status || "loading",
       formatBrowserPlaybackRate(status.playbackRate),
       status.receiverDisplayName || "",
@@ -9846,6 +9847,8 @@ function castCompatibilityReportText(info) {
     `External DLNA HTTP: ${externalHTTP.length ? externalHTTP.map(dlnaHTTPRequestReportLine).join(" | ") : "-"}`,
     `Last SSDP Announce: ${lastAnnounce ? `${lastAnnounce.actor || "-"} at ${lastAnnounce.at || "-"} (${Number(lastAnnounce.targets || 0)} targets)` : "-"}`,
     `DIAL: ${info.dialAvailable ? "available" : "unavailable"}`,
+    `FCast: ${info.fcastAvailable ? "available" : "unavailable"} on TCP ${Number(info.fcastPort || 46899)} (${Number(info.fcastClients || 0)} clients)`,
+    `mpv: ${info.mpv?.available ? info.mpv.running ? "running" : "available" : "HTML5 fallback"}${info.mpv?.path ? ` at ${info.mpv.path}` : ""}`,
     `DIAL App: ${info.dialAppURL || info.dialApplicationURL || "-"}`,
     `DLNA Description: ${info.dlnaDescriptionURL || "-"}`,
     `UUID: ${info.uuid || "-"}`,
@@ -9940,6 +9943,18 @@ function castCompatibilityRows(info) {
   const lastAnnounce = info.lastSSDPAnnounce || null;
   return [
     ...castCompatibilityRouteRows(routes),
+    {
+      label: "FCast 接收器",
+      value: info.fcastAvailable ? `TCP ${Number(info.fcastPort || 46899)} · ${Number(info.fcastClients || 0)} 个发送端` : "不可用",
+      detail: info.fcastStatus || "状态未知",
+      status: info.fcastAvailable ? "ok" : "warn",
+    },
+    {
+      label: "播放内核",
+      value: info.mpv?.available ? (info.mpv.running ? "mpv 播放中" : "mpv 可用") : "HTML5 降级",
+      detail: info.mpv?.error || info.mpv?.path || info.mpv?.status || "未检测到 mpv",
+      status: info.mpv?.available ? "ok" : "warn",
+    },
     {
       label: "SSDP 发现",
       value: info.ssdpAvailable ? "可发现" : "不可用",
@@ -10062,7 +10077,10 @@ function castCompatibilityStatusLabel(info) {
     return "等待";
   }
   if (info.ssdpAvailable) {
-    return "SSDP 可发现";
+    return info.fcastAvailable ? "SSDP / FCast 可发现" : "SSDP 可发现";
+  }
+  if (info.fcastAvailable) {
+    return "FCast 可发现";
   }
   if (info.dialAvailable) {
     return "DIAL 可直连";

@@ -23,6 +23,7 @@ type CastStatus struct {
 	Title               string    `json:"title,omitempty"`
 	Source              string    `json:"source,omitempty"`
 	Mode                string    `json:"mode,omitempty"`
+	Backend             string    `json:"backend,omitempty"`
 	Status              string    `json:"status,omitempty"`
 	Error               string    `json:"error,omitempty"`
 	PositionSeconds     float64   `json:"positionSeconds,omitempty"`
@@ -76,11 +77,16 @@ type CastQueuePlayResponse struct {
 }
 
 type castStartRequest struct {
-	URL               string `json:"url"`
-	Title             string `json:"title"`
-	Source            string `json:"source"`
-	Mode              string `json:"mode"`
-	ReceiverDisplayID string `json:"receiverDisplayId"`
+	URL               string            `json:"url"`
+	Title             string            `json:"title"`
+	Source            string            `json:"source"`
+	Mode              string            `json:"mode"`
+	ReceiverDisplayID string            `json:"receiverDisplayId"`
+	Container         string            `json:"container,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	StartTime         *float64          `json:"startTime,omitempty"`
+	Volume            *float64          `json:"volume,omitempty"`
+	Speed             *float64          `json:"speed,omitempty"`
 }
 
 type castQueueItemRequest struct {
@@ -128,6 +134,11 @@ type preparedCastStart struct {
 	Source            string
 	Mode              string
 	ReceiverDisplayID string
+	Container         string
+	Headers           map[string]string
+	StartTime         float64
+	Volume            *float64
+	Speed             *float64
 }
 
 func (a *App) handleCastStatus(w http.ResponseWriter, r *http.Request) {
@@ -662,10 +673,12 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 	status := a.startCastPreparedLocked(prepared, now, true)
 	a.castMu.Unlock()
 	a.logEvent("投屏开始：%s -> %s（%s）", origin, status.Title, status.Source)
-	a.launchCastTargetIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status, prepared)
+	status = a.currentCastStatus()
 	status = a.handoffStartedCastToDisplay(ctx, prepared.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
+	a.signalFCastState()
 	return status, nil
 }
 
@@ -689,6 +702,8 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		Source:              prepared.Source,
 		Mode:                prepared.Mode,
 		Status:              "loading",
+		PositionSeconds:     prepared.StartTime,
+		PlaybackRate:        valueOrZero(prepared.Speed),
 		ReceiverDisplayID:   receiverDisplayID,
 		ReceiverDisplayName: receiverDisplayName,
 		StartedAt:           now,
@@ -738,6 +753,9 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 		return CastStatus{}, errors.New("投屏动作不能为空")
 	}
 	if action == "stop" {
+		if a.mpv != nil {
+			a.mpv.Stop()
+		}
 		return a.stopCast("投屏控制"), nil
 	}
 	if action == "handoff_display" {
@@ -765,18 +783,25 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	if action == "seek" {
 		a.castSession.PositionSeconds = clampSeconds(req.Value)
 	}
+	if action == "set_speed" {
+		a.castSession.PlaybackRate = clampCastPlaybackRate(req.Value)
+	}
 	a.castSession.Status = castStatusForAction(action, a.castSession.Status)
 	a.castSession.UpdatedAt = time.Now()
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
 
-	browserCommandQueued := a.queueBrowserSourceCommand(action, req.Value, status)
+	mpvCommandHandled := a.mpv != nil && a.mpv.Control(action, req.Value)
+	browserCommandQueued := false
+	if !mpvCommandHandled {
+		browserCommandQueued = a.queueBrowserSourceCommand(action, req.Value, status)
+	}
 	if action == "open_external" {
 		if err := a.openExternalCastTarget(ctx, status); err != nil {
 			return CastStatus{}, err
 		}
 		a.logEvent("投屏网页外部打开：%s", status.Title)
-	} else if !browserCommandQueued {
+	} else if !browserCommandQueued && !mpvCommandHandled {
 		if action == "next_episode" {
 			if response, err := a.playQueuedCast(ctx, "", "投屏控制"); err == nil {
 				a.logEvent("投屏控制：%s", action)
@@ -803,6 +828,14 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 		a.applyRenderingControlAction(action)
 		a.notifyDLNAEventSubscribers("RenderingControl")
 	}
+	if action == "set_volume" {
+		a.renderingMu.Lock()
+		a.renderingVolume = clampDLNAVolume(int(clampUnit(req.Value)*100 + 0.5))
+		a.renderingMuted = a.renderingVolume == 0
+		a.renderingMu.Unlock()
+		a.notifyDLNAEventSubscribers("RenderingControl")
+	}
+	a.signalFCastState()
 	return status, nil
 }
 
@@ -866,7 +899,8 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 	a.castMu.Unlock()
 
 	a.logEvent("投屏上一条：%s -> %s", origin, status.Title)
-	a.launchCastTargetIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status, preparedCastStart{URL: status.URL})
+	status = a.currentCastStatus()
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -938,7 +972,7 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 // the desktop browser. Most video sites deny iframe embedding via CSP or
 // X-Frame-Options, so treating a page URL like receiver media made the phone
 // report success even though the TV had no usable picture.
-func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus) {
+func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus, prepared preparedCastStart) {
 	if !strings.EqualFold(status.Mode, "media") {
 		if err := a.openExternalCastTarget(ctx, status); err != nil {
 			a.logger.Printf("cast page launch failed: %v", err)
@@ -950,6 +984,31 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 	if !shouldLaunchCastReceiver(before, now) {
 		return
 	}
+	if a.mpv != nil {
+		options := mpvPlayOptions{
+			URL: status.URL, StartTime: prepared.StartTime, Volume: prepared.Volume,
+			Speed: prepared.Speed, Headers: prepared.Headers,
+		}
+		if err := a.mpv.Start(status.ID, options); err == nil {
+			a.castMu.Lock()
+			if a.castSession.ID == status.ID {
+				a.castSession.Backend = "mpv"
+				a.castSession.ReceiverUpdatedAt = time.Now()
+				a.castSession.UpdatedAt = a.castSession.ReceiverUpdatedAt
+				status = a.castStatusResponseLocked()
+			}
+			a.castMu.Unlock()
+			a.logEvent("投屏已交给 mpv：%s", status.Title)
+			return
+		} else {
+			a.logger.Printf("mpv unavailable, falling back to HTML5 receiver: %v", err)
+		}
+	}
+	a.castMu.Lock()
+	if a.castSession.ID == status.ID {
+		a.castSession.Backend = "html5"
+	}
+	a.castMu.Unlock()
 	if err := a.openCastReceiver(ctx, status); err != nil {
 		a.logger.Printf("cast receiver launch failed: %v", err)
 		return
@@ -1009,6 +1068,9 @@ func (a *App) recoverCastReceiverIfNeeded(ctx context.Context, now time.Time) bo
 func (a *App) castReceiverRecoveryTargetLocked(now time.Time) (CastStatus, bool) {
 	session := a.castSession
 	if !session.Active || !strings.EqualFold(session.Mode, "media") {
+		return CastStatus{}, false
+	}
+	if strings.EqualFold(session.Backend, "mpv") {
 		return CastStatus{}, false
 	}
 	if strings.EqualFold(session.Status, "ended") || strings.EqualFold(session.Status, "stopped") {
@@ -1129,6 +1191,10 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.ReceiverURL = a.primaryURL + "/cast"
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
+	if a.mpv != nil {
+		a.mpv.Stop()
+	}
+	a.signalFCastState()
 	if wasActive {
 		a.notifyDLNAEventSubscribers("AVTransport")
 	}
@@ -1312,17 +1378,19 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 	before := a.castSession
 	now := time.Now()
 	item := a.popQueuedCastLocked(index)
-	status := a.startCastPreparedLocked(preparedCastStart{
+	prepared := preparedCastStart{
 		URL:               item.URL,
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
 		ReceiverDisplayID: item.ReceiverDisplayID,
-	}, now, true)
+	}
+	status := a.startCastPreparedLocked(prepared, now, true)
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
 	a.logEvent("投屏播放队列：%s -> %s", origin, status.Title)
-	a.launchCastTargetIfNeeded(ctx, before, now, status)
+	a.launchCastTargetIfNeeded(ctx, before, now, status, prepared)
+	status = a.currentCastStatus()
 	status = a.handoffStartedCastToDisplay(ctx, item.ReceiverDisplayID, status)
 	a.rememberCastHistory(status, origin)
 	a.notifyDLNAEventSubscribers("AVTransport")
@@ -1543,6 +1611,11 @@ func prepareCastStart(req castStartRequest, fallbackSource string) (preparedCast
 		Source:            source,
 		Mode:              mode,
 		ReceiverDisplayID: receiverDisplayID,
+		Container:         strings.TrimSpace(req.Container),
+		Headers:           req.Headers,
+		StartTime:         clampSeconds(valueOrZero(req.StartTime)),
+		Volume:            req.Volume,
+		Speed:             req.Speed,
 	}, nil
 }
 
@@ -1568,7 +1641,7 @@ func castStatusForAction(action, fallback string) string {
 	switch action {
 	case "pause":
 		return "paused"
-	case "resume", "play_pause", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "speed_down", "speed_reset", "speed_up":
+	case "resume", "play_pause", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "speed_down", "speed_reset", "speed_up", "set_speed", "set_volume":
 		return "playing"
 	case "stop":
 		return "stopped"
@@ -1578,6 +1651,13 @@ func castStatusForAction(action, fallback string) string {
 		}
 		return fallback
 	}
+}
+
+func valueOrZero(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func sanitizeCastStatus(status string) string {

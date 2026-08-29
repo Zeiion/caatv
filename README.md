@@ -20,9 +20,10 @@ CAATV（Computer as a TV）是一个面向大屏娱乐和沙发场景的局域�
 - 浏览器快捷控制
 - 音量 / 媒体控制
 - TV Mode 启动入口
-- CAATV Cast 局域网内容投屏：手机提交视频 / 网页链接，桌面端 `/cast` 自主播放，PWA 可从分享入口预填投屏链接，也可从系统分享菜单接收一个或多个本地音视频文件并上传后投屏；支持粘贴 / 解析链接、收藏常用链接、桌面浏览器候选上报和播放器状态摘要；发起区标注内容投屏、网页降级和 DRM / 登录态边界，网页模式会降级为桌面浏览器外部打开，Host 维护待播队列并支持自动下一条
+- CAATV Cast 局域网内容投屏：媒体 URL 以 mpv 为主播放内核，找不到 mpv 时才降级到 `/cast` HTML5 接收页；PWA 支持链接、本地音视频、收藏、待播和浏览器候选
 - Cast handoff：投屏控制面板可把当前投屏窗口移到指定 E 显示器
 - Bonjour / mDNS 自动发现：发布 `_caatv._tcp.local`，并通过 `/api/discovery` 缓存附近 CAATV 主机
+- FCast v3 接收端：发布 `_fcast._tcp.local`，监听 TCP `46899`，支持 HLS / DASH / MP4、URL / inline content、请求头、暂停 / 恢复 / 停止 / 拖动 / 音量 / 倍速和多发送端状态同步
 - 手机端历史主机列表：配对页 / 设置页可查看最近与附近主机，并一键切换
 - DLNA / UPnP MediaRenderer 基础兼容：SSDP 发现、设备描述、AVTransport 基础控制
 - DIAL 轻量发现与 CAATV app 入口：支持 `Application-URL`、应用状态查询、用 URL 启动 Cast 和停止投屏
@@ -147,6 +148,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - CAATV Cast：主路径，手机提交链接、分享文件或选择收藏，电脑端自主拉取内容并播放。
 - 桌面浏览器投屏助手：处理公开视频站网页、B 站分 P / 剧集、页面内媒体候选和播放器状态 / 播控。
 - DLNA / UPnP MediaRenderer：面向电视、盒子或第三方控制端的发现、设定媒体、播控、进度和队列基础兼容。
+- FCast v3：开放协议主路径，FCast / Grayjay 等发送端通过 mDNS 发现 CAATV，TCP 直连投送媒体并同步播控状态。
 - DIAL CAATV App：让支持 DIAL 的控制端通过 CAATV app 入口用 URL 启动或停止投屏。
 
 这些路线都会进入 `castCompatibility.routes`，手机端投屏兼容卡、Host Console / Desktop 自检列表、三端复制兼容摘要以及 `/api/diagnostics` 诊断报告 / 现场验收清单都会带出每条路线的用途和边界。
@@ -156,7 +158,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - 手机遥控器新增“投屏”一级入口
 - PWA manifest 支持 Web Share Target，Android 等支持的平台可把链接分享给 CAATV；`/remote?cast=...`、`/remote?url=...` 也会预填投屏表单；分享一个或多个本地音视频文件会通过已配对 cookie 上传到电脑暂存区，回到文件页后首个可播放媒体自动投屏，其余可播放媒体加入待播
 - `/api/cast/start`：开始投屏 URL，可带 `receiverDisplayId` 在投屏前指定接收显示器；手机端未设置默认目标时会继承当前投屏所在屏
-- 投屏开始、队列播放、DLNA `SetAVTransportURI` 和 DIAL URL 启动会最佳努力拉起桌面端 `/cast` 接收页；如果接收页已经打开，它会通过空闲 presence 避免重复拉起新窗口
+- 投屏开始、队列播放、DLNA `SetAVTransportURI`、DIAL 和 FCast Play 会优先启动 mpv；mpv 不可用时才拉起桌面端 `/cast` HTML5 接收页
 - `/api/cast/control`：播放 / 暂停、上一条、快退、快进、全屏、音量、网页剧集、清晰度菜单和倍速控制，以及网页模式的 `open_external` 外部打开
 - `/api/cast/control` 的 `handoff_display`：把当前投屏窗口移动到指定显示器，并在状态中记录接收显示器
 - `/api/cast/stop`：停止投屏
@@ -172,6 +174,13 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - `/cast` 接收页空闲时会上报 presence；媒体接收时会定时上报播放状态、进度和心跳；页面关闭时用 beacon 上报停止
 - 手机端待播队列：刷新后读取 Host 队列，多个控制端看到同一批待播链接；每条待播可在排队后改投到自动 / 指定 E 屏；没有本机默认目标时，新加入的待播会继承当前投屏所在屏；接收页上报 `ended` 后会自动播放队首下一条
 - Host Console 的“投屏助手”会生成 `CAATV 投屏` 书签按钮、复制加载脚本和展示最近一次浏览器来源摘要；桌面本机打开时优先走 `127.0.0.1` 加载 `/assets/cast-helper.js`，减少 HTTPS 视频站拦截局域网 HTTP 脚本 / 上报的概率；从局域网远端打开时优先使用当前 Host 地址，避免复制出的 `127.0.0.1` 指向错误设备；加载器会保留其它 Host 地址作为备用，主地址脚本加载失败时自动尝试下一项，脚本加载成功后仍会把备用上报端点交给助手内部继续兜底
+
+阶段 1.5 是 Macast / FCast 路线：
+
+- mpv 通过 JSON IPC 回传进度、时长、暂停和倍速，并接收精确 seek、音量、倍速、全屏和停止命令；`CAATV_MPV_PATH` 可覆盖自动发现路径
+- Windows 默认查找 PATH、程序目录、Program Files、Scoop 和 WinGet `mpv-player.mpv-CI.MSVC` 安装目录
+- FCast v3 按官方帧格式实现（4 字节小端长度、1 字节 opcode、UTF-8 JSON），连接交换 Version / Initial，接收 Play / Pause / Resume / Stop / Seek / SetVolume / SetSpeed / Ping，并广播 PlayUpdate / PlaybackUpdate / VolumeUpdate / PlaybackError
+- Windows 安装器为 TCP `46899` 与现有 TCP `4545`、UDP `1900` / `5353` 一起创建仅限 `LocalSubnet` 的入站规则
 
 阶段 2 是 DLNA / UPnP MediaRenderer 基础兼容：
 

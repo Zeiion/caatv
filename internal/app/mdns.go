@@ -17,6 +17,7 @@ import (
 const (
 	mdnsAddress       = "224.0.0.251:5353"
 	mdnsServiceName   = "_caatv._tcp.local"
+	fcastServiceName  = "_fcast._tcp.local"
 	mdnsServicesQuery = "_services._dns-sd._udp.local"
 
 	dnsTypeA   = 1
@@ -52,6 +53,7 @@ type mdnsRecord struct {
 
 type mdnsServiceInfo struct {
 	ID         string
+	Service    string
 	Instance   string
 	Host       string
 	Port       int
@@ -193,7 +195,7 @@ func (a *App) handleMDNSPacket(conn *net.UDPConn, remoteAddr *net.UDPAddr, data 
 func (a *App) buildMDNSResponsePacket(packet mdnsPacket) ([]byte, bool) {
 	includeEnum := false
 	shouldRespond := false
-	info := a.mdnsServiceInfo()
+	infos := a.mdnsServiceInfos()
 	for _, question := range packet.Questions {
 		name := normalizeDNSName(question.Name)
 		qtype := question.Type
@@ -202,9 +204,13 @@ func (a *App) buildMDNSResponsePacket(packet mdnsPacket) ([]byte, bool) {
 		case mdnsServicesQuery:
 			includeEnum = true
 			shouldRespond = true
-		case mdnsServiceName, normalizeDNSName(info.Instance), normalizeDNSName(info.Host):
-			if matchesType {
-				shouldRespond = true
+		default:
+			for _, info := range infos {
+				if name == normalizeDNSName(info.Service) || name == normalizeDNSName(info.Instance) || name == normalizeDNSName(info.Host) {
+					if matchesType {
+						shouldRespond = true
+					}
+				}
 			}
 		}
 	}
@@ -227,18 +233,19 @@ func (a *App) buildMDNSResponseRecords(includeEnum bool) []byte {
 }
 
 func (a *App) buildMDNSResponseRecordsWithTTL(includeEnum bool, ttl uint32) []byte {
-	info := a.mdnsServiceInfo()
 	records := [][]byte{}
-	if includeEnum {
-		records = append(records, buildPTRRecord(mdnsServicesQuery, ttl, mdnsServiceName))
-	}
-	records = append(records,
-		buildPTRRecord(mdnsServiceName, ttl, info.Instance),
-		buildSRVRecord(info.Instance, ttl, info.Port, info.Host),
-		buildTXTRecord(info.Instance, ttl, info.TXT),
-	)
-	if info.IP != nil {
-		records = append(records, buildARecord(info.Host, ttl, info.IP))
+	for _, info := range a.mdnsServiceInfos() {
+		if includeEnum {
+			records = append(records, buildPTRRecord(mdnsServicesQuery, ttl, info.Service))
+		}
+		records = append(records,
+			buildPTRRecord(info.Service, ttl, info.Instance),
+			buildSRVRecord(info.Instance, ttl, info.Port, info.Host),
+			buildTXTRecord(info.Instance, ttl, info.TXT),
+		)
+		if info.IP != nil {
+			records = append(records, buildARecord(info.Host, ttl, info.IP))
+		}
 	}
 	packet := buildDNSHeader(0x8400, 0, len(records))
 	return append(packet, joinBytes(records)...)
@@ -396,6 +403,7 @@ func (a *App) mdnsServiceInfo() mdnsServiceInfo {
 	ip := primaryURLIP(a.primaryURL)
 	return mdnsServiceInfo{
 		ID:         a.mdnsID,
+		Service:    mdnsServiceName,
 		Instance:   sanitizeMDNSLabel(a.deviceName) + "." + mdnsServiceName,
 		Host:       host,
 		Port:       port,
@@ -410,6 +418,20 @@ func (a *App) mdnsServiceInfo() mdnsServiceInfo {
 			"ver":    "0.1",
 		},
 	}
+}
+
+func (a *App) mdnsServiceInfos() []mdnsServiceInfo {
+	caatv := a.mdnsServiceInfo()
+	fcast := caatv
+	fcast.Service = fcastServiceName
+	fcast.Instance = sanitizeMDNSLabel(a.deviceName) + "." + fcastServiceName
+	fcast.Port = fcastPort
+	fcast.TXT = map[string]string{
+		"version":    strconv.Itoa(fcastProtocolVersion),
+		"appName":    "CAATV",
+		"appVersion": "0.1.0",
+	}
+	return []mdnsServiceInfo{caatv, fcast}
 }
 
 func primaryURLIP(rawURL string) net.IP {

@@ -375,6 +375,15 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 	a.dlnaEventMu.Lock()
 	subscribers := len(a.dlnaEventSubscriptions)
 	a.dlnaEventMu.Unlock()
+	a.fcastMu.RLock()
+	fcastAvailable := a.fcastListener != nil
+	fcastStatus := a.fcastStatus
+	fcastClients := len(a.fcastSessions)
+	a.fcastMu.RUnlock()
+	mpvStatus := MPVStatus{Status: "未初始化"}
+	if a.mpv != nil {
+		mpvStatus = a.mpv.Status()
+	}
 
 	return CastCompatibilityInfo{
 		SSDPAvailable:      ssdpAvailable,
@@ -393,6 +402,8 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 			msMediaReceiverRegistrarName,
 			"Bilibili NirvanaControl / NVA",
 			"DIAL",
+			"FCast v3",
+			"mpv / HTML5 fallback",
 		},
 		Routes: []CastRouteInfo{
 			{
@@ -424,6 +435,13 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 				Boundary: "依赖 Bilibili 手机端携带的授权参数和其 TV 取流接口；会员清晰度仍受手机账号权限约束。",
 			},
 			{
+				ID:       "fcast",
+				Label:    "FCast v3 开放投屏",
+				Status:   boolCastRouteStatus(fcastAvailable, "primary", "unavailable"),
+				UseCase:  "FCast 发送端通过 mDNS 发现 CAATV，并投送 HLS、DASH、MP4、播控、音量、倍速及同步多发送端状态。",
+				Boundary: "使用开放 FCast 协议；Bilibili / 抖音原生按钮仍分别取决于 DLNA / Nirvana 与 App 的设备筛选策略。",
+			},
+			{
 				ID:       "dial",
 				Label:    "DIAL CAATV App",
 				Status:   "compatible",
@@ -437,6 +455,11 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 		LastDLNAHTTPRequest:    lastHTTPRequest,
 		RecentDLNAHTTPRequests: recentHTTPRequests,
 		LastSSDPAnnounce:       lastAnnounce,
+		FCastAvailable:         fcastAvailable,
+		FCastStatus:            fcastStatus,
+		FCastPort:              fcastPort,
+		FCastClients:           fcastClients,
+		MPV:                    mpvStatus,
 	}
 }
 

@@ -164,8 +164,11 @@ if (-not (Test-IsAdmin)) {
 Write-Check "Admin" "OK" "running elevated"
 
 Ensure-CAATVFirewallRule -DisplayName "$RulePrefix HTTP TCP $port" -Direction Inbound -Protocol TCP -LocalPort $port -RemotePort 0 -ProgramPath $programPath -Description "Allow CAATV DLNA/DIAL HTTP description, SCPD, SOAP, and cast endpoints." -Replace:$ForceReplace
+Ensure-CAATVFirewallRule -DisplayName "$RulePrefix FCast TCP 46899" -Direction Inbound -Protocol TCP -LocalPort 46899 -RemotePort 0 -ProgramPath $programPath -Description "Allow FCast senders on the local subnet to connect to the CAATV receiver." -Replace:$ForceReplace
 Ensure-CAATVFirewallRule -DisplayName "$RulePrefix SSDP UDP 1900 In" -Direction Inbound -Protocol UDP -LocalPort 1900 -RemotePort 0 -ProgramPath $programPath -Description "Allow CAATV to receive UPnP/DLNA SSDP M-SEARCH multicast on UDP 1900." -Replace:$ForceReplace
 Ensure-CAATVFirewallRule -DisplayName "$RulePrefix SSDP UDP 1900 Out" -Direction Outbound -Protocol UDP -LocalPort 0 -RemotePort 1900 -ProgramPath $programPath -Description "Allow CAATV to send UPnP/DLNA SSDP alive and search responses to UDP 1900." -Replace:$ForceReplace
+Ensure-CAATVFirewallRule -DisplayName "$RulePrefix mDNS UDP 5353 In" -Direction Inbound -Protocol UDP -LocalPort 5353 -RemotePort 0 -ProgramPath $programPath -Description "Allow CAATV to receive Bonjour, CAATV, and FCast mDNS discovery queries on UDP 5353." -Replace:$ForceReplace
+Ensure-CAATVFirewallRule -DisplayName "$RulePrefix mDNS UDP 5353 Out" -Direction Outbound -Protocol UDP -LocalPort 0 -RemotePort 5353 -ProgramPath $programPath -Description "Allow CAATV to advertise Bonjour, CAATV, and FCast services on UDP 5353." -Replace:$ForceReplace
 
 Write-Section "Result"
 Get-NetFirewallRule -DisplayName "$RulePrefix*" -ErrorAction SilentlyContinue |

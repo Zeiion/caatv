@@ -868,8 +868,10 @@ func castSessionDiagnosticStatus(cast CastStatus) string {
 func castCompatibilityDiagnosticDetail(info CastCompatibilityInfo) string {
 	dial := boolCN(info.DIALAvailable, "DIAL 可用", "DIAL 不可用")
 	ssdp := boolCN(info.SSDPAvailable, "SSDP 可用", "SSDP 不可用")
+	fcast := boolCN(info.FCastAvailable, fmt.Sprintf("FCast TCP %d 可用（%d 个发送端）", info.FCastPort, info.FCastClients), "FCast 不可用")
+	mpv := boolCN(info.MPV.Available, "mpv 可用", "HTML5 降级")
 	counts := castCompatibilityTrafficCounts(info)
-	return fmt.Sprintf("%s，%s，DLNA 定向/ssdp:all/HTTP 外部 %d/%d/%d，DIAL 搜索/HTTP 外部 %d/%d，其他 SSDP 外部 %d，总搜索 %d，总 HTTP %d，路线 %d 条，订阅 %d，%s", ssdp, dial, counts.ExternalDLNASearches, counts.ExternalAllSSDPSearches, counts.ExternalDLNAHTTP, counts.ExternalDIALSearches, counts.ExternalDIALHTTP, counts.ExternalOtherSSDPSearches, len(info.RecentSSDPSearches), len(info.RecentDLNAHTTPRequests), len(info.Routes), info.EventSubscribers, blankDash(info.DIALAppURL))
+	return fmt.Sprintf("%s，%s，%s，%s，DLNA 定向/ssdp:all/HTTP 外部 %d/%d/%d，DIAL 搜索/HTTP 外部 %d/%d，其他 SSDP 外部 %d，总搜索 %d，总 HTTP %d，路线 %d 条，订阅 %d，%s", ssdp, dial, fcast, mpv, counts.ExternalDLNASearches, counts.ExternalAllSSDPSearches, counts.ExternalDLNAHTTP, counts.ExternalDIALSearches, counts.ExternalDIALHTTP, counts.ExternalOtherSSDPSearches, len(info.RecentSSDPSearches), len(info.RecentDLNAHTTPRequests), len(info.Routes), info.EventSubscribers, blankDash(info.DIALAppURL))
 }
 
 type castCompatibilityTrafficCount struct {

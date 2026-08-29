@@ -74,6 +74,7 @@ type App struct {
 	castQueue              []CastQueueItem
 	castBackStack          []CastQueueItem
 	castReceiverRelaunchAt time.Time
+	mpv                    *mpvBackend
 	browserMu              sync.RWMutex
 	browserSource          BrowserSource
 	browserCommand         BrowserCommand
@@ -104,6 +105,14 @@ type App struct {
 	mdnsStatus  string
 	mdnsConn    *net.UDPConn
 	mdnsDevices map[string]DiscoveryDevice
+
+	fcastMu       sync.RWMutex
+	fcastStatus   string
+	fcastListener net.Listener
+	fcastSessions map[*fcastSession]struct{}
+	fcastPlayData *fcastPlayMessage
+	fcastContent  fcastContent
+	fcastUpdate   chan struct{}
 }
 
 type Event struct {
@@ -238,6 +247,11 @@ type CastCompatibilityInfo struct {
 	LastDLNAHTTPRequest    *DLNAHTTPRequestInfo  `json:"lastDLNAHTTPRequest,omitempty"`
 	RecentDLNAHTTPRequests []DLNAHTTPRequestInfo `json:"recentDLNAHTTPRequests,omitempty"`
 	LastSSDPAnnounce       *SSDPAnnounceInfo     `json:"lastSSDPAnnounce,omitempty"`
+	FCastAvailable         bool                  `json:"fcastAvailable"`
+	FCastStatus            string                `json:"fcastStatus"`
+	FCastPort              int                   `json:"fcastPort"`
+	FCastClients           int                   `json:"fcastClients"`
+	MPV                    MPVStatus             `json:"mpv"`
 }
 
 type CastRouteInfo struct {
@@ -461,13 +475,18 @@ func New(opts Options) (*App, error) {
 		dlnaStatus:             "未启动",
 		mdnsDevices:            map[string]DiscoveryDevice{},
 		mdnsStatus:             "未启动",
+		fcastStatus:            "未启动",
+		fcastSessions:          map[*fcastSession]struct{}{},
+		fcastUpdate:            make(chan struct{}, 1),
 	}
+	app.mpv = newMPVBackend(app)
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
 	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
 	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.startDLNAResponder()
 	app.startMDNSResponder()
+	app.startFCastReceiver(":46899")
 	app.startCastReceiverWatchdog()
 	return app, nil
 }
@@ -475,6 +494,10 @@ func New(opts Options) (*App, error) {
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		close(a.done)
+		a.closeFCastReceiver()
+		if a.mpv != nil {
+			a.mpv.Close()
+		}
 
 		a.dlnaMu.Lock()
 		dlnaConn := a.dlnaConn
@@ -569,6 +592,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
 	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
+	mux.HandleFunc("/api/fcast/content/", a.handleFCastContent)
 	mux.HandleFunc("/api/cast/stop", a.handleCastStop)
 	mux.HandleFunc("/dlna/description.xml", a.handleDLNADescription)
 	mux.HandleFunc("/dlna/icon.png", a.handleDLNAIcon)

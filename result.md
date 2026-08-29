@@ -810,3 +810,61 @@ npm run tauri:build
 - 抖音继续走标准 DLNA；由于没有公开稳定的官方专有接收协议，最终兼容性需要用户在当前手机 App 版本上点一次投屏，用新日志判断它是否发送 `SetAVTransportURI`。
 - 观察窗口没有手机流量不是服务端失败证据；正式端已保持运行，下一次手机点击投屏会继续记录在 `/api/cast/compatibility`。
 - 已安装过旧 PWA 的手机可能在升级后的第一次打开仍命中 v22 静态缓存；刷新页面或完全关闭后重开一次即可切到 v23，之后不再出现 `externalDLNASearches` 报错。
+
+## 2026-08-29 Macast / FCast 路线：mpv 主内核与 FCast v3 接收端
+
+参考实现与协议：
+
+- Macast：<https://github.com/xfangfang/Macast>，采用 mpv 作为 DLNA MediaRenderer 播放内核。
+- FCast：<https://github.com/futo-org/fcast>，MIT 许可；官方 v3 文档确认 TCP `46899`、4 字节小端长度、1 字节 opcode、UTF-8 JSON、32 KB 上限、Version / Initial 握手和多发送端状态同步。
+
+实现内容：
+
+- 新增 FCast v3 TCP receiver，支持 Version / Initial / Play / Pause / Resume / Stop / Seek / SetVolume / SetSpeed / Ping / Pong，以及 PlayUpdate / PlaybackUpdate / VolumeUpdate / PlaybackError。
+- 新增 `_fcast._tcp.local` mDNS PTR / SRV / TXT / A 广告，TXT 包含 `version=3`、`appName=CAATV`、`appVersion=0.1.0`。
+- Play 支持 HLS / DASH / MP4 等 URL、inline content、HTTP headers、起播时间、音量、倍速和基础 playlist 首项选择。
+- 新增 mpv 进程与 JSON IPC 后端；媒体投屏优先 mpv，未检测到 mpv 或启动失败时降级 `/cast` HTML5 接收页。
+- mpv IPC 定时读取 `time-pos`、`duration`、`pause`、`speed`，统一回写 CAATV Cast / DLNA / FCast 状态；播控支持精确 seek、音量、倍速、全屏和停止。
+- Windows 自动查找 PATH、程序目录、Program Files、Scoop、WinGet `mpv-player.mpv-CI.MSVC` 路径；本机通过 winget 安装官方 CI MSVC mpv `0.41.0`。
+- NSIS 新增仅限 `LocalSubnet` 的 FCast TCP `46899` 端口规则和稳定 sidecar 程序规则；`scripts\dlna-firewall.ps1` 同步覆盖 TCP `46899`、UDP `5353`。
+- 手机兼容页新增 FCast receiver、连接发送端数量、mpv 路径/运行状态和播放 backend；PWA cache 从 v23 提升到 v24，避免安装升级后继续展示旧 JS。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+winget install --id mpv-player.mpv-CI.MSVC -e --silent --accept-package-agreements --accept-source-agreements
+go test ./... -count=1 -timeout 120s
+node --check ui\static\assets\app.js
+powershell -NoProfile -Command '$e=$null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts\dlna-firewall.ps1),[ref]$null,[ref]$e) | Out-Null; if($e.Count){exit 1}'
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.0_x64-setup.exe' /S
+& 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-RestMethod http://127.0.0.1:4545/api/cast/compatibility
+Get-NetTCPConnection -State Listen -LocalPort 4545,46899
+```
+
+验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 全量回归 | 通过；`go test ./... -count=1 -timeout 120s` 总墙钟 3.84s，`internal/app` 1.699s |
+| FCast codec / session | 通过；覆盖小端帧、v3 Version / Initial、Play、Pause、状态同步和 `_fcast._tcp` mDNS v3 记录 |
+| mpv 参数 | 通过；覆盖 IPC 地址、start、volume、speed、Referer / User-Agent headers 和媒体 URL |
+| debug sidecar 构建 | 通过；0.64s |
+| debug FCast → mpv 实播 | 通过；收到 opcode `11/14/6/7/15`，MP4 由 mpv PID 65032 播放，API 回传 `backend=mpv`、duration `5.055s`、position `1.001s`，Pause 后为 `paused` |
+| 首次正式 NSIS 构建 | 通过；57.58s |
+| PWA 可视化检查 | 发现旧 v23 cache 仍加载旧 app.js；提升到 v24 后重建 |
+| 最终正式 NSIS 重建 | 通过；PWA cache 修复构建 28.44s，代码定稿后最终构建 27.61s |
+| 覆盖安装 | 通过；silent install exit `0`，首次覆盖安装 3.52s |
+| 安装版进程 | 通过；桌面端来自 `C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe`，sidecar 来自稳定 AppData 路径 |
+| 最终 sidecar 一致性 | 通过；打包输入与已安装文件 SHA-256 均为 `1BBE0093C38FAE342AEBBBAFF9A75F059FEB13A4F46213D2982FC5C76BF6B006` |
+| 安装版端口 | 通过；同一正式 sidecar 在 `[::]:4545` 和 `[::]:46899` 监听 |
+| 安装版防火墙 | 通过；`CAATV FCast TCP 46899` 与 `CAATV Sidecar FCast TCP 46899` 均 Enabled / Inbound / Allow |
+| 安装版 FCast → mpv 实播 | 通过；Version opcode 11、Initial opcode 14，播放 `backend=mpv`、`playing`、duration `5.055s`，Pause 为 `paused`，Stop 后 `active=false` 且 mpv 进程数为 0 |
+| 手机 Cast Hub 浏览器回归 | 通过；新页面显示 `SSDP / FCast 可发现`、`FCast 接收器`、`播放内核`、`mpv 可用` 和实际 mpv 路径；console error / warning 为 0 |
+
+边界：
+
+- FCast 接收端已经可被 FCast / Grayjay 类发送端使用，但 Bilibili / 抖音原生投屏按钮是否展示 CAATV，仍取决于它们各自的 DLNA / Nirvana 发现与筛选逻辑；需要真实手机最终点投屏验收。
+- mpv 是 Windows 实播主路径，本机已安装；若另一台机器没有 mpv，CAATV 会明确显示 HTML5 降级，不会假报 mpv 可用。

@@ -29,15 +29,41 @@ func TestMDNSResponseAdvertisesCAATVService(t *testing.T) {
 	for _, record := range packet.Records {
 		switch record.Type {
 		case dnsTypePTR:
-			hasPTR = normalizeDNSName(record.Name) == mdnsServiceName && stringsHasSuffix(record.PTR, "."+mdnsServiceName)
+			hasPTR = hasPTR || (normalizeDNSName(record.Name) == mdnsServiceName && stringsHasSuffix(record.PTR, "."+mdnsServiceName))
 		case dnsTypeSRV:
-			hasSRV = record.Port == 4545 && stringsHasSuffix(record.Name, "."+mdnsServiceName)
+			hasSRV = hasSRV || (record.Port == 4545 && stringsHasSuffix(record.Name, "."+mdnsServiceName))
 		case dnsTypeTXT:
-			hasTXT = record.TXT["id"] == application.mdnsID && record.TXT["url"] != ""
+			hasTXT = hasTXT || (record.TXT["id"] == application.mdnsID && record.TXT["url"] != "")
 		}
 	}
 	if !hasPTR || !hasSRV || !hasTXT {
 		t.Fatalf("missing mdns records ptr=%t srv=%t txt=%t records=%+v", hasPTR, hasSRV, hasTXT, packet.Records)
+	}
+}
+
+func TestMDNSResponseAdvertisesFCastV3(t *testing.T) {
+	t.Parallel()
+	application := newCastTestApp(t)
+	query, err := parseMDNSPacket(buildMDNSQueryPacket(fcastServiceName, dnsTypePTR))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, ok := application.buildMDNSResponsePacket(query)
+	if !ok {
+		t.Fatal("expected FCast mDNS response")
+	}
+	packet, err := parseMDNSPacket(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ptr, srv, txt bool
+	for _, record := range packet.Records {
+		ptr = ptr || (record.Type == dnsTypePTR && normalizeDNSName(record.Name) == fcastServiceName)
+		srv = srv || (record.Type == dnsTypeSRV && record.Port == fcastPort && stringsHasSuffix(record.Name, "."+fcastServiceName))
+		txt = txt || (record.Type == dnsTypeTXT && record.TXT["version"] == "3" && record.TXT["appName"] == "CAATV")
+	}
+	if !ptr || !srv || !txt {
+		t.Fatalf("missing FCast records ptr=%t srv=%t txt=%t records=%+v", ptr, srv, txt, packet.Records)
 	}
 }
 
