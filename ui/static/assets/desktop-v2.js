@@ -48,6 +48,29 @@
     return sources.filter((source) => source?.pageId && source.player?.present && Date.now() - new Date(source.updatedAt || 0).getTime() <= 25000);
   }
 
+  function desktopBrowserCommandResultHTML(source = {}) {
+    const result = source.commandResult;
+    const at = new Date(result?.updatedAt || 0).getTime();
+    if (!result || !at || Date.now() - at > 22000) return "";
+    const label = ({
+      play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
+      seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
+      seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+      speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
+      captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
+      set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
+    })[result.action] || "网页动作已执行";
+    const position = Number(result.positionSeconds) || 0;
+    const detail = result.status === "failed"
+      ? `未执行 · ${result.message || label}`
+      : result.status === "fallback"
+        ? `已发送网页快捷键 · ${result.message || label}`
+        : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${time(position)}` : ""}`;
+    const stateClass = result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied";
+    return `<p class="desktop-command-result ${stateClass}" aria-label="最近网页执行结果">${escapeHTML(detail)}</p>`;
+  }
+
   function desktopBrowserMiniModel(source = {}) {
     const player = source.player || {};
     const count = freshBrowserSources().length;
@@ -703,7 +726,7 @@
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}">快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}">快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${desktopBrowserCommandResultHTML(source)}${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -966,9 +989,10 @@
     }
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type, action, targetId, value }) });
+      const browserCommand = type === "video" && Boolean(targetId);
       const groupMessage = { pause_all: "已暂停全部播放来源", resume_paused: "已恢复本次暂停的来源", focus_session: "现在只播放所选来源", duck_others: "已压低其他播放应用", restore_ducked: "已恢复应用音量" }[action];
-      toast(groupMessage || "已执行");
-      if (type === "media_session" || type === "media_group" || (type === "video" && ["video_speed_down", "video_speed_reset", "video_speed_up", "video_page_mute", "video_set_volume", "video_captions_toggle"].includes(action))) {
+      toast(groupMessage || (browserCommand ? "已发送，等待网页确认" : "已执行"));
+      if (type === "media_session" || type === "media_group" || browserCommand) {
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
         await refresh({ quiet: true });
       }

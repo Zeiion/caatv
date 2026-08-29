@@ -31,6 +31,7 @@
   const mediaURLPattern = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|flac|m3u8|mpd)(\?|#|$)/i;
   let candidateSnapshotCount = 0;
   let pendingRuleApplication = null;
+  let pendingCommandResult = null;
 
   const add = (rawURL, element, hint = {}) => {
     try {
@@ -63,6 +64,7 @@
   async function reportSource(announce) {
     collectCandidateSnapshot();
     const reportedRuleApplication = pendingRuleApplication;
+    const reportedCommandResult = pendingCommandResult;
     const body = JSON.stringify({
       url: location.href,
       pageId: pageID,
@@ -71,6 +73,7 @@
       player: getPlayerState(),
       candidates,
       ...(reportedRuleApplication ? { ruleApplication: reportedRuleApplication } : {}),
+      ...(reportedCommandResult ? { commandResult: reportedCommandResult } : {}),
     });
     const response = await requestWithEndpointFallback((target) => fetch(target, {
       method: "POST",
@@ -81,6 +84,9 @@
     const data = await response.json().catch(() => ({}));
     if (reportedRuleApplication && pendingRuleApplication === reportedRuleApplication) {
       pendingRuleApplication = null;
+    }
+    if (reportedCommandResult && pendingCommandResult === reportedCommandResult) {
+      pendingCommandResult = null;
     }
     if (data?.playbackRule) {
       const application = applyPlaybackRule(data.playbackRule);
@@ -393,26 +399,32 @@
     const action = cleanText(command.action).toLowerCase();
     const element = bestMediaElement();
     if (action === "prev_episode" || action === "next_episode") {
-      triggerEpisodeNavigation(action === "next_episode" ? 1 : -1, element);
-      reportSource(false).catch(() => {});
+      const status = triggerEpisodeNavigation(action === "next_episode" ? 1 : -1, element);
+      await reportCommandResult(command, action, status, "", element);
       return;
     }
     if (action === "quality_menu") {
-      toggleQualityMenu(element);
-      reportSource(false).catch(() => {});
+      const applied = toggleQualityMenu(element);
+      await reportCommandResult(command, action, applied ? "applied" : "failed", applied ? "" : "未找到清晰度控件", element);
       return;
     }
     if (!element) {
       if (applyKeyboardFallback(action)) {
-        reportSource(false).catch(() => {});
+        await reportCommandResult(command, action, "fallback", "未找到媒体元素，已发送网页快捷键", null);
+      } else {
+        await reportCommandResult(command, action, "failed", "未找到可控制的播放器", null);
       }
       return;
     }
+    let resultStatus = "applied";
+    let resultMessage = "";
     switch (action) {
       case "play_pause":
         if (element.paused) {
           if (!await playElement(element)) {
             applyKeyboardFallback(action);
+            resultStatus = "fallback";
+            resultMessage = "网页拒绝直接播放，已发送播放快捷键";
           }
         } else {
           element.pause();
@@ -424,12 +436,16 @@
       case "resume":
         if (!await playElement(element)) {
           applyKeyboardFallback(action);
+          resultStatus = "fallback";
+          resultMessage = "网页拒绝直接播放，已发送播放快捷键";
         }
         break;
       case "restart":
         setElementTime(element, 0);
         if (!await playElement(element)) {
           applyKeyboardFallback("resume");
+          resultStatus = "fallback";
+          resultMessage = "已回到开头，并发送播放快捷键";
         }
         break;
       case "seek":
@@ -463,6 +479,8 @@
       case "fullscreen":
         if (!await requestPlayerFullscreen(element)) {
           applyKeyboardFallback(action);
+          resultStatus = "fallback";
+          resultMessage = "网页拒绝直接全屏，已发送全屏快捷键";
         }
         break;
       case "speed_down":
@@ -475,14 +493,36 @@
         setPlaybackRate(element, finitePlaybackRate(element.playbackRate) + 0.25);
         break;
       case "captions_toggle":
-        toggleCaptions(element);
+        if (!toggleCaptions(element)) {
+          resultStatus = "failed";
+          resultMessage = "当前播放器没有可用字幕控件";
+        }
         break;
       default:
-        if (!applyKeyboardFallback(action)) {
-          return;
+        if (applyKeyboardFallback(action)) {
+          resultStatus = "fallback";
+          resultMessage = "已发送网页快捷键";
+        } else {
+          resultStatus = "failed";
+          resultMessage = "当前页面不支持这个动作";
         }
     }
-    reportSource(false).catch(() => {});
+    await reportCommandResult(command, action, resultStatus, resultMessage, element);
+  }
+
+  async function reportCommandResult(command, action, status, message, element) {
+    pendingCommandResult = {
+      seq: Number(command.seq || 0),
+      action,
+      status,
+      positionSeconds: finiteSeconds(element?.currentTime),
+      message: cleanText(message),
+    };
+    try {
+      await reportSource(false);
+    } catch {
+      // Keep the acknowledgement queued; the periodic source report will retry it.
+    }
   }
 
   async function playElement(element) {
@@ -621,10 +661,10 @@
     const target = findEpisodeControl(direction, element);
     if (target) {
       target.click();
-      return true;
+      return "applied";
     }
     dispatchEpisodeKey(direction);
-    return true;
+    return "fallback";
   }
 
   function findEpisodeControl(direction, element) {

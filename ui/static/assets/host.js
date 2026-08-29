@@ -2171,6 +2171,8 @@ function createHostBrowserSourceItem(source, candidates) {
     transport.appendChild(button);
   });
   item.appendChild(transport);
+  const commandResult = createHostBrowserCommandResult(source);
+  if (commandResult) item.appendChild(commandResult);
 
   const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
   const meta = [`${Number(rate.toFixed(2))}×`, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
@@ -2460,19 +2462,48 @@ function browserSourceLabel(source = {}) {
   return site || "网页";
 }
 
+function createHostBrowserCommandResult(source = {}) {
+  const result = source.commandResult;
+  const at = new Date(result?.updatedAt || 0).getTime();
+  if (!result || !at || Date.now() - at > 22000) return null;
+  const label = ({
+    play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
+    seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
+    seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
+    prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+    speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
+    captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
+    set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
+  })[result.action] || "网页动作已执行";
+  const position = Number(result.positionSeconds) || 0;
+  const detail = result.status === "failed"
+    ? `未执行 · ${result.message || label}`
+    : result.status === "fallback"
+      ? `已发送网页快捷键 · ${result.message || label}`
+      : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${formatHostMediaTime(position)}` : ""}`;
+  const node = document.createElement("p");
+  node.className = `host-browser-command-result ${result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied"}`;
+  node.setAttribute("aria-label", "最近网页执行结果");
+  node.textContent = detail;
+  return node;
+}
+
 async function controlHostBrowserPlayer(source, action, control, value = 0) {
   control.disabled = true;
+  control.setAttribute("aria-busy", "true");
   try {
     await hostRequest("/api/host/action", {
       method: "POST",
       body: { type: "video", action, targetId: source.pageId, value },
     });
+    hostUI.castHelperStatus.textContent = "已发送，等待网页确认";
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     await refreshHostInfo({ force: true });
   } catch (error) {
     hostUI.castHelperStatus.textContent = error.message;
   } finally {
     control.disabled = false;
+    control.removeAttribute("aria-busy");
   }
 }
 

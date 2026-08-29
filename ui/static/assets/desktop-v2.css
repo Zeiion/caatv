@@ -179,6 +179,9 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-session-actions button.primary-video-action { background: var(--text); color: var(--bg); }
 .desktop-session-actions button[aria-pressed="true"] { color: var(--primary); background: rgba(50,213,131,.14); box-shadow: inset 0 0 0 1px rgba(50,213,131,.28); }
 .desktop-session-actions button:disabled { opacity: .38; cursor: default; }
+.desktop-command-result { grid-column: 2 / -1; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: rgba(255,255,255,.025); color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.desktop-command-result.is-applied { border-color: rgba(50,213,131,.3); background: rgba(50,213,131,.07); color: var(--text); }
+.desktop-command-result.is-error { border-color: rgba(255,69,58,.34); background: rgba(255,69,58,.075); color: #ffd4d0; }
 .desktop-source-volume { grid-column: 2 / -1; min-width: 0; display: grid; grid-template-columns: auto minmax(180px,1fr); align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .desktop-source-volume > button { min-width: 72px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--surface-2); font-weight: 700; }
 .desktop-source-volume.is-muted > button { color: var(--primary); background: rgba(50,213,131,.12); }
@@ -345,6 +348,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .desktop-task-row { grid-template-columns: 42px minmax(0,1fr); }
   .desktop-task-actions, .desktop-task-protected { grid-column: 1 / -1; margin-left: 54px; }
   .desktop-source-volume { grid-column: 1 / -1; }
+  .desktop-command-result { grid-column: 1 / -1; }
   .desktop-session-timeline { grid-column: 1 / -1; }
 }
 

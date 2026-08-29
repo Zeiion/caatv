@@ -1686,6 +1686,18 @@
     @apply min-h-11;
   }
 
+  .host-browser-command-result {
+    @apply mt-3 rounded-lg border border-caa-line bg-white/[0.025] px-3 py-2 text-sm leading-relaxed text-caa-muted [overflow-wrap:anywhere];
+  }
+
+  .host-browser-command-result.is-applied {
+    @apply border-caa-cool/30 bg-caa-cool/[0.07] text-caa-text;
+  }
+
+  .host-browser-command-result.is-error {
+    @apply border-caa-danger/35 bg-caa-danger/10 text-[#ffd4d0];
+  }
+
   .host-playback-rule-form {
     @apply mt-3 border-t border-caa-line pt-3;
   }

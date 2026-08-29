@@ -2508,3 +2508,46 @@ Invoke-RestMethod http://127.0.0.1:4545/api/host
 | 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、FCast v3、mpv 可用；Remote、Desktop 与 Service Worker 均加载 v82。 |
 
 来源能力矩阵、交互取舍、端到端步骤、响应式数据与后续候选见 `exp/current-playback-controls-2026-08-30.md`。
+
+## 2026-08-30 网页播放动作真实回执、v83 / Desktop 0.1.13
+
+实现内容：
+
+- 浏览器助手现在为上下项、播放暂停、进度、全屏、倍速、字幕、清晰度和音量命令回报 `applied / fallback / failed`；直接改变页面、只发送快捷键和无法执行三种情况不再混成“已完成”。
+- 服务端用最新命令的 `seq + action + pageId + URL` 校验结果；新命令清除旧回执，其他标签和迟到命令不能污染当前播放。有效结果保留 20 秒，普通播放器心跳不会把它立即抹掉。
+- Remote、Desktop、Host 复用原当前播放卡显示一条紧凑结果；点击后先提示“已发送，等待网页确认”。没有增加页面、弹窗或第二个实时播报区，保持黑色 + 绿色和既有操作密度。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+node --check ui/static/assets/cast-helper.js
+go test -count=1 ./internal/app -run 'TestBrowserCommandResultRequiresLatestTargetedCommand|TestCastBrowserSourceCommandBridge|TestThirtySecondVideoActionsMapToBrowserCommands' -v
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.13_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| CSS / 前端契约 | Tailwind 构建通过，约 0.97s；30 组契约通过，Remote JS 132、Remote CSS 45、Desktop JS 102、Desktop CSS 31、Host JS 57、Host CSS 13、Cast helper 17；四份 JavaScript 语法通过。 |
+| 回执定向回归 | 3 项通过，包内 0.123s；覆盖精确回执、心跳保留、新命令清旧、旧序号拒绝、30 秒动作和快捷键降级。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.343s、`internal/app` 2.706s、`internal/control` 0.314s、`internal/store` 0.328s。 |
+| Rust / release | Desktop 0.1.13 的 1 项测试通过，测试编译 4.36s；release 21.11s，完整 NSIS 构建 29.873s。 |
+| 三端开发态实页 | Remote 390×844、Desktop 1280×800、Host 390×844 均正确显示“网页已确认 · 进度已更新，当前 2:30”，无横向溢出；Host 控制台 0 warning / error。 |
+| 正式 Remote 响应式 | 375×812 与 844×390 均无横向溢出，结果行分别为 310×35px 和 35px 高，可见控制按钮最低 44px；125% 浏览器缩放仍无横向溢出。 |
+| Tauri / NSIS | 0.1.13；8,296,959 bytes；SHA-256 `40763A4955A9CA22C2C5E3F908789153A7712FC2E045894DF919DB7B231D75FC`；静默安装 exit 0，3.435s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.13，23,410,176 bytes；PID 219676，已启动。 |
+| 已安装服务 | PID 209120；14,406,656 bytes；SHA-256 `4F9738992A7459F8528D78AC732B72E997AA618695835297A14C2F3D174CDEA7`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、Bilibili NVA、FCast v3、mpv 可用；Remote、Desktop 与 Service Worker 均加载 v83，验收页控制台 0 warning / error。 |
+
+状态语义、校验边界、交互取舍与完整验收数据见 `exp/browser-command-receipts-2026-08-30.md`。

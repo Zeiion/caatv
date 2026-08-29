@@ -18,6 +18,7 @@ const (
 	browserSourceTTL           = 30 * time.Minute
 	browserSourceControlTTL    = 20 * time.Second
 	browserCommandTTL          = 2 * time.Minute
+	browserCommandResultTTL    = 20 * time.Second
 )
 
 type BrowserSource struct {
@@ -28,8 +29,21 @@ type BrowserSource struct {
 	Player                 *BrowserPlayerState     `json:"player,omitempty"`
 	Candidates             []BrowserMediaCandidate `json:"candidates,omitempty"`
 	RuleApplication        *BrowserRuleApplication `json:"ruleApplication,omitempty"`
+	CommandResult          *BrowserCommandResult   `json:"commandResult,omitempty"`
 	PlaybackRuleOverridden bool                    `json:"playbackRuleOverridden,omitempty"`
 	UpdatedAt              time.Time               `json:"updatedAt"`
+}
+
+// BrowserCommandResult is the helper's acknowledgement that the targeted page
+// received a command. Direct media changes are marked applied; keyboard-only
+// compatibility paths are marked fallback so clients never imply precision.
+type BrowserCommandResult struct {
+	Seq             int       `json:"seq"`
+	Action          string    `json:"action"`
+	Status          string    `json:"status"`
+	PositionSeconds float64   `json:"positionSeconds,omitempty"`
+	Message         string    `json:"message,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 // BrowserRuleApplication is the browser helper's acknowledgement that it
@@ -112,6 +126,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		ruleApplication := source.RuleApplication
 		source.RuleApplication = nil
 		a.browserMu.Lock()
+		source.CommandResult = a.mergeBrowserCommandResultLocked(source)
 		a.browserSource = source
 		if a.browserSources == nil {
 			a.browserSources = map[string]BrowserSource{}
@@ -189,6 +204,10 @@ func cloneBrowserSource(source BrowserSource) BrowserSource {
 		player := *source.Player
 		source.Player = &player
 	}
+	if source.CommandResult != nil {
+		result := *source.CommandResult
+		source.CommandResult = &result
+	}
 	return source
 }
 
@@ -249,6 +268,7 @@ func (a *App) queueBrowserSourceCommand(action string, value float64, status Cas
 		URL:       status.URL,
 		UpdatedAt: time.Now(),
 	}
+	a.clearBrowserCommandResultLocked(source)
 	return true
 }
 
@@ -277,6 +297,7 @@ func (a *App) queueCurrentBrowserSourceCommand(action string, value float64, win
 		URL:       source.URL,
 		UpdatedAt: time.Now(),
 	}
+	a.clearBrowserCommandResultLocked(source)
 	return source.PageID, true
 }
 
@@ -304,7 +325,42 @@ func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID
 		URL:       source.URL,
 		UpdatedAt: time.Now(),
 	}
+	a.clearBrowserCommandResultLocked(source)
 	return true
+}
+
+func (a *App) mergeBrowserCommandResultLocked(source BrowserSource) *BrowserCommandResult {
+	if result := source.CommandResult; result != nil {
+		command := a.browserCommand
+		pageMatches := command.PageID == "" || command.PageID == source.PageID
+		urlMatches := command.URL == "" || sameBrowserCastURL(command.URL, source.URL)
+		if result.Seq == command.Seq && result.Action == command.Action && pageMatches && urlMatches && time.Since(command.UpdatedAt) <= browserCommandTTL {
+			accepted := *result
+			accepted.UpdatedAt = time.Now()
+			return &accepted
+		}
+	}
+	existing, found := a.browserSources[browserSourceKey(source)]
+	if !found && browserSourceKey(a.browserSource) == browserSourceKey(source) {
+		existing = a.browserSource
+		found = true
+	}
+	if found && existing.CommandResult != nil && time.Since(existing.CommandResult.UpdatedAt) <= browserCommandResultTTL {
+		result := *existing.CommandResult
+		return &result
+	}
+	return nil
+}
+
+func (a *App) clearBrowserCommandResultLocked(source BrowserSource) {
+	key := browserSourceKey(source)
+	if existing, found := a.browserSources[key]; found {
+		existing.CommandResult = nil
+		a.browserSources[key] = existing
+	}
+	if browserSourceKey(a.browserSource) == key {
+		a.browserSource.CommandResult = nil
+	}
 }
 
 func (a *App) findBrowserSourceLocked(matches func(BrowserSource) bool) (BrowserSource, bool) {
@@ -429,6 +485,7 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 	}
 	source.Player = sanitizeBrowserPlayerState(input.Player, source.URL)
 	source.RuleApplication = sanitizeBrowserRuleApplication(input.RuleApplication)
+	source.CommandResult = sanitizeBrowserCommandResult(input.CommandResult)
 
 	seen := map[string]bool{source.URL: true}
 	for _, candidate := range input.Candidates {
@@ -443,6 +500,29 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 		}
 	}
 	return source, nil
+}
+
+func sanitizeBrowserCommandResult(input *BrowserCommandResult) *BrowserCommandResult {
+	if input == nil || input.Seq <= 0 {
+		return nil
+	}
+	action := strings.ToLower(trimBrowserSourceText(input.Action, 32))
+	if !isBrowserSourceCommandAction(action) {
+		return nil
+	}
+	status := strings.ToLower(trimBrowserSourceText(input.Status, 16))
+	switch status {
+	case "applied", "fallback", "failed":
+	default:
+		return nil
+	}
+	return &BrowserCommandResult{
+		Seq:             input.Seq,
+		Action:          action,
+		Status:          status,
+		PositionSeconds: clampBrowserSourceSeconds(input.PositionSeconds),
+		Message:         trimBrowserSourceText(input.Message, 120),
+	}
 }
 
 func sanitizeBrowserRuleApplication(input *BrowserRuleApplication) *BrowserRuleApplication {
@@ -579,7 +659,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_forward", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_back_30", "seek_forward", "seek_forward_30", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
 		return true
 	default:
 		return false

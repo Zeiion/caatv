@@ -49,9 +49,14 @@ includes("internal/app/app.go", [
 
 includes("internal/app/cast_browser_source.go", [
   "type BrowserRuleApplication struct",
+  "type BrowserCommandResult struct",
   'json:"ruleApplication,omitempty"',
+  'json:"commandResult,omitempty"',
   'json:"playbackRuleOverridden,omitempty"',
   "sanitizeBrowserRuleApplication",
+  "sanitizeBrowserCommandResult",
+  "mergeBrowserCommandResultLocked",
+  "clearBrowserCommandResultLocked",
   "recordBrowserRuleApplication",
 ]);
 includes("internal/app/cast.go", [
@@ -308,6 +313,7 @@ includes("ui/static/assets/remote-v2.css", [
 	".playback-mode-options",
   ".cast-recovery",
   ".two-actions",
+  ".playback-command-result",
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
@@ -320,8 +326,8 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=82',
-	'remote-v2.js?v=82',
+	'remote-v2.css?v=83',
+	'remote-v2.js?v=83',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -329,6 +335,9 @@ includes("ui/static/assets/desktop-v2.js", [
   '$("#nowPlayingNav").classList.toggle("hidden", !desktopMiniPlaybackModel())',
   'data-desktop-action="video_seek_back_30"',
   'data-desktop-action="video_seek_forward_30"',
+  "function desktopBrowserCommandResultHTML",
+  'aria-label="最近网页执行结果"',
+  '"已发送，等待网页确认"',
   "currentPlayback?.window",
   'data-desktop-action-type="video"',
   'data-desktop-action="video_seek_forward"',
@@ -443,6 +452,9 @@ includes("ui/static/assets/host.js", [
   'type: "media_group"',
   'controlHostMediaSession(session, "set_position"',
   "function createHostBrowserSourceItem",
+  "function createHostBrowserCommandResult",
+  'control.setAttribute("aria-busy", "true")',
+  '"已发送，等待网页确认"',
   'body: { type: "video", action, targetId: source.pageId, value }',
   "function createHostBrowserVolume",
   "data.browserSources?.length",
@@ -511,6 +523,7 @@ includes("ui/static/assets/desktop-v2.css", [
 	".queue-playback-mode-summary",
 	".playback-mode-options",
   ".desktop-cast-recovery",
+  ".desktop-command-result",
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
@@ -519,8 +532,8 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=82',
-	'desktop-v2.js?v=82',
+	'desktop-v2.css?v=83',
+	'desktop-v2.js?v=83',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -553,6 +566,7 @@ includes("ui/static/assets/app.tailwind.css", [
   ".host-queue-preview",
 	".host-playback-mode",
   ".host-cast-recovery",
+  ".host-browser-command-result",
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -565,6 +579,9 @@ includes("ui/static/assets/cast-helper.js", [
   "data?.playbackRule",
   "pendingRuleApplication",
   "ruleApplication: reportedRuleApplication",
+  "pendingCommandResult",
+  "commandResult: reportedCommandResult",
+  "function reportCommandResult",
   'case "set_volume"',
 	'case "restart"',
 	'case "seek_back_30"',
@@ -577,18 +594,18 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-  'app.css?v=82',
-  'cast.js?v=82',
+  'app.css?v=83',
+  'cast.js?v=83',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v82',
-	'remote-v2.css?v=82',
-	'remote-v2.js?v=82',
-	'app.css?v=82',
-	'host.js?v=82',
-	'desktop-v2.css?v=82',
-	'desktop-v2.js?v=82',
-	'cast.js?v=82',
+	'caatv-shell-v83',
+	'remote-v2.css?v=83',
+	'remote-v2.js?v=83',
+	'app.css?v=83',
+	'host.js?v=83',
+	'desktop-v2.css?v=83',
+	'desktop-v2.js?v=83',
+	'cast.js?v=83',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

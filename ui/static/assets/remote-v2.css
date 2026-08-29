@@ -160,6 +160,9 @@ button:active { opacity: .72; }
 .context-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: auto; }
 .context-actions button { min-height: 54px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 650; }
 .context-actions button.primary-action { background: var(--text); color: var(--bg); }
+.context-card > .playback-command-result { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,.025); color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.context-card > .playback-command-result.is-applied { border-color: rgba(50,213,131,.3); background: rgba(50,213,131,.07); color: var(--text); }
+.context-card > .playback-command-result.is-error { border-color: rgba(255,69,58,.34); background: rgba(255,69,58,.075); color: #ffd4d0; }
 .playback-settings { margin-top: 12px; border-top: 1px solid var(--border); }
 .playback-settings summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; color: var(--text); font-weight: 680; }
 .playback-settings summary::-webkit-details-marker { display: none; }

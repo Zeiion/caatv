@@ -2585,6 +2585,75 @@ func TestCastBrowserSourceCommandBridge(t *testing.T) {
 	executor.assertCalls(t, []string{"tv:cast-external:f11"})
 }
 
+func TestBrowserCommandResultRequiresLatestTargetedCommand(t *testing.T) {
+	t.Parallel()
+
+	application := newMacroTestApp(t, &recordingExecutor{})
+	handler := application.Routes()
+	pageURL := "https://www.bilibili.com/video/BV1-command-result"
+	report := func(result map[string]any) *httptest.ResponseRecorder {
+		payload := map[string]any{
+			"url":    pageURL,
+			"pageId": "page-command-result",
+			"title":  "Command Result Video",
+			"player": map[string]any{
+				"present": true, "status": "playing", "positionSeconds": 90, "durationSeconds": 300, "element": "video",
+			},
+		}
+		if result != nil {
+			payload["commandResult"] = result
+		}
+		return doCastTestRequest(t, handler, http.MethodPost, "/api/cast/browser-source", payload)
+	}
+
+	if response := report(nil); response.Code != http.StatusOK {
+		t.Fatalf("initial source report status=%d body=%s", response.Code, response.Body.String())
+	}
+	if err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_seek", TargetID: "page-command-result", Value: 90}); err != nil {
+		t.Fatalf("queue seek command: %v", err)
+	}
+	seek := application.currentBrowserCommandSince("0")
+	if seek == nil || seek.Action != "seek" {
+		t.Fatalf("missing seek command: %+v", seek)
+	}
+	if response := report(map[string]any{"seq": seek.Seq, "action": "seek", "status": "applied", "positionSeconds": 90}); response.Code != http.StatusOK {
+		t.Fatalf("command result report status=%d body=%s", response.Code, response.Body.String())
+	}
+	source := application.currentBrowserSource()
+	if source == nil || source.CommandResult == nil || source.CommandResult.Seq != seek.Seq || source.CommandResult.Status != "applied" || source.CommandResult.PositionSeconds != 90 || source.CommandResult.UpdatedAt.IsZero() {
+		t.Fatalf("accepted command result missing: %+v", source)
+	}
+	if response := report(nil); response.Code != http.StatusOK {
+		t.Fatalf("periodic source report status=%d body=%s", response.Code, response.Body.String())
+	}
+	if source = application.currentBrowserSource(); source == nil || source.CommandResult == nil || source.CommandResult.Seq != seek.Seq {
+		t.Fatalf("recent command result should survive periodic reports: %+v", source)
+	}
+
+	if err := application.performAction(context.Background(), actionRequest{Type: "video", Action: "video_seek_forward", TargetID: "page-command-result"}); err != nil {
+		t.Fatalf("queue next command: %v", err)
+	}
+	forward := application.currentBrowserCommandSince(strconv.Itoa(seek.Seq))
+	if forward == nil || forward.Action != "seek_forward" {
+		t.Fatalf("missing forward command: %+v", forward)
+	}
+	if source = application.currentBrowserSource(); source == nil || source.CommandResult != nil {
+		t.Fatalf("new command should clear the previous result: %+v", source)
+	}
+	if response := report(map[string]any{"seq": seek.Seq, "action": "seek", "status": "applied", "positionSeconds": 100}); response.Code != http.StatusOK {
+		t.Fatalf("stale result report status=%d body=%s", response.Code, response.Body.String())
+	}
+	if source = application.currentBrowserSource(); source == nil || source.CommandResult != nil {
+		t.Fatalf("stale result must be rejected: %+v", source)
+	}
+	if response := report(map[string]any{"seq": forward.Seq, "action": "seek_forward", "status": "fallback", "positionSeconds": 90, "message": "已发送网页快捷键"}); response.Code != http.StatusOK {
+		t.Fatalf("fallback result report status=%d body=%s", response.Code, response.Body.String())
+	}
+	if source = application.currentBrowserSource(); source == nil || source.CommandResult == nil || source.CommandResult.Seq != forward.Seq || source.CommandResult.Status != "fallback" || source.CommandResult.Message != "已发送网页快捷键" {
+		t.Fatalf("latest fallback result missing: %+v", source)
+	}
+}
+
 func TestCastQueuePlayNextAndAutoAdvance(t *testing.T) {
 	t.Parallel()
 

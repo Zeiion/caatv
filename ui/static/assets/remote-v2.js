@@ -547,6 +547,32 @@
     return { label: shortURL(source.url) || "网页播放器" };
   }
 
+  function browserCommandLabel(action = "") {
+    return ({
+      play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
+      seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
+      seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+      speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
+      captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
+      set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
+    })[action] || "网页动作已执行";
+  }
+
+  function browserCommandResultHTML(source = {}) {
+    const result = source.commandResult;
+    const at = new Date(result?.updatedAt || 0).getTime();
+    if (!result || !at || Date.now() - at > 22000) return "";
+    const label = browserCommandLabel(result.action);
+    const position = Number(result.positionSeconds) || 0;
+    const detail = result.status === "failed"
+      ? `未执行 · ${result.message || label}`
+      : result.status === "fallback"
+        ? `已发送网页快捷键 · ${result.message || label}`
+        : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${formatTime(position)}` : ""}`;
+    return `<p class="playback-command-result ${result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied"}" aria-label="最近网页执行结果">${escapeHTML(detail)}</p>`;
+  }
+
   function playbackSiteKey(source = {}) {
     let host = "";
     try { host = new URL(source.url || "").hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
@@ -1028,10 +1054,10 @@
       const target = escapeHTML(source.pageId || "");
       const position = Number(source.player?.positionSeconds) || 0;
       const duration = Number(source.player?.durationSeconds) || 0;
-      const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}">快进 10 秒</button>`;
-      const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}">快进 30 秒</button>`;
-      const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}">${site.bilibili ? "下一集" : "下一项"}</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}">播放器全屏</button></div>${browserPlaybackSettingsHTML(source)}</article>`;
+      const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true">快进 10 秒</button>`;
+      const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true">快进 30 秒</button>`;
+      const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "下一集" : "下一项"}</button>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -1991,10 +2017,11 @@
       if (actionButton.dataset.key) payload.key = actionButton.dataset.key;
       if (actionButton.dataset.targetId) payload.targetId = actionButton.dataset.targetId;
       if (actionButton.dataset.value !== undefined) payload.value = Number(actionButton.dataset.value) || 0;
+      const browserCommand = type === "video" && Boolean(payload.targetId);
       return performAction(payload, {
         button: actionButton,
-        success: actionButton.dataset.success || "",
-        refresh: actionButton.dataset.refresh === "true",
+        success: actionButton.dataset.success || (browserCommand ? "已发送，等待网页确认" : ""),
+        refresh: actionButton.dataset.refresh === "true" || browserCommand,
       });
     }
     if (event.target.closest("#sendTextButton")) {
