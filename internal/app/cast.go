@@ -1075,24 +1075,7 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 		if strings.TrimSpace(req.TargetID) != "" && deviceID == "" {
 			return CastStatus{}, errors.New("播放扬声器无效")
 		}
-		a.castMu.RLock()
-		active := a.castSession.Active
-		backend := a.castSession.Backend
-		a.castMu.RUnlock()
-		if !active {
-			return CastStatus{}, errors.New("当前没有投屏内容")
-		}
-		if a.mpv == nil || !strings.EqualFold(backend, "mpv") || !a.mpv.ControlAudioDevice(deviceID) {
-			return CastStatus{}, errors.New("当前播放后端不能切换扬声器，请用 mpv 重新播放")
-		}
-		a.castMu.Lock()
-		a.castSession.AudioDeviceID = deviceID
-		a.castSession.AudioDeviceName = a.describeAudioDevice(deviceID)
-		a.castSession.UpdatedAt = time.Now()
-		status := a.castStatusResponseLocked()
-		a.castMu.Unlock()
-		a.logEvent("投屏扬声器已切换：%s", status.AudioDeviceName)
-		return status, nil
+		return a.switchCastAudioDevice(ctx, deviceID, firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
 	}
 	if action == "set_quality" {
 		return a.switchBilibiliCastQuality(ctx, int(req.Value), firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
@@ -1176,6 +1159,79 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 	}
 	a.signalFCastState()
 	return status, nil
+}
+
+func (a *App) switchCastAudioDevice(ctx context.Context, deviceID, actor string) (CastStatus, error) {
+	a.castMu.RLock()
+	session := a.castSession
+	a.castMu.RUnlock()
+	if !session.Active {
+		return CastStatus{}, errors.New("当前没有投屏内容")
+	}
+	if !strings.EqualFold(session.Mode, "media") {
+		return CastStatus{}, errors.New("网页投屏的声音由浏览器管理，不能在播放管理中切换")
+	}
+	if a.mpv == nil {
+		return CastStatus{}, errors.New("未检测到 mpv，暂时不能为当前投屏指定扬声器")
+	}
+	if strings.EqualFold(session.Backend, "mpv") && a.mpv.ControlAudioDevice(deviceID) {
+		a.castMu.Lock()
+		if !a.castSession.Active || a.castSession.ID != session.ID {
+			a.castMu.Unlock()
+			return CastStatus{}, errors.New("投屏内容已变化，请重新选择扬声器")
+		}
+		a.castSession.AudioDeviceID = deviceID
+		a.castSession.AudioDeviceName = a.describeAudioDevice(deviceID)
+		a.castSession.UpdatedAt = time.Now()
+		a.castPrepared.AudioDeviceID = deviceID
+		status := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		a.logEvent("投屏扬声器已切换：%s（%s）", status.AudioDeviceName, actor)
+		return status, nil
+	}
+	if deviceID == "" && !strings.EqualFold(session.Backend, "mpv") {
+		a.castMu.Lock()
+		if !a.castSession.Active || a.castSession.ID != session.ID {
+			a.castMu.Unlock()
+			return CastStatus{}, errors.New("投屏内容已变化，请重新选择扬声器")
+		}
+		a.castSession.AudioDeviceID = ""
+		a.castSession.AudioDeviceName = a.describeAudioDevice("")
+		a.castSession.UpdatedAt = time.Now()
+		a.castPrepared.AudioDeviceID = ""
+		status := a.castStatusResponseLocked()
+		a.castMu.Unlock()
+		return status, nil
+	}
+	if !a.mpv.Status().Available {
+		return CastStatus{}, errors.New("未检测到可用的 mpv，无法切换当前投屏扬声器")
+	}
+
+	now := time.Now()
+	a.castMu.Lock()
+	if !a.castSession.Active || a.castSession.ID != session.ID {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("投屏内容已变化，请重新选择扬声器")
+	}
+	before := a.castSession
+	position := a.castSession.PositionSeconds
+	a.castSession.AudioDeviceID = deviceID
+	a.castSession.AudioDeviceName = a.describeAudioDevice(deviceID)
+	a.castSession.Status = "loading"
+	a.castSession.Error = ""
+	a.castSession.Recovery = nil
+	a.castSession.CommandSeq++
+	a.castSession.Command = "reload"
+	a.castSession.CommandValue = position
+	a.castSession.ReceiverUpdatedAt = now
+	a.castSession.UpdatedAt = now
+	prepared := a.preparedCastFromCurrentLocked(a.castSession, position)
+	prepared.AudioDeviceID = deviceID
+	a.castPrepared = clonePreparedCastStart(prepared)
+	status := a.castStatusResponseLocked()
+	a.castMu.Unlock()
+	a.logEvent("正在切换投屏扬声器：%s（%s）", status.AudioDeviceName, actor)
+	return a.launchCastRetry(ctx, before, status, prepared), nil
 }
 
 func (a *App) applyRenderingControlAction(action string) {

@@ -3199,3 +3199,13 @@ npm run tauri:build
 - 实页验证：Remote 375×812 / 812×375、Desktop 1280×720 / 375×812 均无横向溢出或控制台 warning/error；圆表默认关闭，页面加载 static v100。
 - Desktop 0.1.25 NSIS 构建耗时 30.551 秒；安装包 9,249,877 bytes，SHA-256 `A617196ED39B0E8C36485AB66ED6072989283A9BD561EC93EB3B9EDD26D31972`。静默覆盖安装退出码 0，重启后文件版本 0.1.25，安装态 `/remote`、`/desktop`、`/api/host` 均返回 200，前两页引用 v100。
 - 完整命令、交互语义、数据与限制记录在 `exp/bilibili-cast-quality-2026-08-30.md`。
+
+## 2026-08-30 播放管理直接切换扬声器（static v101 / Desktop 0.1.26）
+
+- 修复当前 Cast 的扬声器选择器只在“两个以上设备 + 后端已经是 mpv”时出现的问题；Remote 首页和 Desktop“正在播放”现在固定保留“声音去向”。
+- 双设备且 mpv 可用时直接切换；单设备、无设备、网页投屏或 mpv 不可用时保留禁用选择器，并显示对应恢复说明。
+- mpv 在线时使用 IPC 原地换路；HTML5、加载中或 IPC 不可用时自动以所选设备重新交给 mpv，保持会话、进度、倍速、Bilibili 清晰度、显示器和队列。
+- 真实设备验收检测到 JBL Go 3 与 NVIDIA HDMI，播放管理成功保存 JBL 为当前输出。Desktop 1280px 无溢出；Remote 375×812 与 812×375 文档宽分别为 360 / 375、797 / 812，选择器高 44px；两端无控制台 warning / error。
+- `go test ./...`、`go vet ./...` 与 49 组前端契约通过；Remote 201 项、Desktop 135 项。
+- Desktop 0.1.26 NSIS 构建耗时 76.208 秒；安装包 9,252,563 bytes，SHA-256 `072EF0C06123621AACBD6B60DF3D752F53300881A957EB5311A0F1429AC97B81`。静默覆盖安装退出码 0，重启后文件版本 0.1.26，安装态三个端点返回 200 并引用 static v101。
+- 完整复现命令、测试边界与数据见 `exp/playback-manager-audio-output-2026-08-30.md`。

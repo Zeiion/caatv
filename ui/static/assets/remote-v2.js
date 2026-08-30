@@ -364,8 +364,7 @@
       const paused = cast.status === "paused";
       const recoveryBusy = ["refreshing_source", "retrying"].includes(cast?.recovery?.state);
       const failed = cast.status === "error" || recoveryBusy;
-      const canRouteCastAudio = audioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
-      const audioSelector = canRouteCastAudio ? `<label class="now-output"><span>声音去向</span><select data-cast-audio-device data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${audioDeviceOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
+	  const audioSelector = castAudioSelectorHTML(cast);
 	  const qualitySelector = castQualitySelectorHTML(cast);
       root.innerHTML = `
         <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
@@ -949,6 +948,21 @@
 
   function audioDeviceOptionsHTML(selected = "") {
     return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${audioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
+  }
+
+  function castAudioSelectorHTML(cast = {}) {
+    const devices = audioDevices();
+    const media = String(cast.mode || "").toLowerCase() === "media";
+    const mpvAvailable = Boolean(state.data?.castCompatibility?.mpv?.available) || String(cast.backend || "").toLowerCase() === "mpv";
+    const enabled = media && mpvAvailable && devices.length > 1;
+    let status = `当前 ${cast.audioDeviceName || "跟随系统默认"}`;
+    if (!media) status = "网页投屏由浏览器管理声音去向";
+    else if (!devices.length) status = "暂未检测到可用扬声器";
+    else if (!mpvAvailable) status = "需要可用的 mpv 才能为投屏指定扬声器";
+    else if (devices.length < 2) status = `当前 ${cast.audioDeviceName || devices[0]?.name || "系统默认"} · 连接第二个扬声器后可切换`;
+    else if (String(cast.backend || "").toLowerCase() !== "mpv") status += " · 选择后自动切到 mpv 并保持进度";
+    const options = devices.length ? audioDeviceOptionsHTML(cast.audioDeviceId || "") : '<option value="">没有可用扬声器</option>';
+    return `<label class="now-output now-audio-output"><span><strong>声音去向</strong><small>${escapeHTML(status)}</small></span><select aria-label="当前投屏声音去向" data-cast-audio-device data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}" ${enabled ? "" : "disabled"}>${options}</select></label>`;
   }
 
   function audioApplicationHTML(application) {
@@ -2606,15 +2620,18 @@
     if (activeCastAudio) {
       const previous = activeCastAudio.dataset.currentDeviceId || "";
       activeCastAudio.disabled = true;
+      activeCastAudio.setAttribute("aria-busy", "true");
       try {
-        await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_audio_device", targetId: activeCastAudio.value }) });
+        const result = await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_audio_device", targetId: activeCastAudio.value }) });
+        state.data.cast = result;
         await bootstrap({ quiet: true });
-        showToast("声音去向已切换");
+        showToast(`声音已切换到 ${result?.audioDeviceName || "系统默认"}`);
       } catch (error) {
         activeCastAudio.value = previous;
         showToast(error.message);
       } finally {
         activeCastAudio.disabled = false;
+        activeCastAudio.removeAttribute("aria-busy");
       }
       return;
     }

@@ -144,6 +144,8 @@ includes("internal/app/cast.go", [
 	"type CastQualityOption struct",
 	'QualityCode         int                 `json:"qualityCode,omitempty"`',
 	'action == "set_quality"',
+	"func (a *App) switchCastAudioDevice",
+	"选择扬声器",
 ]);
 includes("internal/app/nva.go", [
   "func nvaEffectivePlayParams",
@@ -344,7 +346,7 @@ includes("ui/static/assets/remote-v2.js", [
   'action: "set_position"',
   'data-source-volume="${session ? "media_session" : "browser"}"',
   'action: mediaSession ? "set_volume" : "video_set_volume"',
-  "audioDevices().length > 1",
+	"const enabled = media && mpvAvailable && devices.length > 1",
   "data-audio-routing-section",
   "需要至少 2 个",
   "连接并启用第二个扬声器后",
@@ -383,6 +385,8 @@ includes("ui/static/assets/remote-v2.js", [
   "data-watch-mode-disable",
   "function miniPlaybackModel",
 	"function castQualitySelectorHTML",
+	"function castAudioSelectorHTML",
+	"选择后自动切到 mpv 并保持进度",
 	"data-cast-quality",
 	'action: "set_quality"',
   "function explicitPlaybackContext",
@@ -574,9 +578,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=100',
-	'hold-seek.js?v=100',
-	'remote-v2.js?v=100',
+	'remote-v2.css?v=101',
+	'hold-seek.js?v=101',
+	'remote-v2.js?v=101',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -587,6 +591,7 @@ includes("scripts/stage-mobile-download.ps1", [
 ]);
 includes("ui/static/assets/desktop-v2.js", [
 	"function desktopCastQualitySelectorHTML",
+	"function desktopCastAudioSelectorHTML",
 	"data-desktop-cast-quality",
   "function foregroundVideoInfo",
   "function foregroundVideoHTML",
@@ -645,7 +650,7 @@ includes("ui/static/assets/desktop-v2.js", [
   'desktopAction("media_session", "set_position"',
   'data-desktop-source-volume="${session ? "media_session" : "browser"}"',
   'session ? "set_volume" : "video_set_volume"',
-  "desktopAudioDevices().length > 1",
+	"const enabled = media && mpvAvailable && devices.length > 1",
   'data-current-device-id=',
   'type: "audio_route"',
   'action: "set_audio_device"',
@@ -860,9 +865,9 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=100',
-	'hold-seek.js?v=100',
-	'desktop-v2.js?v=100',
+	'desktop-v2.css?v=101',
+	'hold-seek.js?v=101',
+	'desktop-v2.js?v=101',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -888,9 +893,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=100',
-	'hold-seek.js?v=100',
-	'host.js?v=100',
+	'app.css?v=101',
+	'hold-seek.js?v=101',
+	'host.js?v=101',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -967,19 +972,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=100',
-	'cast.js?v=100',
+	'app.css?v=101',
+	'cast.js?v=101',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v100',
-	'remote-v2.css?v=100',
-	'hold-seek.js?v=100',
-	'remote-v2.js?v=100',
-	'app.css?v=100',
-	'host.js?v=100',
-	'desktop-v2.css?v=100',
-	'desktop-v2.js?v=100',
-	'cast.js?v=100',
+	'caatv-shell-v101',
+	'remote-v2.css?v=101',
+	'hold-seek.js?v=101',
+	'remote-v2.js?v=101',
+	'app.css?v=101',
+	'host.js?v=101',
+	'desktop-v2.css?v=101',
+	'desktop-v2.js?v=101',
+	'cast.js?v=101',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

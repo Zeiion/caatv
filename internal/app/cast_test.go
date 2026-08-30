@@ -92,6 +92,34 @@ func TestCastReceiverProgressAndDLNAPosition(t *testing.T) {
 	}
 }
 
+func TestCastAudioDeviceSwitchExplainsUnavailableBackends(t *testing.T) {
+	t.Parallel()
+	application := newCastTestApp(t)
+	media, err := application.startCast(context.Background(), castStartRequest{
+		URL: "https://example.com/video.mp4", Title: "Audio route", Mode: "media",
+	}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.castMu.Lock()
+	application.castSession.Backend = "html5"
+	application.castMu.Unlock()
+	status, err := application.switchCastAudioDevice(context.Background(), "", "测试")
+	if err != nil || status.ID != media.ID || status.AudioDeviceID != "" || status.AudioDeviceName == "" {
+		t.Fatalf("system-default route should remain available on HTML5: status=%+v err=%v", status, err)
+	}
+	if _, err := application.switchCastAudioDevice(context.Background(), "endpoint-2", "测试"); err == nil || !strings.Contains(err.Error(), "mpv") {
+		t.Fatalf("specific HTML5 route without mpv should explain the requirement: %v", err)
+	}
+
+	application.castMu.Lock()
+	application.castSession.Mode = "page"
+	application.castMu.Unlock()
+	if _, err := application.switchCastAudioDevice(context.Background(), "endpoint-2", "测试"); err == nil || !strings.Contains(err.Error(), "浏览器") {
+		t.Fatalf("page cast should explain browser-owned audio: %v", err)
+	}
+}
+
 func TestCastReceiverHeartbeatAndStaleStatus(t *testing.T) {
 	t.Parallel()
 
