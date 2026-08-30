@@ -1936,6 +1936,26 @@
 	  @apply border-[rgba(50,213,131,0.55)] bg-[rgba(50,213,131,0.13)] text-[#32d583];
 	}
 
+	.host-queue-shuffle {
+	  @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-[rgba(50,213,131,0.32)] bg-[rgba(50,213,131,0.07)] px-3 text-left text-caa-text;
+	}
+
+	.host-queue-shuffle > span {
+	  @apply grid min-w-0 gap-0.5;
+	}
+
+	.host-queue-shuffle strong {
+	  @apply text-[13px];
+	}
+
+	.host-queue-shuffle small {
+	  @apply text-[11px] leading-snug text-caa-muted;
+	}
+
+	.host-queue-shuffle em {
+	  @apply flex-none text-xs font-bold not-italic text-[#32d583];
+	}
+
   .host-queue-preview ol {
     @apply grid gap-1.5;
   }

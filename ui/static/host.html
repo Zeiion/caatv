@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111723">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=88">
+	<link rel="stylesheet" href="/assets/app.css?v=89">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -312,6 +312,7 @@
 			<button type="button" data-host-playback-mode="repeat_one" aria-pressed="false">单集循环</button>
 			<button type="button" data-host-playback-mode="repeat_all" aria-pressed="false">列表循环</button>
 		  </div>
+		  <button id="hostQueueShuffleButton" class="host-queue-shuffle hidden" type="button"><span><strong>打乱待播</strong><small id="hostQueueShuffleHint">随机重排，不影响当前播放</small></span><em>可撤销</em></button>
           <ol id="hostQueuePreviewList"></ol>
         </div>
         <div id="eventList" class="stack-list"></div>
@@ -329,7 +330,7 @@
       </section>
     </section>
   </main>
-	<script defer src="/assets/hold-seek.js?v=88"></script>
-	<script defer src="/assets/host.js?v=88"></script>
+	<script defer src="/assets/hold-seek.js?v=89"></script>
+	<script defer src="/assets/host.js?v=89"></script>
 </body>
 </html>

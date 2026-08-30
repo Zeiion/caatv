@@ -118,6 +118,8 @@ function cacheHostUI() {
   hostUI.queuePreviewCount = document.getElementById("hostQueuePreviewCount");
   hostUI.queuePreviewList = document.getElementById("hostQueuePreviewList");
 	hostUI.queuePlaybackModeButtons = [...document.querySelectorAll("[data-host-playback-mode]")];
+	hostUI.queueShuffleButton = document.getElementById("hostQueueShuffleButton");
+	hostUI.queueShuffleHint = document.getElementById("hostQueueShuffleHint");
   hostUI.castRecovery = document.getElementById("hostCastRecovery");
   hostUI.castRecoveryActor = document.getElementById("hostCastRecoveryActor");
   hostUI.castRecoveryMessage = document.getElementById("hostCastRecoveryMessage");
@@ -177,6 +179,7 @@ function bindHostEvents() {
   hostUI.logRefreshButton?.addEventListener("click", refreshHostLogs);
   hostUI.queueUndoButton?.addEventListener("click", undoHostQueueChange);
 	hostUI.queuePlaybackModeButtons.forEach((button) => button.addEventListener("click", () => setHostQueuePlaybackMode(button)));
+	hostUI.queueShuffleButton?.addEventListener("click", shuffleHostQueue);
   hostUI.castRecoveryRetry?.addEventListener("click", () => controlHostCastRecovery("retry_failed", hostUI.castRecoveryRetry));
   hostUI.castRecoverySkip?.addEventListener("click", () => controlHostCastRecovery("skip_failed", hostUI.castRecoverySkip));
   hostUI.castRecoveryCancel?.addEventListener("click", () => controlHostCastRecovery("cancel_recovery", hostUI.castRecoveryCancel));
@@ -954,6 +957,10 @@ function renderHostQueuePreview(queue = {}) {
 	  const selected = button.dataset.hostPlaybackMode === activeMode;
 	  button.setAttribute("aria-pressed", String(selected));
 	});
+	if (hostUI.queueShuffleButton) {
+	  hostUI.queueShuffleButton.classList.toggle("hidden", items.length < 2);
+	  if (hostUI.queueShuffleHint) hostUI.queueShuffleHint.textContent = `随机重排 ${items.length} 条，不影响当前播放`;
+	}
   hostUI.queuePreviewList.replaceChildren(...items.slice(0, 3).map((item, index) => {
     const row = document.createElement("li");
     const order = document.createElement("span");
@@ -1065,6 +1072,24 @@ async function setHostQueuePlaybackMode(button) {
 	  hostUI.hostMetaValue.textContent = error.message || "播放方式设置失败";
 	} finally {
 	  controls.forEach((control) => { control.disabled = false; });
+	}
+}
+
+async function shuffleHostQueue() {
+	const button = hostUI.queueShuffleButton;
+	if (!button) return;
+	button.disabled = true;
+	button.setAttribute("aria-busy", "true");
+	try {
+	  const queue = await hostRequest("/api/cast/queue/shuffle", { method: "POST" });
+	  if (lastHostInfo) lastHostInfo.castQueue = queue;
+	  renderHostQueueChange(queue);
+	  hostUI.hostMetaValue.textContent = `已打乱 ${queue.items?.length || 0} 条待播，可撤销`;
+	} catch (error) {
+	  hostUI.hostMetaValue.textContent = error.message || "打乱待播失败";
+	} finally {
+	  button.disabled = false;
+	  button.removeAttribute("aria-busy");
 	}
 }
 

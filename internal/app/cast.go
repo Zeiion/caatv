@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	randv2 "math/rand/v2"
 	"net/http"
 	"net/url"
 	"path"
@@ -459,6 +460,26 @@ func (a *App) handleCastQueueBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queue, err := a.batchQueuedCasts(req.IDs, req.Action, actor.Label)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if actor.Token != "" {
+		_ = a.store.TouchDevice(actor.Token)
+	}
+	writeJSON(w, http.StatusOK, queue)
+}
+
+func (a *App) handleCastQueueShuffle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	actor, ok := a.authorizeCastWrite(w, r)
+	if !ok {
+		return
+	}
+	queue, err := a.shuffleCastQueue(actor.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -2472,6 +2493,41 @@ func (a *App) batchQueuedCasts(ids []string, action string, origin string) (Cast
 	a.recordCastQueueChangeLocked(beforeQueue, origin, actionLabel, "", true)
 	a.logEvent("投屏队列批量操作：%s -> %s", origin, actionLabel)
 	return a.castQueueResponseLocked(), nil
+}
+
+func (a *App) shuffleCastQueue(origin string) (CastQueueResponse, error) {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if len(a.castQueue) < 2 {
+		return CastQueueResponse{}, errors.New("至少需要两条待播内容才能打乱")
+	}
+	beforeQueue := cloneCastQueue(a.castQueue)
+	shuffled := cloneCastQueue(a.castQueue)
+	for index := len(shuffled) - 1; index > 0; index-- {
+		target := randv2.IntN(index + 1)
+		shuffled[index], shuffled[target] = shuffled[target], shuffled[index]
+	}
+	if castQueueOrderEqual(beforeQueue, shuffled) {
+		first := shuffled[0]
+		copy(shuffled, shuffled[1:])
+		shuffled[len(shuffled)-1] = first
+	}
+	a.castQueue = shuffled
+	a.recordCastQueueChangeLocked(beforeQueue, origin, "打乱待播", fmt.Sprintf("%d 条内容", len(shuffled)), true)
+	a.logEvent("投屏待播队列已打乱：%s -> %d 条", origin, len(shuffled))
+	return a.castQueueResponseLocked(), nil
+}
+
+func castQueueOrderEqual(left, right []CastQueueItem) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index].ID != right[index].ID {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) updateQueuedCastDisplay(id string, target string, origin string) (CastQueueResponse, error) {

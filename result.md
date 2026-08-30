@@ -2770,3 +2770,47 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=88`，Service Worker 为 `caatv-shell-v88`；正式资源包含 `autoAudioFocus` 和 `/api/playback/rules/automatic-action`。 |
 
 完整状态机、冲突优先级、UI 取舍和可复现实验见 `exp/browser-auto-audio-focus-2026-08-30.md`。
+
+## 2026-08-30 可撤销地打乱共享待播队列、v89 / Desktop 0.1.19
+
+实现内容：
+
+- 新增 `POST /api/cast/queue/shuffle`，在服务端最新队列锁内原子重排；至少两条才执行，随机结果与原顺序相同时强制轮转，保证成功后顺序实际变化且内容、添加者、目标屏和当前播放不变。
+- 一次打乱只产生一个共享修订、操作者记录和完整旧顺序快照；Remote、Desktop、Host 复用既有最近队列操作与撤销，任意设备可精确恢复原顺序，不引入租约或抢占。
+- Remote / Desktop 将入口放进原“播放方式”弹层，Host 放进原队列预览；只在至少两条时出现，并直接说明“随机重排、不影响当前播放、可撤销”。没有新增页面、导航或首屏按钮。
+- 继续使用黑色 + `#32D583` 绿色、渐进披露、原生 disabled / busy 和至少 44px；设计规范补充了队列整体变更的范围说明、共享撤销与非拖拽替代要求。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -count=1 ./internal/app -run 'CastQueue(Shuffle|Undo|Batch|Move|Reorder)' -v
+npm run build:css
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build:windows
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.19_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 原子打乱 / 撤销 | 定向测试通过；4 条队列成功后顺序必变且集合不变，共享撤销逐项恢复原顺序；零条 / 一条返回 400 且修订不变。 |
+| 多设备实页闭环 | Remote 将 `1,2,3,4` 打乱为 `2,3,4,1`，只生成一次“选集验收 · 打乱待播 · 4 条内容”；Host 本机撤销后 Remote 重新激活看到“Host Web · 撤销上一步 · 4 条内容”和恢复后的原顺序。当前播放始终未被启动或替换。 |
+| 响应式 | Remote 375×812 与 844×390、Desktop 1280×800、Host 375×812 均无横向溢出；Remote / Desktop 动作约 244×56px，Host 44px。 |
+| CSS / 前端契约 | Tailwind 1.162s；41 组契约通过，Remote JS 151 / CSS 49、Desktop JS 117 / CSS 37、Host JS 72 / HTML 20 / Tailwind 18；三份 JavaScript 语法通过。 |
+| Go 全量回归 | 通过，完整命令 4.891s；`cmd/caatv-server` 0.301s、`internal/app` 3.453s、`internal/control` 0.228s、`internal/store` 0.287s。 |
+| Rust / release | Desktop 0.1.19 的 1 项 Rust 测试通过，2.499s；release 编译 30.53s，完整 NSIS 构建 46.118s。 |
+| Tauri / NSIS | 0.1.19；8,353,126 bytes；SHA-256 `30D2C8B865CAA931B5E101B1C8646B588D18063EA6B861F26CB51AC4B2E3B188`；静默安装 exit 0，3.477s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.19，23,589,376 bytes；SHA-256 `520B84230F8D26815316D9E0D198E79410C8ED4976E1254940DB8167E32449C6`；PID 245348，已启动。 |
+| 已安装服务 | PID 240104；14,585,856 bytes；SHA-256 `2324EA992AA575C2A182BD8AAB7A22CDE1D0BFCC24A01E044CF8F2BA8F46542E`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=89`，Service Worker 为 `caatv-shell-v89`；三端正式资源包含打乱动作，新路由 GET 返回预期 405。 |
+
+完整并发语义、交互取舍、真实闭环、响应式尺寸与后续候选见 `exp/shared-queue-shuffle-2026-08-30.md`。

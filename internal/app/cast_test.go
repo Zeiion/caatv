@@ -1416,6 +1416,84 @@ func TestCastQueueReorderMovesItems(t *testing.T) {
 	}
 }
 
+func TestCastQueueShuffleChangesOrderAndSharedUndoRestores(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	var queue CastQueueResponse
+	for _, title := range []string{"First", "Second", "Third", "Fourth"} {
+		response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+			"url": "https://example.com/" + strings.ToLower(title) + ".mp4", "title": title,
+		})
+		if response.Code != http.StatusOK {
+			t.Fatalf("queue %s status=%d body=%s", title, response.Code, response.Body.String())
+		}
+		decodeCastTestJSON(t, response.Body, &queue)
+	}
+	original := []string{"First", "Second", "Third", "Fourth"}
+	shuffle := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/shuffle", nil)
+	if shuffle.Code != http.StatusOK {
+		t.Fatalf("shuffle status=%d body=%s", shuffle.Code, shuffle.Body.String())
+	}
+	decodeCastTestJSON(t, shuffle.Body, &queue)
+	shuffled := make([]string, len(queue.Items))
+	seen := make(map[string]bool, len(queue.Items))
+	for index, item := range queue.Items {
+		shuffled[index] = item.Title
+		seen[item.Title] = true
+	}
+	if slices.Equal(shuffled, original) {
+		t.Fatalf("shuffle kept original order: %v", shuffled)
+	}
+	for _, title := range original {
+		if !seen[title] {
+			t.Fatalf("shuffle lost %s: %v", title, shuffled)
+		}
+	}
+	if queue.LastChange == nil || queue.LastChange.Action != "打乱待播" || queue.LastChange.ItemTitle != "4 条内容" || !queue.LastChange.UndoAvailable {
+		t.Fatalf("shuffle change=%+v", queue.LastChange)
+	}
+	undo := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/undo", map[string]any{"revision": queue.Revision})
+	if undo.Code != http.StatusOK {
+		t.Fatalf("undo shuffle status=%d body=%s", undo.Code, undo.Body.String())
+	}
+	decodeCastTestJSON(t, undo.Body, &queue)
+	restored := make([]string, len(queue.Items))
+	for index, item := range queue.Items {
+		restored[index] = item.Title
+	}
+	if !slices.Equal(restored, original) {
+		t.Fatalf("undo shuffle order=%v", restored)
+	}
+}
+
+func TestCastQueueShuffleRequiresTwoItemsWithoutChangingRevision(t *testing.T) {
+	t.Parallel()
+
+	application := newCastTestApp(t)
+	handler := application.Routes()
+	for _, title := range []string{"", "Only"} {
+		if title != "" {
+			response := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue", map[string]any{
+				"url": "https://example.com/only.mp4", "title": title,
+			})
+			if response.Code != http.StatusOK {
+				t.Fatalf("queue only status=%d body=%s", response.Code, response.Body.String())
+			}
+		}
+		before := application.currentCastQueue()
+		shuffle := doCastTestRequest(t, handler, http.MethodPost, "/api/cast/queue/shuffle", nil)
+		if shuffle.Code != http.StatusBadRequest {
+			t.Fatalf("shuffle %q status=%d body=%s", title, shuffle.Code, shuffle.Body.String())
+		}
+		after := application.currentCastQueue()
+		if after.Revision != before.Revision || len(after.Items) != len(before.Items) {
+			t.Fatalf("failed shuffle changed queue: before=%+v after=%+v", before, after)
+		}
+	}
+}
+
 func TestCastQueueMoveUpdatesOneItemAtomically(t *testing.T) {
 	t.Parallel()
 

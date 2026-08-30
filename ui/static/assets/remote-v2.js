@@ -1306,7 +1306,9 @@
 	  const focusedMode = dialog.open ? document.activeElement?.dataset?.playbackMode : "";
 	  const activeMode = queue.playbackMode || "sequence";
 	  const options = playbackModeOptions().map(([mode, label, hint]) => `<button type="button" data-playback-mode="${mode}" aria-pressed="${mode === activeMode}"><span><strong>${label}</strong><small>${hint}</small></span><em>${mode === activeMode ? "已选" : ""}</em></button>`).join("");
-	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="queuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>所有控制设备共享</small><strong id="queuePlaybackModeTitle">播放方式</strong></span><button type="button" data-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="queuePlaybackModeTitle">${options}</div><p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
+	  const itemCount = Array.isArray(queue.items) ? queue.items.length : 0;
+	  const shuffle = itemCount > 1 ? `<button class="playback-mode-shuffle" type="button" data-queue-shuffle><span><strong>打乱待播</strong><small>随机重排 ${itemCount} 条，不影响当前播放</small></span><em>可撤销</em></button>` : "";
+	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="queuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>所有控制设备共享</small><strong id="queuePlaybackModeTitle">播放方式</strong></span><button type="button" data-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="queuePlaybackModeTitle">${options}</div>${shuffle}<p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
 	  if (focusedMode) dialog.querySelector(`[data-playback-mode="${focusedMode}"]`)?.focus();
 	}
 
@@ -1329,6 +1331,25 @@
 	  } catch (error) {
 		showToast(error.message);
 		controls.forEach((control) => { control.disabled = false; });
+	  }
+	}
+
+	async function shuffleQueue(button) {
+	  const dialog = button.closest("#queuePlaybackModeDialog");
+	  const controls = $$('button[data-playback-mode], button[data-queue-shuffle]', dialog);
+	  controls.forEach((control) => { control.disabled = true; });
+	  button.setAttribute("aria-busy", "true");
+	  try {
+		const queue = await request("/api/cast/queue/shuffle", { method: "POST" });
+		state.data.castQueue = queue;
+		dialog.close();
+		render();
+		showToast(`已打乱 ${queue.items?.length || 0} 条待播，可从最近队列操作撤销`);
+		vibrate();
+	  } catch (error) {
+		showToast(error.message);
+		controls.forEach((control) => { control.disabled = false; });
+		button.removeAttribute("aria-busy");
 	  }
 	}
 
@@ -2051,6 +2072,8 @@
 	if (playbackModeOpen) return openQueuePlaybackMode();
 	const playbackModeButton = event.target.closest("[data-playback-mode]");
 	if (playbackModeButton) return setQueuePlaybackMode(playbackModeButton);
+	const queueShuffleButton = event.target.closest("[data-queue-shuffle]");
+	if (queueShuffleButton) return shuffleQueue(queueShuffleButton);
     const mediaSessionButton = event.target.closest("[data-media-session-select]");
     if (mediaSessionButton) {
       state.mediaSessionId = mediaSessionButton.dataset.mediaSessionSelect;
