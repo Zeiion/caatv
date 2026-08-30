@@ -543,6 +543,10 @@
       case "pause":
         element.pause();
         break;
+      case "stop":
+        element.pause();
+        setElementTime(element, 0);
+        break;
       case "resume":
         if (!await playElement(element)) {
           applyKeyboardFallback(action);

@@ -14,7 +14,7 @@ const checks = [
   ["主窗口不再包含 iframe", !/<iframe\b/i.test(files.html)],
   ["没有旧网页路由标签栏", !/route-tabs|desktopFrame|setFrameRoute/.test(files.html + files.js)],
   ["具备总览、接收与设置三个桌面任务区", ["overview", "receiver", "settings"].every((view) => files.html.includes(`data-view="${view}"`) && files.html.includes(`data-view-panel="${view}"`))],
-  ["网页功能只作为外部工具入口", ["remote", "host", "cast"].every((route) => files.html.includes(`data-open-route="${route}"`)) && files.js.includes('invoke("open_external_url"')],
+  ["网页功能只作为外部工具入口", ["remote", "desktop", "host", "cast"].every((route) => files.html.includes(`data-open-route="${route}"`)) && files.js.includes('invoke("open_external_url"')],
   ["桌面专属服务与系统操作齐全", ["restartServiceButton", "autostartToggle", "hideToTrayButton", "copyDiagnosticsButton"].every((id) => files.html.includes(`id="${id}"`))],
   ["桌面壳使用紧凑本机状态接口", files.api.includes('"/api/desktop-shell"') && files.js.includes("/api/desktop-shell")],
   ["Rust 健康检查不再轮询完整 Host 快照", files.rust.includes("GET /api/desktop-shell HTTP/1.1") && !files.rust.includes("GET /api/host HTTP/1.1")],

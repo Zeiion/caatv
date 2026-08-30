@@ -563,6 +563,7 @@ type actionRequest struct {
 	Key       string   `json:"key,omitempty"`
 	Modifiers []string `json:"modifiers,omitempty"`
 	Text      string   `json:"text,omitempty"`
+	Effect    string   `json:"effect,omitempty"`
 	TargetID  string   `json:"targetId,omitempty"`
 	Value     float64  `json:"value,omitempty"`
 	Confirm   bool     `json:"confirm,omitempty"`
@@ -3189,6 +3190,10 @@ func browserCommandForVideoAction(action string) string {
 		return "seek"
 	case "space":
 		return "play_pause"
+	case "video_pause":
+		return "pause"
+	case "video_stop":
+		return "stop"
 	case "video_seek_forward":
 		return "seek_forward"
 	case "video_seek_forward_30":
@@ -3220,7 +3225,7 @@ func browserCommandForVideoAction(action string) string {
 
 func browserCommandRequiredForVideoAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "video_seek", "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
+	case "video_seek", "video_pause", "video_stop", "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
 		return true
 	default:
 		return false

@@ -1,5 +1,33 @@
 # CAATV Results
 
+## 2026-08-31 全系统功能审计与播放优先级优化（static v105 / Desktop 0.1.29）
+
+完成接收、发现、投屏、播放管理、遥控、队列、自动化、设备、Host、Cast、桌面壳和移动响应式的系统审计，并集中修复播放状态优先级：Desktop 首次发现可控内容会进入“正在播放”，用户主动切页后轮询不再抢页，非播放页保留按当前来源更新的迷你控制。修复了 Desktop 把 lower-camel JSON 兼容字段误读为大写字段、导致 DLNA/FCast 永远显示未就绪的问题；导航结构图标改为 SVG 并同步 `aria-current`；Tauri 总览新增“打开播放管理”。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node scripts/verify-mobile.mjs
+node scripts/verify-desktop-shell.mjs
+go test -count=1 -p 1 ./...
+go vet ./...
+git diff --check
+cd desktop/tauri-shell
+npm run tauri:build
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 前端契约 | 通过，50 组；新增 Desktop 兼容字段大小写负向断言 |
+| 桌面壳契约 | 通过，13/13 |
+| Go 全量 | 通过；最终回归 cmd 0.293s、app 3.147s、control 0.238s、store 0.248s |
+| 源码实页 | 1280×720 首次直达当前播放；切页并跨过 3.6s 轮询后位置不变且迷你控制存在；375×812 Remote/Desktop 均无横向溢出 |
+| Tauri 构建 | 通过；release profile 37.80s，生成 0.1.29 NSIS |
+| 安装态 | 通过；HKLM 0.1.29，`/desktop` HTTP 200，static v105，DLNA/FCast 均为 ✓ |
+
+安装包 SHA256：`8570898788D49F392D9D4A687B24DD2EEC1C10F6CB376F26B49AE6447B6DCC5A`。完整审计矩阵和边界见 `exp/full-system-audit-playback-priority-2026-08-31.md`。
+
 ## 2026-08-29 PowerShell 后台执行无闪窗
 
 实现内容：
@@ -3209,3 +3237,25 @@ npm run tauri:build
 - `go test ./...`、`go vet ./...` 与 49 组前端契约通过；Remote 201 项、Desktop 135 项。
 - Desktop 0.1.26 NSIS 构建耗时 76.208 秒；安装包 9,252,563 bytes，SHA-256 `072EF0C06123621AACBD6B60DF3D752F53300881A957EB5311A0F1429AC97B81`。静默覆盖安装退出码 0，重启后文件版本 0.1.26，安装态三个端点返回 200 并引用 static v101。
 - 完整复现命令、测试边界与数据见 `exp/playback-manager-audio-output-2026-08-30.md`。
+
+## 2026-08-31 播放历史、收藏与快速重播（static v105）
+
+- 播放控制页已新增“快速重播”：Remote 在 CAATV Cast、网页播放器和 Windows 系统媒体控制下方显示最多 4 张缩略卡；Desktop 当前播放区同步显示。点击卡片即可继续 / 再播，无需先进入媒体库。
+- 收藏与历史在快速区按 URL 合并去重，收藏优先；当前 CAATV Cast 从最近内容中排除。服务端原有去重继续累计播放次数和续播位置，界面显示“播放 N 次 / 看到 mm:ss”。
+- 每条记录的“更多”现在提供从头、接着播放、加到队尾、加入 / 移除收藏和删除。收藏与历史分别支持确认后清空，并明确互不误删。
+- 数据模型没有可信海报字段，因此本轮用本地 CSS 图形封面与 SVG 播放图标实现缩略卡，不增加外部请求。设计按 `ui-ux-pro-max` 的高频动作优先、渐进披露、44px 触控目标和防误删规则完成。
+- static 缓存升级到 v105；50 组前端契约、两份 JavaScript 语法和 Go 全量回归通过。
+- 实页：Remote 375×812 / 812×375 和 Desktop 1280×800 均无横向溢出或控制台 warning / error；手机“更多”和清空均至少 44px，Desktop 主重播动作高 60px。
+- 完整命令、测试数据、交互取舍和边界见 `exp/playback-history-favorites-quick-replay-2026-08-31.md`。
+
+## 2026-08-31 渐进式播放定时中心（集成于 static v105 / Desktop 0.1.29）
+
+- 播放管理主界面继续只有一个紧凑定时图标；完整配置收进 Remote / Desktop 二级弹层，包含暂停、停止、15 / 30 / 60 分钟、自定义 1–360 分钟、本集结束与取消。
+- 主机 `PlaybackTimerInfo` 新增 `effect=pause|stop|finish`；分钟定时严格绑定来源 ID 和内容指纹，到时只暂停或停止原内容，绝不复用系统关机、睡眠、锁屏链路。
+- Cast 使用原生 pause / stop，浏览器助手停止为精确标签页 `pause + currentTime=0`，Windows 系统媒体使用 `TryPauseAsync / TryStopAsync`；切换内容后安全失败，不影响新内容。
+- 自定义分钟表单的值和焦点不再被后台轮询重绘清空；弹层打开时冻结内部 DOM，角标仍继续刷新共享剩余分钟。
+- `node scripts/verify-mobile.mjs`：50 组通过；`go test ./...`、`go vet ./...`、`cargo check` 全部通过。
+- 实页：Remote 375×812、844×390 与 Desktop 1280×800 均无横向溢出；横屏弹层内部滚动，Remote / Desktop 控制台 0 warning/error。
+- 真实设置并取消“17 分钟后停止播放”，角标与迷你播放条同步显示，取消后未停止当前内容；电脑电源状态没有发生变化。
+- Desktop 0.1.29 NSIS 构建、静默覆盖安装与启动成功；安装包 9,257,265 bytes，SHA-256 `00CD1E1341F97F1F8A679A8B315E2CE261492B3FF77DFDB694956F25D757EADE`，正式服务返回 static v105。
+- 设计、命令、指标与能力边界详见 `exp/progressive-playback-timer-2026-08-31.md`。

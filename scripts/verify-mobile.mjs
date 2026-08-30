@@ -406,6 +406,8 @@ includes("ui/static/assets/remote-v2.js", [
   'type: "playback_timer"',
   'action: "schedule_end"',
   "data-playback-timer-minutes",
+  "data-playback-timer-effect",
+  "data-playback-timer-custom",
   "data-playback-timer-end",
   "data-playback-timer-cancel",
   "function resumePoint",
@@ -539,7 +541,8 @@ includes("ui/static/assets/remote-v2.css", [
   ".remote-shell.has-mini-player",
   ".playback-timer-popover",
   ".playback-timer-presets",
-  ".playback-timer-presets.supports-end",
+  ".playback-timer-effects",
+  ".playback-timer-custom",
   "--primary: #32d583",
   ".cast-timeline",
   ".native-player-actions",
@@ -578,9 +581,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=101',
-	'hold-seek.js?v=101',
-	'remote-v2.js?v=101',
+	'remote-v2.css?v=105',
+	'hold-seek.js?v=105',
+	'remote-v2.js?v=105',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -669,11 +672,20 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-power="display_on"',
   "function desktopMiniPlaybackModel",
   "function renderDesktopMiniPlayer",
+  "initialViewResolved",
+  'state.view = playback ? "playing" : "receive"',
+  "state.initialViewResolved = true",
+  'const fullControlVisible = state.view === "playing"',
+  'protocols?.ssdpAvailable',
+  'protocols?.fcastAvailable',
+  'compat.fcastPort || 46899',
   "data-desktop-mini-open",
   "function renderDesktopPlaybackTimerControl",
   'type: "playback_timer"',
   'action: "schedule_end"',
   "data-desktop-playback-timer-minutes",
+  "data-desktop-playback-timer-effect",
+  "data-desktop-playback-timer-custom",
   "data-desktop-playback-timer-end",
   "function resumePoint",
   "data-desktop-cast-position",
@@ -726,6 +738,11 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-cast-control="skip_failed"',
   'data-cast-control="cancel_recovery"',
 ]);
+const desktopWebSource = file("ui/static/assets/desktop-v2.js");
+if (/\.(?:SSDPAvailable|FCastAvailable|FCastPort)\b/.test(desktopWebSource)) {
+  throw new Error("desktop-v2.js must read lower-camel JSON compatibility fields");
+}
+checks.push("desktop-v2.js: compatibility JSON field casing");
 includes("ui/static/assets/host.js", [
   "function presentHostForegroundOnDisplay",
   'type: "scene", action: "present_display", targetId',
@@ -832,7 +849,8 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-mini-progress",
   ".playback-timer-popover",
   ".playback-timer-presets",
-  ".playback-timer-presets.supports-end",
+  ".playback-timer-effects",
+  ".playback-timer-custom",
   "@media (prefers-reduced-motion: reduce)",
   ".desktop-cast-timeline",
   ".desktop-native-actions",
@@ -857,6 +875,8 @@ includes("ui/static/assets/desktop-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
+  'class="icon-library"',
+  'aria-current="page"',
   'id="desktopMiniPlayer"',
   'id="desktopPlaybackTimerButton"',
   'id="desktopPlaybackTimerPopover"',
@@ -865,9 +885,9 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=101',
-	'hold-seek.js?v=101',
-	'desktop-v2.js?v=101',
+	'desktop-v2.css?v=105',
+	'hold-seek.js?v=105',
+	'desktop-v2.js?v=105',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -893,9 +913,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=101',
-	'hold-seek.js?v=101',
-	'host.js?v=101',
+	'app.css?v=105',
+	'hold-seek.js?v=105',
+	'host.js?v=105',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -950,6 +970,7 @@ includes("ui/static/assets/cast-helper.js", [
   "function reportCommandResult",
   'case "set_volume"',
 	'case "restart"',
+	'case "stop"',
 	'case "seek_back_30"',
 	'case "seek_forward_30"',
 	"Number(detail.repeat)",
@@ -972,19 +993,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=101',
-	'cast.js?v=101',
+	'app.css?v=105',
+	'cast.js?v=105',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v101',
-	'remote-v2.css?v=101',
-	'hold-seek.js?v=101',
-	'remote-v2.js?v=101',
-	'app.css?v=101',
-	'host.js?v=101',
-	'desktop-v2.css?v=101',
-	'desktop-v2.js?v=101',
-	'cast.js?v=101',
+	'caatv-shell-v105',
+	'remote-v2.css?v=105',
+	'hold-seek.js?v=105',
+	'remote-v2.js?v=105',
+	'app.css?v=105',
+	'host.js?v=105',
+	'desktop-v2.css?v=105',
+	'desktop-v2.js?v=105',
+	'cast.js?v=105',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

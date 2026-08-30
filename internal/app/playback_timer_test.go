@@ -89,7 +89,7 @@ func TestPlaybackTimerDoesNotPauseReplacementSource(t *testing.T) {
 	application := newMacroTestApp(t, executor)
 	t.Cleanup(application.Close)
 	target := playbackTimerTarget{Type: "media_session", ID: "original", Title: "原视频", Fingerprint: mediaSessionPlaybackFingerprint(executor.mediaSessions[0])}
-	application.schedulePlaybackTimer(target, 15, time.Now())
+	application.schedulePlaybackTimer(target, 15, "pause", time.Now())
 
 	application.playbackTimerMu.Lock()
 	application.playbackTimer.Stop()
@@ -119,7 +119,7 @@ func TestPlaybackTimerPausesOnlyBoundSession(t *testing.T) {
 	application := newMacroTestApp(t, executor)
 	t.Cleanup(application.Close)
 	target := playbackTimerTarget{Type: "media_session", ID: "bound", Title: "要暂停的视频", Fingerprint: mediaSessionPlaybackFingerprint(executor.mediaSessions[0])}
-	application.schedulePlaybackTimer(target, 15, time.Now())
+	application.schedulePlaybackTimer(target, 15, "pause", time.Now())
 
 	application.playbackTimerMu.Lock()
 	application.playbackTimer.Stop()
@@ -132,6 +132,52 @@ func TestPlaybackTimerPausesOnlyBoundSession(t *testing.T) {
 		t.Fatalf("timer did not complete: %+v", state)
 	}
 	executor.assertCalls(t, []string{"media-session:bound:pause"})
+}
+
+func TestPlaybackTimerStopsOnlyBoundSession(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{
+		{ID: "bound", Title: "要停止的视频", Status: "playing", CanPause: true},
+		{ID: "other", Title: "其他内容", Status: "playing", CanPause: true},
+	}}
+	application := newMacroTestApp(t, executor)
+	t.Cleanup(application.Close)
+
+	if err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule", Effect: "stop", Value: 30, Text: "media_session", TargetID: "bound",
+	}); err != nil {
+		t.Fatalf("schedule stop timer: %v", err)
+	}
+	state := application.currentPlaybackTimer()
+	if !state.Active || state.Effect != "stop" || state.DurationMinutes != 30 {
+		t.Fatalf("unexpected stop timer state: %+v", state)
+	}
+
+	application.playbackTimerMu.Lock()
+	application.playbackTimer.Stop()
+	sequence := application.playbackTimerSeq
+	target := application.playbackTimerTarget
+	application.playbackTimerMu.Unlock()
+	application.completePlaybackTimer(sequence, target)
+
+	executor.assertCalls(t, []string{"media-session:bound:stop"})
+}
+
+func TestPlaybackTimerRejectsUnknownEffect(t *testing.T) {
+	executor := &recordingExecutor{mediaSessions: []control.MediaSessionInfo{{
+		ID: "bound", Title: "当前视频", Status: "playing", CanPause: true,
+	}}}
+	application := newMacroTestApp(t, executor)
+	t.Cleanup(application.Close)
+
+	err := application.performAction(context.Background(), actionRequest{
+		Type: "playback_timer", Action: "schedule", Effect: "shutdown", Value: 15, Text: "media_session", TargetID: "bound",
+	})
+	if err == nil || !strings.Contains(err.Error(), "暂停或停止") {
+		t.Fatalf("unknown effect error=%v", err)
+	}
+	if state := application.currentPlaybackTimer(); state.Active {
+		t.Fatalf("invalid effect must not create a timer: %+v", state)
+	}
 }
 
 func TestEndOfContentTimerRejectsSystemMediaSession(t *testing.T) {

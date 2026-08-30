@@ -33,6 +33,8 @@
     playbackSettingsOpen: false,
     episodePickerOpen: new Set(),
     playbackTimerOpen: false,
+    playbackTimerEffect: "pause",
+    playbackTimerCustomMinutes: "",
     shakeLocate: localStorage.getItem(SHAKE_LOCATE_KEY) === "on",
     bootstrapSeq: 0,
     queueRevisionReady: false,
@@ -403,12 +405,14 @@
             ${actionTile("停止", "结束本次播放", "stop", "cast", "stop")}
           </div>
         </section>
-        ${queue.length || state.data?.castQueue?.lastChange ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}`;
+        ${queue.length || state.data?.castQueue?.lastChange ? collectionHTML("接下来", queue.slice(0, 3), "queue") : ""}
+        ${quickReplayHTML({ excludeURL: cast.url, limit: 4 })}`;
     } else if (miniPlaybackModel()) {
       const context = contextKind();
       root.innerHTML = `
         <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(context.label || "当前内容")}</span></div>
-        ${contextHTML(context)}`;
+        ${contextHTML(context)}
+        ${quickReplayHTML({ limit: 4 })}`;
     } else {
       const launcherTiles = (state.data?.tvProfiles || []).slice(0, 4).map((item) =>
         actionTile(item.name, "全屏启动", "play", "tv", item.id)
@@ -423,7 +427,7 @@
           </div>
         </article>
         ${launcherTiles ? `<section class="home-section"><div class="section-row"><h2>电视模式</h2><button data-tab-target="more">查看全部</button></div><div class="quick-grid">${launcherTiles}</div></section>` : ""}
-        ${recent.length ? collectionHTML("最近投过", recent.slice(0, 3), "history") : ""}`;
+        ${recent.length ? quickReplayHTML({ limit: 4 }) : ""}`;
     }
   }
 
@@ -1267,16 +1271,16 @@
     if (!timer.active) return "";
     const expectedType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind];
     if (!expectedType || timer.targetType !== expectedType || (timer.targetId && model.targetId && timer.targetId !== model.targetId)) return "";
-    if (timer.mode === "end") return "本集结束后暂停";
+    if (timer.mode === "end") return "本集结束后停住";
     const minutes = Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60));
-    return `${minutes} 分钟后暂停`;
+    return `${minutes} 分钟后${timer.effect === "stop" ? "停止" : "暂停"}`;
   }
 
   function playbackTimerSupportsEnd(model = {}) {
     return (model.kind === "cast" || model.kind === "browser") && Boolean(model.targetId) && Number(model.duration) > 0;
   }
 
-  function renderPlaybackTimerControl() {
+  function renderPlaybackTimerControl({ force = false } = {}) {
     const button = $("#playbackTimerButton");
     const popover = $("#playbackTimerPopover");
     if (!button || !popover) return;
@@ -1301,13 +1305,19 @@
       popover.replaceChildren();
       return;
     }
+    if (!force && popover.childElementCount > 0) return;
     const supportsEnd = endTimerActive || playbackTimerSupportsEnd(model || {});
-    const title = timer.active ? (endTimerActive ? "本集结束后暂停" : `${remainingMinutes} 分钟后暂停`) : (timerFailed ? "定时未执行" : "播放定时");
+    const effect = state.playbackTimerEffect === "stop" ? "stop" : "pause";
+    const effectLabel = effect === "stop" ? "停止播放" : "暂停播放";
+    const activeEffectLabel = timer.effect === "stop" ? "停止播放" : "暂停播放";
+    const title = timer.active ? (endTimerActive ? "本集结束后停住" : `${remainingMinutes} 分钟后${activeEffectLabel}`) : (timerFailed ? "定时未执行" : "播放定时");
     const detail = timer.active
-      ? (endTimerActive ? `“${timer.targetTitle || "当前播放"}”结束时停住，不自动播放待播下一条` : `只暂停“${timer.targetTitle || "当前播放"}”，切换内容不会误停`)
-      : (timerFailed ? timer.error : (supportsEnd ? "可按时间暂停，也可让本集结束后不自动连播" : "绑定当前播放，不会暂停之后打开的其他内容"));
-    const endPreset = supportsEnd ? `<button type="button" data-playback-timer-end aria-pressed="${endTimerActive ? "true" : "false"}"><strong>本集</strong><span>结束后暂停</span></button>` : "";
-    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-playback-timer-close aria-label="关闭">×</button></div><div class="playback-timer-presets ${supportsEnd ? "supports-end" : ""}">${[15, 30, 60].map((minutes) => `<button type="button" data-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && !endTimerActive && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}${endPreset}</div>${timer.active ? '<button class="playback-timer-cancel" type="button" data-playback-timer-cancel>取消定时</button>' : ""}`;
+      ? (endTimerActive ? `“${timer.targetTitle || "当前播放"}”结束时停住，不自动播放待播下一条` : `只${activeEffectLabel}“${timer.targetTitle || "当前播放"}”，切换内容不会误停`)
+      : (timerFailed ? timer.error : "选择动作和触发条件；新定时会覆盖旧定时");
+    const endPreset = supportsEnd ? `<button class="playback-timer-end" type="button" data-playback-timer-end aria-pressed="${endTimerActive ? "true" : "false"}"><strong>本集结束</strong><span>播完停住，不自动连播</span></button>` : "";
+    const restoreCustomFocus = document.activeElement?.id === "playbackTimerCustomMinutes";
+    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-playback-timer-close aria-label="关闭播放定时弹层">×</button></div><p class="playback-timer-safety">只控制当前播放 · 不关机、不睡眠电脑</p><section class="playback-timer-section" aria-labelledby="playbackTimerEffectLabel"><strong id="playbackTimerEffectLabel">到时执行</strong><div class="playback-timer-effects" role="group" aria-labelledby="playbackTimerEffectLabel"><button type="button" data-playback-timer-effect="pause" aria-pressed="${effect === "pause" ? "true" : "false"}"><strong>暂停播放</strong><span>保留当前位置</span></button><button type="button" data-playback-timer-effect="stop" aria-pressed="${effect === "stop" ? "true" : "false"}"><strong>停止播放</strong><span>结束当前内容</span></button></div></section><section class="playback-timer-section" aria-labelledby="playbackTimerTriggerLabel"><strong id="playbackTimerTriggerLabel">触发条件</strong><div class="playback-timer-presets">${[15, 30, 60].map((minutes) => `<button type="button" data-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && !endTimerActive && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}</div>${endPreset}<form class="playback-timer-custom" data-playback-timer-custom><label for="playbackTimerCustomMinutes">自定义时长</label><span><input id="playbackTimerCustomMinutes" name="minutes" type="number" inputmode="numeric" min="1" max="360" step="1" value="${escapeHTML(state.playbackTimerCustomMinutes)}" placeholder="1–360" aria-describedby="playbackTimerCustomHint"><button type="submit">设置</button></span><small id="playbackTimerCustomHint">分钟</small></form></section>${timer.active ? '<button class="playback-timer-cancel" type="button" data-playback-timer-cancel>取消当前定时</button>' : ""}`;
+    if (restoreCustomFocus) popover.querySelector("#playbackTimerCustomMinutes")?.focus({ preventScroll: true });
   }
 
   async function setPlaybackTimer(minutes, button) {
@@ -1315,7 +1325,8 @@
     const targetType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind] || "";
     state.playbackTimerOpen = false;
     renderPlaybackTimerControl();
-    const ok = await performAction({ type: "playback_timer", action: "schedule", value: minutes, targetId: model.targetId || "", text: targetType }, { button, success: `已设置 ${minutes} 分钟后暂停` });
+    const effect = state.playbackTimerEffect === "stop" ? "stop" : "pause";
+    const ok = await performAction({ type: "playback_timer", action: "schedule", effect, value: minutes, targetId: model.targetId || "", text: targetType }, { button, success: `已设置 ${minutes} 分钟后${effect === "stop" ? "停止播放" : "暂停播放"}` });
     if (ok) await bootstrap({ quiet: true });
   }
 
@@ -1329,7 +1340,7 @@
     const targetType = { cast: "cast", browser: "browser" }[model.kind] || "";
     state.playbackTimerOpen = false;
     renderPlaybackTimerControl();
-    const ok = await performAction({ type: "playback_timer", action: "schedule_end", targetId: model.targetId || "", text: targetType }, { button, success: "已设置本集结束后暂停" });
+    const ok = await performAction({ type: "playback_timer", action: "schedule_end", targetId: model.targetId || "", text: targetType }, { button, success: "已设置本集结束后停住" });
     if (ok) await bootstrap({ quiet: true });
   }
 
@@ -1474,15 +1485,64 @@
       ${history.length ? collectionHTML("最近投过", history.slice(0, 8), "history") : `<section class="collection"><div class="section-row"><h2>最近投过</h2></div><div class="empty-state">投过的内容会出现在这里</div></section>`}`;
   }
 
+  function libraryItemKey(item = {}) {
+    return String(item.url || item.id || "").trim().toLowerCase();
+  }
+
+  function quickReplayItems(excludeURL = "", limit = 4) {
+    const currentKey = String(excludeURL || "").trim().toLowerCase();
+    const merged = [
+      ...(state.data?.castFavorites || []).map((item) => ({ item, kind: "favorite" })),
+      ...(state.data?.castHistory || []).map((item) => ({ item, kind: "history" })),
+    ];
+    const seen = new Set();
+    return merged.filter(({ item }) => {
+      const key = libraryItemKey(item);
+      if (!key || key === currentKey || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, limit);
+  }
+
+  function replayCardTone(item = {}) {
+    const key = `${item.source || ""}${item.title || ""}${item.url || ""}`;
+    return [...key].reduce((total, char) => total + char.charCodeAt(0), 0) % 4;
+  }
+
+  function libraryMeta(item = {}, kind = "history") {
+    const source = item.source || shortURL(item.url);
+    const count = Number(item.count) > 1 ? `播放 ${Number(item.count)} 次` : "";
+    const resume = resumePoint(item);
+    return [kind === "favorite" ? "已收藏" : count, source, resume ? `看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
+  }
+
+  function quickReplayHTML({ excludeURL = "", limit = 4 } = {}) {
+    const entries = quickReplayItems(excludeURL, limit);
+    if (!entries.length) return "";
+    const cards = entries.map(({ item, kind }) => {
+      const id = escapeHTML(item.id || "");
+      const url = escapeHTML(item.url || "");
+      const title = escapeHTML(item.title || shortURL(item.url));
+      const resume = resumePoint(item);
+      const attrs = `data-cast-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}"`;
+      return `<article class="replay-card"><button class="replay-card-main" type="button" ${attrs} aria-label="${resume ? `继续播放 ${title}` : `再次播放 ${title}`}"><span class="replay-art tone-${replayCardTone(item)}" aria-hidden="true">${iconSVG("play")}</span><span class="replay-copy"><strong>${title}</strong><small>${escapeHTML(libraryMeta(item, kind))}</small></span></button><button class="replay-card-more" type="button" data-library-item-menu="${id}" data-library-item-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="libraryItemDialog" aria-label="管理 ${title}">更多</button></article>`;
+    }).join("");
+    return `<section class="collection quick-replay"><div class="section-row"><span><h2>快速重播</h2><small>收藏与最近播放已去重</small></span><button type="button" data-tab-target="cast">全部</button></div><div class="replay-grid">${cards}</div></section>`;
+  }
+
   function collectionHTML(title, items, kind) {
     const batchAction = kind === "queue" && title === "待播队列" && items.length > 1 ? `<button class="queue-batch-open" type="button" data-queue-batch-open aria-haspopup="dialog" aria-controls="queueBatchDialog">批量</button>` : "";
-    const headerAction = kind === "queue" && items.length ? `<span class="queue-header-actions">${batchAction}<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button></span>` : "";
+    const clearLabel = kind === "favorite" ? "清空收藏" : "清空记录";
+    const libraryClear = ["favorite", "history"].includes(kind) && items.length ? `<button class="queue-clear" type="button" data-library-clear="${kind}">${clearLabel}</button>` : "";
+    const headerAction = kind === "queue" && items.length ? `<span class="queue-header-actions">${batchAction}<button class="queue-clear" type="button" data-queue-action="clear">清空队列</button></span>` : libraryClear;
     const change = kind === "queue" ? queueChangeHTML() : "";
 	const playbackMode = kind === "queue" && title === "待播队列" ? queuePlaybackModeSummaryHTML() : "";
     const list = items.length ? `<div class="collection-list">${items.map((item, index) => {
       const resume = resumePoint(item);
       const source = item.source || shortURL(item.url);
-      const meta = [source, kind === "queue" ? queueAdderMeta(item, source) : "", resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ");
+      const meta = kind === "queue"
+        ? [source, queueAdderMeta(item, source), resume ? `已看到 ${formatTime(resume)}` : ""].filter(Boolean).join(" · ")
+        : libraryMeta(item, kind);
       const actions = kind === "queue"
         ? queueActionsHTML(item, index, items.length)
         : libraryItemActionsHTML(item, kind, resume);
@@ -1906,7 +1966,10 @@
     const title = escapeHTML(item.title || shortURL(item.url));
     const resume = resumePoint(item);
     const fromStart = resume ? `<button type="button" data-library-item-action="play_start" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">从头播放</button>` : "";
-    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="libraryItemDialogTitle"><div class="queue-sheet-head"><span><small>选择播放方式</small><strong id="libraryItemDialogTitle">${title}</strong></span><button type="button" data-library-item-dialog-close aria-label="关闭播放方式">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-library-item-action="queue_next" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-library-item-action="queue_end" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button></div></div>`;
+    const collectionAction = kind === "favorite"
+      ? `<button class="danger" type="button" data-library-item-action="remove" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">移除收藏</button>`
+      : `<button type="button" data-library-item-action="favorite_save" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加入收藏</button><button class="danger" type="button" data-library-item-action="remove" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">删除记录</button>`;
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="libraryItemDialogTitle"><div class="queue-sheet-head"><span><small>播放与管理</small><strong id="libraryItemDialogTitle">${title}</strong></span><button type="button" data-library-item-dialog-close aria-label="关闭播放与管理">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-library-item-action="queue_next" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-library-item-action="queue_end" data-library-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button>${collectionAction}</div></div>`;
     dialog.showModal();
   }
 
@@ -1921,6 +1984,25 @@
       const action = button.dataset.libraryItemAction || "";
       const payload = castPayload(item);
       payload.startTime = action === "play_start" ? 0 : resumePoint(item);
+      if (action === "favorite_save") {
+        state.data.castFavorites = await request("/api/cast/favorites/save", { method: "POST", body: JSON.stringify(payload) });
+        showToast("已加入收藏");
+        $("#libraryItemDialog")?.close();
+        render();
+        return;
+      }
+      if (action === "remove") {
+        const label = kind === "favorite" ? "移除这条收藏？" : "删除这条播放记录？";
+        if (!window.confirm(label)) return;
+        const path = kind === "favorite" ? "/api/cast/favorites/remove" : "/api/cast/history/remove";
+        const result = await request(path, { method: "POST", body: JSON.stringify({ id: item.id, url: item.url }) });
+        if (kind === "favorite") state.data.castFavorites = result;
+        else state.data.castHistory = result;
+        showToast(kind === "favorite" ? "已移除收藏" : "播放记录已删除");
+        $("#libraryItemDialog")?.close();
+        render();
+        return;
+      }
       if (action === "play_start") {
         await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
         showToast("已从头播放");
@@ -1939,6 +2021,28 @@
       await bootstrap({ quiet: true });
     } finally {
       controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function clearLibraryCollection(button) {
+    const kind = button.dataset.libraryClear;
+    const favorite = kind === "favorite";
+    const prompt = favorite ? "清空全部收藏？\n\n这不会删除播放历史。" : "清空全部播放记录？\n\n收藏内容会保留。";
+    if (!window.confirm(prompt)) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      const path = favorite ? "/api/cast/favorites/clear" : "/api/cast/history/clear";
+      const result = await request(path, { method: "POST" });
+      if (favorite) state.data.castFavorites = result;
+      else state.data.castHistory = result;
+      showToast(favorite ? "收藏已清空" : "播放记录已清空");
+      render();
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
       button.removeAttribute("aria-busy");
     }
   }
@@ -2425,6 +2529,12 @@
   document.addEventListener("click", (event) => {
     const powerButton = event.target.closest("[data-system-power]");
     if (powerButton) return controlSystemPower(powerButton);
+    const timerEffect = event.target.closest("[data-playback-timer-effect]");
+    if (timerEffect) {
+      state.playbackTimerEffect = timerEffect.dataset.playbackTimerEffect === "stop" ? "stop" : "pause";
+      vibrate();
+      return renderPlaybackTimerControl({ force: true });
+    }
     const timerPreset = event.target.closest("[data-playback-timer-minutes]");
     if (timerPreset) return setPlaybackTimer(Number(timerPreset.dataset.playbackTimerMinutes), timerPreset);
     const timerEnd = event.target.closest("[data-playback-timer-end]");
@@ -2433,10 +2543,13 @@
     if (timerCancel) return cancelPlaybackTimer(timerCancel);
     if (event.target.closest("[data-playback-timer-close]")) {
       state.playbackTimerOpen = false;
-      return renderPlaybackTimerControl();
+      return renderPlaybackTimerControl({ force: true });
     }
     if (event.target.closest("#playbackTimerButton")) {
       state.playbackTimerOpen = !state.playbackTimerOpen;
+      if (state.playbackTimerOpen && state.data?.playbackTimer?.active && state.data.playbackTimer.mode !== "end") {
+        state.playbackTimerEffect = state.data.playbackTimer.effect === "stop" ? "stop" : "pause";
+      }
       vibrate();
       return renderPlaybackTimerControl();
     }
@@ -2517,6 +2630,8 @@
     if (libraryMenuButton) return openLibraryItemMenu(libraryMenuButton);
     const libraryActionButton = event.target.closest("[data-library-item-action]");
     if (libraryActionButton) return manageLibraryItem(libraryActionButton);
+    const libraryClearButton = event.target.closest("[data-library-clear]");
+    if (libraryClearButton) return clearLibraryCollection(libraryClearButton);
     const queueUndoButton = event.target.closest("[data-queue-undo]");
     if (queueUndoButton) return undoCastQueueChange(queueUndoButton);
     const queueMenuButton = event.target.closest("[data-queue-menu]");
@@ -2566,6 +2681,10 @@
   });
 
   document.addEventListener("input", (event) => {
+    if (event.target.matches?.("#playbackTimerCustomMinutes")) {
+      state.playbackTimerCustomMinutes = event.target.value;
+      return;
+    }
     const castPosition = event.target.closest?.("[data-cast-position]");
     if (castPosition) {
       const output = castPosition.closest(".cast-timeline")?.querySelector("[data-cast-position-output]");
@@ -2710,6 +2829,15 @@
     if (powerForm) {
       event.preventDefault();
       return scheduleSystemPower(powerForm, event.submitter?.dataset.powerScheduleAction || "shutdown");
+    }
+    const timerForm = event.target.closest?.("[data-playback-timer-custom]");
+    if (timerForm) {
+      event.preventDefault();
+      const minutes = Number(new FormData(timerForm).get("minutes"));
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 360) {
+        return showToast("请输入 1–360 的整数分钟");
+      }
+      return setPlaybackTimer(minutes, event.submitter || timerForm.querySelector('button[type="submit"]'));
     }
     const form = event.target.closest?.("[data-playback-rule-form]");
     if (!form) return;

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, episodePickerOpen: new Set(), playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "", applicationManagerOpen: false, applicationActionPending: false };
+  const state = { data: null, view: "receive", initialViewResolved: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, episodePickerOpen: new Set(), playbackTimerOpen: false, playbackTimerEffect: "pause", playbackTimerCustomMinutes: "", refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "", applicationManagerOpen: false, applicationActionPending: false };
   let desktopPowerConfirmResolve = null;
   let desktopPowerConfirmTimer = 0;
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -218,9 +218,7 @@
     const root = $("#desktopMiniPlayer");
     if (!root) return;
     const model = desktopMiniPlaybackModel();
-    const fullControlVisible = model?.kind === "cast"
-      ? state.view === "playing"
-      : state.view === "receive" || state.view === "playing";
+    const fullControlVisible = state.view === "playing";
     const shouldShow = Boolean(model) && !fullControlVisible;
     root.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) {
@@ -245,15 +243,15 @@
     if (!timer.active) return "";
     const expectedType = { cast: "cast", browser: "browser", media: "media_session" }[model.kind];
     if (!expectedType || timer.targetType !== expectedType || (timer.targetId && model.targetId && timer.targetId !== model.targetId)) return "";
-    if (timer.mode === "end") return "本集结束后暂停";
-    return `${Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60))} 分钟后暂停`;
+    if (timer.mode === "end") return "本集结束后停住";
+    return `${Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60))} 分钟后${timer.effect === "stop" ? "停止" : "暂停"}`;
   }
 
   function desktopPlaybackTimerSupportsEnd(model = {}) {
     return (model.kind === "cast" || model.kind === "browser") && Boolean(model.targetId) && Number(model.duration) > 0;
   }
 
-  function renderDesktopPlaybackTimerControl() {
+  function renderDesktopPlaybackTimerControl({ force = false } = {}) {
     const button = $("#desktopPlaybackTimerButton");
     const popover = $("#desktopPlaybackTimerPopover");
     if (!button || !popover) return;
@@ -278,13 +276,18 @@
       popover.replaceChildren();
       return;
     }
+    if (!force && popover.childElementCount > 0) return;
     const supportsEnd = endTimerActive || desktopPlaybackTimerSupportsEnd(model || {});
-    const title = timer.active ? (endTimerActive ? "本集结束后暂停" : `${remainingMinutes} 分钟后暂停`) : (timerFailed ? "定时未执行" : "播放定时");
+    const effect = state.playbackTimerEffect === "stop" ? "stop" : "pause";
+    const activeEffectLabel = timer.effect === "stop" ? "停止播放" : "暂停播放";
+    const title = timer.active ? (endTimerActive ? "本集结束后停住" : `${remainingMinutes} 分钟后${activeEffectLabel}`) : (timerFailed ? "定时未执行" : "播放定时");
     const detail = timer.active
-      ? (endTimerActive ? `“${timer.targetTitle || "当前播放"}”结束时停住，不自动播放待播下一条` : `只暂停“${timer.targetTitle || "当前播放"}”，不会影响新内容`)
-      : (timerFailed ? timer.error : (supportsEnd ? "可按时间暂停，也可让本集结束后不自动连播" : "选择时绑定当前播放，多台设备共享同一倒计时"));
-    const endPreset = supportsEnd ? `<button type="button" data-desktop-playback-timer-end aria-pressed="${endTimerActive ? "true" : "false"}"><strong>本集</strong><span>结束后暂停</span></button>` : "";
-    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-desktop-playback-timer-close aria-label="关闭">×</button></div><div class="playback-timer-presets ${supportsEnd ? "supports-end" : ""}">${[15, 30, 60].map((minutes) => `<button type="button" data-desktop-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && !endTimerActive && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}${endPreset}</div>${timer.active ? '<button class="playback-timer-cancel" type="button" data-desktop-playback-timer-cancel>取消定时</button>' : ""}`;
+      ? (endTimerActive ? `“${timer.targetTitle || "当前播放"}”结束时停住，不自动播放待播下一条` : `只${activeEffectLabel}“${timer.targetTitle || "当前播放"}”，不会影响新内容`)
+      : (timerFailed ? timer.error : "选择动作和触发条件；新定时会覆盖旧定时");
+    const endPreset = supportsEnd ? `<button class="playback-timer-end" type="button" data-desktop-playback-timer-end aria-pressed="${endTimerActive ? "true" : "false"}"><strong>本集结束</strong><span>播完停住，不自动连播</span></button>` : "";
+    const restoreCustomFocus = document.activeElement?.id === "desktopPlaybackTimerCustomMinutes";
+    popover.innerHTML = `<div class="playback-timer-head"><span><strong>${escapeHTML(title)}</strong><small>${escapeHTML(detail)}</small></span><button type="button" data-desktop-playback-timer-close aria-label="关闭播放定时弹层">×</button></div><p class="playback-timer-safety">只控制当前播放 · 不关机、不睡眠电脑</p><section class="playback-timer-section" aria-labelledby="desktopPlaybackTimerEffectLabel"><strong id="desktopPlaybackTimerEffectLabel">到时执行</strong><div class="playback-timer-effects" role="group" aria-labelledby="desktopPlaybackTimerEffectLabel"><button type="button" data-desktop-playback-timer-effect="pause" aria-pressed="${effect === "pause" ? "true" : "false"}"><strong>暂停播放</strong><span>保留当前位置</span></button><button type="button" data-desktop-playback-timer-effect="stop" aria-pressed="${effect === "stop" ? "true" : "false"}"><strong>停止播放</strong><span>结束当前内容</span></button></div></section><section class="playback-timer-section" aria-labelledby="desktopPlaybackTimerTriggerLabel"><strong id="desktopPlaybackTimerTriggerLabel">触发条件</strong><div class="playback-timer-presets">${[15, 30, 60].map((minutes) => `<button type="button" data-desktop-playback-timer-minutes="${minutes}" aria-pressed="${timer.active && !endTimerActive && Number(timer.durationMinutes) === minutes ? "true" : "false"}"><strong>${minutes}</strong><span>分钟</span></button>`).join("")}</div>${endPreset}<form class="playback-timer-custom" data-desktop-playback-timer-custom><label for="desktopPlaybackTimerCustomMinutes">自定义时长</label><span><input id="desktopPlaybackTimerCustomMinutes" name="minutes" type="number" inputmode="numeric" min="1" max="360" step="1" value="${escapeHTML(state.playbackTimerCustomMinutes)}" placeholder="1–360" aria-describedby="desktopPlaybackTimerCustomHint"><button type="submit">设置</button></span><small id="desktopPlaybackTimerCustomHint">分钟</small></form></section>${timer.active ? '<button class="playback-timer-cancel" type="button" data-desktop-playback-timer-cancel>取消当前定时</button>' : ""}`;
+    if (restoreCustomFocus) popover.querySelector("#desktopPlaybackTimerCustomMinutes")?.focus({ preventScroll: true });
   }
 
   async function setDesktopPlaybackTimer(minutes, button) {
@@ -294,8 +297,9 @@
     renderDesktopPlaybackTimerControl();
     button.disabled = true;
     try {
-      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "playback_timer", action: "schedule", value: minutes, targetId: model.targetId || "", text: targetType }) });
-      toast(`已设置 ${minutes} 分钟后暂停`);
+      const effect = state.playbackTimerEffect === "stop" ? "stop" : "pause";
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "playback_timer", action: "schedule", effect, value: minutes, targetId: model.targetId || "", text: targetType }) });
+      toast(`已设置 ${minutes} 分钟后${effect === "stop" ? "停止播放" : "暂停播放"}`);
       await refresh({ quiet: true });
     } catch (error) {
       toast(error.message);
@@ -317,7 +321,7 @@
     button.disabled = true;
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "playback_timer", action: "schedule_end", targetId: model.targetId || "", text: targetType }) });
-      toast("已设置本集结束后暂停");
+      toast("已设置本集结束后停住");
       await refresh({ quiet: true });
     } catch (error) {
       toast(error.message);
@@ -640,13 +644,16 @@
       const data = await request("/api/host");
       if (sequence !== state.refreshSeq) return;
       observeDesktopQueueRevision(data.castQueue);
-      const castStarted = Boolean(data.cast?.active) && !state.wasCasting;
-      state.wasCasting = Boolean(data.cast?.active);
       state.data = data;
       observeDesktopCastRecovery(data.cast);
       state.online = true;
-      if (castStarted) state.view = "playing";
-      if (state.view === "playing" && !desktopMiniPlaybackModel()) state.view = "receive";
+      const playback = desktopMiniPlaybackModel();
+      if (!state.initialViewResolved) {
+        state.initialViewResolved = true;
+        state.view = playback ? "playing" : "receive";
+      } else if (state.view === "playing" && !playback) {
+        state.view = "receive";
+      }
       renderChrome();
       render();
       syncOpenDesktopQueueManager(data.castQueue);
@@ -707,6 +714,7 @@
 
   function setView(view) {
     if (view === "playing" && !desktopMiniPlaybackModel()) view = "receive";
+    state.initialViewResolved = true;
     state.view = view;
     state.renderKey = "";
     renderChrome();
@@ -723,13 +731,18 @@
     }[state.view] || ["投屏接收", "接收"];
     $("#viewOverline").textContent = meta[0];
     $("#viewTitle").textContent = meta[1];
-    $$("[data-view]", $("#desktopNav")).forEach((button) => button.classList.toggle("active", button.dataset.view === state.view));
+    $$("[data-view]", $("#desktopNav")).forEach((button) => {
+      const active = button.dataset.view === state.view;
+      button.classList.toggle("active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
     $("#nowPlayingNav").classList.toggle("hidden", !desktopMiniPlaybackModel());
     $("#serviceDot").classList.toggle("offline", !state.online);
     $("#serviceLabel").textContent = state.online ? "服务运行中" : "服务已断开";
     const protocols = state.data?.castCompatibility;
     $("#serviceMeta").textContent = state.online
-      ? `DLNA ${protocols?.SSDPAvailable ? "✓" : "—"} · FCast ${protocols?.FCastAvailable ? "✓" : "—"}`
+      ? `DLNA ${protocols?.ssdpAvailable ? "✓" : "—"} · FCast ${protocols?.fcastAvailable ? "✓" : "—"}`
       : "正在重新连接";
     const controller = state.data?.activeController;
     const devices = (state.data?.pairedDevices || []).filter((item) => item.active);
@@ -940,7 +953,8 @@
           : model?.kind === "media"
             ? mediaSessionsHTML()
             : "";
-      return content || '<div class="empty">当前没有可控制的播放内容</div>';
+      const replay = desktopQuickReplayHTML("", 4, true);
+      return `${content || '<div class="empty">当前没有可控制的播放内容</div>'}${replay}`;
     }
     const queue = state.data.castQueue?.items || [];
     const position = Number(cast.positionSeconds) || 0;
@@ -972,6 +986,7 @@
         </article>
         <aside class="side-stack">
           <section class="side-panel"><h3>播放选项</h3><div class="side-actions"><button data-cast-control="volume_down">音量 −</button><button data-cast-control="volume_up">音量 +</button><button data-cast-control="mute">静音</button><button data-cast-control="fullscreen">全屏</button><button data-cast-control="stop">停止</button><button data-save-favorite="1">收藏</button></div></section>
+          ${desktopQuickReplayHTML(cast.url, 3)}
           <section class="side-panel"><div class="side-panel-heading"><h3>接下来</h3>${queue.length ? `<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button>` : ""}</div>${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.slice(0,5).map((item, index) => rowHTML(item, index, "queue", queue.length)).join("")}</div>` : `<div class="empty">待播队列为空</div>`}</section>
         </aside>
       </div>`;
@@ -1052,7 +1067,9 @@
   function rowHTML(item, index, kind, total = 0) {
     const resume = resumePoint(item);
     const source = item.source || hostFromURL(item.url);
-    const meta = [source, kind === "queue" ? desktopQueueAdderMeta(item, source) : "", resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
+    const meta = kind === "queue"
+      ? [source, desktopQueueAdderMeta(item, source), resume ? `已看到 ${time(resume)}` : ""].filter(Boolean).join(" · ")
+      : desktopLibraryMeta(item, kind);
     const actions = kind === "queue" ? desktopQueueActionsHTML(item, index, total) : desktopLibraryActionsHTML(item, kind, resume);
     return `<article class="list-row"><span>${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || hostFromURL(item.url))}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
   }
@@ -1175,14 +1192,51 @@
     return `<span class="list-actions library-primary-actions"><button class="list-button primary" ${attrs} aria-label="${resume ? `从 ${time(resume)} 继续播放` : "再次播放"}${title}">${resume ? "继续" : "再播"}</button><button class="list-button" type="button" data-desktop-library-menu="${id}" data-library-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="desktopLibraryDialog" aria-label="更多播放方式 ${title}">更多</button></span>`;
   }
 
+  function desktopLibraryKey(item = {}) {
+    return String(item.url || item.id || "").trim().toLowerCase();
+  }
+
+  function desktopLibraryMeta(item = {}, kind = "history") {
+    const source = item.source || hostFromURL(item.url);
+    const count = Number(item.count) > 1 ? `播放 ${Number(item.count)} 次` : "";
+    const resume = resumePoint(item);
+    return [kind === "favorite" ? "已收藏" : count, source, resume ? `看到 ${time(resume)}` : ""].filter(Boolean).join(" · ");
+  }
+
+  function desktopQuickReplayHTML(excludeURL = "", limit = 3, standalone = false) {
+    const excluded = String(excludeURL || "").trim().toLowerCase();
+    const seen = new Set();
+    const entries = [
+      ...(state.data.castFavorites || []).map((item) => ({ item, kind: "favorite" })),
+      ...(state.data.castHistory || []).map((item) => ({ item, kind: "history" })),
+    ].filter(({ item }) => {
+      const key = desktopLibraryKey(item);
+      if (!key || key === excluded || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, limit);
+    if (!entries.length) return "";
+    const rows = entries.map(({ item, kind }) => {
+      const id = escapeHTML(item.id || "");
+      const url = escapeHTML(item.url || "");
+      const title = escapeHTML(item.title || hostFromURL(item.url));
+      const resume = resumePoint(item);
+      return `<article class="desktop-replay-row"><button type="button" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}" aria-label="${resume ? `继续播放 ${title}` : `再次播放 ${title}`}"><span class="desktop-replay-play" aria-hidden="true"></span><span><strong>${title}</strong><small>${escapeHTML(desktopLibraryMeta(item, kind))}</small></span></button><button type="button" data-desktop-library-menu="${id}" data-library-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="desktopLibraryDialog" aria-label="管理 ${title}">更多</button></article>`;
+    }).join("");
+    const outerClass = standalone ? "section desktop-quick-replay desktop-quick-replay-standalone" : "side-panel desktop-quick-replay";
+    const headingClass = standalone ? "section-heading" : "side-panel-heading";
+    const heading = standalone ? "h2" : "h3";
+    return `<section class="${outerClass}"><div class="${headingClass}"><span><${heading}>快速重播</${heading}><small>收藏与最近播放已去重</small></span><button type="button" data-view-action="library">全部</button></div><div class="desktop-replay-list">${rows}</div></section>`;
+  }
+
   function libraryHTML() {
     const queue = state.data.castQueue?.items || [];
     const favorites = state.data.castFavorites || [];
     const history = state.data.castHistory || [];
     return `
 	  <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<span class="queue-header-actions">${queue.length > 1 ? `<button class="queue-batch-open" type="button" data-desktop-queue-batch-open aria-haspopup="dialog" aria-controls="desktopQueueBatchDialog">批量</button>` : ""}<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button></span>` : ""}</div>${desktopQueuePlaybackModeSummaryHTML()}${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
-      <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div></div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
-      <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>保留最近的投屏记录</p></div></div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
+      <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div>${favorites.length ? `<button class="queue-clear" type="button" data-desktop-library-clear="favorite">清空收藏</button>` : ""}</div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
+      <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>同一内容自动去重并累计播放次数</p></div>${history.length ? `<button class="queue-clear" type="button" data-desktop-library-clear="history">清空记录</button>` : ""}</div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
 
   function devicesHTML() {
@@ -1202,7 +1256,7 @@
     return `
       <div class="settings-grid">
         ${desktopPowerSettingsHTML()}
-        <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.SSDPAvailable ? "已就绪" : "不可用"} · FCast ${compat.FCastAvailable ? `已就绪，端口 ${compat.FCastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
+        <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.ssdpAvailable ? "已就绪" : "不可用"} · FCast ${compat.fcastAvailable ? `已就绪，端口 ${compat.fcastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
         <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
         <article class="settings-card"><h3>高级管理</h3><p>启动器、宏、显示器、文件、日志和协议诊断仍在 Host Console 中，避免干扰日常投屏。</p><a href="/host">打开 Host Console</a></article>
         <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
@@ -1474,7 +1528,10 @@
     const title = escapeHTML(item.title || hostFromURL(item.url));
     const resume = resumePoint(item);
     const fromStart = resume ? `<button type="button" data-desktop-library-action="play_start" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">从头播放</button>` : "";
-    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopLibraryDialogTitle"><div class="queue-sheet-head"><span><small>选择播放方式</small><strong id="desktopLibraryDialogTitle">${title}</strong></span><button type="button" data-desktop-library-dialog-close aria-label="关闭播放方式">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-desktop-library-action="queue_next" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-desktop-library-action="queue_end" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button></div></div>`;
+    const collectionAction = kind === "favorite"
+      ? `<button class="danger" type="button" data-desktop-library-action="remove" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">移除收藏</button>`
+      : `<button type="button" data-desktop-library-action="favorite_save" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加入收藏</button><button class="danger" type="button" data-desktop-library-action="remove" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">删除记录</button>`;
+    dialog.innerHTML = `<div class="queue-sheet" role="document" aria-labelledby="desktopLibraryDialogTitle"><div class="queue-sheet-head"><span><small>播放与管理</small><strong id="desktopLibraryDialogTitle">${title}</strong></span><button type="button" data-desktop-library-dialog-close aria-label="关闭播放与管理">关闭</button></div><div class="queue-sheet-actions">${fromStart}<button class="primary" type="button" data-desktop-library-action="queue_next" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">接着播放</button><button type="button" data-desktop-library-action="queue_end" data-library-kind="${kind}" data-item-id="${id}" data-item-url="${url}">加到队尾</button>${collectionAction}</div></div>`;
     dialog.showModal();
   }
 
@@ -1488,6 +1545,24 @@
     try {
       const action = button.dataset.desktopLibraryAction || "";
       const payload = { ...item, startTime: action === "play_start" ? 0 : resumePoint(item) };
+      if (action === "favorite_save") {
+        state.data.castFavorites = await request("/api/cast/favorites/save", { method: "POST", body: JSON.stringify(payload) });
+        toast("已加入收藏");
+        $("#desktopLibraryDialog")?.close();
+        render();
+        return;
+      }
+      if (action === "remove") {
+        if (!window.confirm(kind === "favorite" ? "移除这条收藏？" : "删除这条播放记录？")) return;
+        const path = kind === "favorite" ? "/api/cast/favorites/remove" : "/api/cast/history/remove";
+        const result = await request(path, { method: "POST", body: JSON.stringify({ id: item.id, url: item.url }) });
+        if (kind === "favorite") state.data.castFavorites = result;
+        else state.data.castHistory = result;
+        toast(kind === "favorite" ? "已移除收藏" : "播放记录已删除");
+        $("#desktopLibraryDialog")?.close();
+        render();
+        return;
+      }
       if (action === "play_start") {
         await request("/api/cast/start", { method: "POST", body: JSON.stringify(payload) });
         toast("已从头播放");
@@ -1506,6 +1581,27 @@
       await refresh({ quiet: true });
     } finally {
       controls.forEach((control) => { control.disabled = false; });
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function clearDesktopLibrary(button) {
+    const kind = button.dataset.desktopLibraryClear;
+    const favorite = kind === "favorite";
+    if (!window.confirm(favorite ? "清空全部收藏？\n\n这不会删除播放历史。" : "清空全部播放记录？\n\n收藏内容会保留。")) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      const path = favorite ? "/api/cast/favorites/clear" : "/api/cast/history/clear";
+      const result = await request(path, { method: "POST" });
+      if (favorite) state.data.castFavorites = result;
+      else state.data.castHistory = result;
+      toast(favorite ? "收藏已清空" : "播放记录已清空");
+      render();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
       button.removeAttribute("aria-busy");
     }
   }
@@ -1722,6 +1818,11 @@
   document.addEventListener("click", async (event) => {
     const powerButton = event.target.closest("[data-desktop-power]");
     if (powerButton) return controlDesktopPower(powerButton);
+    const timerEffect = event.target.closest("[data-desktop-playback-timer-effect]");
+    if (timerEffect) {
+      state.playbackTimerEffect = timerEffect.dataset.desktopPlaybackTimerEffect === "stop" ? "stop" : "pause";
+      return renderDesktopPlaybackTimerControl({ force: true });
+    }
     const timerPreset = event.target.closest("[data-desktop-playback-timer-minutes]");
     if (timerPreset) return setDesktopPlaybackTimer(Number(timerPreset.dataset.desktopPlaybackTimerMinutes), timerPreset);
     const timerEnd = event.target.closest("[data-desktop-playback-timer-end]");
@@ -1730,10 +1831,13 @@
     if (timerCancel) return cancelDesktopPlaybackTimer(timerCancel);
     if (event.target.closest("[data-desktop-playback-timer-close]")) {
       state.playbackTimerOpen = false;
-      return renderDesktopPlaybackTimerControl();
+      return renderDesktopPlaybackTimerControl({ force: true });
     }
     if (event.target.closest("#desktopPlaybackTimerButton")) {
       state.playbackTimerOpen = !state.playbackTimerOpen;
+      if (state.playbackTimerOpen && state.data?.playbackTimer?.active && state.data.playbackTimer.mode !== "end") {
+        state.playbackTimerEffect = state.data.playbackTimer.effect === "stop" ? "stop" : "pause";
+      }
       return renderDesktopPlaybackTimerControl();
     }
     if (state.playbackTimerOpen && !event.target.closest("#desktopPlaybackTimerPopover")) {
@@ -1782,6 +1886,8 @@
     if (libraryMenuButton) return openDesktopLibraryMenu(libraryMenuButton);
     const libraryActionButton = event.target.closest("[data-desktop-library-action]");
     if (libraryActionButton) return manageDesktopLibraryItem(libraryActionButton);
+    const libraryClearButton = event.target.closest("[data-desktop-library-clear]");
+    if (libraryClearButton) return clearDesktopLibrary(libraryClearButton);
     const queueUndoButton = event.target.closest("[data-desktop-queue-undo]");
     if (queueUndoButton) return undoDesktopQueueChange(queueUndoButton);
     const queueMenuButton = event.target.closest("[data-desktop-queue-menu]");
@@ -1808,6 +1914,10 @@
   });
 
   document.addEventListener("input", (event) => {
+    if (event.target.matches?.("#desktopPlaybackTimerCustomMinutes")) {
+      state.playbackTimerCustomMinutes = event.target.value;
+      return;
+    }
     const castPosition = event.target.closest?.("[data-desktop-cast-position]");
     if (castPosition) {
       const output = castPosition.closest(".desktop-cast-timeline")?.querySelector("[data-desktop-cast-position-output]");
@@ -1935,6 +2045,15 @@
     if (powerForm) {
       event.preventDefault();
       return scheduleDesktopPower(powerForm, event.submitter?.dataset.desktopPowerScheduleAction || "shutdown");
+    }
+    const timerForm = event.target.closest?.("[data-desktop-playback-timer-custom]");
+    if (timerForm) {
+      event.preventDefault();
+      const minutes = Number(new FormData(timerForm).get("minutes"));
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 360) {
+        return toast("请输入 1–360 的整数分钟");
+      }
+      return setDesktopPlaybackTimer(minutes, event.submitter || timerForm.querySelector('button[type="submit"]'));
     }
     const form = event.target.closest?.("[data-desktop-playback-rule-form]");
     if (!form) return;

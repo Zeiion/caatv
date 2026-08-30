@@ -4,6 +4,7 @@ const localServiceURL = "http://127.0.0.1:4545";
 const snapshotURL = `${localServiceURL}/api/desktop-shell`;
 const routeTargets = {
   remote: { label: "网页遥控", path: "/" },
+  desktop: { label: "播放管理", path: "/desktop" },
   host: { label: "Host Console", path: "/host" },
   cast: { label: "Cast 接收页", path: "/cast" },
 };
