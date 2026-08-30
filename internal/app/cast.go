@@ -20,31 +20,39 @@ import (
 )
 
 type CastStatus struct {
-	Active              bool              `json:"active"`
-	ID                  string            `json:"id,omitempty"`
-	URL                 string            `json:"url,omitempty"`
-	Title               string            `json:"title,omitempty"`
-	Source              string            `json:"source,omitempty"`
-	Mode                string            `json:"mode,omitempty"`
-	Backend             string            `json:"backend,omitempty"`
-	Status              string            `json:"status,omitempty"`
-	Error               string            `json:"error,omitempty"`
-	PositionSeconds     float64           `json:"positionSeconds,omitempty"`
-	DurationSeconds     float64           `json:"durationSeconds,omitempty"`
-	PlaybackRate        float64           `json:"playbackRate,omitempty"`
-	AudioDeviceID       string            `json:"audioDeviceId,omitempty"`
-	AudioDeviceName     string            `json:"audioDeviceName,omitempty"`
-	ReceiverDisplayID   string            `json:"receiverDisplayId,omitempty"`
-	ReceiverDisplayName string            `json:"receiverDisplayName,omitempty"`
-	ReceiverUpdatedAt   time.Time         `json:"receiverUpdatedAt,omitempty"`
-	CanPrevious         bool              `json:"canPrevious,omitempty"`
-	StartedAt           time.Time         `json:"startedAt,omitempty"`
-	UpdatedAt           time.Time         `json:"updatedAt,omitempty"`
-	ReceiverURL         string            `json:"receiverURL,omitempty"`
-	Command             string            `json:"command,omitempty"`
-	CommandValue        float64           `json:"commandValue,omitempty"`
-	CommandSeq          int               `json:"commandSeq,omitempty"`
-	Recovery            *CastRecoveryInfo `json:"recovery,omitempty"`
+	Active              bool                `json:"active"`
+	ID                  string              `json:"id,omitempty"`
+	URL                 string              `json:"url,omitempty"`
+	Title               string              `json:"title,omitempty"`
+	Source              string              `json:"source,omitempty"`
+	Mode                string              `json:"mode,omitempty"`
+	Backend             string              `json:"backend,omitempty"`
+	Status              string              `json:"status,omitempty"`
+	Error               string              `json:"error,omitempty"`
+	PositionSeconds     float64             `json:"positionSeconds,omitempty"`
+	DurationSeconds     float64             `json:"durationSeconds,omitempty"`
+	PlaybackRate        float64             `json:"playbackRate,omitempty"`
+	AudioDeviceID       string              `json:"audioDeviceId,omitempty"`
+	AudioDeviceName     string              `json:"audioDeviceName,omitempty"`
+	ReceiverDisplayID   string              `json:"receiverDisplayId,omitempty"`
+	ReceiverDisplayName string              `json:"receiverDisplayName,omitempty"`
+	ReceiverUpdatedAt   time.Time           `json:"receiverUpdatedAt,omitempty"`
+	CanPrevious         bool                `json:"canPrevious,omitempty"`
+	StartedAt           time.Time           `json:"startedAt,omitempty"`
+	UpdatedAt           time.Time           `json:"updatedAt,omitempty"`
+	ReceiverURL         string              `json:"receiverURL,omitempty"`
+	Command             string              `json:"command,omitempty"`
+	CommandValue        float64             `json:"commandValue,omitempty"`
+	CommandSeq          int                 `json:"commandSeq,omitempty"`
+	QualityCode         int                 `json:"qualityCode,omitempty"`
+	QualityLabel        string              `json:"qualityLabel,omitempty"`
+	QualityOptions      []CastQualityOption `json:"qualityOptions,omitempty"`
+	Recovery            *CastRecoveryInfo   `json:"recovery,omitempty"`
+}
+
+type CastQualityOption struct {
+	Code  int    `json:"code"`
+	Label string `json:"label"`
 }
 
 type CastRecoveryInfo struct {
@@ -242,9 +250,12 @@ type preparedCastStart struct {
 }
 
 type castSourceRefreshSpec struct {
-	Kind   string
-	Label  string
-	Params map[string]string
+	Kind           string
+	Label          string
+	Params         map[string]string
+	QualityCode    int
+	QualityLabel   string
+	QualityOptions []CastQualityOption
 }
 
 const (
@@ -794,7 +805,11 @@ func (a *App) handleCastControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Actor = actor.Label
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	timeout := 5 * time.Second
+	if strings.EqualFold(strings.TrimSpace(req.Action), "set_quality") {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	status, err := a.controlCast(ctx, req)
 	if err != nil {
@@ -954,6 +969,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 	if rememberPrevious {
 		a.pushPreviousCastLocked(a.castSession, now)
 	}
+	qualityCode, qualityLabel, qualityOptions := castQualityStateFromRefresh(prepared.SourceRefresh)
 	a.castSession = CastStatus{
 		Active:              true,
 		ID:                  sessionID,
@@ -973,6 +989,9 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		ReceiverURL:         a.primaryURL + "/cast",
 		Command:             "load",
 		CommandSeq:          nextSeq,
+		QualityCode:         qualityCode,
+		QualityLabel:        qualityLabel,
+		QualityOptions:      qualityOptions,
 	}
 	a.castPrepared = clonePreparedCastStart(prepared)
 	if previousSessionID != "" && previousSessionID != sessionID {
@@ -1011,6 +1030,9 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 
 func (a *App) castStatusResponseLocked() CastStatus {
 	status := a.castSession
+	if len(status.QualityOptions) > 0 {
+		status.QualityOptions = append([]CastQualityOption(nil), status.QualityOptions...)
+	}
 	status.ReceiverURL = a.primaryURL + "/cast"
 	status.CanPrevious = len(a.castBackStack) > 0
 	if status.Recovery != nil {
@@ -1071,6 +1093,9 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 		a.castMu.Unlock()
 		a.logEvent("投屏扬声器已切换：%s", status.AudioDeviceName)
 		return status, nil
+	}
+	if action == "set_quality" {
+		return a.switchBilibiliCastQuality(ctx, int(req.Value), firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
 	}
 	if action == "queue_next" {
 		response, err := a.playQueuedCast(ctx, "", "投屏控制")
@@ -1751,6 +1776,8 @@ func (a *App) completeCastSourceRefreshAndRetry(sessionID string, attempt int, a
 	if refreshErr == nil {
 		a.castSession.URL = refreshedURL
 		a.castPrepared.URL = refreshedURL
+		a.castPrepared.SourceRefresh = cloneCastSourceRefresh(refresh)
+		a.castSession.QualityCode, a.castSession.QualityLabel, a.castSession.QualityOptions = castQualityStateFromRefresh(refresh)
 	}
 	before, status, prepared := a.beginCastRetryLocked(now, attempt, actor)
 	if current := a.castSession.Recovery; current != nil {
@@ -3072,12 +3099,20 @@ func cloneCastSourceRefresh(source *castSourceRefreshSpec) *castSourceRefreshSpe
 	if source == nil {
 		return nil
 	}
-	cloned := &castSourceRefreshSpec{Kind: source.Kind, Label: source.Label}
+	cloned := &castSourceRefreshSpec{
+		Kind:         source.Kind,
+		Label:        source.Label,
+		QualityCode:  source.QualityCode,
+		QualityLabel: source.QualityLabel,
+	}
 	if len(source.Params) > 0 {
 		cloned.Params = make(map[string]string, len(source.Params))
 		for key, value := range source.Params {
 			cloned.Params[key] = value
 		}
+	}
+	if len(source.QualityOptions) > 0 {
+		cloned.QualityOptions = append([]CastQualityOption(nil), source.QualityOptions...)
 	}
 	return cloned
 }

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,7 +27,23 @@ const (
 	nvaSendCommand = byte(0xe0)
 	nvaReturn      = byte(0xc0)
 	nvaPing        = byte(0xe4)
+	nvaHighestQn   = 127
 )
+
+type bilibiliNVAPlayResult struct {
+	URL            string
+	Title          string
+	QualityCode    int
+	QualityLabel   string
+	QualityOptions []CastQualityOption
+}
+
+type bilibiliNVASupportFormat struct {
+	Quality            int    `json:"quality"`
+	NewDescription     string `json:"new_description"`
+	DisplayDescription string `json:"display_desc"`
+	Description        string `json:"description"`
+}
 
 // WrapNVAListener lets net/http accept Bilibili's HTTP-shaped NVA/1.0 setup
 // request. The projection handler hijacks that connection before any normal
@@ -240,7 +257,7 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 	case "Play", "PlayUrl":
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
 		effectiveParams := nvaEffectivePlayParams(params, method)
-		mediaURL, title, err := s.app.resolveNVAPlayURL(params, method)
+		resolved, refresh, err := s.app.resolveNVAPlay(params, method)
 		if err != nil {
 			s.app.logger.Printf("nva resolve play failed: %v", err)
 			s.app.logEvent("哔哩必连取流失败：%v", err)
@@ -248,13 +265,13 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 			return
 		}
 		request := castStartRequest{
-			URL:           mediaURL,
-			Title:         title,
+			URL:           resolved.URL,
+			Title:         resolved.Title,
 			Source:        "哔哩必连",
 			Mode:          "media",
 			StartTime:     nvaPositiveNumberPointer(effectiveParams["seekTs"]),
 			Speed:         nvaPlaybackSpeedPointer(effectiveParams["userDesireSpeed"]),
-			SourceRefresh: newBilibiliNVARefreshSpec(effectiveParams),
+			SourceRefresh: refresh,
 		}
 		if _, err := s.app.startCast(context.Background(), request, "哔哩必连"); err != nil {
 			s.app.logger.Printf("nva start cast failed: %v", err)
@@ -275,6 +292,15 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 		s.app.applyDLNAVolume(context.Background(), int(nvaNumber(params["volume"])))
 	case "SwitchSpeed":
 		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "set_speed", Value: nvaNumber(params["speed"])})
+	case "SwitchQuality":
+		requested := int(nvaNumber(firstNVAValue(params, "qn", "Qn", "quality", "userDesireQn")))
+		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
+		if _, err := s.app.switchBilibiliCastQuality(context.Background(), requested, "哔哩必连"); err != nil {
+			s.app.logger.Printf("nva switch quality failed: %v", err)
+			_ = s.sendCommand("OnPlayState", map[string]any{"playState": 7})
+			return
+		}
+		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 4})
 	}
 }
 
@@ -423,22 +449,48 @@ func (s *nvaSession) nextCounter() uint32 {
 }
 
 func (a *App) resolveNVAPlayURL(params map[string]any, method string) (string, string, error) {
+	result, _, err := a.resolveNVAPlay(params, method)
+	return result.URL, result.Title, err
+}
+
+func (a *App) resolveNVAPlay(params map[string]any, method string) (bilibiliNVAPlayResult, *castSourceRefreshSpec, error) {
 	title := strings.TrimSpace(nvaString(params["title"]))
 	if title == "" {
 		title = "哔哩哔哩投屏"
 	}
-	if direct := strings.TrimSpace(nvaString(params["url"])); direct != "" {
+	direct := strings.TrimSpace(nvaString(params["url"]))
+	if direct != "" {
 		if normalized, _, err := normalizeCastURL(direct); err == nil {
-			return normalized, title, nil
+			direct = normalized
+		} else {
+			direct = ""
 		}
 	}
 	effectiveParams := nvaEffectivePlayParams(params, method)
-	if method == "PlayUrl" && newBilibiliNVARefreshSpec(effectiveParams) == nil {
-		return "", title, errors.New("PlayUrl 未携带可播放地址")
+	refresh := newBilibiliNVARefreshSpec(effectiveParams)
+	if refresh == nil {
+		if direct != "" {
+			return bilibiliNVAPlayResult{URL: direct, Title: title}, nil, nil
+		}
+		if method == "PlayUrl" {
+			return bilibiliNVAPlayResult{Title: title}, nil, errors.New("PlayUrl 未携带可播放地址")
+		}
+	}
+	effectiveParams["userDesireQn"] = strconv.Itoa(nvaHighestQn)
+	if refresh != nil {
+		refresh.Params["userDesireQn"] = strconv.Itoa(nvaHighestQn)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	return a.fetchBilibiliNVAURL(ctx, effectiveParams, title)
+	result, err := a.fetchBilibiliNVAURL(ctx, effectiveParams, title)
+	if err != nil && direct != "" {
+		return bilibiliNVAPlayResult{URL: direct, Title: title}, refresh, nil
+	}
+	if err != nil {
+		return bilibiliNVAPlayResult{Title: title}, refresh, err
+	}
+	applyBilibiliNVAQuality(refresh, result)
+	return result, refresh, nil
 }
 
 func nvaEffectivePlayParams(params map[string]any, method string) map[string]any {
@@ -521,11 +573,15 @@ func (a *App) refreshCastSource(ctx context.Context, source *castSourceRefreshSp
 	if source == nil || source.Kind != castSourceRefreshBilibiliNVA {
 		return "", errors.New("当前来源不支持自动换新地址")
 	}
-	mediaURL, _, err := a.fetchBilibiliNVAURL(ctx, nvaParamsFromRefresh(source), title)
-	return mediaURL, err
+	result, err := a.fetchBilibiliNVAURL(ctx, nvaParamsFromRefresh(source), title)
+	if err == nil {
+		applyBilibiliNVAQuality(source, result)
+	}
+	return result.URL, err
 }
 
-func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, title string) (string, string, error) {
+func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, title string) (bilibiliNVAPlayResult, error) {
+	empty := bilibiliNVAPlayResult{Title: title}
 	values := url.Values{}
 	accessKey := nvaString(params["accessKey"])
 	values.Set("access_key", accessKey)
@@ -551,7 +607,7 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 	values.Set("platform", "ios")
 	values.Set("playurl_type", playURLType)
 	values.Set("protocol", "0")
-	values.Set("qn", firstNonEmpty(nvaString(params["userDesireQn"]), "80"))
+	values.Set("qn", firstNonEmpty(nvaString(params["userDesireQn"]), strconv.Itoa(nvaHighestQn)))
 	values.Set("ts", strconv.FormatInt(time.Now().Unix(), 10))
 	unsigned := values.Encode()
 	sum := md5.Sum([]byte(unsigned + nvaAppSecret))
@@ -559,7 +615,7 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.bilibili.com/x/tv/playurl?"+values.Encode(), nil)
 	if err != nil {
-		return "", title, err
+		return empty, err
 	}
 	req.Header.Set("User-Agent", "CAATV/0.1")
 	req.Header.Set("Referer", "https://www.bilibili.com/client")
@@ -571,24 +627,31 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", title, errors.New("Bilibili 取流请求超时")
+			return empty, errors.New("Bilibili 取流请求超时")
 		}
-		return "", title, errors.New("Bilibili 取流网络错误")
+		return empty, errors.New("Bilibili 取流网络错误")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", title, fmt.Errorf("Bilibili 取流 HTTP %d", resp.StatusCode)
+		return empty, fmt.Errorf("Bilibili 取流 HTTP %d", resp.StatusCode)
 	}
 	var result struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 		Data    struct {
-			DURL []struct {
+			Quality           int                        `json:"quality"`
+			AcceptQuality     []int                      `json:"accept_quality"`
+			AcceptDescription []string                   `json:"accept_description"`
+			SupportFormats    []bilibiliNVASupportFormat `json:"support_formats"`
+			DURL              []struct {
 				URL string `json:"url"`
 			} `json:"durl"`
 			Dash struct {
 				Video []struct {
-					BaseURL string `json:"base_url"`
+					ID           int    `json:"id"`
+					Bandwidth    int    `json:"bandwidth"`
+					BaseURL      string `json:"base_url"`
+					BaseURLCamel string `json:"baseUrl"`
 				} `json:"video"`
 			} `json:"dash"`
 			LiveMobile struct {
@@ -600,17 +663,22 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&result); err != nil {
-		return "", title, err
+		return empty, err
 	}
 	if result.Code != 0 {
-		return "", title, fmt.Errorf("Bilibili 取流失败：%s (%d)", firstNonEmpty(result.Message, "未知错误"), result.Code)
+		return empty, fmt.Errorf("Bilibili 取流失败：%s (%d)", firstNonEmpty(result.Message, "未知错误"), result.Code)
 	}
 	candidates := []string{}
 	if len(result.Data.DURL) > 0 {
 		candidates = append(candidates, result.Data.DURL[0].URL)
 	}
-	if len(result.Data.Dash.Video) > 0 {
-		candidates = append(candidates, result.Data.Dash.Video[0].BaseURL)
+	for _, video := range result.Data.Dash.Video {
+		if result.Data.Quality == 0 || video.ID == result.Data.Quality {
+			candidates = append(candidates, firstNonEmpty(video.BaseURL, video.BaseURLCamel))
+		}
+	}
+	for _, video := range result.Data.Dash.Video {
+		candidates = append(candidates, firstNonEmpty(video.BaseURL, video.BaseURLCamel))
 	}
 	candidates = append(candidates, result.Data.LiveMobile.Stream)
 	if len(result.Data.LiveStream.FLV) > 0 {
@@ -618,10 +686,192 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 	}
 	for _, candidate := range candidates {
 		if normalized, _, err := normalizeCastURL(candidate); err == nil {
-			return normalized, title, nil
+			qualityCode := result.Data.Quality
+			if qualityCode == 0 {
+				qualityCode = nvaQualityCode(params["userDesireQn"])
+			}
+			options := buildBilibiliNVAQualityOptions(
+				qualityCode,
+				result.Data.AcceptQuality,
+				result.Data.AcceptDescription,
+				result.Data.SupportFormats,
+			)
+			return bilibiliNVAPlayResult{
+				URL:            normalized,
+				Title:          title,
+				QualityCode:    qualityCode,
+				QualityLabel:   bilibiliNVAQualityLabel(qualityCode),
+				QualityOptions: options,
+			}, nil
 		}
 	}
-	return "", title, errors.New("Bilibili 返回中没有可播放地址")
+	return empty, errors.New("Bilibili 返回中没有可播放地址")
+}
+
+func buildBilibiliNVAQualityOptions(actual int, accepted []int, descriptions []string, formats []bilibiliNVASupportFormat) []CastQualityOption {
+	labels := make(map[int]string, len(accepted)+len(formats)+1)
+	for index, code := range accepted {
+		if index < len(descriptions) {
+			labels[code] = strings.TrimSpace(descriptions[index])
+		}
+	}
+	for _, format := range formats {
+		labels[format.Quality] = firstNonEmpty(
+			strings.TrimSpace(format.NewDescription),
+			strings.TrimSpace(format.DisplayDescription),
+			strings.TrimSpace(format.Description),
+			labels[format.Quality],
+		)
+	}
+	if actual > 0 {
+		if _, exists := labels[actual]; !exists {
+			labels[actual] = bilibiliNVAQualityLabel(actual)
+		}
+	}
+	codes := make([]int, 0, len(labels))
+	for code := range labels {
+		if code > 0 {
+			codes = append(codes, code)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(codes)))
+	options := make([]CastQualityOption, 0, len(codes))
+	for _, code := range codes {
+		options = append(options, CastQualityOption{
+			Code:  code,
+			Label: firstNonEmpty(labels[code], bilibiliNVAQualityLabel(code)),
+		})
+	}
+	return options
+}
+
+func bilibiliNVAQualityLabel(code int) string {
+	switch code {
+	case 127:
+		return "8K 超高清"
+	case 126:
+		return "杜比视界"
+	case 125:
+		return "HDR 真彩"
+	case 120:
+		return "4K 超清"
+	case 116:
+		return "1080P 60帧"
+	case 112:
+		return "1080P 高码率"
+	case 80:
+		return "1080P 高清"
+	case 74:
+		return "720P 60帧"
+	case 64:
+		return "720P 高清"
+	case 32:
+		return "480P 清晰"
+	case 16:
+		return "360P 流畅"
+	case 6:
+		return "240P 极速"
+	default:
+		if code > 0 {
+			return fmt.Sprintf("画质 %d", code)
+		}
+		return "自动"
+	}
+}
+
+func nvaQualityCode(value any) int {
+	code, _ := strconv.Atoi(strings.TrimSpace(nvaString(value)))
+	return code
+}
+
+func firstNVAValue(params map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if value, exists := params[key]; exists && strings.TrimSpace(nvaString(value)) != "" {
+			return value
+		}
+	}
+	return nil
+}
+
+func applyBilibiliNVAQuality(source *castSourceRefreshSpec, result bilibiliNVAPlayResult) {
+	if source == nil {
+		return
+	}
+	source.QualityCode = result.QualityCode
+	source.QualityLabel = result.QualityLabel
+	source.QualityOptions = append([]CastQualityOption(nil), result.QualityOptions...)
+	if result.QualityCode > 0 {
+		source.Params["userDesireQn"] = strconv.Itoa(result.QualityCode)
+	}
+}
+
+func castQualityStateFromRefresh(source *castSourceRefreshSpec) (int, string, []CastQualityOption) {
+	if source == nil || source.Kind != castSourceRefreshBilibiliNVA {
+		return 0, "", nil
+	}
+	return source.QualityCode, source.QualityLabel, append([]CastQualityOption(nil), source.QualityOptions...)
+}
+
+func (a *App) switchBilibiliCastQuality(ctx context.Context, requested int, actor string) (CastStatus, error) {
+	if requested <= 0 {
+		return CastStatus{}, errors.New("请选择有效的 Bilibili 清晰度")
+	}
+	a.castMu.RLock()
+	if !a.castSession.Active {
+		a.castMu.RUnlock()
+		return CastStatus{}, errors.New("当前没有正在播放的投屏")
+	}
+	sessionID := a.castSession.ID
+	title := a.castSession.Title
+	refresh := cloneCastSourceRefresh(a.castPrepared.SourceRefresh)
+	position := a.castSession.PositionSeconds
+	a.castMu.RUnlock()
+	if refresh == nil || refresh.Kind != castSourceRefreshBilibiliNVA {
+		return CastStatus{}, errors.New("当前投屏不支持切换 Bilibili 清晰度")
+	}
+	if len(refresh.QualityOptions) > 0 {
+		supported := false
+		for _, option := range refresh.QualityOptions {
+			if option.Code == requested {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			return CastStatus{}, errors.New("当前视频不支持所选清晰度")
+		}
+	}
+	refresh.Params["userDesireQn"] = strconv.Itoa(requested)
+	result, err := a.fetchBilibiliNVAURL(ctx, nvaParamsFromRefresh(refresh), title)
+	if err != nil {
+		return CastStatus{}, err
+	}
+	applyBilibiliNVAQuality(refresh, result)
+
+	now := time.Now()
+	a.castMu.Lock()
+	if !a.castSession.Active || a.castSession.ID != sessionID {
+		a.castMu.Unlock()
+		return CastStatus{}, errors.New("投屏内容已变化，请重新选择清晰度")
+	}
+	before := a.castSession
+	a.castSession.URL = result.URL
+	a.castSession.QualityCode, a.castSession.QualityLabel, a.castSession.QualityOptions = castQualityStateFromRefresh(refresh)
+	a.castSession.Status = "loading"
+	a.castSession.Error = ""
+	a.castSession.Recovery = nil
+	a.castSession.CommandSeq++
+	a.castSession.Command = "reload"
+	a.castSession.CommandValue = position
+	a.castSession.ReceiverUpdatedAt = now
+	a.castSession.UpdatedAt = now
+	a.castPrepared.URL = result.URL
+	a.castPrepared.SourceRefresh = cloneCastSourceRefresh(refresh)
+	prepared := a.preparedCastFromCurrentLocked(a.castSession, position)
+	status := a.castStatusResponseLocked()
+	a.castMu.Unlock()
+	a.logEvent("Bilibili 投屏清晰度已切换：%s → %s（%s）", bilibiliNVAQualityLabel(requested), firstNonEmpty(status.QualityLabel, "实际画质未知"), actor)
+	return a.launchCastRetry(ctx, before, status, prepared), nil
 }
 
 func nvaString(value any) string {

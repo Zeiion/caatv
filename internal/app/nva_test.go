@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -86,6 +87,73 @@ func TestNVAPlayURLExtractsRefreshContextAndPlaybackPreferences(t *testing.T) {
 	speed := nvaPlaybackSpeedPointer(effective["userDesireSpeed"])
 	if seek == nil || *seek != 42.5 || speed == nil || *speed != 1.5 {
 		t.Fatalf("playback preferences seek=%v speed=%v", seek, speed)
+	}
+}
+
+func TestBilibiliNVARequestsHighestAvailableQualityAndCanSwitch(t *testing.T) {
+	application := newCastTestApp(t)
+	queries := make(chan url.Values, 2)
+	application.nvaHTTPClient = &http.Client{Transport: nvaRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		query := req.URL.Query()
+		queries <- query
+		actual := 120
+		mediaURL := "https://media.example.com/video-4k.mp4"
+		if query.Get("qn") == "80" {
+			actual = 80
+			mediaURL = "https://media.example.com/video-1080p.mp4"
+		}
+		body := fmt.Sprintf(`{
+			"code": 0,
+			"data": {
+				"quality": %d,
+				"accept_quality": [120, 116, 80],
+				"accept_description": ["4K 超清", "1080P 60帧", "1080P 高清"],
+				"durl": [{"url": %q}]
+			}
+		}`, actual, mediaURL)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	extension, err := json.Marshal(map[string]any{"content": map[string]any{
+		"accessKey": "secret-access-key", "aid": "1234", "cid": "5678", "userDesireQn": "32",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := "https://low.example.com/video.mp4?" + url.Values{"nva_ext": {string(extension)}}.Encode()
+	resolved, refresh, err := application.resolveNVAPlay(map[string]any{"url": direct, "title": "最高画质测试"}, "PlayUrl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialQuery := <-queries
+	if initialQuery.Get("qn") != "127" || resolved.URL != "https://media.example.com/video-4k.mp4" || resolved.QualityCode != 120 || resolved.QualityLabel != "4K 超清" {
+		t.Fatalf("highest quality request=%v result=%+v", initialQuery, resolved)
+	}
+	if refresh == nil || refresh.QualityCode != 120 || len(refresh.QualityOptions) != 3 || refresh.Params["userDesireQn"] != "120" {
+		t.Fatalf("missing actual quality metadata: %+v", refresh)
+	}
+	started, err := application.startCast(context.Background(), castStartRequest{
+		URL: resolved.URL, Title: resolved.Title, Source: "哔哩必连", Mode: "media", SourceRefresh: refresh,
+	}, "哔哩必连")
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.castMu.Lock()
+	application.castSession.PositionSeconds = 42
+	application.castMu.Unlock()
+	switched, err := application.switchBilibiliCastQuality(context.Background(), 80, "测试遥控器")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchQuery := <-queries
+	if switchQuery.Get("qn") != "80" || switched.ID != started.ID || switched.URL != "https://media.example.com/video-1080p.mp4" || switched.QualityCode != 80 || switched.QualityLabel != "1080P 高清" || switched.Command != "reload" || switched.CommandValue != 42 {
+		t.Fatalf("quality switch request=%v result=%+v", switchQuery, switched)
+	}
+	serialized, err := json.Marshal(switched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "secret-access-key") {
+		t.Fatalf("access key leaked into cast quality response: %s", serialized)
 	}
 }
 

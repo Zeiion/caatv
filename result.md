@@ -3155,3 +3155,47 @@ Get-FileHash ..\..\.tmp\installed-download-v98.apk -Algorithm SHA256
 首次部署后的测试脚本误用了不存在的 `/health` 路由，导致假性“sidecar did not become ready”；当时进程和 4545 / 46899 监听都正常。改用 `/remote` 与下载端点后完整通过，该失败不是产品故障。
 
 完整实现、命令、实页尺寸和边界见 `exp/web-android-download-2026-08-30.md`。
+
+## 2026-08-30 播放来源与上方控制联动（static v99 / Desktop 0.1.24）
+
+已把“播放来源”改为真正的控制上下文选择。用户点选网页或 Windows 系统媒体来源后，上方完整卡的标题、来源、进度、播放状态、音量和所有可用动作立即跟随该内容；显式选择优先于活动 CAATV Cast 和前台浏览器视频，直到再次选择或来源失效。紧凑播放条、播放定时与原生媒体会话也复用同一上下文，不再各自判断。
+
+来源行现在使用 `aria-pressed` 表达唯一选择，网页与系统媒体不会同时显示已选；切换后显示“上方控制已切换到 …”反馈。不支持的上一项、下一项、拖动或音量动作继续根据所选来源能力语义化禁用。本轮依据 `ui-ux-pro-max` 的状态清晰、成功反馈、触控目标和快速切换直接落到最终状态规则完成设计取舍。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui/static/assets/remote-v2.js
+node scripts/verify-mobile.mjs
+go test -count=1 -p 1 ./...
+go vet ./...
+go run ./cmd/caatv-server --addr 127.0.0.1:4554 --data-dir .tmp/playback-source-linkage-v99 --assets-dir ui
+
+cd desktop\tauri-shell
+$env:CAATV_FORCE_SIDECAR_REBUILD='1'
+npm run tauri:build
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 前端契约 | 49 组通过；Remote JS 196 项；新增显式来源优先于 Cast / 前台视频、完整卡与紧凑播放条共享优先级的顺序检查 |
+| Go / vet | 全量通过；`cmd/caatv-server` 0.337s、`internal/app` 3.259s、`internal/control` 0.310s、`internal/store` 0.331s；`go vet ./...` 通过 |
+| 真实切换 | 前台 Chrome 与两个系统媒体会话并存时选择 `mpv.exe`：顶部标题和进度切换为该媒体，9 个顶部动作目标全部为 `mpv.exe`；4.2 秒轮询后保持，紧凑播放条目标也为 `mpv.exe` |
+| 选择语义 / 反馈 | 两个来源 `aria-pressed` 从 `[false, false]` 变为 `[false, true]`；toast 为“上方控制已切换到 exe” |
+| 响应式 | 375×812 文档宽度 360 / 360，来源按钮约 298.4×59.4px；812×375 文档宽度 797 / 797；均无横向溢出 |
+| Desktop | 0.1.24 / static v99 NSIS 构建与静默覆盖安装成功；安装包 9,250,337 bytes，SHA-256 `1ED7C6EFA67FDA6866756D04DD53C877230D0DA8A841E65491157B1124CD9375` |
+| 安装态 | 注册表、shell file/product version 均为 0.1.24；`:4545/remote` 引用 v99；再次选择 `mpv.exe` 后安装版顶部 9 个目标全部正确 |
+
+完整根因、优先级、实页数据和设计依据见 `exp/playback-source-top-control-linkage-2026-08-30.md`。
+
+## 2026-08-30 Bilibili 投屏最高画质与播放中切换（static v100 / Desktop 0.1.25）
+
+- 根因确认：哔哩必连 `PlayUrl` 先采用手机端低清临时地址，Bilibili TV 补取流又默认 `qn=80`，且未解析实际画质与可选档位。
+- 有 `nva_ext` 刷新上下文时，首播改为明确请求 `qn=127` + `fourk=1`，由服务端返回当前账号与片源实际可用的最高档；请求失败仍回退原地址，避免兼容性倒退。
+- Cast 状态新增实际画质和可选画质；Remote / Desktop 当前投屏卡可直接切换。切换重新获取临时地址并保留会话、42 秒测试进度、倍速和输出目标；NVA `SwitchQuality` 同步支持。
+- 访问凭据仅保存在服务端私有刷新上下文，回归测试确认 Cast JSON 不含 access key。非法档位、普通非 Bilibili 投屏和会话变化均返回明确错误。
+- `go test ./...` 全量通过；`node scripts/verify-mobile.mjs` 49 组前端契约通过（Remote 199 项、Desktop 134 项）；两份主脚本 `node --check` 通过。
+- 实页验证：Remote 375×812 / 812×375、Desktop 1280×720 / 375×812 均无横向溢出或控制台 warning/error；圆表默认关闭，页面加载 static v100。
+- Desktop 0.1.25 NSIS 构建耗时 30.551 秒；安装包 9,249,877 bytes，SHA-256 `A617196ED39B0E8C36485AB66ED6072989283A9BD561EC93EB3B9EDD26D31972`。静默覆盖安装退出码 0，重启后文件版本 0.1.25，安装态 `/remote`、`/desktop`、`/api/host` 均返回 200，前两页引用 v100。
+- 完整命令、交互语义、数据与限制记录在 `exp/bilibili-cast-quality-2026-08-30.md`。

@@ -141,6 +141,9 @@ includes("internal/app/cast.go", [
   "SourceRefreshLabel string",
   "func (a *App) completeCastSourceRefreshAndRetry",
   "func temporaryCastURLAdvice",
+	"type CastQualityOption struct",
+	'QualityCode         int                 `json:"qualityCode,omitempty"`',
+	'action == "set_quality"',
 ]);
 includes("internal/app/nva.go", [
   "func nvaEffectivePlayParams",
@@ -148,6 +151,10 @@ includes("internal/app/nva.go", [
   "func newBilibiliNVARefreshSpec",
   "func (a *App) refreshCastSource",
   'case "SwitchSpeed":',
+	'case "SwitchQuality":',
+	"nvaHighestQn   = 127",
+	"func buildBilibiliNVAQualityOptions",
+	"func (a *App) switchBilibiliCastQuality",
   'errors.New("Bilibili 取流网络错误")',
 ]);
 includes("internal/app/playback_rules.go", [
@@ -375,6 +382,19 @@ includes("ui/static/assets/remote-v2.js", [
   "watch-mode-disabled",
   "data-watch-mode-disable",
   "function miniPlaybackModel",
+	"function castQualitySelectorHTML",
+	"data-cast-quality",
+	'action: "set_quality"',
+  "function explicitPlaybackContext",
+  "const explicit = explicitPlaybackContext();",
+  "if (explicit) return explicit;",
+  'context.kind === "player" && cast.active',
+  "function renderPlaybackSelectionSurfaces",
+  "renderPlaybackSelectionSurfaces();",
+  "const selectedPlaybackContext = explicitPlaybackContext() || contextKind();",
+  'aria-pressed="${activeSession?.id === session.id ? "true" : "false"}"',
+  'aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"',
+  "上方控制已切换到",
   "function renderMiniPlayer",
   "data-mini-player-open",
   "function openMiniPlayer",
@@ -450,6 +470,28 @@ includes("ui/static/assets/remote-v2.js", [
   "native.clearMediaSession",
 ]);
 const remoteSource = file("ui/static/assets/remote-v2.js");
+const contextKindSource = remoteSource.slice(
+  remoteSource.indexOf("function contextKind()"),
+  remoteSource.indexOf("function miniPlaybackModel()"),
+);
+if (
+  contextKindSource.indexOf("const explicit = explicitPlaybackContext();") < 0
+  || contextKindSource.indexOf("const explicit = explicitPlaybackContext();") > contextKindSource.indexOf("state.data?.cast?.active")
+) {
+  throw new Error("remote-v2.js must resolve an explicit playback source before automatic Cast or foreground fallbacks");
+}
+checks.push("remote-v2.js: explicit playback source owns the top control context");
+const miniPlaybackSource = remoteSource.slice(
+  remoteSource.indexOf("function miniPlaybackModel()"),
+  remoteSource.indexOf("function renderMiniPlayer()"),
+);
+if (
+  miniPlaybackSource.indexOf("const context = contextKind();") < 0
+  || miniPlaybackSource.indexOf("const context = contextKind();") > miniPlaybackSource.indexOf("cast.active")
+) {
+  throw new Error("remote-v2.js mini player must resolve the shared playback context before Cast fallback");
+}
+checks.push("remote-v2.js: top card and compact playback surfaces share source priority");
 if (remoteSource.includes('localStorage.getItem(WATCH_ENABLED_KEY) !== "off"')) {
   throw new Error("remote-v2.js must not enable watch mode when the preference is missing");
 }
@@ -532,9 +574,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=98',
-	'hold-seek.js?v=98',
-	'remote-v2.js?v=98',
+	'remote-v2.css?v=100',
+	'hold-seek.js?v=100',
+	'remote-v2.js?v=100',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -544,6 +586,8 @@ includes("scripts/stage-mobile-download.ps1", [
 	"Get-FileHash -Algorithm SHA256",
 ]);
 includes("ui/static/assets/desktop-v2.js", [
+	"function desktopCastQualitySelectorHTML",
+	"data-desktop-cast-quality",
   "function foregroundVideoInfo",
   "function foregroundVideoHTML",
   '$("#nowPlayingNav").classList.toggle("hidden", !desktopMiniPlaybackModel())',
@@ -816,9 +860,9 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=98',
-	'hold-seek.js?v=98',
-	'desktop-v2.js?v=98',
+	'desktop-v2.css?v=100',
+	'hold-seek.js?v=100',
+	'desktop-v2.js?v=100',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -844,9 +888,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=98',
-	'hold-seek.js?v=98',
-	'host.js?v=98',
+	'app.css?v=100',
+	'hold-seek.js?v=100',
+	'host.js?v=100',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -923,19 +967,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=98',
-	'cast.js?v=98',
+	'app.css?v=100',
+	'cast.js?v=100',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v98',
-	'remote-v2.css?v=98',
-	'hold-seek.js?v=98',
-	'remote-v2.js?v=98',
-	'app.css?v=98',
-	'host.js?v=98',
-	'desktop-v2.css?v=98',
-	'desktop-v2.js?v=98',
-	'cast.js?v=98',
+	'caatv-shell-v100',
+	'remote-v2.css?v=100',
+	'hold-seek.js?v=100',
+	'remote-v2.js?v=100',
+	'app.css?v=100',
+	'host.js?v=100',
+	'desktop-v2.css?v=100',
+	'desktop-v2.js?v=100',
+	'cast.js?v=100',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

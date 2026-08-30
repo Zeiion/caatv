@@ -366,13 +366,15 @@
       const failed = cast.status === "error" || recoveryBusy;
       const canRouteCastAudio = audioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
       const audioSelector = canRouteCastAudio ? `<label class="now-output"><span>声音去向</span><select data-cast-audio-device data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${audioDeviceOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
+	  const qualitySelector = castQualitySelectorHTML(cast);
       root.innerHTML = `
         <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
         <article class="hero now-playing">
           <div class="source-line"><span class="live-dot"></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
-          <p class="now-meta">${escapeHTML(cast.source || shortURL(cast.url))} · ${escapeHTML(cast.receiverDisplayName || "电脑主显示器")} · ${escapeHTML(statusLabel(cast.status))}</p>
+		  <p class="now-meta">${escapeHTML([cast.source || shortURL(cast.url), cast.qualityLabel || "", cast.receiverDisplayName || "电脑主显示器", statusLabel(cast.status)].filter(Boolean).join(" · "))}</p>
           ${castRecoveryHTML(cast, queue)}
+		  ${qualitySelector}
           ${audioSelector}
           ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
@@ -428,6 +430,17 @@
 
   function statusLabel(value = "") {
     return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[value] || "已连接";
+  }
+
+  function castQualitySelectorHTML(cast = {}) {
+	const options = Array.isArray(cast.qualityOptions) ? cast.qualityOptions : [];
+	const current = Number(cast.qualityCode) || 0;
+	if (!current || !options.length) return "";
+	const optionHTML = options.map((option) => {
+	  const code = Number(option.code) || 0;
+	  return `<option value="${code}" ${code === current ? "selected" : ""}>${escapeHTML(option.label || `画质 ${code}`)}</option>`;
+	}).join("");
+	return `<label class="now-output now-quality"><span><strong>清晰度</strong><small>当前实际 ${escapeHTML(cast.qualityLabel || `画质 ${current}`)}</small></span><select data-cast-quality data-current-quality="${current}" aria-label="Bilibili 投屏清晰度" ${options.length < 2 ? "disabled" : ""}>${optionHTML}</select></label>`;
   }
 
   function castRecoveryModel(cast = state.data?.cast || {}, queue = state.data?.castQueue?.items || []) {
@@ -529,6 +542,14 @@
       setupTouchpad($("#touchpad"));
     } else if (state.mode === "keyboard") stage.innerHTML = keyboardHTML();
     else stage.innerHTML = `${contextHTML(context)}${commonControlsHTML(context.kind)}`;
+  }
+
+  function renderPlaybackSelectionSurfaces() {
+    renderRemote();
+    renderHome();
+    renderMiniPlayer();
+    renderPlaybackTimerControl();
+    syncNativeMediaSession();
   }
 
   const WATCH_MODES = ["mouse", "controller", "other"];
@@ -1085,19 +1106,23 @@
     return `<div class="media-group-actions" aria-label="多来源播放控制"><button type="button" data-action-type="media_group" data-action="pause_all" data-success="已暂停全部播放来源" data-refresh="true" ${playing.length ? "" : "disabled"}>全部暂停</button>${restore}${restoreAudio}<button type="button" class="primary-group-action" data-action-type="media_group" data-action="focus_session" data-target-id="${escapeHTML(activeSession.id)}" data-success="现在只播放 ${escapeHTML(mediaSessionLabel(activeSession))}" data-refresh="true" ${focusUseful ? "" : "disabled"}>只播当前</button><button type="button" data-action-type="media_group" data-action="duck_others" data-target-id="${escapeHTML(activeSession.id)}" data-success="已突出 ${escapeHTML(mediaSessionLabel(activeSession))}，其他应用降到 15%" data-refresh="true" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></div>`;
   }
 
-  function contextKind() {
-    if (state.data?.cast?.active) return { kind: "player", label: "正在播放" };
+  function explicitPlaybackContext() {
     const explicitBrowserSource = freshBrowserSources().find((source) => source.pageId === state.browserSourcePageId);
     if (explicitBrowserSource) return { kind: "browser_player", label: browserSourceSite(explicitBrowserSource).label, browserSource: explicitBrowserSource };
+    const explicitMediaSession = (state.data?.mediaSessions || []).find((session) => session.id === state.mediaSessionId);
+    if (explicitMediaSession) return { kind: "media_session", label: mediaSessionLabel(explicitMediaSession), session: explicitMediaSession };
+    return null;
+  }
+
+  function contextKind() {
+    const explicit = explicitPlaybackContext();
+    if (explicit) return explicit;
+    if (state.data?.cast?.active) return { kind: "player", label: "正在播放" };
     const video = foregroundVideoContext();
     if (video) return { kind: "video", label: video.site, video };
     const text = `${state.data?.foregroundWindow?.processName || state.data?.foregroundWindow?.process || ""} ${state.data?.foregroundWindow?.title || ""}`.toLowerCase();
-    const selected = (state.data?.mediaSessions || []).find((session) => session.id === state.mediaSessionId);
     const playing = (state.data?.mediaSessions || []).find((session) => session.status === "playing");
-    if (selected || playing) {
-      const session = selected || playing;
-      return { kind: "media_session", label: mediaSessionLabel(session), session };
-    }
+    if (playing) return { kind: "media_session", label: mediaSessionLabel(playing), session: playing };
     const browserSource = selectedBrowserSource();
     if (browserSource) return { kind: "browser_player", label: browserSourceSite(browserSource).label, browserSource };
     if (/chrome|edge|firefox|browser/.test(text)) return { kind: "browser", label: "浏览器" };
@@ -1107,14 +1132,15 @@
   }
 
   function miniPlaybackModel() {
+    const context = contextKind();
     const cast = state.data?.cast || {};
-    if (cast.active) {
+    if (context.kind === "player" && cast.active) {
       const paused = cast.status === "paused";
       return {
         kind: "cast",
         targetId: cast.id || "",
         title: cast.title || "正在投屏",
-        meta: [cast.source || shortURL(cast.url), statusLabel(cast.status)].filter(Boolean).join(" · "),
+		meta: [cast.source || shortURL(cast.url), cast.qualityLabel || "", statusLabel(cast.status)].filter(Boolean).join(" · "),
         position: Number(cast.positionSeconds) || 0,
         duration: Number(cast.durationSeconds) || 0,
         playing: !paused,
@@ -1123,7 +1149,6 @@
       };
     }
 
-    const context = contextKind();
     if (context.kind === "browser_player") {
       const source = context.browserSource || selectedBrowserSource() || {};
       const player = source.player || {};
@@ -1391,11 +1416,12 @@
     }).join("");
     const screenSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>屏幕</h3><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div></section>`;
     const sessions = state.data?.mediaSessions || [];
-    const activeSession = selectedMediaSession();
-    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div>${mediaGroupActionsHTML(sessions, activeSession)}<div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
+    const selectedPlaybackContext = explicitPlaybackContext() || contextKind();
+    const activeSession = selectedPlaybackContext.kind === "media_session" ? selectedPlaybackContext.session : null;
+    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div>${mediaGroupActionsHTML(sessions, activeSession)}<div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}" aria-pressed="${activeSession?.id === session.id ? "true" : "false"}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
     const browserSources = freshBrowserSources();
-    const activeBrowserSource = selectedBrowserSource();
-    const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
+    const activeBrowserSource = selectedPlaybackContext.kind === "browser_player" ? selectedPlaybackContext.browserSource : null;
+    const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}" aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
     const browserSection = kind === "video" || kind === "browser_player" ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button></div></section>` : "";
     const mediaTitle = kind === "player" || kind === "video" || kind === "media_session" ? "其他媒体" : "媒体播放";
     const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>浏览器与应用</span></div><div class="control-grid media-control-grid"><button data-action-type="media" data-action="previous">上一项</button><button class="primary-control" data-action-type="media" data-action="play_pause">播放 / 暂停</button><button data-action-type="media" data-action="next">下一项</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></section>`;
@@ -2445,14 +2471,18 @@
       state.mediaSessionId = mediaSessionButton.dataset.mediaSessionSelect;
       state.browserSourcePageId = "";
       vibrate();
-      return renderRemote();
+      const session = (state.data?.mediaSessions || []).find((item) => item.id === state.mediaSessionId);
+      renderPlaybackSelectionSurfaces();
+      return showToast(`上方控制已切换到 ${mediaSessionLabel(session || {})}`);
     }
     const browserSourceButton = event.target.closest("[data-browser-source-select]");
     if (browserSourceButton) {
       state.browserSourcePageId = browserSourceButton.dataset.browserSourceSelect;
       state.mediaSessionId = "";
       vibrate();
-      return renderRemote();
+      const source = freshBrowserSources().find((item) => item.pageId === state.browserSourcePageId);
+      renderPlaybackSelectionSurfaces();
+      return showToast(`上方控制已切换到 ${browserSourceSite(source || {}).label}`);
     }
     const deleteRuleButton = event.target.closest("[data-playback-rule-delete]");
     if (deleteRuleButton) return deletePlaybackRule(deleteRuleButton.dataset.playbackRuleDelete);
@@ -2588,6 +2618,27 @@
       }
       return;
     }
+	const castQuality = event.target.closest?.("[data-cast-quality]");
+	if (castQuality) {
+	  const previous = castQuality.dataset.currentQuality || "";
+	  const requestedLabel = castQuality.selectedOptions?.[0]?.textContent?.trim() || "所选画质";
+	  castQuality.disabled = true;
+	  castQuality.setAttribute("aria-busy", "true");
+	  try {
+		const result = await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_quality", value: Number(castQuality.value) }) });
+		state.data.cast = result;
+		const actual = result?.qualityLabel || requestedLabel;
+		showToast(actual === requestedLabel ? `已切换到 ${actual}` : `当前最高可用：${actual}`);
+		await bootstrap({ quiet: true });
+	  } catch (error) {
+		castQuality.value = previous;
+		showToast(error.message);
+	  } finally {
+		castQuality.disabled = false;
+		castQuality.removeAttribute("aria-busy");
+	  }
+	  return;
+	}
     const route = event.target.closest?.("[data-audio-route]");
     if (route) {
       const previous = route.dataset.currentDeviceId || "";

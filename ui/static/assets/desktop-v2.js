@@ -936,13 +936,15 @@
     const failed = cast.status === "error" || recoveryBusy;
     const canRouteCastAudio = desktopAudioDevices().length > 1 && String(cast.backend || "").toLowerCase() === "mpv";
     const audioSelector = canRouteCastAudio ? `<label class="desktop-cast-output"><span>声音去向</span><select data-desktop-cast-audio data-current-device-id="${escapeHTML(cast.audioDeviceId || "")}">${desktopAudioOptionsHTML(cast.audioDeviceId || "")}</select></label>` : "";
+	const qualitySelector = desktopCastQualitySelectorHTML(cast);
     return `
       <div class="playing-layout">
         <article class="now-card">
           <div class="playing-source"><span></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
           <h2>${escapeHTML(cast.title || "未命名内容")}</h2>
-          <div class="playing-meta">${escapeHTML(cast.source || hostFromURL(cast.url))} · ${escapeHTML(cast.receiverDisplayName || "主显示器")} · ${escapeHTML(statusLabel(cast.status))}</div>
+		  <div class="playing-meta">${escapeHTML([cast.source || hostFromURL(cast.url), cast.qualityLabel || "", cast.receiverDisplayName || "主显示器", statusLabel(cast.status)].filter(Boolean).join(" · "))}</div>
           ${desktopCastRecoveryHTML(cast, queue)}
+		  ${qualitySelector}
           ${audioSelector}
           ${duration ? `<label class="desktop-cast-timeline"><span><output data-desktop-cast-position-output>${time(position)} / ${time(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-desktop-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${time(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
@@ -963,6 +965,17 @@
 
   function statusLabel(status) {
     return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[status] || "已连接";
+  }
+
+  function desktopCastQualitySelectorHTML(cast = {}) {
+	const options = Array.isArray(cast.qualityOptions) ? cast.qualityOptions : [];
+	const current = Number(cast.qualityCode) || 0;
+	if (!current || !options.length) return "";
+	const optionHTML = options.map((option) => {
+	  const code = Number(option.code) || 0;
+	  return `<option value="${code}" ${code === current ? "selected" : ""}>${escapeHTML(option.label || `画质 ${code}`)}</option>`;
+	}).join("");
+	return `<label class="desktop-cast-output desktop-cast-quality"><span><strong>清晰度</strong><small>当前实际 ${escapeHTML(cast.qualityLabel || `画质 ${current}`)}</small></span><select data-desktop-cast-quality data-current-quality="${current}" aria-label="Bilibili 投屏清晰度" ${options.length < 2 ? "disabled" : ""}>${optionHTML}</select></label>`;
   }
 
   function desktopCastRecoveryModel(cast = state.data?.cast || {}, queue = state.data?.castQueue?.items || []) {
@@ -1841,6 +1854,27 @@
       }
       return;
     }
+	const castQuality = event.target.closest?.("[data-desktop-cast-quality]");
+	if (castQuality) {
+	  const previous = castQuality.dataset.currentQuality || "";
+	  const requestedLabel = castQuality.selectedOptions?.[0]?.textContent?.trim() || "所选画质";
+	  castQuality.disabled = true;
+	  castQuality.setAttribute("aria-busy", "true");
+	  try {
+		const result = await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action: "set_quality", value: Number(castQuality.value) }) });
+		state.data.cast = result;
+		const actual = result?.qualityLabel || requestedLabel;
+		toast(actual === requestedLabel ? `已切换到 ${actual}` : `当前最高可用：${actual}`);
+		await refresh({ quiet: true });
+	  } catch (error) {
+		castQuality.value = previous;
+		toast(error.message);
+	  } finally {
+		castQuality.disabled = false;
+		castQuality.removeAttribute("aria-busy");
+	  }
+	  return;
+	}
     const route = event.target.closest?.("[data-desktop-audio-route]");
     if (route) {
       const previous = route.dataset.currentDeviceId || "";
