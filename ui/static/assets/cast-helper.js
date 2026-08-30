@@ -145,10 +145,6 @@
   }
 
   function startHelperLoops() {
-    if (!window.CAATVCastHelperNoCommandBridge) {
-      pollCommand();
-      timers.push(window.setInterval(pollCommand, commandPollMs));
-    }
     timers.push(window.setInterval(() => reportSource(false).catch(() => {}), stateReportMs));
   }
 
@@ -208,22 +204,6 @@
     chapters.sort((left, right) => left.startSeconds - right.startSeconds);
     collectPerformanceResources(includeHistoricalResources);
     candidateSnapshotCount += 1;
-  }
-
-  async function pollCommand() {
-    try {
-      const response = await requestWithEndpointFallback((target) => {
-        const requestURL = new URL(target, location.href);
-        requestURL.searchParams.set("since", String(lastCommandSeq));
-        return fetch(requestURL.toString(), { method: "GET", mode: "cors" });
-      });
-      const data = await response.json();
-      if (data?.browserCommand) {
-        await applyCommand(data.browserCommand);
-      }
-    } catch {
-      // Command polling is best effort; the source report remains useful without it.
-    }
   }
 
   async function requestWithEndpointFallback(run) {

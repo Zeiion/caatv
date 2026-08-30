@@ -75,7 +75,6 @@ type CastHistoryItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
-	ContentType       string    `json:"contentType,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	LastCastAt        time.Time `json:"lastCastAt"`
@@ -91,7 +90,6 @@ type CastFavoriteItem struct {
 	Title             string    `json:"title,omitempty"`
 	Source            string    `json:"source,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
-	ContentType       string    `json:"contentType,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	SavedAt           time.Time `json:"savedAt"`
@@ -110,7 +108,6 @@ type CastQueueItem struct {
 	Source            string    `json:"source,omitempty"`
 	AddedBy           string    `json:"addedBy,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
-	ContentType       string    `json:"contentType,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	StartTime         float64   `json:"startTime,omitempty"`

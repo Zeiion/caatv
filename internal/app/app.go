@@ -63,14 +63,9 @@ type App struct {
 	pairMu   sync.RWMutex
 	pairCode string
 
-	controlMu         sync.RWMutex
-	activeToken       string
-	activeLabel       string
-	activeConnCount   map[string]int
-	activeLabels      map[string]string
-	controlSwitching  bool
-	controlWSSessions map[string]map[*wsControlSession]struct{}
-	takeoverRequest   *controlTakeoverRequest
+	controlMu       sync.RWMutex
+	activeConnCount map[string]int
+	activeLabels    map[string]string
 
 	eventMu                sync.Mutex
 	events                 []Event
@@ -108,44 +103,35 @@ type App struct {
 	shutdownMu        sync.Mutex
 	scheduledShutdown ScheduledShutdownInfo
 
-	castOpMu                        sync.Mutex
-	castMu                          sync.RWMutex
-	castPlaybackModeMu              sync.Mutex
-	castSession                     CastStatus
-	castQueue                       []CastQueueItem
-	castBackStack                   []CastQueueItem
-	castQueueRevision               uint64
-	castQueueLastChange             *CastQueueChange
-	castQueueUndo                   *castQueueUndoState
-	castQueuePersisted              bool
-	castQueuePlaybackMode           string
-	castPlaybackModeActor           string
-	castPlaybackModeChangedAt       time.Time
-	castReceiverRelaunchAt          time.Time
-	castReceiverUnhealthySince      time.Time
-	castReceiverUnhealthyStatus     string
-	castPageCleanupPending          bool
-	castReceiverCleanupPending      bool
-	castReceiverReservation         string
-	castNativeRestorePending        bool
-	castAcceptanceBrowserLeaseToken string
-	castAcceptanceBrowserLeaseUntil time.Time
-	castPrepared                    preparedCastStart
-	castRecoveryTimer               *time.Timer
-	nvaHTTPClient                   *http.Client
-	mpv                             *mpvBackend
-	browserMu                       sync.RWMutex
-	browserSource                   BrowserSource
-	browserSources                  map[string]BrowserSource
-	browserCommand                  BrowserCommand
-	browserAutomationMu             sync.Mutex
-	browserAutomationState          map[string]string
-	browserRuleOverrides            map[string]browserPlaybackRuleOverride
-	browserAudioFocusMu             sync.Mutex
-	browserAudioFocus               browserAudioFocusRuntime
-	browserAudioSuppressions        map[string]string
-	dlnaUUID                        string
-	dialUUID                        string
+	castMu                    sync.RWMutex
+	castPlaybackModeMu        sync.Mutex
+	castSession               CastStatus
+	castQueue                 []CastQueueItem
+	castBackStack             []CastQueueItem
+	castQueueRevision         uint64
+	castQueueLastChange       *CastQueueChange
+	castQueueUndo             *castQueueUndoState
+	castQueuePersisted        bool
+	castQueuePlaybackMode     string
+	castPlaybackModeActor     string
+	castPlaybackModeChangedAt time.Time
+	castReceiverRelaunchAt    time.Time
+	castPrepared              preparedCastStart
+	castRecoveryTimer         *time.Timer
+	nvaHTTPClient             *http.Client
+	mpv                       *mpvBackend
+	browserMu                 sync.RWMutex
+	browserSource             BrowserSource
+	browserSources            map[string]BrowserSource
+	browserCommand            BrowserCommand
+	browserAutomationMu       sync.Mutex
+	browserAutomationState    map[string]string
+	browserRuleOverrides      map[string]browserPlaybackRuleOverride
+	browserAudioFocusMu       sync.Mutex
+	browserAudioFocus         browserAudioFocusRuntime
+	browserAudioSuppressions  map[string]string
+	dlnaUUID                  string
+	dialUUID                  string
 
 	renderingMu     sync.Mutex
 	renderingVolume int
@@ -216,15 +202,6 @@ type ControlTakeoverInfo struct {
 	CurrentController string    `json:"currentController,omitempty"`
 	RequestedAt       time.Time `json:"requestedAt,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt,omitempty"`
-}
-
-type controlTakeoverRequest struct {
-	ID           string
-	Token        string
-	Label        string
-	CurrentLabel string
-	RequestedAt  time.Time
-	ExpiresAt    time.Time
 }
 
 type SceneSuggestion struct {
@@ -655,7 +632,6 @@ func New(opts Options) (*App, error) {
 		},
 		activeConnCount:          map[string]int{},
 		activeLabels:             map[string]string{},
-		controlWSSessions:        map[string]map[*wsControlSession]struct{}{},
 		mediaGroupPaused:         map[string]struct{}{},
 		mediaGroupDucked:         map[string]mediaGroupAudioRestore{},
 		browserSources:           map[string]BrowserSource{},
