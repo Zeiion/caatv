@@ -13,12 +13,19 @@ let hostQueueRevisionSeen = 0;
 let hostQueueNotice = null;
 let hostQueueNoticeTimer = 0;
 let hostCastRecoveryKey = "";
+let hostApplicationRenderKey = "";
+let hostApplicationActionPending = false;
+let hostPowerConfirmResolve = null;
+let hostPowerConfirmTimer = 0;
 const hostEpisodePickerOpen = new Set();
+const HOST_PANEL_STATE_KEY = "caatv.host.panel-state.v2";
 const HOST_VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheHostUI();
+  setupHostPanelDisclosures();
+  setupHostPowerConfirmation();
   bindHostEvents();
   window.CAATVHoldSeek?.install({
     formatSeconds: formatHostMediaTime,
@@ -82,6 +89,10 @@ function cacheHostUI() {
   hostUI.applicationPanel = document.getElementById("hostApplicationPanel");
   hostUI.applicationStatus = document.getElementById("hostApplicationStatus");
   hostUI.applicationList = document.getElementById("hostApplicationList");
+  hostUI.powerStatus = document.getElementById("hostPowerStatus");
+  hostUI.powerMinutes = document.getElementById("hostPowerMinutes");
+  hostUI.powerSchedule = document.querySelector("[data-host-power-schedule]");
+  hostUI.powerButtons = [...document.querySelectorAll("[data-host-power]")];
   hostUI.diagnosticsStatus = document.getElementById("hostDiagnosticsStatus");
   hostUI.diagnosticsRunButton = document.getElementById("hostDiagnosticsRunButton");
   hostUI.diagnosticsCopyReportButton = document.getElementById("hostDiagnosticsCopyReportButton");
@@ -133,6 +144,157 @@ function cacheHostUI() {
   hostUI.logList = document.getElementById("hostLogList");
 }
 
+function setupHostPanelDisclosures() {
+  let savedState = {};
+  try {
+    savedState = JSON.parse(localStorage.getItem(HOST_PANEL_STATE_KEY) || "{}") || {};
+  } catch {
+    savedState = {};
+  }
+
+  document.querySelectorAll(".host-grid > .host-panel").forEach((panel, index) => {
+    if (!panel.id) panel.id = `hostPanel${index + 1}`;
+    const header = panel.querySelector(":scope > .panel-header");
+    if (!header) return;
+    const toggle = document.createElement("button");
+    toggle.className = "host-panel-toggle";
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", "展开或收起此分区");
+    header.append(toggle);
+    const initialOpen = Object.hasOwn(savedState, panel.id)
+      ? Boolean(savedState[panel.id])
+      : panel.hasAttribute("data-host-panel-open");
+    setHostPanelExpanded(panel, toggle, initialOpen);
+    toggle.addEventListener("click", () => {
+      setHostPanelExpanded(panel, toggle, panel.classList.contains("is-collapsed"));
+      saveHostPanelState();
+    });
+  });
+
+  document.querySelectorAll("[data-host-panel-jump]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const panel = document.getElementById(button.dataset.hostPanelJump || "");
+      if (!panel) return;
+      const toggle = panel.querySelector(":scope > .panel-header > .host-panel-toggle");
+      if (toggle) setHostPanelExpanded(panel, toggle, true);
+      saveHostPanelState();
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      const heading = panel.querySelector(":scope > .panel-header h3");
+      if (heading) {
+        heading.tabIndex = -1;
+        window.setTimeout(() => heading.focus({ preventScroll: true }), 260);
+      }
+    });
+  });
+}
+
+function setHostPanelExpanded(panel, toggle, expanded) {
+  panel.classList.toggle("is-collapsed", !expanded);
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.textContent = expanded ? "收起" : "展开";
+}
+
+function saveHostPanelState() {
+  const state = {};
+  document.querySelectorAll(".host-grid > .host-panel[id]").forEach((panel) => {
+    state[panel.id] = !panel.classList.contains("is-collapsed");
+  });
+  try {
+    localStorage.setItem(HOST_PANEL_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage can be disabled without affecting the current view.
+  }
+}
+
+function finishHostPowerConfirmation(confirmed) {
+  clearTimeout(hostPowerConfirmTimer);
+  hostPowerConfirmTimer = 0;
+  const holdButton = document.getElementById("hostPowerConfirmHold");
+  const fill = document.getElementById("hostPowerConfirmFill");
+  holdButton?.classList.remove("is-holding");
+  if (fill) {
+    fill.style.transitionDuration = "0ms";
+    fill.style.transform = "scaleX(0)";
+  }
+  const resolve = hostPowerConfirmResolve;
+  hostPowerConfirmResolve = null;
+  const dialog = document.getElementById("hostPowerConfirmDialog");
+  if (dialog?.open) dialog.close();
+  resolve?.(confirmed);
+}
+
+function cancelHostPowerConfirmationHold() {
+  if (!hostPowerConfirmTimer) return;
+  clearTimeout(hostPowerConfirmTimer);
+  hostPowerConfirmTimer = 0;
+  const holdButton = document.getElementById("hostPowerConfirmHold");
+  const fill = document.getElementById("hostPowerConfirmFill");
+  holdButton?.classList.remove("is-holding");
+  if (fill) {
+    fill.style.transitionDuration = "140ms";
+    fill.style.transform = "scaleX(0)";
+  }
+}
+
+function startHostPowerConfirmationHold(event) {
+  event.preventDefault();
+  if (hostPowerConfirmTimer) return;
+  const holdButton = document.getElementById("hostPowerConfirmHold");
+  const fill = document.getElementById("hostPowerConfirmFill");
+  if (!holdButton || !fill) return;
+  if (event.pointerId !== undefined) {
+    try { holdButton.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
+  }
+  holdButton.classList.add("is-holding");
+  fill.style.transitionDuration = "1200ms";
+  fill.style.transform = "scaleX(1)";
+  hostPowerConfirmTimer = window.setTimeout(() => {
+    hostPowerConfirmTimer = 0;
+    navigator.vibrate?.(35);
+    finishHostPowerConfirmation(true);
+  }, 1200);
+}
+
+function confirmHostPowerAction(title, message) {
+  if (hostPowerConfirmResolve) finishHostPowerConfirmation(false);
+  const dialog = document.getElementById("hostPowerConfirmDialog");
+  const titleElement = document.getElementById("hostPowerConfirmTitle");
+  const messageElement = document.getElementById("hostPowerConfirmMessage");
+  if (!dialog || !titleElement || !messageElement) return Promise.resolve(false);
+  titleElement.textContent = title;
+  messageElement.textContent = message;
+  return new Promise((resolve) => {
+    hostPowerConfirmResolve = resolve;
+    dialog.showModal();
+    document.getElementById("hostPowerConfirmCancel")?.focus({ preventScroll: true });
+  });
+}
+
+function setupHostPowerConfirmation() {
+  const dialog = document.getElementById("hostPowerConfirmDialog");
+  const holdButton = document.getElementById("hostPowerConfirmHold");
+  const cancelButton = document.getElementById("hostPowerConfirmCancel");
+  if (!dialog || !holdButton || !cancelButton) return;
+  holdButton.addEventListener("pointerdown", startHostPowerConfirmationHold);
+  ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"].forEach((name) => {
+    holdButton.addEventListener(name, cancelHostPowerConfirmationHold);
+  });
+  holdButton.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && !event.repeat) startHostPowerConfirmationHold(event);
+  });
+  holdButton.addEventListener("keyup", (event) => {
+    if (event.key === "Enter" || event.key === " ") cancelHostPowerConfirmationHold();
+  });
+  cancelButton.addEventListener("click", () => finishHostPowerConfirmation(false));
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    finishHostPowerConfirmation(false);
+  });
+  dialog.addEventListener("close", () => {
+    if (hostPowerConfirmResolve) finishHostPowerConfirmation(false);
+  });
+}
+
 function bindHostEvents() {
   hostUI.refreshPairCodeButton.addEventListener("click", async () => {
     hostUI.refreshPairCodeButton.disabled = true;
@@ -157,6 +319,11 @@ function bindHostEvents() {
     } finally {
       hostUI.trustedLanToggle.disabled = false;
     }
+  });
+  hostUI.powerButtons.forEach((button) => button.addEventListener("click", () => controlHostPower(button)));
+  hostUI.powerSchedule?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    scheduleHostPower(event.currentTarget, event.submitter?.dataset.hostPowerScheduleAction || "shutdown");
   });
   hostUI.displayCopyMapButton?.addEventListener("click", copyHostDisplayMap);
   hostUI.displayIdentifyAllButton?.addEventListener("click", identifyAllHostDisplays);
@@ -232,6 +399,7 @@ function renderHostInfo(data) {
   hostUI.trustedLanToggle.checked = Boolean(data.trustedLAN);
   hostUI.trustedLanNote.textContent = data.trustedLAN ? "开启后局域网设备免配对码连接" : "关闭后新设备需要输入配对码";
   hostUI.refreshPairCodeButton.disabled = Boolean(data.trustedLAN);
+  renderHostPowerStatus(data.scheduledShutdown || {});
   renderURLList(data.urls || []);
   renderStack(hostUI.pairedDeviceList, data.pairedDevices || [], (device) => {
     return createDeviceItem(device);
@@ -301,6 +469,82 @@ function renderHostInfo(data) {
     return createStackItem(event.message, [formatTime(event.at)]);
   }, "暂无事件");
   renderPassiveHostDiagnostics(data);
+}
+
+function renderHostPowerStatus(schedule = {}) {
+  if (!hostUI.powerStatus) return;
+  if (!schedule.active) {
+    hostUI.powerStatus.textContent = "未设置定时任务";
+  } else {
+    const label = schedule.label || (schedule.action === "restart" ? "重启" : "关机");
+    const at = new Date(schedule.shutdownAt || 0);
+    const timeLabel = Number.isFinite(at.getTime())
+      ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "稍后";
+    hostUI.powerStatus.textContent = `已设置 ${timeLabel} ${label}`;
+  }
+  const cancelButton = hostUI.powerButtons?.find((button) => button.dataset.hostPower === "shutdown_cancel");
+  if (cancelButton) cancelButton.hidden = !schedule.active;
+}
+
+async function controlHostPower(button) {
+  const action = button.dataset.hostPower || "";
+  const copy = {
+    display_on: ["打开屏幕", "", "已发送亮屏信号"],
+    display_off: ["关闭屏幕", "屏幕将关闭；手机和 Host 页面仍可用“打开屏幕”恢复。", "屏幕已关闭"],
+    lock: ["锁定电脑", "", "电脑已锁定"],
+    sleep: ["让电脑睡眠", "睡眠后需要由电脑硬件或局域网唤醒能力恢复。", "电脑即将睡眠"],
+    restart: ["立即重启", "所有应用将关闭，未保存内容可能丢失。", "电脑即将重启"],
+    shutdown: ["立即关机", "所有应用将关闭，未保存内容可能丢失。", "电脑即将关机"],
+    shutdown_cancel: ["取消定时", "", "已取消定时任务"],
+  }[action];
+  if (!copy) return;
+  const dangerous = ["display_off", "sleep", "restart", "shutdown"].includes(action);
+  if (dangerous && !await confirmHostPowerAction(copy[0], copy[1])) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "system", action, confirm: dangerous },
+    });
+    if (hostUI.powerStatus) hostUI.powerStatus.textContent = copy[2] || copy[0];
+    if (!["shutdown", "restart", "sleep"].includes(action)) await refreshHostInfo({ force: true });
+  } catch (error) {
+    if (hostUI.powerStatus) hostUI.powerStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+async function scheduleHostPower(form, action) {
+  const minutes = Math.round(Number(hostUI.powerMinutes?.value));
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+    if (hostUI.powerStatus) hostUI.powerStatus.textContent = "请输入 1 到 720 分钟";
+    hostUI.powerMinutes?.focus();
+    return;
+  }
+  const normalizedAction = action === "restart" ? "restart" : "shutdown";
+  const label = normalizedAction === "restart" ? "重启" : "关机";
+  if (!await confirmHostPowerAction(`定时${label}`, `确认 ${minutes} 分钟后自动${label}？`)) return;
+  const button = form.querySelector(`[data-host-power-schedule-action="${normalizedAction}"]`);
+  if (!button) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "system", action: `${normalizedAction}_schedule_${minutes * 60}`, confirm: true },
+    });
+    if (hostUI.powerStatus) hostUI.powerStatus.textContent = `已设置 ${minutes} 分钟后${label}`;
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    if (hostUI.powerStatus) hostUI.powerStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
 }
 
 function renderPassiveHostDiagnostics(data) {
@@ -1415,6 +1659,9 @@ function hostAudioApplicationLabel(application = {}) {
 function renderHostApplications(applications, errorMessage) {
   if (!hostUI.applicationList || !hostUI.applicationStatus) return;
   hostUI.applicationStatus.textContent = errorMessage || `${applications.length} 个窗口应用 · 优先正常关闭`;
+  const renderKey = JSON.stringify([applications, errorMessage || ""]);
+  if (renderKey === hostApplicationRenderKey || hostApplicationActionPending || hostUI.applicationList.contains(document.activeElement)) return;
+  hostApplicationRenderKey = renderKey;
   renderStack(hostUI.applicationList, applications, (application) => createHostApplicationItem(application), errorMessage || "当前没有可管理的窗口应用");
 }
 
@@ -1424,6 +1671,7 @@ function createHostApplicationItem(application) {
   const detail = application.protectedReason || `${process} · PID ${Number(application.processId) || 0}${Number(application.windowCount) > 1 ? ` · ${Number(application.windowCount)} 个窗口` : ""}`;
   const item = createStackItem(title, [detail]);
   item.classList.add("host-application-item");
+  item.dataset.processId = String(Number(application.processId) || 0);
   if (application.protected) {
     item.classList.add("is-protected");
     const protectedLabel = document.createElement("span");
@@ -1457,6 +1705,7 @@ async function controlHostApplication(application, action, controls) {
     : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
   if (!window.confirm(message)) return;
   const buttons = controls.querySelectorAll("button");
+  hostApplicationActionPending = true;
   buttons.forEach((button) => { button.disabled = true; });
   try {
     await hostRequest("/api/host/action", {
@@ -1465,11 +1714,15 @@ async function controlHostApplication(application, action, controls) {
     });
     hostUI.applicationStatus.textContent = force ? "应用已强制结束" : "已请求应用正常关闭";
     await new Promise((resolve) => window.setTimeout(resolve, 900));
+    hostApplicationActionPending = false;
+    hostApplicationRenderKey = "";
+    document.activeElement?.blur?.();
     await refreshHostInfo({ force: true });
   } catch (error) {
     hostUI.applicationStatus.textContent = error.message;
   } finally {
-    buttons.forEach((button) => { button.disabled = false; });
+    hostApplicationActionPending = false;
+    buttons.forEach((button) => { if (button.isConnected) button.disabled = false; });
   }
 }
 

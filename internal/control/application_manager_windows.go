@@ -74,8 +74,8 @@ func (w *WindowsExecutor) RunningApplications(ctx context.Context) ([]RunningApp
 		if applications[i].Protected != applications[j].Protected {
 			return !applications[i].Protected
 		}
-		left := strings.ToLower(firstApplicationSortValue(applications[i]))
-		right := strings.ToLower(firstApplicationSortValue(applications[j]))
+		left := strings.ToLower(applicationSortValue(applications[i]))
+		right := strings.ToLower(applicationSortValue(applications[j]))
 		if left == right {
 			return applications[i].ProcessID < applications[j].ProcessID
 		}
@@ -211,9 +211,9 @@ func protectedApplicationReason(processID uint32, processNameValue string) strin
 	}
 }
 
-func firstApplicationSortValue(application RunningApplicationInfo) string {
-	if title := strings.TrimSpace(application.Title); title != "" {
-		return title
+func applicationSortValue(application RunningApplicationInfo) string {
+	if processName := strings.TrimSpace(application.ProcessName); processName != "" {
+		return processName
 	}
-	return application.ProcessName
+	return application.Title
 }

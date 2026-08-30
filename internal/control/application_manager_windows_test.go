@@ -37,6 +37,17 @@ func TestBoundedApplicationTitle(t *testing.T) {
 	}
 }
 
+func TestApplicationSortValueStaysStableWhenWindowTitleChanges(t *testing.T) {
+	first := RunningApplicationInfo{ProcessName: "chrome.exe", Title: "Episode 1 - Chrome"}
+	second := RunningApplicationInfo{ProcessName: "chrome.exe", Title: "Episode 2 - Chrome"}
+	if applicationSortValue(first) != applicationSortValue(second) {
+		t.Fatalf("changing a window title must not reorder the application: %q != %q", applicationSortValue(first), applicationSortValue(second))
+	}
+	if got := applicationSortValue(RunningApplicationInfo{Title: "Untitled process"}); got != "Untitled process" {
+		t.Fatalf("title fallback = %q", got)
+	}
+}
+
 func TestRunningApplicationsLiveEnumeration(t *testing.T) {
 	if os.Getenv("CAATV_APPLICATION_MANAGER_INTEGRATION") != "1" {
 		t.Skip("set CAATV_APPLICATION_MANAGER_INTEGRATION=1 to enumerate visible Windows applications")

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0b0c">
   <title>CAATV Receiver</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/desktop-v2.css?v=90">
+	<link rel="stylesheet" href="/assets/desktop-v2.css?v=94">
 </head>
 <body>
   <div class="desktop-app">
@@ -35,11 +35,18 @@
       <section id="desktopContent" class="content"><div class="loading">正在准备接收器…</div></section>
     </main>
     <aside id="desktopPlaybackTimerPopover" class="playback-timer-popover hidden" aria-label="播放定时"></aside>
+    <dialog id="desktopPowerConfirmDialog" class="hold-confirm-dialog" aria-labelledby="desktopPowerConfirmTitle" aria-describedby="desktopPowerConfirmMessage">
+      <div class="hold-confirm-sheet">
+        <div><small>高风险操作</small><h2 id="desktopPowerConfirmTitle">确认操作</h2><p id="desktopPowerConfirmMessage"></p></div>
+        <button id="desktopPowerConfirmHold" class="hold-confirm-button" type="button"><span id="desktopPowerConfirmFill" class="hold-confirm-fill"></span><strong>按住确认</strong><small>持续按住 1.2 秒</small></button>
+        <button id="desktopPowerConfirmCancel" class="hold-confirm-cancel" type="button">取消</button>
+      </div>
+    </dialog>
     <div id="desktopToast" class="toast hidden" role="status"></div>
     <p id="desktopQueueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="desktopCastRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=90" defer></script>
-	<script src="/assets/desktop-v2.js?v=90" defer></script>
+	<script src="/assets/hold-seek.js?v=94" defer></script>
+	<script src="/assets/desktop-v2.js?v=94" defer></script>
 </body>
 </html>

@@ -9,17 +9,17 @@ module.exports = {
     extend: {
       colors: {
         caa: {
-          bg: "oklch(14.5% 0.018 235 / <alpha-value>)",
-          surface: "rgba(18,24,31,0.82)",
-          strong: "rgba(20,27,35,0.96)",
-          line: "rgba(223,233,240,0.10)",
-          lineStrong: "rgba(223,233,240,0.18)",
-          text: "oklch(96% 0.009 190 / <alpha-value>)",
-          muted: "oklch(72% 0.026 230 / <alpha-value>)",
-          accent: "oklch(75% 0.15 62 / <alpha-value>)",
-          cool: "oklch(77% 0.13 185 / <alpha-value>)",
-          danger: "oklch(68% 0.18 32 / <alpha-value>)",
-          ok: "oklch(82% 0.13 152 / <alpha-value>)",
+          bg: "rgb(11 11 12 / <alpha-value>)",
+          surface: "rgba(21,21,23,0.88)",
+          strong: "rgba(28,28,30,0.97)",
+          line: "rgba(255,255,255,0.09)",
+          lineStrong: "rgba(255,255,255,0.16)",
+          text: "rgb(245 245 247 / <alpha-value>)",
+          muted: "rgb(180 180 187 / <alpha-value>)",
+          accent: "rgb(50 213 131 / <alpha-value>)",
+          cool: "rgb(102 224 176 / <alpha-value>)",
+          danger: "rgb(255 69 58 / <alpha-value>)",
+          ok: "rgb(50 213 131 / <alpha-value>)",
         },
       },
       fontFamily: {
@@ -27,7 +27,7 @@ module.exports = {
         display: ["-apple-system", "BlinkMacSystemFont", "Segoe UI Variable", "Segoe UI", "system-ui", "sans-serif"],
       },
       boxShadow: {
-        panel: "0 22px 70px rgba(0,0,0,0.38)",
+        panel: "0 18px 50px rgba(0,0,0,0.34)",
       },
       keyframes: {
         rise: {

@@ -225,7 +225,7 @@
   }
 
   .primary-button {
-    @apply min-h-[52px] bg-gradient-to-br from-caa-accent to-[#ffbf7c] px-[18px] font-bold text-[#17120d];
+    @apply min-h-[52px] bg-gradient-to-br from-caa-accent to-caa-cool px-[18px] font-bold text-[#07150f];
   }
 
   .action-button.is-feedback,
@@ -3024,6 +3024,156 @@
 
   .host-grid {
     @apply grid grid-cols-2 gap-[18px];
+  }
+
+  .host-body {
+    @apply bg-caa-bg;
+  }
+
+  .host-shell > .shell-topbar {
+    @apply mb-3 items-center;
+  }
+
+  .host-shell > .shell-topbar h1 {
+    @apply text-[clamp(2rem,3.6vw,2.8rem)];
+  }
+
+  .host-shell > .shell-topbar .subline {
+    @apply mt-1;
+  }
+
+  .host-shell .host-hero {
+    @apply gap-3;
+  }
+
+  .host-shell .host-hero .host-block {
+    @apply p-4;
+  }
+
+  .host-shell .host-hero .qr-image {
+    @apply max-w-[184px];
+  }
+
+  .host-section-nav {
+    @apply sticky top-3 z-30 mt-[18px] grid grid-cols-2 gap-2 rounded-xl border border-caa-line bg-[rgba(11,11,12,0.9)] p-2 shadow-panel backdrop-blur-xl sm:grid-cols-4;
+  }
+
+  .host-section-nav button {
+    @apply min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-line hover:bg-white/[0.045] hover:text-caa-text focus-visible:text-caa-text;
+  }
+
+  .host-section-nav button:nth-child(2) {
+    @apply border-caa-accent/25 bg-caa-accent/10 text-caa-cool;
+  }
+
+  .host-grid > .host-panel {
+    @apply self-start p-5;
+    scroll-margin-top: 88px;
+  }
+
+  .host-grid > .host-panel.is-collapsed {
+    @apply min-h-0;
+  }
+
+  .host-grid > .host-panel.is-collapsed > :not(.panel-header) {
+    display: none !important;
+  }
+
+  .host-grid > .host-panel > .panel-header {
+    @apply min-w-0 items-center;
+  }
+
+  .host-grid > .host-panel > .panel-header > :first-child {
+    @apply min-w-0;
+  }
+
+  .host-panel-toggle {
+    @apply ml-auto min-h-11 min-w-[64px] shrink-0 cursor-pointer rounded-lg border border-caa-line bg-white/[0.035] px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-accent/35 hover:bg-caa-accent/10 hover:text-caa-cool;
+  }
+
+  .host-panel-toggle[aria-expanded="false"] {
+    @apply border-caa-accent/20 text-caa-cool;
+  }
+
+  .host-power-panel {
+    @apply border-caa-accent/20;
+  }
+
+  .host-power-actions {
+    @apply mt-4 grid grid-cols-2 gap-2 lg:grid-cols-3;
+  }
+
+  .host-power-actions .action-button:first-child {
+    @apply border-caa-accent/35 bg-caa-accent/10 text-caa-cool;
+  }
+
+  .host-power-schedule {
+    @apply mt-3 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(180px,1fr)_repeat(3,minmax(112px,auto))];
+  }
+
+  .host-power-schedule label {
+    @apply grid gap-1 text-sm text-caa-muted;
+  }
+
+  .host-power-schedule label input {
+    @apply min-h-[54px] w-full rounded-lg border border-caa-line bg-white/[0.04] px-3 text-caa-text outline-none focus:border-caa-accent/50;
+  }
+
+  .host-power-schedule label small {
+    @apply text-xs text-caa-muted;
+  }
+
+  .host-power-note {
+    @apply mb-0 mt-3 text-sm leading-relaxed text-caa-muted;
+  }
+
+  .hold-confirm-dialog {
+    @apply w-[min(430px,calc(100%_-_36px))] max-w-none rounded-2xl border border-caa-line bg-caa-strong p-0 text-caa-text shadow-panel;
+  }
+
+  .hold-confirm-dialog::backdrop {
+    @apply bg-black/70 backdrop-blur-sm;
+  }
+
+  .hold-confirm-sheet {
+    @apply grid gap-4 p-5;
+  }
+
+  .hold-confirm-sheet > div > small {
+    @apply font-bold uppercase tracking-[0.12em] text-caa-danger;
+  }
+
+  .hold-confirm-sheet h2 {
+    @apply mt-1 text-[1.55rem];
+  }
+
+  .hold-confirm-sheet p {
+    @apply mb-0 mt-2 leading-relaxed text-caa-muted;
+  }
+
+  .hold-confirm-button {
+    @apply relative grid min-h-[76px] cursor-pointer content-center gap-1 overflow-hidden rounded-xl border border-caa-danger/40 bg-caa-danger/10 px-4 text-center text-[#fff0ee] [touch-action:none];
+  }
+
+  .hold-confirm-button strong,
+  .hold-confirm-button small {
+    @apply relative z-[1];
+  }
+
+  .hold-confirm-button small {
+    @apply text-xs text-[#fff0ee]/70;
+  }
+
+  .hold-confirm-fill {
+    @apply absolute inset-0 origin-left scale-x-0 bg-caa-danger/55 ease-linear;
+  }
+
+  .hold-confirm-button.is-holding {
+    @apply shadow-[0_0_0_7px_rgba(255,69,58,0.08)];
+  }
+
+  .hold-confirm-cancel {
+    @apply min-h-11 cursor-pointer rounded-lg border border-caa-line bg-white/[0.04] px-4 font-semibold text-caa-muted;
   }
 
   .cast-body {

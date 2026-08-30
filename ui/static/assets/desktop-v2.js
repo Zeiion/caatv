@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, episodePickerOpen: new Set(), playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "" };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, episodePickerOpen: new Set(), playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "", applicationManagerOpen: false, applicationActionPending: false };
+  let desktopPowerConfirmResolve = null;
+  let desktopPowerConfirmTimer = 0;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -522,6 +524,76 @@
     toast.timer = setTimeout(() => node.classList.add("hidden"), 2300);
   }
 
+  function finishDesktopPowerConfirmation(confirmed) {
+    clearTimeout(desktopPowerConfirmTimer);
+    desktopPowerConfirmTimer = 0;
+    const button = $("#desktopPowerConfirmHold");
+    const fill = $("#desktopPowerConfirmFill");
+    button?.classList.remove("is-holding");
+    if (fill) { fill.style.transition = "none"; fill.style.transform = "scaleX(0)"; }
+    const resolve = desktopPowerConfirmResolve;
+    desktopPowerConfirmResolve = null;
+    const dialog = $("#desktopPowerConfirmDialog");
+    if (dialog?.open) dialog.close();
+    resolve?.(confirmed);
+  }
+
+  function cancelDesktopPowerConfirmationHold() {
+    if (!desktopPowerConfirmTimer) return;
+    clearTimeout(desktopPowerConfirmTimer);
+    desktopPowerConfirmTimer = 0;
+    $("#desktopPowerConfirmHold")?.classList.remove("is-holding");
+    const fill = $("#desktopPowerConfirmFill");
+    if (fill) { fill.style.transition = "transform .14s ease-out"; fill.style.transform = "scaleX(0)"; }
+  }
+
+  function startDesktopPowerConfirmationHold(event) {
+    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
+    if (event.type === "keydown" && event.repeat) return;
+    event.preventDefault();
+    if (desktopPowerConfirmTimer) return;
+    const button = $("#desktopPowerConfirmHold");
+    const fill = $("#desktopPowerConfirmFill");
+    if (!button || !fill) return;
+    if (event.pointerId !== undefined) {
+      try { button.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
+    }
+    button.classList.add("is-holding");
+    fill.style.transition = "none";
+    fill.style.transform = "scaleX(0)";
+    requestAnimationFrame(() => { fill.style.transition = "transform 1.2s linear"; fill.style.transform = "scaleX(1)"; });
+    desktopPowerConfirmTimer = window.setTimeout(() => finishDesktopPowerConfirmation(true), 1200);
+  }
+
+  function confirmDesktopPowerAction(title, message) {
+    if (desktopPowerConfirmResolve) finishDesktopPowerConfirmation(false);
+    $("#desktopPowerConfirmTitle").textContent = title;
+    $("#desktopPowerConfirmMessage").textContent = message;
+    return new Promise((resolve) => {
+      desktopPowerConfirmResolve = resolve;
+      $("#desktopPowerConfirmDialog").showModal();
+      $("#desktopPowerConfirmCancel").focus({ preventScroll: true });
+    });
+  }
+
+  function setupDesktopPowerConfirmation() {
+    const dialog = $("#desktopPowerConfirmDialog");
+    const button = $("#desktopPowerConfirmHold");
+    if (!dialog || !button) return;
+    button.addEventListener("pointerdown", startDesktopPowerConfirmationHold);
+    button.addEventListener("pointerup", cancelDesktopPowerConfirmationHold);
+    button.addEventListener("pointercancel", cancelDesktopPowerConfirmationHold);
+    button.addEventListener("lostpointercapture", cancelDesktopPowerConfirmationHold);
+    button.addEventListener("keydown", startDesktopPowerConfirmationHold);
+    button.addEventListener("keyup", cancelDesktopPowerConfirmationHold);
+    button.addEventListener("click", (event) => event.preventDefault());
+    $("#desktopPowerConfirmCancel").addEventListener("click", () => finishDesktopPowerConfirmation(false));
+    dialog.addEventListener("cancel", (event) => { event.preventDefault(); finishDesktopPowerConfirmation(false); });
+    dialog.addEventListener("close", () => {
+      if (desktopPowerConfirmResolve) finishDesktopPowerConfirmation(false);
+    });
+  }
+
   async function refresh({ quiet = false } = {}) {
     const sequence = ++state.refreshSeq;
     try {
@@ -629,6 +701,7 @@
   function render() {
     const root = $("#desktopContent");
     if (!state.data) return;
+    if (state.applicationActionPending && state.view === "receive") return;
     const renderKey = JSON.stringify([
       state.view,
       state.view === "playing" ? [state.data.cast, state.data.currentPlayback, state.data.foregroundWindow, state.data.browserSources, state.data.browserSource, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.playbackRules, state.data.automaticActions, state.data.displays] : null,
@@ -636,15 +709,32 @@
       state.view === "library" ? [state.data.castHistory, state.data.castFavorites] : null,
       state.view === "devices" ? [state.data.pairCode, state.data.pairedDevices] : null,
       state.view === "receive" ? [state.data.pairCode, state.data.tvProfiles, state.data.launchers, state.data.foregroundWindow, state.data.currentPlayback, state.data.mediaSessions, state.data.mediaGroup, state.data.audioRouting, state.data.runningApplications, state.data.applicationError, state.data.browserSources, state.data.browserSource, state.data.playbackRules, state.data.automaticActions, state.data.displays] : null,
-      state.view === "settings" ? [state.data.castCompatibility, state.data.discovery] : null,
+      state.view === "settings" ? [state.data.castCompatibility, state.data.discovery, state.data.scheduledShutdown] : null,
     ]);
     if (renderKey === state.renderKey) return;
+    const currentManager = $("[data-desktop-application-manager]", root);
+    if (currentManager) state.applicationManagerOpen = currentManager.open;
+    const preserveApplicationViewport = state.view === "receive" && Boolean(currentManager);
+    const activeApplicationButton = preserveApplicationViewport ? document.activeElement?.closest?.("[data-desktop-application-action]") : null;
+    const focusState = activeApplicationButton ? {
+      processId: activeApplicationButton.dataset.processId || "",
+      action: activeApplicationButton.dataset.desktopApplicationAction || "",
+    } : null;
+    const scrollX = preserveApplicationViewport ? window.scrollX : 0;
+    const scrollY = preserveApplicationViewport ? window.scrollY : 0;
     state.renderKey = renderKey;
     if (state.view === "playing") root.innerHTML = playingHTML();
     else if (state.view === "library") root.innerHTML = libraryHTML();
     else if (state.view === "devices") root.innerHTML = devicesHTML();
     else if (state.view === "settings") root.innerHTML = settingsHTML();
     else root.innerHTML = receiveHTML();
+    const nextManager = $("[data-desktop-application-manager]", root);
+    if (nextManager) nextManager.open = state.applicationManagerOpen;
+    if (focusState) {
+      const target = $$('[data-desktop-application-action]', root).find((button) => button.dataset.processId === focusState.processId && button.dataset.desktopApplicationAction === focusState.action);
+      target?.focus({ preventScroll: true });
+    }
+    if (preserveApplicationViewport) window.scrollTo(scrollX, scrollY);
   }
 
   function receiveHTML() {
@@ -744,7 +834,7 @@
         : `<span class="desktop-task-actions"><button data-desktop-application-action="close" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">关闭</button><button class="force" data-desktop-application-action="force_kill" data-process-id="${Number(application.processId) || 0}" data-process-name="${escapeHTML(process)}" data-application-title="${escapeHTML(title)}">强制结束</button></span>`;
       return `<article class="desktop-task-row ${application.protected ? "protected" : ""}"><span class="desktop-session-app">${escapeHTML(title.slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(title)}</strong><small>${escapeHTML(meta)}</small></span>${actions}</article>`;
     }).join("") : `<div class="empty">${escapeHTML(error || "当前没有可管理的窗口应用")}</div>`;
-    return `<section class="section"><div class="section-heading"><div><h2>应用管理</h2><p>${escapeHTML(error || `${applications.length} 个窗口应用 · 优先正常关闭`)}</p></div></div><div class="desktop-task-list">${content}</div><p class="desktop-task-warning">强制结束可能丢失未保存内容，仅在普通关闭无响应时使用。</p></section>`;
+    return `<section class="section"><details class="desktop-task-manager" data-desktop-application-manager><summary><span><strong>应用管理</strong><small>关闭无响应或暂时不用的电脑应用</small></span><em>${escapeHTML(error || `${applications.length} 个 · 自动更新`)}</em></summary><div class="desktop-task-manager-body"><div class="desktop-task-list">${content}</div><p class="desktop-task-warning">强制结束可能丢失未保存内容，仅在普通关闭无响应时使用。</p></div></details></section>`;
   }
 
   async function controlDesktopApplication(button) {
@@ -756,7 +846,9 @@
       : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
     if (!window.confirm(message)) return;
     const controls = button.closest(".desktop-task-row")?.querySelectorAll("button") || [button];
+    state.applicationActionPending = true;
     controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
     try {
       await request("/api/host/action", { method: "POST", body: JSON.stringify({
         type: "application",
@@ -767,11 +859,16 @@
       }) });
       toast(force ? "应用已强制结束" : "已请求应用正常关闭");
       await new Promise((resolve) => window.setTimeout(resolve, 900));
+      state.applicationActionPending = false;
+      state.renderKey = "";
+      button.blur();
       await refresh({ quiet: true });
     } catch (error) {
       toast(error.message);
     } finally {
-      controls.forEach((control) => { control.disabled = false; });
+      state.applicationActionPending = false;
+      button.removeAttribute("aria-busy");
+      controls.forEach((control) => { if (control.isConnected) control.disabled = false; });
     }
   }
 
@@ -1052,11 +1149,76 @@
     const discovery = state.data.discovery || {};
     return `
       <div class="settings-grid">
+        ${desktopPowerSettingsHTML()}
         <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.SSDPAvailable ? "已就绪" : "不可用"} · FCast ${compat.FCastAvailable ? `已就绪，端口 ${compat.FCastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
         <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
         <article class="settings-card"><h3>高级管理</h3><p>启动器、宏、显示器、文件、日志和协议诊断仍在 Host Console 中，避免干扰日常投屏。</p><a href="/host">打开 Host Console</a></article>
         <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
       </div>`;
+  }
+
+  function desktopScheduledPowerStatus(schedule = state.data?.scheduledShutdown || {}) {
+    if (!schedule.active) return "未设置定时任务";
+    const label = schedule.label || (schedule.action === "restart" ? "重启" : "关机");
+    const at = new Date(schedule.shutdownAt || 0);
+    const timeLabel = Number.isFinite(at.getTime()) ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "稍后";
+    return `已设置 ${timeLabel} ${label}`;
+  }
+
+  function desktopPowerSettingsHTML() {
+    const schedule = state.data?.scheduledShutdown || {};
+    return `<article class="settings-card settings-card-wide desktop-power-card"><div class="desktop-power-head"><div><h3>电脑与电源</h3><p>${escapeHTML(desktopScheduledPowerStatus(schedule))}</p></div><span>关屏后可在这里重新打开</span></div><div class="desktop-power-actions"><button type="button" class="wake" data-desktop-power="display_on">打开屏幕</button><button type="button" data-desktop-power="display_off">关闭屏幕</button><button type="button" data-desktop-power="lock">锁定</button><button type="button" data-desktop-power="sleep">睡眠</button><button type="button" data-desktop-power="restart">立即重启</button><button type="button" data-desktop-power="shutdown">立即关机</button></div><form class="desktop-power-schedule" data-desktop-power-schedule><label><span>自定义时间</span><span><input type="number" min="1" max="720" step="1" value="30" inputmode="numeric" data-desktop-power-minutes><em>分钟</em></span></label><button type="submit" data-desktop-power-schedule-action="shutdown">定时关机</button><button type="submit" data-desktop-power-schedule-action="restart">定时重启</button>${schedule.active ? '<button type="button" data-desktop-power="shutdown_cancel">取消定时</button>' : ""}</form><small class="desktop-power-note">关机、重启、睡眠与关屏需要持续按住 1.2 秒确认。</small></article>`;
+  }
+
+  async function controlDesktopPower(button) {
+    const action = button.dataset.desktopPower || "";
+    const copy = {
+      display_on: ["打开屏幕", "", "已发送亮屏信号"],
+      display_off: ["关闭屏幕", "屏幕将关闭；手机和桌面端仍可用“打开屏幕”恢复。", "屏幕已关闭"],
+      lock: ["锁定电脑", "", "电脑已锁定"],
+      sleep: ["让电脑睡眠", "睡眠后需要由电脑硬件或局域网唤醒能力恢复。", "电脑即将睡眠"],
+      restart: ["立即重启", "所有应用将关闭，未保存内容可能丢失。", "电脑即将重启"],
+      shutdown: ["立即关机", "所有应用将关闭，未保存内容可能丢失。", "电脑即将关机"],
+      shutdown_cancel: ["取消定时", "", "已取消定时任务"],
+    }[action];
+    if (!copy) return;
+    const dangerous = ["display_off", "sleep", "restart", "shutdown"].includes(action);
+    if (dangerous && !await confirmDesktopPowerAction(copy[0], copy[1])) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "system", action, confirm: dangerous }) });
+      toast(copy[2] || copy[0]);
+      if (!["shutdown", "restart", "sleep"].includes(action)) await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function scheduleDesktopPower(form, action) {
+    const input = $("[data-desktop-power-minutes]", form);
+    const minutes = Math.round(Number(input?.value));
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+      toast("请输入 1 到 720 分钟");
+      input?.focus();
+      return;
+    }
+    const label = action === "restart" ? "重启" : "关机";
+    if (!await confirmDesktopPowerAction(`定时${label}`, `确认 ${minutes} 分钟后自动${label}？`)) return;
+    const button = form.querySelector(`[data-desktop-power-schedule-action="${action}"]`);
+    button.disabled = true;
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "system", action: `${action}_schedule_${minutes * 60}`, confirm: true }) });
+      toast(`已设置 ${minutes} 分钟后${label}`);
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function hostAction(type, targetId) {
@@ -1506,6 +1668,8 @@
   }
 
   document.addEventListener("click", async (event) => {
+    const powerButton = event.target.closest("[data-desktop-power]");
+    if (powerButton) return controlDesktopPower(powerButton);
     const timerPreset = event.target.closest("[data-desktop-playback-timer-minutes]");
     if (timerPreset) return setDesktopPlaybackTimer(Number(timerPreset.dataset.desktopPlaybackTimerMinutes), timerPreset);
     const timerEnd = event.target.closest("[data-desktop-playback-timer-end]");
@@ -1691,6 +1855,11 @@
   });
 
   document.addEventListener("submit", (event) => {
+    const powerForm = event.target.closest?.("[data-desktop-power-schedule]");
+    if (powerForm) {
+      event.preventDefault();
+      return scheduleDesktopPower(powerForm, event.submitter?.dataset.desktopPowerScheduleAction || "shutdown");
+    }
     const form = event.target.closest?.("[data-desktop-playback-rule-form]");
     if (!form) return;
     event.preventDefault();
@@ -1709,6 +1878,7 @@
   }, true);
 
   $("#refreshDesktop").addEventListener("click", () => refresh());
+  setupDesktopPowerConfirmation();
   window.CAATVHoldSeek?.install({
     formatSeconds: time,
     commit: async ({ kind, targetId, value, label }) => {

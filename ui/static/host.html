@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111723">
+  <meta name="theme-color" content="#080b0a">
   <title>CAATV Host Console</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=90">
+	<link rel="stylesheet" href="/assets/app.css?v=94">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
@@ -56,8 +56,15 @@
       </div>
     </section>
 
+    <nav class="host-section-nav" aria-label="Host 功能分区">
+      <button type="button" data-host-panel-jump="hostDevicesPanel">连接设备</button>
+      <button type="button" data-host-panel-jump="hostPowerPanel">电脑与电源</button>
+      <button type="button" data-host-panel-jump="hostDisplayPanel">显示与唤醒</button>
+      <button type="button" data-host-panel-jump="hostDiagnosticsPanel">网络与诊断</button>
+    </nav>
+
     <section class="host-grid">
-      <section class="host-panel host-diagnostics-panel">
+      <section id="hostDiagnosticsPanel" class="host-panel host-diagnostics-panel">
         <div class="panel-header">
           <div>
             <h3>真机自检</h3>
@@ -88,12 +95,33 @@
         <div id="hostDiagnosticsList" class="diagnostics-list"></div>
       </section>
 
-      <section class="host-panel">
+      <section id="hostDevicesPanel" class="host-panel" data-host-panel-open>
         <div class="panel-header">
           <h3>已配对设备</h3>
           <p class="subline">多个已配对设备可同时在线控制，不会互相抢占。</p>
         </div>
         <div id="pairedDeviceList" class="stack-list"></div>
+      </section>
+
+      <section id="hostPowerPanel" class="host-panel host-power-panel" data-host-panel-open>
+        <div class="panel-header">
+          <div><h3>电脑与电源</h3><p id="hostPowerStatus" class="subline">未设置定时任务</p></div>
+        </div>
+        <div class="host-power-actions">
+          <button class="action-button" type="button" data-host-power="display_on">打开屏幕</button>
+          <button class="action-button action-danger" type="button" data-host-power="display_off">关闭屏幕</button>
+          <button class="action-button" type="button" data-host-power="lock">锁定电脑</button>
+          <button class="action-button action-danger" type="button" data-host-power="sleep">睡眠</button>
+          <button class="action-button action-danger" type="button" data-host-power="restart">立即重启</button>
+          <button class="action-button action-danger" type="button" data-host-power="shutdown">立即关机</button>
+        </div>
+        <form class="host-power-schedule" data-host-power-schedule>
+          <label><span>自定义时间</span><input id="hostPowerMinutes" type="number" min="1" max="720" step="1" value="30" inputmode="numeric"><small>1–720 分钟</small></label>
+          <button class="action-button" type="submit" data-host-power-schedule-action="shutdown">定时关机</button>
+          <button class="action-button" type="submit" data-host-power-schedule-action="restart">定时重启</button>
+          <button id="hostPowerCancel" class="action-button" type="button" data-host-power="shutdown_cancel">取消定时</button>
+        </form>
+        <p class="host-power-note">关屏后仍可从手机或这里选择“打开屏幕”；关机、重启、睡眠与关屏均需按住确认。</p>
       </section>
 
       <section class="host-panel">
@@ -223,7 +251,7 @@
         <p class="inline-note">优先正常关闭；强制结束可能丢失未保存内容。系统关键进程与 CAATV 自身不可结束。</p>
       </section>
 
-      <section class="host-panel">
+      <section id="hostDisplayPanel" class="host-panel" data-host-panel-open>
         <div class="panel-header">
           <div>
             <h3>显示器</h3>
@@ -329,8 +357,15 @@
         <div id="hostLogList" class="host-log-list"></div>
       </section>
     </section>
+	<dialog id="hostPowerConfirmDialog" class="hold-confirm-dialog" aria-labelledby="hostPowerConfirmTitle" aria-describedby="hostPowerConfirmMessage">
+	  <div class="hold-confirm-sheet">
+		<div><small>高风险操作</small><h2 id="hostPowerConfirmTitle">确认操作</h2><p id="hostPowerConfirmMessage"></p></div>
+		<button id="hostPowerConfirmHold" class="hold-confirm-button" type="button"><span id="hostPowerConfirmFill" class="hold-confirm-fill"></span><strong>按住确认</strong><small>持续按住 1.2 秒</small></button>
+		<button id="hostPowerConfirmCancel" class="hold-confirm-cancel" type="button">取消</button>
+	  </div>
+	</dialog>
   </main>
-	<script defer src="/assets/hold-seek.js?v=90"></script>
-	<script defer src="/assets/host.js?v=90"></script>
+	<script defer src="/assets/hold-seek.js?v=94"></script>
+	<script defer src="/assets/host.js?v=94"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=90">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=94">
 </head>
 <body>
   <div id="app" class="app">
@@ -120,11 +120,18 @@
       </nav>
     </section>
 
+    <dialog id="powerConfirmDialog" class="hold-confirm-dialog" aria-labelledby="powerConfirmTitle" aria-describedby="powerConfirmMessage">
+      <div class="hold-confirm-sheet">
+        <div><small>高风险操作</small><h2 id="powerConfirmTitle">确认操作</h2><p id="powerConfirmMessage"></p></div>
+        <button id="powerConfirmHold" class="hold-confirm-button" type="button"><span id="powerConfirmFill" class="hold-confirm-fill"></span><strong>按住确认</strong><small>持续按住 1.2 秒</small></button>
+        <button id="powerConfirmCancel" class="hold-confirm-cancel" type="button">取消</button>
+      </div>
+    </dialog>
     <div id="toast" class="toast hidden" role="status"></div>
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=90" defer></script>
-	<script src="/assets/remote-v2.js?v=90" defer></script>
+	<script src="/assets/hold-seek.js?v=94" defer></script>
+	<script src="/assets/remote-v2.js?v=94" defer></script>
 </body>
 </html>

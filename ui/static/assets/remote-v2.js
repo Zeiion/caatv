@@ -42,7 +42,12 @@
     queueBatchSelected: new Set(),
     castRecoveryKey: "",
     nativeMediaSessionActive: false,
+    moreRenderKey: "",
+    applicationManagerOpen: false,
+    applicationActionPending: false,
   };
+  let powerConfirmResolve = null;
+  let powerConfirmTimer = 0;
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
   const compactWatchViewport = window.matchMedia("(max-width: 451px) and (max-height: 500px)");
 
@@ -93,6 +98,91 @@
     toast.classList.remove("hidden");
     clearTimeout(showToast.timer);
     showToast.timer = setTimeout(() => toast.classList.add("hidden"), 2200);
+  }
+
+  function finishPowerConfirmation(confirmed) {
+    clearTimeout(powerConfirmTimer);
+    powerConfirmTimer = 0;
+    const button = $("#powerConfirmHold");
+    const fill = $("#powerConfirmFill");
+    button?.classList.remove("is-holding");
+    if (fill) {
+      fill.style.transition = "none";
+      fill.style.transform = "scaleX(0)";
+    }
+    const resolve = powerConfirmResolve;
+    powerConfirmResolve = null;
+    const dialog = $("#powerConfirmDialog");
+    if (dialog?.open) dialog.close();
+    resolve?.(confirmed);
+  }
+
+  function cancelPowerConfirmationHold() {
+    if (!powerConfirmTimer) return;
+    clearTimeout(powerConfirmTimer);
+    powerConfirmTimer = 0;
+    const button = $("#powerConfirmHold");
+    const fill = $("#powerConfirmFill");
+    button?.classList.remove("is-holding");
+    if (fill) {
+      fill.style.transition = "transform .14s ease-out";
+      fill.style.transform = "scaleX(0)";
+    }
+  }
+
+  function startPowerConfirmationHold(event) {
+    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
+    if (event.type === "keydown" && event.repeat) return;
+    event.preventDefault();
+    if (powerConfirmTimer) return;
+    const button = $("#powerConfirmHold");
+    const fill = $("#powerConfirmFill");
+    if (!button || !fill) return;
+    if (event.pointerId !== undefined) {
+      try { button.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
+    }
+    button.classList.add("is-holding");
+    fill.style.transition = "none";
+    fill.style.transform = "scaleX(0)";
+    requestAnimationFrame(() => {
+      fill.style.transition = "transform 1.2s linear";
+      fill.style.transform = "scaleX(1)";
+    });
+    vibrate(12);
+    powerConfirmTimer = window.setTimeout(() => {
+      vibrate([16, 35, 16]);
+      finishPowerConfirmation(true);
+    }, 1200);
+  }
+
+  function confirmPowerAction(title, message) {
+    if (powerConfirmResolve) finishPowerConfirmation(false);
+    const dialog = $("#powerConfirmDialog");
+    $("#powerConfirmTitle").textContent = title;
+    $("#powerConfirmMessage").textContent = message;
+    return new Promise((resolve) => {
+      powerConfirmResolve = resolve;
+      dialog.showModal();
+      $("#powerConfirmCancel").focus({ preventScroll: true });
+    });
+  }
+
+  function setupPowerConfirmation() {
+    const dialog = $("#powerConfirmDialog");
+    const button = $("#powerConfirmHold");
+    if (!dialog || !button) return;
+    button.addEventListener("pointerdown", startPowerConfirmationHold);
+    button.addEventListener("pointerup", cancelPowerConfirmationHold);
+    button.addEventListener("pointercancel", cancelPowerConfirmationHold);
+    button.addEventListener("lostpointercapture", cancelPowerConfirmationHold);
+    button.addEventListener("keydown", startPowerConfirmationHold);
+    button.addEventListener("keyup", cancelPowerConfirmationHold);
+    button.addEventListener("click", (event) => event.preventDefault());
+    $("#powerConfirmCancel").addEventListener("click", () => finishPowerConfirmation(false));
+    dialog.addEventListener("cancel", (event) => { event.preventDefault(); finishPowerConfirmation(false); });
+    dialog.addEventListener("close", () => {
+      if (powerConfirmResolve) finishPowerConfirmation(false);
+    });
   }
 
   function showPair(data = {}) {
@@ -841,6 +931,52 @@
     return `<section class="more-group"><details class="task-manager"><summary><span><strong>应用管理</strong><small>关闭无响应或暂时不用的电脑应用</small></span><em>${escapeHTML(summary)}</em></summary>${content}<p class="task-warning">优先使用“关闭”；强制结束可能丢失未保存内容。</p></details></section>`;
   }
 
+  function scheduledPowerStatus(schedule = state.data?.scheduledShutdown || {}) {
+    if (!schedule.active) return "未设置定时任务";
+    const label = schedule.label || (schedule.action === "restart" ? "重启" : "关机");
+    const at = new Date(schedule.shutdownAt || 0);
+    const timeLabel = Number.isFinite(at.getTime()) ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "稍后";
+    return `已设置 ${timeLabel} ${label}`;
+  }
+
+  function powerManagerHTML() {
+    const schedule = state.data?.scheduledShutdown || {};
+    return `<section class="more-group power-manager"><div class="more-group-head"><h2>电脑与电源</h2><span>${escapeHTML(scheduledPowerStatus(schedule))}</span></div><div class="power-screen-actions"><button type="button" class="power-wake" data-system-power="display_on"><strong>打开屏幕</strong><small>关屏后从这里恢复</small></button><button type="button" data-system-power="display_off"><strong>关闭屏幕</strong><small>按住确认</small></button><button type="button" data-system-power="lock"><strong>锁定电脑</strong><small>保留运行状态</small></button><button type="button" data-system-power="sleep"><strong>睡眠</strong><small>按住确认</small></button></div><form class="power-schedule" data-power-schedule><label><span>自定义时间</span><span class="power-minute-field"><input type="number" min="1" max="720" step="1" value="30" inputmode="numeric" data-power-minutes><em>分钟</em></span></label><div><button type="submit" data-power-schedule-action="shutdown">定时关机</button><button type="submit" data-power-schedule-action="restart">定时重启</button></div></form><div class="power-danger-actions"><button type="button" data-system-power="restart">立即重启</button><button type="button" data-system-power="shutdown">立即关机</button>${schedule.active ? '<button type="button" data-system-power="shutdown_cancel">取消定时</button>' : ""}</div><p class="task-warning">关机、重启、睡眠与关屏需要持续按住 1.2 秒，避免误触。</p></section>`;
+  }
+
+  async function controlSystemPower(button) {
+    const action = button.dataset.systemPower || "";
+    const copy = {
+      display_on: ["打开屏幕", "已发送亮屏信号", ""],
+      display_off: ["关闭屏幕", "屏幕将关闭；手机仍可继续控制，并可用“打开屏幕”恢复。", "屏幕已关闭"],
+      lock: ["锁定电脑", "电脑将回到锁屏界面，后台服务保持运行。", "电脑已锁定"],
+      sleep: ["让电脑睡眠", "睡眠后需要由电脑硬件或局域网唤醒能力恢复。", "电脑即将睡眠"],
+      restart: ["立即重启", "所有应用将关闭，未保存内容可能丢失。", "电脑即将重启"],
+      shutdown: ["立即关机", "所有应用将关闭，未保存内容可能丢失。", "电脑即将关机"],
+      shutdown_cancel: ["取消定时", "", "已取消定时任务"],
+    }[action];
+    if (!copy) return;
+    const dangerous = ["display_off", "sleep", "restart", "shutdown"].includes(action);
+    if (dangerous && !await confirmPowerAction(copy[0], copy[1])) return;
+    const ok = await performAction({ type: "system", action, confirm: dangerous }, { button, success: copy[2] || copy[0] });
+    if (ok && !["shutdown", "restart", "sleep"].includes(action)) await bootstrap({ quiet: true });
+  }
+
+  async function scheduleSystemPower(form, action) {
+    const input = $("[data-power-minutes]", form);
+    const minutes = Math.round(Number(input?.value));
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+      showToast("请输入 1 到 720 分钟");
+      input?.focus();
+      return;
+    }
+    const label = action === "restart" ? "重启" : "关机";
+    if (!await confirmPowerAction(`定时${label}`, `确认 ${minutes} 分钟后自动${label}？`)) return;
+    const button = form.querySelector(`[data-power-schedule-action="${action}"]`);
+    const ok = await performAction({ type: "system", action: `${action}_schedule_${minutes * 60}`, confirm: true }, { button, success: `已设置 ${minutes} 分钟后${label}` });
+    if (ok) await bootstrap({ quiet: true });
+  }
+
   function sourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
     const value = volumePercent(volume);
     const target = escapeHTML(targetId || "");
@@ -1382,8 +1518,33 @@
     const audioRouting = state.data?.audioRouting || {};
     const audioApplications = audioRouting.applications || [];
     const audioRoutingSection = audioDevices().length > 1 ? `<section class="more-group"><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRouting.status || "按应用选择声音去向")}</span></div>${audioApplications.length ? `<div class="audio-route-list">${audioApplications.map(audioApplicationHTML).join("")}</div>` : `<div class="empty-state compact">${escapeHTML(state.data?.audioRoutingError || "播放声音后，可在这里让不同应用使用不同扬声器。")}</div>`}</section>` : "";
-    $("#moreContent").innerHTML = `
+    const root = $("#moreContent");
+    if (!root || state.applicationActionPending) return;
+    const renderKey = JSON.stringify([
+      audioRouting,
+      state.data?.audioRoutingError || "",
+      state.data?.runningApplications || [],
+      state.data?.applicationError || "",
+      state.data?.scheduledShutdown || {},
+      profiles,
+      launchers,
+      macros,
+      state.watchEnabled,
+      state.haptics,
+      state.shakeLocate,
+    ]);
+    if (renderKey === state.moreRenderKey && root.childElementCount) return;
+    const currentManager = $(".task-manager", root);
+    if (currentManager) state.applicationManagerOpen = currentManager.open;
+    const activeApplicationButton = document.activeElement?.closest?.("[data-application-action]");
+    const focusState = activeApplicationButton ? {
+      processId: activeApplicationButton.dataset.processId || "",
+      action: activeApplicationButton.dataset.applicationAction || "",
+    } : null;
+    state.moreRenderKey = renderKey;
+    root.innerHTML = `
       ${audioRoutingSection}
+      ${powerManagerHTML()}
       ${applicationManagerHTML()}
       ${profiles.length ? `<section class="more-group"><h2>电视模式</h2><div class="launcher-grid">${profiles.map((item) => `<button data-action-type="tv" data-target-id="${escapeHTML(item.id)}">▶<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
       ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
@@ -1396,6 +1557,47 @@
         <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
       </div></section>`;
+    const nextManager = $(".task-manager", root);
+    if (nextManager) nextManager.open = state.applicationManagerOpen;
+    if (focusState) {
+      const target = $$('[data-application-action]', root).find((button) => button.dataset.processId === focusState.processId && button.dataset.applicationAction === focusState.action);
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  async function controlRemoteApplication(button) {
+    const action = button.dataset.applicationAction;
+    const title = button.dataset.applicationTitle || button.dataset.processName || "这个应用";
+    const force = action === "force_kill";
+    const message = force
+      ? `强制结束“${title}”？\n\n未保存内容会丢失，仅在普通关闭无响应时使用。`
+      : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
+    if (!window.confirm(message)) return;
+    const controls = $$("[data-application-action]", button.closest(".task-manager") || document);
+    state.applicationActionPending = true;
+    controls.forEach((control) => { control.disabled = true; });
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/action", { method: "POST", body: JSON.stringify({
+        type: "application",
+        action,
+        targetId: button.dataset.processId || "",
+        text: button.dataset.processName || "",
+        confirm: true,
+      }) });
+      showToast(force ? "应用已强制结束" : "已请求应用正常关闭");
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      state.applicationActionPending = false;
+      state.moreRenderKey = "";
+      button.blur();
+      await bootstrap({ quiet: true });
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      state.applicationActionPending = false;
+      button.removeAttribute("aria-busy");
+      controls.forEach((control) => { if (control.isConnected) control.disabled = false; });
+    }
   }
 
   async function performAction(payload, options = {}) {
@@ -2021,6 +2223,8 @@
   }
 
   document.addEventListener("click", (event) => {
+    const powerButton = event.target.closest("[data-system-power]");
+    if (powerButton) return controlSystemPower(powerButton);
     const timerPreset = event.target.closest("[data-playback-timer-minutes]");
     if (timerPreset) return setPlaybackTimer(Number(timerPreset.dataset.playbackTimerMinutes), timerPreset);
     const timerEnd = event.target.closest("[data-playback-timer-end]");
@@ -2118,26 +2322,7 @@
     const itemButton = event.target.closest("[data-cast-item-kind]");
     if (itemButton) return playCollectionItem(itemButton);
     const applicationButton = event.target.closest("[data-application-action]");
-    if (applicationButton) {
-      const action = applicationButton.dataset.applicationAction;
-      const title = applicationButton.dataset.applicationTitle || applicationButton.dataset.processName || "这个应用";
-      const force = action === "force_kill";
-      const message = force
-        ? `强制结束“${title}”？\n\n未保存内容会丢失，仅在普通关闭无响应时使用。`
-        : `确认关闭“${title}”？\n\n应用仍可询问是否保存未保存内容。`;
-      if (!window.confirm(message)) return;
-      return performAction({
-        type: "application",
-        action,
-        targetId: applicationButton.dataset.processId || "",
-        text: applicationButton.dataset.processName || "",
-        confirm: true,
-      }, {
-        button: applicationButton,
-        success: force ? "应用已强制结束" : "已请求应用正常关闭",
-        refresh: true,
-      });
-    }
+    if (applicationButton) return controlRemoteApplication(applicationButton);
     const actionButton = event.target.closest("[data-action-type]");
     if (actionButton) {
       const type = actionButton.dataset.actionType;
@@ -2293,6 +2478,11 @@
   });
 
   document.addEventListener("submit", (event) => {
+    const powerForm = event.target.closest?.("[data-power-schedule]");
+    if (powerForm) {
+      event.preventDefault();
+      return scheduleSystemPower(powerForm, event.submitter?.dataset.powerScheduleAction || "shutdown");
+    }
     const form = event.target.closest?.("[data-playback-rule-form]");
     if (!form) return;
     event.preventDefault();
@@ -2337,6 +2527,7 @@
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
   $("#watchRefreshButton").addEventListener("click", () => bootstrap());
+  setupPowerConfirmation();
   window.CAATVHoldSeek?.install({
     formatSeconds: formatTime,
     start: () => vibrate(12),

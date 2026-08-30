@@ -210,6 +210,7 @@ func TestDisplayDangerousActions(t *testing.T) {
 	t.Parallel()
 
 	for _, action := range []string{
+		"display_off",
 		"display_power_off_display-1",
 		"display_sleep_display-1",
 		"display_vcp_0xD6_4_display-1",

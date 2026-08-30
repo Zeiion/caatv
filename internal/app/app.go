@@ -4398,7 +4398,7 @@ func scheduledPowerLabel(action string) string {
 func isDangerous(action string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(action))
 	switch normalized {
-	case "sleep", "restart", "shutdown":
+	case "sleep", "restart", "shutdown", "display_off":
 		return true
 	default:
 		return strings.HasPrefix(normalized, "shutdown_schedule_") ||

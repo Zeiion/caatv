@@ -2858,3 +2858,44 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=90`，Service Worker 为 `caatv-shell-v90`；三端正式资源包含保存状态，正式 API 返回 `persisted=true`。 |
 
 完整恢复边界、交互取舍、响应式尺寸与失败修复记录见 `exp/persistent-cast-queue-2026-08-30.md`。
+
+## 2026-08-30 应用管理静默刷新与电源恢复、v94 / Desktop 0.1.21
+
+实现内容：
+
+- 三端应用列表仍随 Host 状态自动更新，但仅在应用集合真实变化时重绘；稳定排序、展开状态、焦点、滚动位置和执行中状态不会被轮询打断。
+- Remote、Desktop、Host 恢复打开 / 关闭屏幕、锁定、睡眠、立即关机 / 重启和 1–720 分钟自定义定时任务，并显示与取消当前计划。
+- 关屏、睡眠、关机、重启与定时任务恢复 1.2 秒长按二次确认；短按和所有指针中断均不执行，服务端同时拒绝未确认的 `display_off`。
+- Windows 亮屏改为异步全局显示电源消息 + 可逆真实输入；单屏 DDC/CI 失败时回退全局唤醒，且不再被无响应窗口阻塞。
+- Host 采用四个任务入口和可记忆折叠区，默认只展开配对设备、电源与显示器；压缩首屏并统一黑色 + 绿色。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/verify-mobile.mjs
+go test ./...
+go vet ./...
+cargo test --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cargo fmt --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml -- --check
+git diff --check
+npm run tauri:build
+& '.\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.21_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 前端 / CSS | Tailwind 约 1.019s；43 组契约通过，Remote JS 164、Desktop JS 129、Host JS 80、Windows 唤醒 5 项检查；JavaScript 与交互行为测试全部通过。 |
+| Go / vet | 全仓通过；`cmd/caatv-server` 0.326s、`internal/app` 3.426s、`internal/control` 0.248s；`go vet ./...` 通过，旧 `unsafe.Pointer` 告警已修复。 |
+| Rust / release | Desktop 0.1.21 的 1 项 release 测试通过，1.20s；最终 NSIS 构建约 29 秒。 |
+| 三端实页 | Host 1280×720、Remote 390×844、Desktop 1280×720 / 760×800 均无横向溢出；长按弹层、自定义 17 / 45 / 21 分钟、折叠记忆和短按不执行均通过，三页控制台 0 error / warning。 |
+| 安装态关屏 → 亮屏 | 首次同步广播阻塞超过 30 秒；修复为异步系统消息后，正式版实际关屏 2 秒再亮屏成功：关屏 475ms、亮屏 351ms，均返回 `{"ok":true}`，闭环后 Host API 200。单独亮屏验收为 169ms；未确认 `display_off` 被服务端拒绝。 |
+| Tauri / NSIS | 0.1.21；8,363,990 bytes；SHA-256 `03C6584A5C80196F9234AAE39869163B435AB742437D0353EA1AAE2C8E293D51`；静默安装 exit 0。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.21；23,667,712 bytes；SHA-256 `CD525C0E989C98371BF763D06B8491CE3E5A59ED0EE11ECE5E976A9CB2D95FD5`；PID 240104。 |
+| 已安装服务 | 14,664,192 bytes；SHA-256 `F32532FFE5A02E7C78BC4AAE5F010482E123BBB425EBCB0807F21143370A1552`，与打包输入一致；PID 256820。 |
+| 正式运行态 | TCP 4545 / 46899 正常；DLNA、FCast、mpv 可用；四页均为 static v94，Service Worker 为 `caatv-shell-v94`。 |
+
+完整问题链、交互取舍、真实页面尺寸和失败修复记录见 `exp/application-manager-power-recovery-2026-08-30.md`。

@@ -35,7 +35,7 @@ var (
 	procGetCursor           = user32.NewProc("GetCursorPos")
 	procSetCursor           = user32.NewProc("SetCursorPos")
 	procMouseEvent          = user32.NewProc("mouse_event")
-	procSendMessage         = user32.NewProc("SendMessageW")
+	procSendNotifyMessage   = user32.NewProc("SendNotifyMessageW")
 	procKeybdEvent          = user32.NewProc("keybd_event")
 	procGetWindowTextLength = user32.NewProc("GetWindowTextLengthW")
 	procGetWindowText       = user32.NewProc("GetWindowTextW")
@@ -74,6 +74,7 @@ const (
 	mouseEventLeftUp    = 0x0004
 	mouseEventRightDown = 0x0008
 	mouseEventRightUp   = 0x0010
+	mouseEventMove      = 0x0001
 	mouseEventWheel     = 0x0800
 
 	keyEventFKeyUp = 0x0002
@@ -505,13 +506,19 @@ func (w *WindowsExecutor) SystemCommand(ctx context.Context, action string) erro
 		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_off_"), vcpPowerOff)
 	}
 	if strings.HasPrefix(action, "display_power_on_") {
-		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_on_"), vcpPowerOn)
+		if err := w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_power_on_"), vcpPowerOn); err == nil {
+			return nil
+		}
+		return w.wakeDisplay()
 	}
 	if strings.HasPrefix(action, "display_sleep_") {
 		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_sleep_"), vcpPowerOff)
 	}
 	if strings.HasPrefix(action, "display_wake_") {
-		return w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_wake_"), vcpPowerOn)
+		if err := w.setDisplayDDCPower(ctx, strings.TrimPrefix(action, "display_wake_"), vcpPowerOn); err == nil {
+			return nil
+		}
+		return w.wakeDisplay()
 	}
 
 	var cmd *exec.Cmd
@@ -680,13 +687,16 @@ func (w *WindowsExecutor) setBrightness(ctx context.Context, level int) error {
 }
 
 func (w *WindowsExecutor) setDisplayPower(power int32) error {
-	_, _, err := procSendMessage.Call(
+	result, _, err := procSendNotifyMessage.Call(
 		uintptr(hwndBroadcast),
 		uintptr(wmSysCommand),
 		uintptr(scMonitorPower),
 		uintptr(uint32(power)),
 	)
-	if err != syscall.Errno(0) {
+	if result == 0 {
+		if err == syscall.Errno(0) {
+			return fmt.Errorf("display power message was not queued")
+		}
 		return fmt.Errorf("display power: %w", err)
 	}
 	return nil
@@ -1310,7 +1320,6 @@ func rectDisplayIntersectionArea(rect monitorRect, display DisplayInfo) int {
 func (w *WindowsExecutor) monitorHandleForDisplay(display DisplayInfo) (uintptr, error) {
 	search := monitorSearch{display: display}
 	callback := syscall.NewCallback(func(hmonitor, hdcMonitor, rectPtr, data uintptr) uintptr {
-		item := (*monitorSearch)(unsafe.Pointer(data))
 		var info monitorInfoEx
 		info.CbSize = uint32(unsafe.Sizeof(info))
 		result, _, _ := procGetMonitorInfo.Call(hmonitor, uintptr(unsafe.Pointer(&info)))
@@ -1318,8 +1327,8 @@ func (w *WindowsExecutor) monitorHandleForDisplay(display DisplayInfo) (uintptr,
 			return 1
 		}
 		deviceName := utf16String(info.Device[:])
-		if monitorMatchesDisplay(item.display, deviceName, info.Monitor) {
-			item.handle = hmonitor
+		if monitorMatchesDisplay(search.display, deviceName, info.Monitor) {
+			search.handle = hmonitor
 			return 0
 		}
 		return 1
@@ -1328,7 +1337,7 @@ func (w *WindowsExecutor) monitorHandleForDisplay(display DisplayInfo) (uintptr,
 		0,
 		0,
 		callback,
-		uintptr(unsafe.Pointer(&search)),
+		0,
 	)
 	if search.handle != 0 {
 		return search.handle, nil
@@ -1381,12 +1390,11 @@ func (w *WindowsExecutor) wakeDisplay() error {
 	if err := w.setDisplayPower(-1); err != nil {
 		return err
 	}
-	pos, err := currentPointer()
-	if err != nil {
-		return nil
-	}
-	_, _, _ = procSetCursor.Call(uintptr(pos.X+1), uintptr(pos.Y))
-	_, _, _ = procSetCursor.Call(uintptr(pos.X), uintptr(pos.Y))
+	// SetCursorPos alone can be coalesced without generating an input event,
+	// leaving some monitors asleep. Emit a reversible relative mouse event so
+	// Windows and display drivers both observe user-style input.
+	_, _, _ = procMouseEvent.Call(uintptr(mouseEventMove), 1, 0, 0, 0)
+	_, _, _ = procMouseEvent.Call(uintptr(mouseEventMove), uintptr(^uint32(0)), 0, 0, 0)
 	return nil
 }
 
