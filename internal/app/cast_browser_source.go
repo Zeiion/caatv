@@ -166,6 +166,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 		rule := a.playbackRuleForSource(source)
 		a.recordBrowserRuleApplication(source, rule, ruleApplication)
 		overridden := rule != nil && a.browserPlaybackRuleOverrideActive(source)
+		a.observeBrowserRuleAudioFocus(source, rule, overridden)
 		effectiveRule := rule
 		if overridden {
 			effectiveRule = nil

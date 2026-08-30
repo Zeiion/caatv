@@ -1822,6 +1822,10 @@
     @apply col-span-2 text-xs leading-relaxed text-caa-muted;
   }
 
+  .host-playback-automation-item > button {
+    @apply col-span-2 mt-1 min-h-11;
+  }
+
   .host-log-panel .panel-header > div {
     @apply min-w-0 overflow-hidden;
   }
@@ -1986,7 +1990,7 @@
   }
 
   .host-playback-rule-toggle input {
-    @apply h-4 w-4 accent-caa-accent;
+    @apply h-4 w-4 accent-caa-cool;
   }
 
   .host-playback-rule-actions {

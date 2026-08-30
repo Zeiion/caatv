@@ -47,6 +47,20 @@ includes("internal/app/app.go", [
   '"/api/cast/queue/batch"',
 	'"/api/mobile/media"',
 	'case "browser_chapter":',
+	'"/api/playback/rules/automatic-action"',
+]);
+includes("internal/app/playback_audio_focus.go", [
+	"type browserAudioFocusRuntime struct",
+	"observeBrowserRuleAudioFocus",
+	"browserAudioFocusSession",
+	"performMediaGroupActionInternal",
+	"undoBrowserAutomaticAction",
+	"noteManualMediaSessionVolume",
+	"startBrowserAudioFocusWatchdog",
+	"restoreBrowserAudioFocusOnClose",
+]);
+includes("internal/store/store.go", [
+	'AutoAudioFocus  bool      `json:"autoAudioFocus,omitempty"`',
 ]);
 includes("internal/app/mobile_media.go", [
   "type MobileMediaState struct",
@@ -248,6 +262,9 @@ includes("ui/static/assets/remote-v2.js", [
 	"function browserChapterIndex",
 	'data-action-type="browser_chapter"',
 	'`chapter:${source.pageId}`',
+	'name="autoAudioFocus"',
+	"data-automatic-action-undo",
+	"undoAutomaticAction",
   'data-playback-rule-form',
   'autoFullscreen',
   "function sourceVolumeHTML",
@@ -370,6 +387,7 @@ includes("ui/static/assets/remote-v2.css", [
   "min-width: 44px",
   ".media-group-actions",
   ".playback-automation",
+	".playback-automation-item > button",
   ".playback-rule-session",
   'button[aria-pressed="true"]',
   "@media (prefers-reduced-motion: reduce)",
@@ -411,9 +429,9 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=87',
-	'hold-seek.js?v=87',
-	'remote-v2.js?v=87',
+	'remote-v2.css?v=88',
+	'hold-seek.js?v=88',
+	'remote-v2.js?v=88',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -445,6 +463,9 @@ includes("ui/static/assets/desktop-v2.js", [
 	"function desktopBrowserChapterIndex",
 	"function selectDesktopBrowserChapter",
 	"data-desktop-browser-chapter",
+	'name="autoAudioFocus"',
+	"data-desktop-automatic-action-undo",
+	"undoDesktopAutomaticAction",
   "state.data.browserSources",
   "function desktopPlaybackRuleEditorHTML",
   "function desktopPlaybackRuleSessionHTML",
@@ -555,6 +576,9 @@ includes("ui/static/assets/host.js", [
 	"function hostBrowserChapterIndex",
 	"function selectHostBrowserChapter",
 	'type: "browser_chapter", action: "seek"',
+	"autoAudioFocus",
+	"undoHostAutomaticAction",
+	"撤销这次音量调整",
   "function commitHostHoldSeek",
   'button.dataset.holdSeekKind = "video"',
   'button.dataset.holdSeekKind = "media_session"',
@@ -606,6 +630,7 @@ includes("ui/static/assets/desktop-v2.css", [
   ".desktop-task-actions button",
   ".desktop-media-group-actions",
   ".desktop-rule-session",
+	".desktop-automation-item > button",
   'button[aria-pressed="true"]',
   ".desktop-mini-player",
   ".desktop-mini-progress",
@@ -641,9 +666,9 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=87',
-	'hold-seek.js?v=87',
-	'desktop-v2.js?v=87',
+	'desktop-v2.css?v=88',
+	'hold-seek.js?v=88',
+	'desktop-v2.js?v=88',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -663,15 +688,16 @@ includes("ui/static/host.html", [
   'id="hostCastRecoveryRetry"',
   'id="hostCastRecoverySkip"',
   'id="hostCastRecoveryCancel"',
-	'app.css?v=87',
-	'hold-seek.js?v=87',
-	'host.js?v=87',
+	'app.css?v=88',
+	'hold-seek.js?v=88',
+	'host.js?v=88',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
   ".display-head-actions.host-media-group-actions .action-button",
   '.action-button[aria-pressed="true"]',
   ".host-playback-automation",
+	".host-playback-automation-item > button",
   ".host-playback-rule-session",
   ".file-card-actions .action-button",
   ".host-queue-change",
@@ -735,19 +761,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=87',
-	'cast.js?v=87',
+	'app.css?v=88',
+	'cast.js?v=88',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v87',
-	'remote-v2.css?v=87',
-	'hold-seek.js?v=87',
-	'remote-v2.js?v=87',
-	'app.css?v=87',
-	'host.js?v=87',
-	'desktop-v2.css?v=87',
-	'desktop-v2.js?v=87',
-	'cast.js?v=87',
+	'caatv-shell-v88',
+	'remote-v2.css?v=88',
+	'hold-seek.js?v=88',
+	'remote-v2.js?v=88',
+	'app.css?v=88',
+	'host.js?v=88',
+	'desktop-v2.css?v=88',
+	'desktop-v2.js?v=88',
+	'cast.js?v=88',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

@@ -2464,12 +2464,20 @@ function createHostPlaybackAutomaticActions(source) {
     const item = document.createElement("div");
     item.className = "host-playback-automation-item";
     const status = document.createElement("span");
-    status.textContent = action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
+    status.textContent = action.undone ? "已撤销" : action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
     const summary = document.createElement("strong");
     summary.textContent = effects.length ? effects.join(" · ") : action.error || "没有改变当前播放";
     const detail = document.createElement("small");
     detail.textContent = [action.reason, action.error && effects.length ? action.error : ""].filter(Boolean).join(" · ");
     item.append(status, summary, detail);
+    if (action.canUndo) {
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "action-button";
+      undo.textContent = "撤销这次音量调整";
+      undo.addEventListener("click", () => undoHostAutomaticAction(action.id, undo));
+      item.appendChild(undo);
+    }
     section.appendChild(item);
   });
   return section;
@@ -2489,7 +2497,7 @@ function createHostPlaybackRuleForm(source) {
 
   const head = document.createElement("div");
   head.className = "host-playback-rule-head";
-  const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${displays.find((display) => display.id === rule.targetDisplayId)?.index || "?"}` : "", rule.autoFullscreen ? "自动全屏" : ""].filter(Boolean).join(" · ") : "未设置";
+  const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${displays.find((display) => display.id === rule.targetDisplayId)?.index || "?"}` : "", rule.autoFullscreen ? "自动全屏" : "", rule.autoAudioFocus ? "声音聚焦" : ""].filter(Boolean).join(" · ") : "未设置";
   const headTitle = document.createElement("strong");
   headTitle.textContent = "本站默认";
   const headSummary = document.createElement("span");
@@ -2506,6 +2514,10 @@ function createHostPlaybackRuleForm(source) {
   fullscreen.className = "host-playback-rule-toggle";
   fullscreen.innerHTML = `<input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span>`;
   fields.appendChild(fullscreen);
+  const audioFocus = document.createElement("label");
+  audioFocus.className = "host-playback-rule-toggle";
+  audioFocus.innerHTML = `<input type="checkbox" name="autoAudioFocus" ${rule?.autoAudioFocus ? "checked" : ""}><span>播放时压低其他应用，停止后恢复</span>`;
+  fields.appendChild(audioFocus);
   form.appendChild(fields);
 
   const actions = document.createElement("div");
@@ -2561,6 +2573,7 @@ async function saveHostPlaybackRule(source, form, button) {
         captions: values.get("captions") || "keep",
         targetDisplayId: values.get("targetDisplayId") || "",
         autoFullscreen: values.get("autoFullscreen") === "on",
+        autoAudioFocus: values.get("autoAudioFocus") === "on",
       },
     });
     hostUI.castHelperStatus.textContent = "已保存本站播放习惯";
@@ -2594,6 +2607,24 @@ async function resumeHostPlaybackRule(source, button) {
       body: { pageId: source.pageId, overridden: false },
     });
     hostUI.castHelperStatus.textContent = "已恢复本站播放默认";
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+async function undoHostAutomaticAction(actionId, button) {
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/playback/rules/automatic-action", {
+      method: "POST",
+      body: { id: actionId, action: "undo" },
+    });
+    hostUI.castHelperStatus.textContent = "已恢复其他应用音量，本次播放不再自动压低";
     await refreshHostInfo({ force: true });
   } catch (error) {
     hostUI.castHelperStatus.textContent = error.message;

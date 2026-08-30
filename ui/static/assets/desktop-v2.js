@@ -386,10 +386,11 @@
     if (!actions.length) return "";
     return `<section class="desktop-playback-automation" aria-label="最近自动操作"><div class="desktop-automation-head"><strong>最近自动操作</strong><small>${escapeHTML(desktopAutomaticActionTime(actions[0].at))}</small></div>${actions.map((action) => {
       const effects = Array.isArray(action.effects) ? action.effects.filter(Boolean) : [];
-      const stateLabel = action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
+      const stateLabel = action.undone ? "已撤销" : action.error ? (effects.length ? "部分完成" : "未执行") : "已自动完成";
       const summary = effects.length ? effects.join(" · ") : action.error || "没有改变当前播放";
       const detail = [action.reason, action.error && effects.length ? action.error : ""].filter(Boolean).join(" · ");
-      return `<div class="desktop-automation-item"><span>${escapeHTML(stateLabel)}</span><strong>${escapeHTML(summary)}</strong><small>${escapeHTML(detail)}</small></div>`;
+      const undo = action.canUndo ? `<button type="button" data-desktop-automatic-action-undo="${escapeHTML(action.id)}">撤销这次音量调整</button>` : "";
+      return `<div class="desktop-automation-item"><span>${escapeHTML(stateLabel)}</span><strong>${escapeHTML(summary)}</strong><small>${escapeHTML(detail)}</small>${undo}</div>`;
     }).join("")}</section>`;
   }
 
@@ -409,8 +410,8 @@
     const captions = rule?.captions || (player.captionsAvailable ? (player.captionsEnabled ? "on" : "off") : "keep");
     const rateOptions = rates.map((rate) => `<option value="${rate}" ${Math.abs(rate - initialRate) < .01 ? "selected" : ""}>${rate ? `${Number(rate.toFixed(2))}×` : "不指定"}</option>`).join("");
     const displayOptions = [`<option value="">不自动移屏</option>`, ...displays.map((display) => `<option value="${escapeHTML(display.id)}" ${rule?.targetDisplayId === display.id ? "selected" : ""}>E${escapeHTML(display.index)} · ${escapeHTML(display.alias || display.name || "显示器")}</option>`)].join("");
-    const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${escapeHTML(displays.find((display) => display.id === rule.targetDisplayId)?.index || "?")}` : "", rule.autoFullscreen ? "自动全屏" : ""].filter(Boolean).join(" · ") : "未设置";
-    return `<form class="desktop-playback-rule-form" data-desktop-playback-rule-form data-url="${escapeHTML(source.url || "")}" data-label="${escapeHTML(browserSourceSite(source))}"><div class="desktop-rule-head"><strong>本站默认</strong><small>${escapeHTML(summary)}</small></div><div class="desktop-rule-fields"><label><span>倍速</span><select name="playbackRate">${rateOptions}</select></label><label><span>字幕</span><select name="captions"><option value="keep" ${captions === "keep" ? "selected" : ""}>不指定</option><option value="on" ${captions === "on" ? "selected" : ""}>自动开启</option><option value="off" ${captions === "off" ? "selected" : ""}>自动关闭</option></select></label><label><span>播放屏幕</span><select name="targetDisplayId">${displayOptions}</select></label><label class="desktop-rule-toggle"><input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span></label></div><div class="desktop-rule-actions"><button class="primary-video-action" type="submit">保存本站默认</button>${rule ? `<button type="button" data-desktop-playback-rule-delete="${escapeHTML(rule.site)}">清除</button>` : ""}</div></form>`;
+    const summary = rule ? [rule.playbackRate ? `${Number(rule.playbackRate.toFixed(2))}×` : "", rule.captions === "on" ? "字幕开" : rule.captions === "off" ? "字幕关" : "", rule.targetDisplayId ? `E${escapeHTML(displays.find((display) => display.id === rule.targetDisplayId)?.index || "?")}` : "", rule.autoFullscreen ? "自动全屏" : "", rule.autoAudioFocus ? "声音聚焦" : ""].filter(Boolean).join(" · ") : "未设置";
+    return `<form class="desktop-playback-rule-form" data-desktop-playback-rule-form data-url="${escapeHTML(source.url || "")}" data-label="${escapeHTML(browserSourceSite(source))}"><div class="desktop-rule-head"><strong>本站默认</strong><small>${escapeHTML(summary)}</small></div><div class="desktop-rule-fields"><label><span>倍速</span><select name="playbackRate">${rateOptions}</select></label><label><span>字幕</span><select name="captions"><option value="keep" ${captions === "keep" ? "selected" : ""}>不指定</option><option value="on" ${captions === "on" ? "selected" : ""}>自动开启</option><option value="off" ${captions === "off" ? "selected" : ""}>自动关闭</option></select></label><label><span>播放屏幕</span><select name="targetDisplayId">${displayOptions}</select></label><label class="desktop-rule-toggle"><input type="checkbox" name="autoFullscreen" ${rule?.autoFullscreen ? "checked" : ""}><span>播放时自动全屏</span></label><label class="desktop-rule-toggle"><input type="checkbox" name="autoAudioFocus" ${rule?.autoAudioFocus ? "checked" : ""}><span>播放时压低其他应用，停止后恢复</span></label></div><div class="desktop-rule-actions"><button class="primary-video-action" type="submit">保存本站默认</button>${rule ? `<button type="button" data-desktop-playback-rule-delete="${escapeHTML(rule.site)}">清除</button>` : ""}</div></form>`;
   }
 
   function desktopPlaybackSettingsHTML() {
@@ -1123,6 +1124,7 @@
         captions: values.get("captions") || "keep",
         targetDisplayId: values.get("targetDisplayId") || "",
         autoFullscreen: values.get("autoFullscreen") === "on",
+        autoAudioFocus: values.get("autoAudioFocus") === "on",
       }) });
       state.data.playbackRules = result.playbackRules || [];
       state.renderKey = "";
@@ -1148,6 +1150,23 @@
     try {
       await request("/api/playback/rules/session", { method: "POST", body: JSON.stringify({ pageId, overridden: false }) });
       toast("已恢复本站默认");
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function undoDesktopAutomaticAction(actionId, button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      const result = await request("/api/playback/rules/automatic-action", { method: "POST", body: JSON.stringify({ id: actionId, action: "undo" }) });
+      state.data.automaticActions = result.automaticActions || [];
+      state.renderKey = "";
+      toast("已恢复其他应用音量，本次播放不再自动压低");
       await refresh({ quiet: true });
     } catch (error) {
       toast(error.message);
@@ -1501,6 +1520,8 @@
     if (deleteRuleButton) return deleteDesktopPlaybackRule(deleteRuleButton.dataset.desktopPlaybackRuleDelete);
     const resumeRuleButton = event.target.closest("[data-desktop-playback-rule-resume]");
     if (resumeRuleButton) return resumeDesktopPlaybackRule(resumeRuleButton.dataset.desktopPlaybackRuleResume, resumeRuleButton);
+    const automaticUndoButton = event.target.closest("[data-desktop-automatic-action-undo]");
+    if (automaticUndoButton) return undoDesktopAutomaticAction(automaticUndoButton.dataset.desktopAutomaticActionUndo, automaticUndoButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
 	if (event.target.closest("[data-desktop-playback-mode-close]")) return $("#desktopQueuePlaybackModeDialog")?.close();

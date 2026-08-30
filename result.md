@@ -2723,3 +2723,50 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均加载 `?v=87`，Service Worker 为 `caatv-shell-v87`；正式 helper 包含 `chapters` 和 `select_chapter`。 |
 
 完整数据契约、UI 取舍、响应式指标与后续候选见 `exp/browser-chapters-2026-08-30.md`。
+
+## 2026-08-30 可撤销的网页自动声音聚焦、v88 / Desktop 0.1.18
+
+实现内容：
+
+- Remote、Desktop、Host 在现有“本站默认”折叠设置中增加默认关闭的声音聚焦；没有新增页面、导航或当前播放常驻按钮。
+- 规则只在当前浏览器来源标题与唯一一个正在播放、可调应用音量的 Windows 媒体会话可靠匹配时触发，把其他应用降到 15%。多个同名候选、无标题或无其他应用时不猜测、不产生错误音量调整。
+- 暂停、结束、内容切换、规则关闭、来源离线和服务退出会恢复原始快照；用户已经手动修改过的会话保留新值。已有手动声音焦点、后续手动播放组动作和手动媒体会话音量始终优先。
+- 最近自动操作显示原因、影响和共享撤销。撤销携带内容级动作 ID；撤销或手动恢复后，当前内容不会在下一次心跳重新抢回声音焦点。
+- 发布前额外修复服务退出与正在获取媒体会话的竞态，并增加专门测试，确保退出不会留下被压低的应用音量。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+gofmt -w internal/app/app.go internal/app/cast_browser_source.go internal/app/playback_rules.go internal/app/playback_audio_focus.go internal/app/playback_audio_focus_test.go internal/store/store.go internal/store/playback_rules_test.go
+go test -count=1 ./internal/app -run 'BrowserAudioFocus|PlaybackRule|MediaGroup' -v
+npm run build:css
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build:windows
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.18_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 自动聚焦定向测试 | 通过；覆盖唯一匹配、歧义拒绝、暂停恢复、共享撤销、手动焦点 / 音量接管、手动恢复后不重抢和退出竞态，共 6 项自动聚焦测试。 |
+| CSS / 前端契约 | Tailwind 1.026s；41 组契约通过，Remote JS 148、Desktop JS 114、Host JS 70、自动聚焦状态机 8、存储 1 项检查；三份 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.305s、`internal/app` 2.989s、`internal/control` 0.221s、`internal/store` 0.219s。 |
+| Rust / release | Desktop 0.1.18 的 1 项 Rust 测试通过，测试编译 4.71s；release 编译 20.43s，完整 NSIS 构建 29.122s。 |
+| Host 手机竖屏 | 375×812 无横向溢出；当前播放上一项、下一项、±10 / ±30 秒、播放器全屏和规则保存均为 44px。播放规则强调色为绿色。 |
+| Host 手机横屏 | 844×390 无横向溢出；8 个当前播放 / 规则操作最低 44px。 |
+| Desktop | 1280×800 无横向溢出；上一项、下一项、±10 / ±30 秒和播放器全屏完整；规则摘要、标签与保存按钮均为 44px，黑色背景、绿色强调。 |
+| Tauri / NSIS | 0.1.18；8,349,172 bytes；SHA-256 `E7DD2F38C455B5F3E92ED7DC03F8C33D2D88FD4212D3122406FECB1068BBE091`；静默安装 exit 0，3.401s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.18，23,570,944 bytes；SHA-256 `B4BE6F77EAE8FEF617952A21A3EAD2765EDECD6596B9C639CAA3D5D74D6A0156`；PID 246424，已启动。 |
+| 已安装服务 | PID 243384；14,567,424 bytes；SHA-256 `5EB5E637711283F5214FB1651B5C6DC43D64DFEBE87E70C45F8994407E7777A6`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=88`，Service Worker 为 `caatv-shell-v88`；正式资源包含 `autoAudioFocus` 和 `/api/playback/rules/automatic-action`。 |
+
+完整状态机、冲突优先级、UI 取舍和可复现实验见 `exp/browser-auto-audio-focus-2026-08-30.md`。

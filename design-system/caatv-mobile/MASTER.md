@@ -10,6 +10,7 @@
 2. 一个界面只保留一个主动作；说明只在失败、权限或首次配对时出现。
 3. 原生设备发现页遵循平台列表、Section、刷新和返回模式；共享 WebView 使用同一信息层级，不模拟营销页。
 4. 自动重连不能覆盖用户主动选择，导航不能因轮询或状态刷新跳转。
+5. 播放自动化默认关闭并收进来源的渐进设置；发生后必须在原播放上下文说明原因、影响范围和撤销入口。任何手动播放、音量或焦点操作优先，自动规则不得抢回控制。
 
 ## Visual tokens
 
@@ -37,6 +38,7 @@
 - Playing screen: source/status, title, progress, transport, then secondary actions. It must fit on a small phone without a decorative hero.
 - Native system media controls mirror only the selected source's real capabilities. Never expose a seek bar for live/unknown-duration content or a next/previous action without a real queue, episode list, or media-session capability.
 - Chapter navigation appears only when the current player exposes at least two real timed chapter cues. Keep it collapsed beside episode navigation, show title plus time range, mark the active chapter with text and `aria-current`, and never infer chapters from headings or descriptions.
+- Per-site playback automation stays inside the existing collapsed source settings. Automatic audio focus requires one unambiguous media-session match, preserves a restorable snapshot, yields to manual changes, and exposes one semantic 44px undo button in recent automatic actions; never add a new navigation destination for it.
 - Persistent now playing: when full playback controls are outside the current destination, show one compact bar above the bottom navigation. It contains one title, one source/status line, a thin progress indicator, and one play/pause control. Tapping the copy opens the existing full control surface; never create a second playback page.
 - Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area; watch-class layouts use their dedicated controls instead.
 - Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.

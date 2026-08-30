@@ -106,6 +106,7 @@ type PlaybackRule struct {
 	Captions        string    `json:"captions,omitempty"`
 	TargetDisplayID string    `json:"targetDisplayId,omitempty"`
 	AutoFullscreen  bool      `json:"autoFullscreen,omitempty"`
+	AutoAudioFocus  bool      `json:"autoAudioFocus,omitempty"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 

@@ -121,6 +121,9 @@ type App struct {
 	browserAutomationMu       sync.Mutex
 	browserAutomationState    map[string]string
 	browserRuleOverrides      map[string]browserPlaybackRuleOverride
+	browserAudioFocusMu       sync.Mutex
+	browserAudioFocus         browserAudioFocusRuntime
+	browserAudioSuppressions  map[string]string
 	dlnaUUID                  string
 	dialUUID                  string
 
@@ -177,6 +180,8 @@ type AutomaticAction struct {
 	Reason  string    `json:"reason"`
 	Effects []string  `json:"effects"`
 	Error   string    `json:"error,omitempty"`
+	CanUndo bool      `json:"canUndo,omitempty"`
+	Undone  bool      `json:"undone,omitempty"`
 }
 
 type LogSnapshot struct {
@@ -565,24 +570,25 @@ func New(opts Options) (*App, error) {
 				return true
 			},
 		},
-		activeConnCount:        map[string]int{},
-		activeLabels:           map[string]string{},
-		mediaGroupPaused:       map[string]struct{}{},
-		mediaGroupDucked:       map[string]mediaGroupAudioRestore{},
-		browserSources:         map[string]BrowserSource{},
-		browserAutomationState: map[string]string{},
-		browserRuleOverrides:   map[string]browserPlaybackRuleOverride{},
-		renderingVolume:        50,
-		dlnaEventSubscriptions: map[string]dlnaEventSubscription{},
-		done:                   make(chan struct{}),
-		dlnaStatus:             "未启动",
-		mdnsDevices:            map[string]DiscoveryDevice{},
-		mdnsStatus:             "未启动",
-		fcastStatus:            "未启动",
-		fcastSessions:          map[*fcastSession]struct{}{},
-		fcastUpdate:            make(chan struct{}, 1),
-		castQueuePlaybackMode:  opts.Store.CastQueuePlaybackMode(),
-		nvaHTTPClient:          http.DefaultClient,
+		activeConnCount:          map[string]int{},
+		activeLabels:             map[string]string{},
+		mediaGroupPaused:         map[string]struct{}{},
+		mediaGroupDucked:         map[string]mediaGroupAudioRestore{},
+		browserSources:           map[string]BrowserSource{},
+		browserAutomationState:   map[string]string{},
+		browserRuleOverrides:     map[string]browserPlaybackRuleOverride{},
+		browserAudioSuppressions: map[string]string{},
+		renderingVolume:          50,
+		dlnaEventSubscriptions:   map[string]dlnaEventSubscription{},
+		done:                     make(chan struct{}),
+		dlnaStatus:               "未启动",
+		mdnsDevices:              map[string]DiscoveryDevice{},
+		mdnsStatus:               "未启动",
+		fcastStatus:              "未启动",
+		fcastSessions:            map[*fcastSession]struct{}{},
+		fcastUpdate:              make(chan struct{}, 1),
+		castQueuePlaybackMode:    opts.Store.CastQueuePlaybackMode(),
+		nvaHTTPClient:            http.DefaultClient,
 	}
 	app.mpv = newMPVBackend(app)
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
@@ -594,12 +600,14 @@ func New(opts Options) (*App, error) {
 	app.startFCastReceiver(":46899")
 	app.startCastReceiverWatchdog()
 	app.startPlaybackObserver()
+	app.startBrowserAudioFocusWatchdog()
 	return app, nil
 }
 
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		a.rememberCastProgress(a.currentCastStatus(), false, true)
+		a.restoreBrowserAudioFocusOnClose()
 		close(a.done)
 		a.castMu.Lock()
 		a.stopCastRecoveryTimerLocked()
@@ -710,6 +718,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
 	mux.HandleFunc("/api/playback/rules", a.handlePlaybackRules)
 	mux.HandleFunc("/api/playback/rules/session", a.handlePlaybackRuleSession)
+	mux.HandleFunc("/api/playback/rules/automatic-action", a.handlePlaybackAutomaticAction)
 	mux.HandleFunc("/api/cast/compatibility", a.handleCastCompatibilityInfo)
 	mux.HandleFunc("/api/cast/compatibility/announce", a.handleCastCompatibilityAnnounce)
 	mux.HandleFunc("/api/fcast/content/", a.handleFCastContent)
@@ -2565,6 +2574,7 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 			if err := executor.ControlMediaSessionVolume(ctx, strings.TrimSpace(req.TargetID), req.Action, req.Value); err != nil {
 				return err
 			}
+			a.noteManualMediaSessionVolume(req.TargetID)
 			a.clearMediaGroupDucked(req.TargetID)
 			a.invalidateMediaSessions()
 			return nil
@@ -2693,6 +2703,14 @@ func mediaSessionActionOverridesGroup(action string) bool {
 }
 
 func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) error {
+	err := a.performMediaGroupActionInternal(ctx, req)
+	if err == nil {
+		a.noteManualMediaGroupAction(req.Action, req.TargetID)
+	}
+	return err
+}
+
+func (a *App) performMediaGroupActionInternal(ctx context.Context, req actionRequest) error {
 	executor, ok := a.executor.(control.MediaSessionExecutor)
 	if !ok {
 		return errors.New("系统媒体会话不可用")
@@ -2884,7 +2902,7 @@ func (a *App) performMediaGroupAction(ctx context.Context, req actionRequest) er
 		if state.AudioRestoreCount == 0 {
 			a.setMediaGroupAudioTarget("")
 			if !changed && err == nil {
-				return errors.New("没有可压低的其他播放应用")
+				return errNoOtherMediaToDuck
 			}
 		} else {
 			a.setMediaGroupAudioTarget(targetID)

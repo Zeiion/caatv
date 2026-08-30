@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type playbackRuleRequest struct {
 	Captions        string  `json:"captions"`
 	TargetDisplayID string  `json:"targetDisplayId"`
 	AutoFullscreen  bool    `json:"autoFullscreen"`
+	AutoAudioFocus  bool    `json:"autoAudioFocus"`
 }
 
 const browserPlaybackRuleOverrideTTL = 2 * time.Hour
@@ -37,6 +39,11 @@ type browserPlaybackRuleOverride struct {
 type playbackRuleSessionRequest struct {
 	PageID     string `json:"pageId"`
 	Overridden bool   `json:"overridden"`
+}
+
+type playbackAutomaticActionRequest struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
 }
 
 func (a *App) handlePlaybackRules(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +68,7 @@ func (a *App) handlePlaybackRules(w http.ResponseWriter, r *http.Request) {
 			Captions:        req.Captions,
 			TargetDisplayID: strings.TrimSpace(req.TargetDisplayID),
 			AutoFullscreen:  req.AutoFullscreen,
+			AutoAudioFocus:  req.AutoAudioFocus,
 		})
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -81,11 +89,41 @@ func (a *App) handlePlaybackRules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.clearBrowserAutomationForSite(site)
+		for _, source := range a.currentBrowserSources() {
+			if playbackSiteKey(source.URL) == site {
+				a.observeBrowserRuleAudioFocus(source, nil, false)
+			}
+		}
 		a.logEvent("已清除 %s 播放规则", playbackSiteLabel(site))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playbackRules": a.store.PlaybackRules()})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (a *App) handlePlaybackAutomaticAction(w http.ResponseWriter, r *http.Request) {
+	if !a.requireConfigManager(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req playbackAutomaticActionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	if strings.ToLower(strings.TrimSpace(req.Action)) != "undo" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不支持的自动操作动作"})
+		return
+	}
+	if err := a.undoBrowserAutomaticAction(req.ID); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	a.logEvent("已撤销自动音量聚焦")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "automaticActions": a.listAutomaticActions()})
 }
 
 func (a *App) handlePlaybackRuleSession(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +212,7 @@ func (a *App) applyRuleToActiveSources(rule store.PlaybackRule) {
 	for _, source := range a.currentBrowserSources() {
 		if playbackSiteKey(source.URL) == rule.Site {
 			a.scheduleBrowserRuleAutomation(source, rule)
+			a.observeBrowserRuleAudioFocus(source, &rule, a.browserPlaybackRuleOverrideActive(source))
 		}
 	}
 }
@@ -271,8 +310,11 @@ func (a *App) setBrowserPlaybackRuleOverride(pageID string, overridden bool) (Br
 	}
 	a.browserAutomationMu.Unlock()
 	source.PlaybackRuleOverridden = overridden
-	if !overridden {
+	if overridden {
+		a.observeBrowserRuleAudioFocus(source, rule, true)
+	} else {
 		a.scheduleBrowserRuleAutomation(source, *rule)
+		a.observeBrowserRuleAudioFocus(source, rule, false)
 	}
 	return source, rule, nil
 }
@@ -333,7 +375,8 @@ func playbackDisplayEffect(target string) string {
 
 func playbackAutomaticActionID(source BrowserSource, rule store.PlaybackRule) string {
 	pageID := firstNonEmpty(strings.TrimSpace(source.PageID), "page")
-	return fmt.Sprintf("%s:%s:%d", rule.Site, pageID, rule.UpdatedAt.UnixNano())
+	contentID := store.CastHistoryID(source.URL)
+	return fmt.Sprintf("%s:%s:%s:%d", rule.Site, pageID, contentID, rule.UpdatedAt.UnixNano())
 }
 
 func (a *App) mergeAutomaticAction(source BrowserSource, rule store.PlaybackRule, effects []string, errorMessage string, replaceError bool) {
@@ -430,6 +473,40 @@ func (a *App) listAutomaticActions() []AutomaticAction {
 		out[index].Effects = append([]string(nil), action.Effects...)
 	}
 	return out
+}
+
+func (a *App) updateAutomaticAction(actionID, effect, errorMessage string, canUndo, undone bool) {
+	automaticActionID := strings.TrimSpace(actionID)
+	if automaticActionID == "" {
+		return
+	}
+	a.automaticActionMu.Lock()
+	defer a.automaticActionMu.Unlock()
+	for index := range a.automaticActions {
+		action := &a.automaticActions[index]
+		if action.ID != automaticActionID {
+			continue
+		}
+		effect = strings.TrimSpace(effect)
+		if effect != "" && !slices.Contains(action.Effects, effect) {
+			action.Effects = append(action.Effects, effect)
+		}
+		if errorMessage != "" {
+			action.Error = trimBrowserSourceText(errorMessage, 180)
+		} else if effect != "" {
+			action.Error = ""
+		}
+		action.CanUndo = canUndo
+		action.Undone = undone
+		action.At = time.Now()
+		updated := *action
+		reordered := make([]AutomaticAction, 0, len(a.automaticActions))
+		reordered = append(reordered, updated)
+		reordered = append(reordered, a.automaticActions[:index]...)
+		reordered = append(reordered, a.automaticActions[index+1:]...)
+		a.automaticActions = reordered
+		return
+	}
 }
 
 func (a *App) clearBrowserAutomationForSite(site string) {
