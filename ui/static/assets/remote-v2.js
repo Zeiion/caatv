@@ -73,6 +73,14 @@
     if (!upper) return `aria-label="${label}"`;
     return `data-hold-seek data-hold-seek-kind="${kind}" data-hold-seek-direction="${direction}" data-hold-seek-position="${Math.max(0, Number(position) || 0)}" data-hold-seek-duration="${upper}"${targetId ? ` data-hold-seek-target="${escapeHTML(targetId)}"` : ""} aria-label="${label}，长按预览"`;
   };
+  const seekControlHTML = (direction, seconds, attributes = "") => {
+    const backward = direction < 0;
+    const label = `${backward ? "快退" : "快进"} ${seconds} 秒`;
+    const accessibleName = attributes.includes("aria-label=") ? "" : `aria-label="${label}"`;
+    return `<button type="button" class="seek-control-button" data-seek-direction="${backward ? "backward" : "forward"}" ${attributes} ${accessibleName}><span class="seek-control-icon" aria-hidden="true">${iconSVG(backward ? "seek-backward" : "seek-forward")}<span>${seconds}</span></span></button>`;
+  };
+  const playbackTransportControlHTML = (icon, label, attributes = "", primary = false) => `<button type="button" class="playback-transport-button${primary ? " main" : ""}" ${attributes} aria-label="${escapeHTML(label)}">${iconSVG(icon)}</button>`;
+  const iconLabelControlHTML = (icon, label, attributes = "", className = "") => `<button type="button" class="icon-label-button${className ? ` ${className}` : ""}" ${attributes}><span class="icon-label-glyph" aria-hidden="true">${iconSVG(icon)}</span><span>${escapeHTML(label)}</span></button>`;
   const vibrate = (pattern = 8) => {
     if (state.haptics && navigator.vibrate) navigator.vibrate(pattern);
   };
@@ -368,20 +376,20 @@
           ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
             <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
-            <button class="media-button" data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}>−10</button>
             <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${recoveryBusy ? "正在恢复播放" : failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${iconSVG(paused || failed ? "play" : "pause")}</button>
-            <button class="media-button" data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}>+10</button>
             <button class="media-button" data-cast-control="queue_next" aria-label="下一条">${iconSVG("next")}</button>
           </div>
+          <div class="seek-control-row" aria-label="时间跳转">
+            ${seekControlHTML(-1, 30, `data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}"`)}
+            ${seekControlHTML(-1, 10, `data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}`)}
+            ${seekControlHTML(1, 10, `data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}`)}
+            ${seekControlHTML(1, 30, `data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}"`)}
+          </div>
           <div class="native-player-actions" aria-label="电脑播放器选项">
-            <button data-cast-control="previous">上一集</button>
-            <button data-cast-control="queue_next">下一集</button>
-            <button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button>
-            <button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button>
-            <button data-cast-control="set_speed" data-cast-value="1">1×</button>
-            <button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button>
-            <button type="button" data-playback-mode-open aria-haspopup="dialog" aria-controls="queuePlaybackModeDialog">${escapeHTML(queuePlaybackModeLabel())}</button>
-            <button class="primary-native-action" data-cast-control="fullscreen" aria-label="切换电脑播放器全屏">播放器全屏</button>
+            ${iconLabelControlHTML("speed", "1×", 'data-cast-control="set_speed" data-cast-value="1"')}
+            ${iconLabelControlHTML("speed", "1.5×", 'data-cast-control="set_speed" data-cast-value="1.5"')}
+            ${iconLabelControlHTML("queue", queuePlaybackModeLabel(), 'data-playback-mode-open aria-haspopup="dialog" aria-controls="queuePlaybackModeDialog"')}
+            ${iconLabelControlHTML("fullscreen", "播放器全屏", 'data-cast-control="fullscreen" aria-label="切换电脑播放器全屏"', "primary-native-action")}
           </div>
         </article>
         <section class="home-section">
@@ -491,6 +499,12 @@
       pause: '<path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor" stroke="none"/>',
       previous: '<path d="M7 6v12M17 6l-8 6 8 6z"/>',
       next: '<path d="M17 6v12M7 6l8 6-8 6z"/>',
+      "seek-backward": '<path d="M9 7H5V3"/><path d="M5.6 7.1A8 8 0 1 1 4 13"/>',
+      "seek-forward": '<path d="M15 7h4V3"/><path d="M18.4 7.1A8 8 0 1 0 20 13"/>',
+      speed: '<path d="M5 17a8 8 0 1 1 14 0"/><path d="m12 13 4-4"/><path d="M8 17h8"/>',
+      queue: '<path d="M9 7h10M9 12h10M9 17h10"/><path d="M5 7h.01M5 12h.01M5 17h.01"/>',
+      captions: '<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M10 10H8.5a2 2 0 0 0 0 4H10M17 10h-1.5a2 2 0 0 0 0 4H17"/>',
+      "volume-off": '<path d="M4 10v4h3l4 3V7l-4 3H4zM15 10l5 5M20 10l-5 5"/>',
       "volume-down": '<path d="M5 10v4h3l4 3V7l-4 3H5zM15 10.5a3 3 0 0 1 0 3"/>',
       "volume-up": '<path d="M4 10v4h3l4 3V7l-4 3H4zM14 9a4 4 0 0 1 0 6M16.5 6.5a7.5 7.5 0 0 1 0 11"/>',
       fullscreen: '<path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/>',
@@ -1274,15 +1288,22 @@
       const failed = state.data?.cast?.status === "error" || recoveryBusy;
       const position = Number(state.data.cast.positionSeconds) || 0;
       const duration = Number(state.data.cast.durationSeconds) || 0;
-      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${recoveryBusy ? "正在恢复" : failed ? "等待处理" : paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}>快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}>快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+      const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}"`)}${seekControlHTML(-1, 10, `data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}`)}${seekControlHTML(1, 10, `data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}`)}${seekControlHTML(1, 30, `data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}"`)}</div>`;
+      const transport = `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一集", 'data-cast-control="previous"')}${playbackTransportControlHTML(paused || failed ? "play" : "pause", recoveryBusy ? "正在恢复播放" : failed ? "等待处理" : paused ? "播放" : "暂停", `data-cast-control="${paused ? "resume" : "pause"}" ${failed ? 'disabled aria-busy="true"' : ""}`, true)}${playbackTransportControlHTML("next", "下一集", 'data-cast-control="queue_next"')}</div>`;
+      const secondary = `<div class="icon-action-grid">${iconLabelControlHTML("speed", "1×", 'data-cast-control="set_speed" data-cast-value="1"')}${iconLabelControlHTML("speed", "1.5×", 'data-cast-control="set_speed" data-cast-value="1.5"')}${iconLabelControlHTML("fullscreen", "全屏", 'data-cast-control="fullscreen"')}${iconLabelControlHTML("volume-down", "音量减", 'data-cast-control="volume_down"')}${iconLabelControlHTML("volume-up", "音量加", 'data-cast-control="volume_up"')}</div>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-control-stack">${transport}${seekControls}${secondary}</div></article>`;
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
-      const common = `<button data-action-type="video" data-action="video_seek_back">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space">播放 / 暂停</button><button data-action-type="video" data-action="video_seek_forward">快进 10 秒</button><button data-action-type="video" data-action="video_seek_back_30">快退 30 秒</button><button data-action-type="video" data-action="video_seek_forward_30">快进 30 秒</button>`;
-      const extra = video.bilibili
-        ? `<button data-action-type="video" data-action="video_prev_episode">上一集</button><button data-action-type="video" data-action="video_danmaku_toggle">弹幕</button><button data-action-type="video" data-action="video_next_episode">下一集</button><button data-action-type="video" data-action="video_web_fullscreen">网页全屏</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button>`
-        : `<button data-action-type="media" data-action="mute">静音</button><button data-action-type="video" data-action="video_player_fullscreen">播放器全屏</button><button data-action-type="video" data-action="browser_fullscreen">窗口全屏</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-actions">${common}${extra}</div>${browserPlaybackSettingsHTML()}</article>`;
+      const play = playbackTransportControlHTML("play", "播放 / 暂停", 'data-action-type="video" data-action="space"', true);
+      const primary = video.bilibili
+        ? `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一集", 'data-action-type="video" data-action="video_prev_episode"')}${play}${playbackTransportControlHTML("next", "下一集", 'data-action-type="video" data-action="video_next_episode"')}</div>`
+        : `<div class="playback-transport-row single" aria-label="播放控制">${play}</div>`;
+      const secondary = video.bilibili
+        ? `${iconLabelControlHTML("captions", "弹幕", 'data-action-type="video" data-action="video_danmaku_toggle"')}${iconLabelControlHTML("fullscreen", "网页全屏", 'data-action-type="video" data-action="video_web_fullscreen"')}${iconLabelControlHTML("fullscreen", "播放器全屏", 'data-action-type="video" data-action="video_player_fullscreen"')}`
+        : `${iconLabelControlHTML("volume-off", "静音", 'data-action-type="media" data-action="mute"')}${iconLabelControlHTML("fullscreen", "播放器全屏", 'data-action-type="video" data-action="video_player_fullscreen"')}${iconLabelControlHTML("fullscreen", "窗口全屏", 'data-action-type="video" data-action="browser_fullscreen"')}`;
+      const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, 'data-action-type="video" data-action="video_seek_back_30"')}${seekControlHTML(-1, 10, 'data-action-type="video" data-action="video_seek_back"')}${seekControlHTML(1, 10, 'data-action-type="video" data-action="video_seek_forward"')}${seekControlHTML(1, 30, 'data-action-type="video" data-action="video_seek_forward_30"')}</div>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-control-stack">${primary}${seekControls}<div class="icon-action-grid">${secondary}</div></div>${browserPlaybackSettingsHTML()}</article>`;
     }
     if (kind === "browser_player") {
       const source = context.browserSource || selectedBrowserSource() || {};
@@ -1290,10 +1311,11 @@
       const target = escapeHTML(source.pageId || "");
       const position = Number(source.player?.positionSeconds) || 0;
       const duration = Number(source.player?.durationSeconds) || 0;
-      const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}>快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}>快进 10 秒</button>`;
-      const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true">快进 30 秒</button>`;
-      const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "下一集" : "下一项"}</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserChapterPickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
+      const previous = playbackTransportControlHTML("previous", site.bilibili ? "上一集" : "上一项", `data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true"`);
+      const next = playbackTransportControlHTML("next", site.bilibili ? "下一集" : "下一项", `data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true"`);
+      const play = playbackTransportControlHTML(source.player?.status === "playing" ? "pause" : "play", source.player?.status === "playing" ? "暂停" : "播放", `data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true"`, true);
+      const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true"`)}${seekControlHTML(-1, 10, `data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}`)}${seekControlHTML(1, 10, `data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}`)}${seekControlHTML(1, 30, `data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true"`)}</div>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-control-stack"><div class="playback-transport-row" aria-label="播放控制">${previous}${play}${next}</div>${seekControls}<div class="icon-action-grid single">${iconLabelControlHTML("fullscreen", "播放器全屏", `data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true"`)}</div></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserChapterPickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -1307,7 +1329,9 @@
       const duration = Math.max(0, Number(session.durationSeconds) || 0);
       const back30 = Math.max(0, position - 30);
       const forward30 = duration ? Math.min(duration, position + 30) : position + 30;
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 30 秒</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", -1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", 1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 30 秒</button></div>${timeline}${volume}</article>`;
+      const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(-1, 10, `data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", -1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(1, 10, `data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", 1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(1, 30, `data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}`)}</div>`;
+      const transport = `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一项", `data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}`)}${playbackTransportControlHTML(playing ? "pause" : "play", playing ? "暂停" : "播放", `data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}`, true)}${playbackTransportControlHTML("next", "下一项", `data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}`)}</div>`;
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-control-stack">${transport}${seekControls}</div>${timeline}${volume}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
@@ -1516,8 +1540,23 @@
     const profiles = state.data?.tvProfiles || [];
     const macros = state.data?.macros || [];
     const audioRouting = state.data?.audioRouting || {};
+    const devices = audioDevices();
     const audioApplications = audioRouting.applications || [];
-    const audioRoutingSection = audioDevices().length > 1 ? `<section class="more-group"><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRouting.status || "按应用选择声音去向")}</span></div>${audioApplications.length ? `<div class="audio-route-list">${audioApplications.map(audioApplicationHTML).join("")}</div>` : `<div class="empty-state compact">${escapeHTML(state.data?.audioRoutingError || "播放声音后，可在这里让不同应用使用不同扬声器。")}</div>`}</section>` : "";
+    const audioRoutingError = state.data?.audioRoutingError || "";
+    const currentAudioDevice = devices.find((device) => device.default) || devices[0];
+    const audioRoutingHint = audioRoutingError
+      || (devices.length < 2
+        ? (currentAudioDevice
+          ? `当前只检测到“${currentAudioDevice.name || "系统默认扬声器"}”。连接并启用第二个扬声器后，可在这里分别设置 Chrome、PlayBridge、Steam 等应用。`
+          : "暂未检测到可用扬声器。连接并启用音频输出设备后，可在这里按应用选择声音去向。")
+        : "播放声音后，可在这里让不同应用使用不同扬声器。");
+    const audioRoutingContent = devices.length > 1 && audioApplications.length
+      ? `<div class="audio-route-list">${audioApplications.map(audioApplicationHTML).join("")}</div>`
+      : `<div class="empty-state compact audio-route-empty">${escapeHTML(audioRoutingHint)}</div>`;
+    const audioRoutingStatus = audioRoutingError
+      ? "检测失败"
+      : (devices.length > 1 ? (audioRouting.status || "按应用选择声音去向") : `${devices.length} 个输出设备 · 需要至少 2 个`);
+    const audioRoutingSection = `<section class="more-group" data-audio-routing-section><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRoutingStatus)}</span></div>${audioRoutingContent}</section>`;
     const root = $("#moreContent");
     if (!root || state.applicationActionPending) return;
     const renderKey = JSON.stringify([

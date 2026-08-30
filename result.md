@@ -2899,3 +2899,33 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常；DLNA、FCast、mpv 可用；四页均为 static v94，Service Worker 为 `caatv-shell-v94`。 |
 
 完整问题链、交互取舍、真实页面尺寸和失败修复记录见 `exp/application-manager-power-recovery-2026-08-30.md`。
+
+## 2026-08-30 手机播放图标控制条、static v95
+
+实现内容：
+
+- 首页与完整遥控把四个时间动作统一为 `−30 / −10 / +10 / +30` 单排控制条；方向由回转箭头表达，秒数直接嵌在图标中心。
+- 上一项、播放 / 暂停、下一项改为圆形主传输键；倍速、音量、弹幕、队列模式和全屏改为同一套描边 SVG 图标卡片，保持黑色 + 绿色设计系统。
+- 10 秒操作继续支持长按预览；所有纯图标按钮提供 `aria-label`，SVG 从读屏树隐藏，禁用与按压状态不发生布局位移。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui/static/assets/remote-v2.js
+node scripts/verify-mobile.mjs
+go test ./...
+go vet ./...
+git diff --check -- ui/static scripts/verify-mobile.mjs
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 手机竖屏实页 | 375×812；四键同一 `y` 坐标，每键约 66×52px，页面 `scrollWidth=clientWidth=375`。长标题、播放失败恢复卡和底部导航同时存在时仍不换行。 |
+| 手机横屏实页 | 812×375；四键同一排，每键约 146×52px，页面 `scrollWidth=clientWidth=812`。 |
+| 可访问性 / 交互 | 四个时间键分别暴露“快退 30 秒 / 快退 10 秒，长按预览 / 快进 10 秒，长按预览 / 快进 30 秒”；图标装饰节点 `aria-hidden`，触控高度 52px。 |
+| 前端契约 | 43 组通过，1.569s；Remote JS 168、Remote CSS 56 项检查，主 JavaScript 语法与 10 秒长按短按 / 长按 / 取消 / 边界行为通过。 |
+| Go / vet | `go test ./...` 通过，5.760s；`internal/app` 3.058s。`go vet ./...` 通过，1.140s。 |
+| 版本缓存 | Remote、Desktop、Host、Cast 资源统一引用 static v95，Service Worker 为 `caatv-shell-v95`。 |
+
+完整设计取舍、真实页面测量和并行工作区边界见 `exp/mobile-playback-controls-v95-2026-08-30.md`。
