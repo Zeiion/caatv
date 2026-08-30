@@ -75,6 +75,51 @@ type DisplayCapabilityProbe interface {
 	DisplayCapabilities(ctx context.Context, target string) (DisplayCapabilities, error)
 }
 
+// CastReceiverCloser is implemented by executors that own a dedicated cast
+// receiver process. It must only close the CAATV-owned receiver and must not
+// affect the user's regular browser windows.
+type CastReceiverCloser interface {
+	CloseCastReceiver(ctx context.Context) error
+}
+
+// CastStartupCleaner removes CAATV-owned browser profiles left behind by a
+// prior service crash before a new receiver can claim the display.
+type CastStartupCleaner interface {
+	CleanupStaleCastProfiles(ctx context.Context) error
+}
+
+// CastExternalPresenter opens and repositions the real browser window used for
+// page-mode casts.
+type CastExternalPresenter interface {
+	OpenCastExternal(ctx context.Context, targetURL, displayID string) error
+	PresentCastExternal(ctx context.Context, displayID string) error
+	CloseCastExternal(ctx context.Context) error
+}
+
+// CastExternalPresentationVerifier verifies that the owned page window remains
+// visible on its selected display.
+type CastExternalPresentationVerifier interface {
+	VerifyCastExternalPresentation(ctx context.Context, displayID string) error
+}
+
+// CastExternalInputBinding is an exact, point-in-time identity for the page
+// window protected by the Windows input guard.
+type CastExternalInputBinding struct {
+	ProfilePath            string `json:"profilePath"`
+	ExecutablePath         string `json:"executablePath"`
+	ProcessID              uint32 `json:"processId"`
+	ProcessCreatedFileTime uint64 `json:"processCreatedFileTime"`
+	WindowHandle           uint64 `json:"windowHandle"`
+	WindowX                int    `json:"windowX"`
+	WindowY                int    `json:"windowY"`
+	WindowWidth            int    `json:"windowWidth"`
+	WindowHeight           int    `json:"windowHeight"`
+}
+
+type CastExternalInputBindingReporter interface {
+	CurrentCastExternalInputBinding(ctx context.Context) (CastExternalInputBinding, error)
+}
+
 // WindowTargetExecutor lets the app keep controlling a media window after the
 // desktop shell or Host Console takes foreground focus.
 type WindowTargetExecutor interface {

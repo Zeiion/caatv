@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	randv2 "math/rand/v2"
 	"net/http"
 	"net/url"
@@ -20,31 +23,67 @@ import (
 )
 
 type CastStatus struct {
-	Active              bool              `json:"active"`
-	ID                  string            `json:"id,omitempty"`
-	URL                 string            `json:"url,omitempty"`
-	Title               string            `json:"title,omitempty"`
-	Source              string            `json:"source,omitempty"`
-	Mode                string            `json:"mode,omitempty"`
-	Backend             string            `json:"backend,omitempty"`
-	Status              string            `json:"status,omitempty"`
-	Error               string            `json:"error,omitempty"`
-	PositionSeconds     float64           `json:"positionSeconds,omitempty"`
-	DurationSeconds     float64           `json:"durationSeconds,omitempty"`
-	PlaybackRate        float64           `json:"playbackRate,omitempty"`
-	AudioDeviceID       string            `json:"audioDeviceId,omitempty"`
-	AudioDeviceName     string            `json:"audioDeviceName,omitempty"`
-	ReceiverDisplayID   string            `json:"receiverDisplayId,omitempty"`
-	ReceiverDisplayName string            `json:"receiverDisplayName,omitempty"`
-	ReceiverUpdatedAt   time.Time         `json:"receiverUpdatedAt,omitempty"`
-	CanPrevious         bool              `json:"canPrevious,omitempty"`
-	StartedAt           time.Time         `json:"startedAt,omitempty"`
-	UpdatedAt           time.Time         `json:"updatedAt,omitempty"`
-	ReceiverURL         string            `json:"receiverURL,omitempty"`
-	Command             string            `json:"command,omitempty"`
-	CommandValue        float64           `json:"commandValue,omitempty"`
-	CommandSeq          int               `json:"commandSeq,omitempty"`
-	Recovery            *CastRecoveryInfo `json:"recovery,omitempty"`
+	Active                 bool                  `json:"active"`
+	ID                     string                `json:"id,omitempty"`
+	URL                    string                `json:"url,omitempty"`
+	Title                  string                `json:"title,omitempty"`
+	Source                 string                `json:"source,omitempty"`
+	Mode                   string                `json:"mode,omitempty"`
+	ContentType            string                `json:"contentType,omitempty"`
+	Backend                string                `json:"backend,omitempty"`
+	Status                 string                `json:"status,omitempty"`
+	Error                  string                `json:"error,omitempty"`
+	PresentationStatus     string                `json:"presentationStatus,omitempty"`
+	PresentationError      string                `json:"presentationError,omitempty"`
+	PresentationUpdatedAt  time.Time             `json:"presentationUpdatedAt,omitempty"`
+	PresentationSeq        int                   `json:"presentationSeq,omitempty"`
+	CleanupPending         bool                  `json:"cleanupPending,omitempty"`
+	PositionSeconds        float64               `json:"positionSeconds,omitempty"`
+	DurationSeconds        float64               `json:"durationSeconds,omitempty"`
+	PlaybackRate           float64               `json:"playbackRate,omitempty"`
+	ReceiverPlaybackEngine string                `json:"receiverPlaybackEngine,omitempty"`
+	ReceiverMuted          *bool                 `json:"receiverMuted,omitempty"`
+	ReceiverVolume         *float64              `json:"receiverVolume,omitempty"`
+	ReceiverSoundBlocked   *bool                 `json:"receiverSoundBlocked,omitempty"`
+	ReceiverKind           string                `json:"receiverKind,omitempty"`
+	AudioDeviceID          string                `json:"audioDeviceId,omitempty"`
+	AudioDeviceName        string                `json:"audioDeviceName,omitempty"`
+	ReceiverDisplayID      string                `json:"receiverDisplayId,omitempty"`
+	ReceiverDisplayName    string                `json:"receiverDisplayName,omitempty"`
+	ReceiverDisplayX       int                   `json:"receiverDisplayX,omitempty"`
+	ReceiverDisplayY       int                   `json:"receiverDisplayY,omitempty"`
+	ReceiverDisplayWidth   int                   `json:"receiverDisplayWidth,omitempty"`
+	ReceiverDisplayHeight  int                   `json:"receiverDisplayHeight,omitempty"`
+	ReceiverUpdatedAt      time.Time             `json:"receiverUpdatedAt,omitempty"`
+	CanPrevious            bool                  `json:"canPrevious,omitempty"`
+	StartedAt              time.Time             `json:"startedAt,omitempty"`
+	UpdatedAt              time.Time             `json:"updatedAt,omitempty"`
+	ReceiverURL            string                `json:"receiverURL,omitempty"`
+	Command                string                `json:"command,omitempty"`
+	CommandValue           float64               `json:"commandValue,omitempty"`
+	CommandSeq             int                   `json:"commandSeq,omitempty"`
+	PageInputBinding       *CastPageInputBinding `json:"pageInputBinding,omitempty"`
+	Recovery               *CastRecoveryInfo     `json:"recovery,omitempty"`
+}
+
+type CastPageInputBinding struct {
+	CastID                 string    `json:"castId"`
+	PresentationSeq        int       `json:"presentationSeq"`
+	ProfilePath            string    `json:"profilePath"`
+	ExecutablePath         string    `json:"executablePath"`
+	ProcessID              uint32    `json:"processId"`
+	ProcessCreatedFileTime uint64    `json:"processCreatedFileTime"`
+	WindowHandle           uint64    `json:"windowHandle"`
+	WindowX                int       `json:"windowX"`
+	WindowY                int       `json:"windowY"`
+	WindowWidth            int       `json:"windowWidth"`
+	WindowHeight           int       `json:"windowHeight"`
+	DisplayID              string    `json:"displayId"`
+	DisplayX               int       `json:"displayX"`
+	DisplayY               int       `json:"displayY"`
+	DisplayWidth           int       `json:"displayWidth"`
+	DisplayHeight          int       `json:"displayHeight"`
+	BoundAt                time.Time `json:"boundAt"`
 }
 
 type CastRecoveryInfo struct {
@@ -80,6 +119,10 @@ const (
 	castReceiverWatchInterval    = 5 * time.Second
 	castReceiverRecoverAfter     = 20 * time.Second
 	castReceiverRecoverCooldown  = 30 * time.Second
+	castReceiverLoadingTimeout   = 30 * time.Second
+	castReceiverErrorGrace       = 2 * time.Second
+	castCleanupTargetPage        = "page"
+	castCleanupTargetReceiver    = "receiver"
 	castRecoveryMaxAttempts      = 2
 	castRecoveryFirstDelay       = 2 * time.Second
 	castRecoverySecondDelay      = 5 * time.Second
@@ -99,6 +142,10 @@ const (
 	castRecoverySkipped          = "skipped"
 )
 
+var errCastSessionChanged = errors.New("投屏会话已变化，请刷新后重试")
+
+var errCastPagePresentationPending = errors.New("网页投屏窗口仍在呈现中（可能正在恢复桌面窗口），只能先停止投屏")
+
 type castAutomaticTransition struct {
 	Before   CastStatus
 	Status   CastStatus
@@ -113,6 +160,7 @@ type CastQueueItem struct {
 	Source            string    `json:"source,omitempty"`
 	AddedBy           string    `json:"addedBy,omitempty"`
 	Mode              string    `json:"mode,omitempty"`
+	ContentType       string    `json:"contentType,omitempty"`
 	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
 	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
 	StartTime         float64   `json:"startTime,omitempty"`
@@ -161,6 +209,7 @@ type castStartRequest struct {
 	Title             string                 `json:"title"`
 	Source            string                 `json:"source"`
 	Mode              string                 `json:"mode"`
+	ContentType       string                 `json:"contentType"`
 	AudioDeviceID     string                 `json:"audioDeviceId"`
 	ReceiverDisplayID string                 `json:"receiverDisplayId"`
 	Container         string                 `json:"container,omitempty"`
@@ -280,6 +329,7 @@ type preparedCastStart struct {
 	Title             string
 	Source            string
 	Mode              string
+	ContentType       string
 	AudioDeviceID     string
 	ReceiverDisplayID string
 	Container         string
@@ -734,6 +784,7 @@ func (a *App) handleCastFavoriteSave(w http.ResponseWriter, r *http.Request) {
 		Title:             prepared.Title,
 		Source:            prepared.Source,
 		Mode:              prepared.Mode,
+		ContentType:       prepared.ContentType,
 		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	})
@@ -1442,6 +1493,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		Title:               prepared.Title,
 		Source:              prepared.Source,
 		Mode:                prepared.Mode,
+		ContentType:         prepared.ContentType,
 		AudioDeviceID:       prepared.AudioDeviceID,
 		AudioDeviceName:     a.describeAudioDevice(prepared.AudioDeviceID),
 		Status:              "loading",
@@ -1472,6 +1524,7 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 		Title:             status.Title,
 		Source:            status.Source,
 		Mode:              status.Mode,
+		ContentType:       status.ContentType,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		StartTime:         status.PositionSeconds,
@@ -1779,6 +1832,7 @@ func (a *App) previousCastLocked(ctx context.Context, origin string) (CastStatus
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
+		ContentType:       item.ContentType,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 		StartTime:         item.StartTime,
@@ -2162,6 +2216,128 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 		a.logger.Printf("cast receiver launch failed: %v", err)
 		a.setCastPlaybackFailure(status.ID, "无法打开投屏接收页："+err.Error(), true)
 		return
+	}
+}
+
+func (a *App) markCastPresentationError(sessionID string, presentationError error) CastStatus {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if a.castSession.Active && a.castSession.ID == sessionID {
+		a.markCastPresentationErrorLocked(presentationError, time.Now())
+	}
+	return a.castStatusResponseLocked()
+}
+
+func (a *App) markCastPresentationErrorLocked(presentationError error, now time.Time) {
+	message := presentationError.Error()
+	a.castSession.PresentationStatus = "error"
+	a.castSession.PresentationError = message
+	a.castSession.PresentationUpdatedAt = now
+	a.castSession.Status = "error"
+	a.castSession.Error = message
+	a.updateCastReceiverUnhealthyStateLocked("error", now)
+	if strings.EqualFold(a.castSession.Mode, "media") {
+		a.clearCastReceiverMediaEvidenceLocked()
+	}
+	a.castSession.UpdatedAt = now
+}
+
+func (a *App) recordCastCleanupError(sessionID string, cleanupError error, target string) CastStatus {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if a.castSession.ID != sessionID {
+		return a.castStatusResponseLocked()
+	}
+	now := time.Now()
+	if a.castSession.Active {
+		a.markCastPresentationErrorLocked(cleanupError, now)
+	} else {
+		message := cleanupError.Error()
+		a.castSession.Status = "error"
+		a.castSession.Error = message
+		a.castSession.PresentationStatus = "error"
+		a.castSession.PresentationError = message
+		a.castSession.PresentationUpdatedAt = now
+		a.castSession.UpdatedAt = now
+	}
+	a.castSession.CleanupPending = true
+	if target == castCleanupTargetPage {
+		a.castPageCleanupPending = true
+	}
+	if target == castCleanupTargetReceiver {
+		a.castReceiverCleanupPending = true
+	}
+	return a.castStatusResponseLocked()
+}
+
+func (a *App) markCastPresentationPending(sessionID string) CastStatus {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if a.castSession.Active && a.castSession.ID == sessionID {
+		a.markCastPresentationPendingLocked(time.Now())
+	}
+	return a.castStatusResponseLocked()
+}
+
+func (a *App) markCastPresentationPendingLocked(now time.Time) {
+	previousError := a.castSession.PresentationError
+	a.castSession.PresentationStatus = "pending"
+	a.castSession.PresentationError = ""
+	a.castSession.PresentationUpdatedAt = now
+	if previousError != "" && a.castSession.Error == previousError {
+		a.castSession.Error = ""
+		if a.castSession.Status == "error" {
+			a.castSession.Status = "loading"
+		}
+	}
+	if strings.EqualFold(a.castSession.Mode, "media") {
+		a.clearCastReceiverMediaEvidenceLocked()
+	}
+	a.castSession.UpdatedAt = now
+}
+
+func (a *App) markCastPresentationSuccess(sessionID string) CastStatus {
+	a.castMu.Lock()
+	defer a.castMu.Unlock()
+	if a.castSession.Active && a.castSession.ID == sessionID {
+		a.markCastPresentationSuccessLocked(time.Now())
+	}
+	return a.castStatusResponseLocked()
+}
+
+func (a *App) markCastPresentationSuccessLocked(now time.Time) {
+	previousError := a.castSession.PresentationError
+	a.castSession.PresentationStatus = "presented"
+	a.castSession.PresentationError = ""
+	a.castSession.PresentationUpdatedAt = now
+	if previousError != "" && a.castSession.Error == previousError {
+		a.castSession.Error = ""
+		if a.castSession.Status == "error" {
+			a.castSession.Status = "loading"
+		}
+	}
+	a.castSession.UpdatedAt = now
+}
+
+func (a *App) castReceiverReservationFor(sessionID string) string {
+	a.castMu.RLock()
+	defer a.castMu.RUnlock()
+	if a.castSession.Active && a.castSession.ID == sessionID {
+		return a.castReceiverReservation
+	}
+	return ""
+}
+
+func (a *App) castNativeRestorePendingFor(sessionID string) bool {
+	a.castMu.RLock()
+	defer a.castMu.RUnlock()
+	return a.castSession.Active && a.castSession.ID == sessionID && a.castNativeRestorePending
+}
+
+func (a *App) markNativeCastRestorePendingLocked() {
+	if a.castSession.Active && strings.EqualFold(a.castSession.Mode, "media") &&
+		(strings.EqualFold(a.castSession.ReceiverKind, "tauri") || a.castReceiverReservation == "tauri") {
+		a.castNativeRestorePending = true
 	}
 }
 
@@ -3081,6 +3257,7 @@ func preparedCastFromStatus(status CastStatus, startTime float64) preparedCastSt
 		Title:             status.Title,
 		Source:            status.Source,
 		Mode:              status.Mode,
+		ContentType:       status.ContentType,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		StartTime:         startTime,
@@ -3093,6 +3270,7 @@ func (a *App) preparedCastFromCurrentLocked(status CastStatus, startTime float64
 		prepared.Title = status.Title
 		prepared.Source = status.Source
 		prepared.Mode = status.Mode
+		prepared.ContentType = status.ContentType
 		prepared.AudioDeviceID = status.AudioDeviceID
 		prepared.ReceiverDisplayID = status.ReceiverDisplayID
 		prepared.StartTime = startTime
@@ -3107,6 +3285,7 @@ func preparedCastFromQueueItem(item CastQueueItem) preparedCastStart {
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
+		ContentType:       item.ContentType,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 		StartTime:         item.StartTime,
@@ -3137,6 +3316,7 @@ func (a *App) appendFinishedCastForLoopLocked(status CastStatus, nextURL string,
 		Source:            status.Source,
 		AddedBy:           "列表循环",
 		Mode:              status.Mode,
+		ContentType:       status.ContentType,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		AddedAt:           now,
@@ -3314,6 +3494,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		Source:            prepared.Source,
 		AddedBy:           normalizedCastActorLabel(origin),
 		Mode:              prepared.Mode,
+		ContentType:       prepared.ContentType,
 		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 		StartTime:         prepared.StartTime,
@@ -3367,6 +3548,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		Title:             prepared.Title,
 		Source:            prepared.Source,
 		Mode:              prepared.Mode,
+		ContentType:       prepared.ContentType,
 		AudioDeviceID:     prepared.AudioDeviceID,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 	}, origin)
@@ -3710,6 +3892,7 @@ func (a *App) playQueuedCastLocked(ctx context.Context, id string, origin string
 		Title:             item.Title,
 		Source:            item.Source,
 		Mode:              item.Mode,
+		ContentType:       item.ContentType,
 		AudioDeviceID:     item.AudioDeviceID,
 		ReceiverDisplayID: item.ReceiverDisplayID,
 		StartTime:         item.StartTime,
@@ -3740,6 +3923,7 @@ func (a *App) rememberCastHistory(status CastStatus, origin string) {
 		Title:             status.Title,
 		Source:            firstNonEmpty(status.Source, origin),
 		Mode:              status.Mode,
+		ContentType:       status.ContentType,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 	}); err != nil {
@@ -3922,6 +4106,15 @@ func cloneCastQueue(items []CastQueueItem) []CastQueueItem {
 	return cloned
 }
 
+type castDisplayTarget struct {
+	ID     string
+	Name   string
+	X      int
+	Y      int
+	Width  int
+	Height int
+}
+
 func (a *App) restorePersistedCastQueue(items []store.CastQueueItem) {
 	now := time.Now()
 	restored := make([]CastQueueItem, 0, min(len(items), maxCastQueueItems))
@@ -3964,6 +4157,7 @@ func (a *App) restorePersistedCastQueue(items []store.CastQueueItem) {
 			Source:            firstNonEmpty(strings.TrimSpace(saved.Source), "已恢复待播"),
 			AddedBy:           firstNonEmpty(strings.TrimSpace(saved.AddedBy), "电脑"),
 			Mode:              mode,
+			ContentType:       normalizeCastContentType(saved.ContentType, parsed),
 			AudioDeviceID:     sanitizeAudioDeviceID(saved.AudioDeviceID),
 			ReceiverDisplayID: sanitizeCastTargetID(saved.ReceiverDisplayID),
 			StartTime:         clampSeconds(saved.StartTime),
@@ -4011,6 +4205,7 @@ func (a *App) persistCastQueueLocked() {
 			Source:            item.Source,
 			AddedBy:           item.AddedBy,
 			Mode:              item.Mode,
+			ContentType:       item.ContentType,
 			AudioDeviceID:     item.AudioDeviceID,
 			ReceiverDisplayID: item.ReceiverDisplayID,
 			StartTime:         item.StartTime,
@@ -4023,52 +4218,6 @@ func (a *App) persistCastQueueLocked() {
 		return
 	}
 	a.castQueuePersisted = true
-}
-
-func (a *App) describeCastDisplayTarget(ctx context.Context, target string) (string, string) {
-	displays, displayError := a.displaySnapshot(ctx)
-	if displayError == "" {
-		for _, display := range displays {
-			if castDisplayMatches(display, target) {
-				id := display.ID
-				if id == "" && display.Index > 0 {
-					id = fmt.Sprintf("display-%d", display.Index)
-				}
-				return id, castDisplayLabel(display)
-			}
-		}
-	}
-	displays, displayError := a.displaySnapshot(ctx)
-	if displayError != "" {
-		if firstAutomaticTarget && !strings.EqualFold(a.executor.Name(), "windows") {
-			return "", nil
-		}
-		return "", fmt.Errorf("无法为自动投屏确定主显示器：%s", displayError)
-	}
-	if len(displays) == 0 {
-		if firstAutomaticTarget && !strings.EqualFold(a.executor.Name(), "windows") {
-			return "", nil
-		}
-		return "", errors.New("自动投屏无法找到可用显示器")
-	}
-	if firstAutomaticTarget && !isWindowsDisplaySnapshot(displays, "") {
-		// Non-Windows executors historically allow the receiver itself to choose
-		// a display. Windows always exposes stable win-display-v1 IDs and must be
-		// resolved here so Tauri and Chromium cannot disagree on "自动".
-		return "", nil
-	}
-	fallback := displays[0]
-	for _, display := range displays {
-		if display.Primary {
-			fallback = display
-			break
-		}
-	}
-	fallbackID := castDisplayTargetFromInfo(fallback).ID
-	if fallbackID == "" {
-		return "", errors.New("自动投屏的主显示器缺少稳定标识")
-	}
-	return fallbackID, nil
 }
 
 func (a *App) describeCastDisplayTarget(ctx context.Context, target string) (castDisplayTarget, error) {
@@ -4239,6 +4388,7 @@ func prepareCastStart(req castStartRequest, fallbackSource string) (preparedCast
 		Title:             title,
 		Source:            source,
 		Mode:              mode,
+		ContentType:       contentType,
 		AudioDeviceID:     audioDeviceID,
 		ReceiverDisplayID: receiverDisplayID,
 		Container:         strings.TrimSpace(req.Container),

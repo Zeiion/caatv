@@ -920,7 +920,7 @@ includes("ui/static/assets/hold-seek.js", [
 includes("ui/static/assets/cast.js", [
   "const CAST_MEDIA_MAX_RETRY = 1",
   'case "reload"',
-  'reportReceiverState("error", true, code)',
+	'reportReceiverState("error", true, message)',
 ]);
 includes("ui/static/cast.html", [
 	'app.css?v=98',
