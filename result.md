@@ -2638,3 +2638,45 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 均加载 `?v=85`，Service Worker 为 `caatv-shell-v85`；helper 返回 200 且包含 `episodes` 与 `select_episode`。 |
 
 完整数据契约、安全边界、响应式尺寸和后续候选见 `exp/browser-episodes-2026-08-30.md`。
+
+## 2026-08-30 移动原生系统媒体控制、v86 / Desktop 0.1.16
+
+实现内容：
+
+- 新增配对保护的 `/api/mobile/media`，把 Cast、浏览器助手和 Windows 系统媒体会话归一成一个“当前播放”来源，输出真实标题、来源、状态、进度与逐项能力；普通前台视频因缺少可靠状态和能力契约，不伪装成系统媒体会话。
+- 原生动作只接受播放、暂停、上一项、下一项和精确进度，并携带 `kind + targetId`。服务端执行前重新解析当前来源，内容已变化时以 409 拒绝陈旧锁屏按钮；多个手机继续共享控制，不新增抢占锁。
+- Android 新增前台 `MediaControlService`、framework `MediaSession` 和 MediaStyle 通知，覆盖通知栏、锁屏、耳机按键和 Android 14+ 远程播放标识；短暂断网保留最后有效状态，缓冲态不显示无效播放按钮，没有内容时退出服务。
+- iOS 新增 `MPNowPlayingInfoCenter` 与 `MPRemoteCommandCenter`，覆盖播放暂停、上下项、10 / 30 秒跳转和精确进度。没有加入静音音频或虚假后台音频模式；系统命令直接调用电脑，不依赖 WebView JavaScript 定时器。
+- WebView 只在已配对且存在当前播放时把同源地址与内存 token 交给原生桥；Android / iOS 都再次校验主框架同源。移动原生发现页和规范统一为黑色 + `#32D583` 绿色，手机首屏没有新增常驻控件。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+gofmt -w internal/app/mobile_media.go internal/app/mobile_media_test.go
+go test -count=1 ./internal/app -run TestMobileMedia -v
+npm run build:css
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.16_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Go 定向控制 | 通过；覆盖未配对拒绝、浏览器当前来源、播放会话优先、暂停定向、陈旧目标拒绝且命令序号不增长、999 秒钳制到 300 秒，以及下一项精确映射。 |
+| CSS / 移动契约 | Tailwind 自身 986ms、完整命令 1.610s；39 组契约通过，包含 Android MediaSession / MediaStyle、iOS Now Playing / Remote Command、同源 bridge、v86 资源，以及既有长按与选集行为。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.334s、`internal/app` 2.862s、`internal/control` 0.271s、`internal/store` 0.268s。 |
+| Rust / release | Desktop 0.1.16 的 1 项 Rust 测试通过，测试编译 1.80s；release 编译 19.57s，完整 NSIS 构建 28.404s。 |
+| 原生工具链边界 | 当前 Windows 主机缺少 `java / gradle / adb / xcodegen / swift`；Android / iOS 本次完成源码与静态契约验证，但未伪称 APK、Xcode 或真机锁屏构建通过。 |
+| Tauri / NSIS | 0.1.16；8,319,282 bytes；SHA-256 `601CA8B44D7AC8F75C9BB51C1270F2F98D910E917D2BEB4A9C31029D10A1CAED`；静默安装 exit 0，3.379s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.16，23,486,464 bytes；SHA-256 `32BDA0A43F4CCEF838DA94E59AFD65493FE26E94A839E1970782D90BFF9BE291`；PID 236404，已启动。 |
+| 已安装服务 | PID 220552；14,482,944 bytes；SHA-256 `9337DD15292972F0D80CD964E1307406318BC4FDE855A1BF203AEE306AF248F4`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 均引用 `?v=86`，Service Worker 为 `caatv-shell-v86`；未配对访问新端点返回 401。 |
+
+完整能力选择、安全边界、双端生命周期和后续真机矩阵见 `exp/mobile-system-media-controls-2026-08-30.md`。

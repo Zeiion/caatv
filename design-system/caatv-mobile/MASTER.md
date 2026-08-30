@@ -20,7 +20,8 @@
 | Raised surface | `#2C2C2E` | system grouped list |
 | Text | `#F5F5F7` | `label` |
 | Secondary text | `#B4B4BB` | `secondaryLabel` |
-| Action | `#0A84FF` | `systemBlue` |
+| Action | `#32D583` | `systemGreen` |
+| Action ink | `#071B11` | high-contrast system foreground |
 | Connected | `#32D583` | `systemGreen` |
 | Destructive | `#FF453A` | `systemRed` |
 
@@ -34,6 +35,7 @@
 - iOS touch target at least 44pt; Android at least 48dp; WebView primary controls at least 44 CSS px.
 - Bottom navigation has four destinations maximum, sits on the safe-area edge, and uses one consistent outline icon family.
 - Playing screen: source/status, title, progress, transport, then secondary actions. It must fit on a small phone without a decorative hero.
+- Native system media controls mirror only the selected source's real capabilities. Never expose a seek bar for live/unknown-duration content or a next/previous action without a real queue, episode list, or media-session capability.
 - Persistent now playing: when full playback controls are outside the current destination, show one compact bar above the bottom navigation. It contains one title, one source/status line, a thin progress indicator, and one play/pause control. Tapping the copy opens the existing full control surface; never create a second playback page.
 - Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area; watch-class layouts use their dedicated controls instead.
 - Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.

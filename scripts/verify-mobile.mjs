@@ -45,6 +45,23 @@ includes("internal/app/app.go", [
   "browserActionOverridesPlaybackRule",
   "browserRuleOverrides",
   '"/api/cast/queue/batch"',
+	'"/api/mobile/media"',
+]);
+includes("internal/app/mobile_media.go", [
+  "type MobileMediaState struct",
+  "handleMobileMedia",
+  "requirePairedDevice",
+  "assertControllable",
+  "currentMobileMediaState",
+  "selectMobileBrowserSource",
+  "selectMobileMediaSession",
+  'kind != state.Kind',
+  'targetID != state.TargetID',
+  '"play": "resume"',
+  '"next": "next_episode"',
+  'mediaAction = "set_position"',
+  "math.IsNaN",
+  "math.IsInf",
 ]);
 
 includes("internal/app/cast_browser_source.go", [
@@ -100,6 +117,10 @@ includes("mobile/android/app/src/main/AndroidManifest.xml", [
   "android.permission.INTERNET",
   "android.permission.CHANGE_WIFI_MULTICAST_STATE",
   "android.permission.ACCESS_LOCAL_NETWORK",
+	"android.permission.FOREGROUND_SERVICE",
+	"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+	'.MediaControlService',
+	'android:foregroundServiceType="mediaPlayback"',
   'android:usesCleartextTraffic="true"',
 ]);
 includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt", [
@@ -115,6 +136,28 @@ includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.
   "onShowFileChooser",
   "RippleDrawable",
   "minHeight = dp(48)",
+	"configureMediaSession",
+	"clearMediaSession",
+	"trustedMediaConfiguration",
+	"MediaControlService.configure",
+]);
+includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MediaControlService.kt", [
+  "class MediaControlService : Service()",
+  "MediaSession(this",
+  "PlaybackState.ACTION_SEEK_TO",
+  "Notification.MediaStyle()",
+  "setRemotePlaybackInfo",
+  'URL("$origin/api/mobile/media")',
+  'setRequestProperty("X-CAATV-Token", token)',
+  '"next" -> state.canNext',
+  '"previous" -> state.canPrevious',
+  '"seek" -> state.canSeek',
+  "schedulePoll()",
+  "if (state.canPlay || state.canPause)",
+]);
+includes("mobile/android/app/src/main/res/drawable/ic_caatv_notification.xml", [
+  "<vector",
+  'android:fillColor="#FFFFFFFF"',
 ]);
 
 includes("mobile/ios/project.yml", [
@@ -131,6 +174,24 @@ includes("mobile/ios/Sources/ReceiverDiscovery.swift", [
 includes("mobile/ios/Sources/ReceiverWebView.swift", [
   "window.CAATVNative.openDevicePicker",
   "caatvDevicePicker",
+	"window.CAATVNative.configureMediaSession",
+	"window.CAATVNative.clearMediaSession",
+	"caatvMediaSession",
+	"message.frameInfo.securityOrigin",
+]);
+includes("mobile/ios/Sources/MobileNowPlayingController.swift", [
+  "MPNowPlayingInfoCenter.default()",
+  "MPRemoteCommandCenter.shared()",
+  "preferredIntervals = [10, 30]",
+  "changePlaybackPositionCommand",
+  'components.path = "/api/mobile/media"',
+  'request.setValue(token, forHTTPHeaderField: "X-CAATV-Token")',
+  "sameOrigin",
+  "current.canNext",
+  "current.canPrevious",
+  "current.canSeek",
+	"private var pollTask: Task<Void, Never>?",
+	"Task.sleep(nanoseconds: 3_500_000_000)",
 ]);
 includes("mobile/ios/Sources/ContentView.swift", [
   "NavigationStack",
@@ -277,6 +338,9 @@ includes("ui/static/assets/remote-v2.js", [
   'data-library-item-action="queue_next"',
   "queuePosition",
   "dialog.showModal()",
+	"function syncNativeMediaSession",
+	"native.configureMediaSession",
+	"native.clearMediaSession",
 ]);
 includes("ui/static/assets/remote-v2.css", [
   "--bg: #0b0b0c",
@@ -338,9 +402,9 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=85',
-	'hold-seek.js?v=85',
-	'remote-v2.js?v=85',
+	'remote-v2.css?v=86',
+	'hold-seek.js?v=86',
+	'remote-v2.js?v=86',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -560,9 +624,9 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=85',
-	'hold-seek.js?v=85',
-	'desktop-v2.js?v=85',
+	'desktop-v2.css?v=86',
+	'hold-seek.js?v=86',
+	'desktop-v2.js?v=86',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -582,9 +646,9 @@ includes("ui/static/host.html", [
   'id="hostCastRecoveryRetry"',
   'id="hostCastRecoverySkip"',
   'id="hostCastRecoveryCancel"',
-	'app.css?v=85',
-	'hold-seek.js?v=85',
-	'host.js?v=85',
+	'app.css?v=86',
+	'hold-seek.js?v=86',
+	'host.js?v=86',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -648,19 +712,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=85',
-	'cast.js?v=85',
+	'app.css?v=86',
+	'cast.js?v=86',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v85',
-	'remote-v2.css?v=85',
-	'hold-seek.js?v=85',
-	'remote-v2.js?v=85',
-	'app.css?v=85',
-	'host.js?v=85',
-	'desktop-v2.css?v=85',
-	'desktop-v2.js?v=85',
-	'cast.js?v=85',
+	'caatv-shell-v86',
+	'remote-v2.css?v=86',
+	'hold-seek.js?v=86',
+	'remote-v2.js?v=86',
+	'app.css?v=86',
+	'host.js?v=86',
+	'desktop-v2.css?v=86',
+	'desktop-v2.js?v=86',
+	'cast.js?v=86',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

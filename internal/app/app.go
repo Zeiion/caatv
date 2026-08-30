@@ -680,6 +680,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/config/backup", a.handleConfigBackup)
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
+	mux.HandleFunc("/api/mobile/media", a.handleMobileMedia)
 	mux.HandleFunc("/api/action", a.handleAction)
 	mux.HandleFunc("/api/audio/routing", a.handleAudioRouting)
 	mux.HandleFunc("/api/applications", a.handleApplications)

@@ -41,6 +41,7 @@
     queueNoticeTimer: 0,
     queueBatchSelected: new Set(),
     castRecoveryKey: "",
+    nativeMediaSessionActive: false,
   };
   document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
   const compactWatchViewport = window.matchMedia("(max-width: 451px) and (max-height: 500px)");
@@ -95,6 +96,7 @@
   }
 
   function showPair(data = {}) {
+    syncNativeMediaSession({ clear: true });
     $("#loadingScreen").classList.add("hidden");
     $("#remoteScreen").classList.add("hidden");
     $("#pairScreen").classList.remove("hidden");
@@ -241,6 +243,7 @@
     renderMore();
     renderMiniPlayer();
     renderPlaybackTimerControl();
+    syncNativeMediaSession();
   }
 
   function renderCurrentTab() {
@@ -931,6 +934,23 @@
       };
     }
     return null;
+  }
+
+  function syncNativeMediaSession({ clear = false } = {}) {
+    const native = window.CAATVNative;
+    const model = clear ? null : miniPlaybackModel();
+    const available = Boolean(state.data?.paired && state.token && model);
+    if (available && !state.nativeMediaSessionActive && typeof native?.configureMediaSession === "function") {
+      try {
+        native.configureMediaSession(JSON.stringify({ origin: location.origin, token: state.token }));
+        state.nativeMediaSessionActive = true;
+      } catch {}
+      return;
+    }
+    if (state.nativeMediaSessionActive && typeof native?.clearMediaSession === "function") {
+      try { native.clearMediaSession(); } catch {}
+    }
+    state.nativeMediaSessionActive = false;
   }
 
   function renderMiniPlayer() {

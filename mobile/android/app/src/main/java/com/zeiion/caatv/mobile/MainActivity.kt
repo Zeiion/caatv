@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -43,8 +44,8 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
         private const val BG = 0xFF101012.toInt()
         private const val SURFACE = 0xFF1C1C1E.toInt()
-        private const val PRIMARY = 0xFF0A84FF.toInt()
-        private const val PRIMARY_INK = 0xFFFFFFFF.toInt()
+        private const val PRIMARY = 0xFF32D583.toInt()
+        private const val PRIMARY_INK = 0xFF071B11.toInt()
         private const val TEXT = 0xFFF5F5F7.toInt()
         private const val MUTED = 0xFFA1A1AA.toInt()
         private const val BORDER = 0xFF38383A.toInt()
@@ -363,6 +364,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     private fun showPicker(allowAutoConnect: Boolean) {
         allowDiscoveryAutoConnect = allowAutoConnect
         currentURL = ""
+        MediaControlService.clear(this)
         picker.visibility = View.VISIBLE
         webView.visibility = View.GONE
         discovery.start()
@@ -450,6 +452,49 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                 })
             }
         }
+
+        @JavascriptInterface
+        fun configureMediaSession(rawConfiguration: String) {
+            if (rawConfiguration.length > 4096) return
+            runOnUiThread {
+                val configuration = trustedMediaConfiguration(rawConfiguration) ?: return@runOnUiThread
+                MediaControlService.configure(this@MainActivity, configuration.first, configuration.second)
+            }
+        }
+
+        @JavascriptInterface
+        fun clearMediaSession() {
+            runOnUiThread { MediaControlService.clear(this@MainActivity) }
+        }
+    }
+
+    private fun trustedMediaConfiguration(rawConfiguration: String): Pair<String, String>? {
+        if (currentURL.isBlank() || webView.url.isNullOrBlank()) return null
+        return try {
+            val payload = JSONObject(rawConfiguration)
+            val origin = Uri.parse(payload.optString("origin").trim())
+            val connected = Uri.parse(currentURL)
+            val loaded = Uri.parse(webView.url)
+            val token = payload.optString("token").trim()
+            val scheme = origin.scheme?.lowercase()
+            if ((scheme != "http" && scheme != "https") || origin.host.isNullOrBlank() || token.isBlank() || token.length > 512) return null
+            if (!sameOrigin(origin, connected) || !sameOrigin(origin, loaded)) return null
+            val normalizedOrigin = "$scheme://${origin.host}:${effectivePort(origin)}"
+            normalizedOrigin to token
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sameOrigin(left: Uri, right: Uri): Boolean {
+        return left.scheme.equals(right.scheme, ignoreCase = true) &&
+            left.host.equals(right.host, ignoreCase = true) &&
+            effectivePort(left) == effectivePort(right)
+    }
+
+    private fun effectivePort(uri: Uri): Int {
+        if (uri.port > 0) return uri.port
+        return if (uri.scheme.equals("https", ignoreCase = true)) 443 else 80
     }
 
     private fun makeButton(label: String, primary: Boolean, action: () -> Unit): Button {

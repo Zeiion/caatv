@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var discovery = ReceiverDiscovery()
+    @StateObject private var nowPlaying = MobileNowPlayingController()
     @AppStorage("lastReceiverID") private var lastReceiverID = ""
     @AppStorage("lastReceiverName") private var lastReceiverName = ""
     @AppStorage("lastReceiverURL") private var lastReceiverURL = ""
@@ -18,12 +19,15 @@ struct ContentView: View {
             if let connectedURL, !showingPicker {
                 ReceiverWebView(
                     url: connectedURL,
+                    mediaController: nowPlaying,
                     openDevicePicker: {
+                        nowPlaying.clear()
                         allowDiscoveryAutoConnect = false
                         showingPicker = true
                         discovery.start()
                     },
                     connectionFailed: {
+                        nowPlaying.clear()
                         allowDiscoveryAutoConnect = false
                         pickerMessage = "上次的电脑暂时无法连接，正在继续发现…"
                         showingPicker = true

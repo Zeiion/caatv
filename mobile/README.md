@@ -2,7 +2,7 @@
 
 CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-SD API直接查找桌面端发布的 `_caatv._tcp`，选择电脑后加载该电脑提供的 V2 手机界面。配对 token、Cookie 和 Web Storage 都由系统 WebView 持久保存。
 
-移动端视觉规范位于 `design-system/caatv-mobile/MASTER.md`：使用系统字体、中性背景、单一蓝色动作色和原生列表模式，禁止渐变光斑、超大标题、悬浮胶囊导航以及把每个动作做成厚重卡片。iOS 发现页跟随系统 light/dark appearance；共享遥控页保持适合全屏媒体场景的深色界面。
+移动端视觉规范位于 `design-system/caatv-mobile/MASTER.md`：使用系统字体、黑色背景、单一绿色动作色和原生列表模式，禁止渐变光斑、超大标题、悬浮胶囊导航以及把每个动作做成厚重卡片。iOS 发现页跟随系统 light/dark appearance；共享遥控页保持适合全屏媒体场景的深色界面。
 
 ## 用户流程
 
@@ -12,6 +12,7 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 4. App 保存 receiver ID 与 URL；下次冷启动先快速探测上次电脑，在线则自动进入，离线则继续展示发现列表。
 5. 点手机界面顶部的接收器名称，会通过 `CAATVNative.openDevicePicker()` 回到原生设备选择器。
 6. Bonjour 被访客网络、AP isolation 或路由器组播设置阻断时，可以输入电脑页面显示的 IP 地址。
+7. 电脑有可控内容时，App 把标题、状态、进度和真实可用动作同步到系统媒体控件；通知栏、锁屏、控制中心和耳机按键直接请求当前电脑，不依赖后台 WebView 执行 JavaScript。
 
 ## 发现协议
 
@@ -35,6 +36,8 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 - 使用 `NsdManager` 解析 DNS-SD；旧系统显式持有 `WifiManager.MulticastLock`。
 - 声明 Internet、Wi-Fi multicast 与 Android 17+ `ACCESS_LOCAL_NETWORK` 权限。
 - WebView 支持多文件选择，因此 V2 “上传并播放”在 App 中可用。
+- 播放期间以前台 `MediaControlService` 承载 Android `MediaSession`；通知和锁屏动作只包含当前来源真实支持的播放、暂停、上下项与进度能力，没有内容时立即退出服务。
+- Android 14+ MediaStyle 标记为在“CAATV Desktop”远程播放；系统媒体按键通过已配对 token 调用 `/api/mobile/media`，每次都校验当前来源和目标 ID。
 
 本机当前没有 JDK / Android SDK，无法在 Windows 环境生成真实 APK。安装 Android Studio（JDK 17、SDK 35）后：
 
@@ -54,6 +57,8 @@ gradle :app:assembleDebug
 - 使用 `NetServiceBrowser` 持续浏览 Bonjour。
 - Xcode 工程由 XcodeGen 配置生成，包含 `NSLocalNetworkUsageDescription`、`NSBonjourServices` 与本地 HTTP ATS 配置。
 - WKWebView 在 document-start 注入与 Android 同名的设备选择 bridge。
+- `MPNowPlayingInfoCenter` 与 `MPRemoteCommandCenter` 提供播放、暂停、上下项、10/30 秒跳转和精确进度；能力不可用时对应系统命令被禁用。
+- CAATV 不播放静音音频、不声明虚假的后台音频模式；iOS 挂起后的保活时间由系统决定，但系统命令本身直接访问电脑，不依赖 WebView 定时器。
 
 需要 macOS、Xcode 和 XcodeGen：
 

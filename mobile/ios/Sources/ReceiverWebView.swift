@@ -3,11 +3,13 @@ import WebKit
 
 struct ReceiverWebView: UIViewRepresentable {
     let url: URL
+    let mediaController: MobileNowPlayingController
     let openDevicePicker: () -> Void
     let connectionFailed: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            mediaController: mediaController,
             openDevicePicker: openDevicePicker,
             connectionFailed: connectionFailed
         )
@@ -16,15 +18,22 @@ struct ReceiverWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "caatvDevicePicker")
+        controller.add(context.coordinator, name: "caatvMediaSession")
         controller.addUserScript(WKUserScript(
             source: """
             window.CAATVNative = window.CAATVNative || {};
             window.CAATVNative.openDevicePicker = function () {
               window.webkit.messageHandlers.caatvDevicePicker.postMessage({});
             };
+            window.CAATVNative.configureMediaSession = function (configuration) {
+              window.webkit.messageHandlers.caatvMediaSession.postMessage(String(configuration || ""));
+            };
+            window.CAATVNative.clearMediaSession = function () {
+              window.webkit.messageHandlers.caatvMediaSession.postMessage("");
+            };
             """,
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
+            forMainFrameOnly: true
         ))
 
         let configuration = WKWebViewConfiguration()
@@ -54,18 +63,25 @@ struct ReceiverWebView: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: "caatvDevicePicker"
         )
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: "caatvMediaSession"
+        )
+        coordinator.mediaController.clear()
         webView.navigationDelegate = nil
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var loadedURL: URL?
+        let mediaController: MobileNowPlayingController
         private let openDevicePicker: () -> Void
         private let connectionFailed: () -> Void
 
         init(
+            mediaController: MobileNowPlayingController,
             openDevicePicker: @escaping () -> Void,
             connectionFailed: @escaping () -> Void
         ) {
+            self.mediaController = mediaController
             self.openDevicePicker = openDevicePicker
             self.connectionFailed = connectionFailed
         }
@@ -74,8 +90,19 @@ struct ReceiverWebView: UIViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.name == "caatvDevicePicker" else { return }
-            openDevicePicker()
+            guard message.frameInfo.isMainFrame else { return }
+            if message.name == "caatvDevicePicker" {
+                openDevicePicker()
+                return
+            }
+            guard message.name == "caatvMediaSession", let loadedURL else { return }
+            let configuration = message.body as? String ?? ""
+            if configuration.isEmpty {
+                mediaController.clear()
+                return
+            }
+            guard Self.sameOrigin(message.frameInfo.securityOrigin, loadedURL) else { return }
+            mediaController.configure(configuration, pageURL: loadedURL)
         }
 
         func webView(
@@ -83,6 +110,7 @@ struct ReceiverWebView: UIViewRepresentable {
             didFailProvisionalNavigation navigation: WKNavigation?,
             withError error: Error
         ) {
+            mediaController.clear()
             connectionFailed()
         }
 
@@ -91,7 +119,15 @@ struct ReceiverWebView: UIViewRepresentable {
             didFail navigation: WKNavigation?,
             withError error: Error
         ) {
+            mediaController.clear()
             connectionFailed()
+        }
+
+        private static func sameOrigin(_ origin: WKSecurityOrigin, _ url: URL) -> Bool {
+            let expectedPort = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+            return origin.protocol.lowercased() == url.scheme?.lowercased()
+                && origin.host.lowercased() == url.host?.lowercased()
+                && origin.port == expectedPort
         }
     }
 }
