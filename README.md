@@ -271,6 +271,7 @@ pnpm dev
 等脚本输出 `health check passed` 后打开：
 
 - 手机端遥控器：`http://127.0.0.1:4545/remote`
+- Android App 安装包：`http://127.0.0.1:4545/downloads/caatv-android.apk`（同一局域网手机访问时把 `127.0.0.1` 换成电脑 IP）
 - 兼容入口：`http://127.0.0.1:4545/`
 - 桌面 Host Console：`http://127.0.0.1:4545/host`
 - 桌面大屏页：`http://127.0.0.1:4545/desktop`
@@ -281,6 +282,8 @@ pnpm dev
 ```bash
 pnpm dev -- --lan
 ```
+
+未配对的 Web 页会在连接卡片中显示“下载安装包”；已配对后可从“更多 → 连接与偏好 → Android App”重新下载。该入口只在普通 Web 中显示，Android / iOS 原生壳内会自动隐藏。当前提供的是已验证签名的 Android 0.2.1 Debug 测试包，安装时 Android 可能要求授权当前浏览器“安装未知应用”。
 
 ### 统一脚本入口
 
@@ -464,7 +467,7 @@ go run ./cmd/caatv-server --addr :4545 --data-dir .caatv --name 客厅电脑
 - 手机端顶部控制模式可切到“空鼠”，点击启用后请求浏览器动作传感器权限。
 - 空鼠把手机姿态变化转成 WebSocket `pointer.move`，复用现有主控链路，不新增后端协议。
 - 空鼠跟随指针灵敏度和左手模式，提供暂停、校准、左键、右键和双击。
-- 浏览器动作传感器在不同手机和 HTTP / HTTPS 环境下兼容性差异较大；空鼠定位为实验补充，不替代遥控盘和触控板。
+- 浏览器动作传感器在不同手机和 HTTP / HTTPS 环境下兼容性差异较大；局域网 HTTP 页面会明确提示安全上下文限制。CAATV Android / iOS 原生壳通过系统动作传感器 bridge 为新版“摇晃找鼠标”绕过这项网页限制；空鼠仍定位为实验补充，不替代遥控盘和触控板。
 
 ## Flow Dock
 

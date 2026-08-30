@@ -36,18 +36,37 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 - 使用 `NsdManager` 解析 DNS-SD；旧系统显式持有 `WifiManager.MulticastLock`。
 - 声明 Internet、Wi-Fi multicast 与 Android 17+ `ACCESS_LOCAL_NETWORK` 权限。
 - WebView 支持多文件选择，因此 V2 “上传并播放”在 App 中可用。
+- 原生壳通过 `SensorManager` 读取加速度计，并经 `CAATVNative.setMotionSensorEnabled()` 桥接给共享遥控页；因此“摇晃找鼠标”不受局域网 HTTP 的浏览器安全上下文限制，App 进入后台或关闭开关后会停止采样。
 - 播放期间以前台 `MediaControlService` 承载 Android `MediaSession`；通知和锁屏动作只包含当前来源真实支持的播放、暂停、上下项与进度能力，没有内容时立即退出服务。
-- Android 14+ MediaStyle 标记为在“CAATV Desktop”远程播放；系统媒体按键通过已配对 token 调用 `/api/mobile/media`，每次都校验当前来源和目标 ID。
+- Android 14+ 仅在系统实际授予签名级 `MEDIA_CONTENT_CONTROL` 权限时补充远程设备标记；普通安装包使用标准 MediaStyle，播放控制不受影响。系统媒体按键通过已配对 token 调用 `/api/mobile/media`，每次都校验当前来源和目标 ID。
 
-本机当前没有 JDK / Android SDK，无法在 Windows 环境生成真实 APK。安装 Android Studio（JDK 17、SDK 35）后：
+运行 CAATV Desktop 后，同一局域网的 Android 手机可直接打开 `http://<电脑IP>:4545/remote`，在未配对页或“更多 → 连接与偏好”下载 0.2.1 Debug 测试包。固定直链为 `http://<电脑IP>:4545/downloads/caatv-android.apk`；服务端会以 APK MIME 类型和附件文件名返回。测试包是 Debug 签名，Android 可能要求授权当前浏览器安装未知应用。
+
+Windows 开发机需要 JDK 17、Android SDK Platform 35、Build Tools 34.0.0 和 Platform Tools。仓库已提交 Gradle 8.9 Wrapper，因此构建不依赖全局 Gradle，也不强制安装 Android Studio：
 
 ```powershell
-cd mobile\android
-gradle :app:assembleDebug
+cd C:\Users\Zeiion\Documents\Code\ai\caatv\mobile\android
+.\gradlew.bat :app:lintDebug :app:assembleDebug
 # APK: app\build\outputs\apk\debug\app-debug.apk
 ```
 
-也可以直接用 Android Studio 打开 `mobile/android`，选择真机后运行。
+构建后如需刷新 Web / Desktop 内置的下载包，在仓库根目录执行：
+
+```powershell
+.\scripts\stage-mobile-download.ps1
+```
+
+脚本会把构建产物复制到 `ui/static/downloads/CAATV-Mobile-0.2.1-debug.apk` 并输出字节数和 SHA-256；随后重建 Desktop，即可由 sidecar 提供同一份安装包。
+
+连接已开启 USB 调试的手机后可直接覆盖安装并启动：
+
+```powershell
+adb devices -l
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.zeiion.caatv.mobile/.MainActivity
+```
+
+本机命令行环境的安装版本、校验值和复现结果记录在 `exp/android-build-environment-2026-08-30.md`。Android Studio 仍可直接打开 `mobile/android`，但只是可选 IDE；模拟器体积较大，真机调试不需要它。
 
 ## iOS / iPadOS
 
@@ -57,6 +76,7 @@ gradle :app:assembleDebug
 - 使用 `NetServiceBrowser` 持续浏览 Bonjour。
 - Xcode 工程由 XcodeGen 配置生成，包含 `NSLocalNetworkUsageDescription`、`NSBonjourServices` 与本地 HTTP ATS 配置。
 - WKWebView 在 document-start 注入与 Android 同名的设备选择 bridge。
+- Core Motion 通过同名 `CAATVNative.setMotionSensorEnabled()` bridge 提供加速度计数据；共享遥控页不依赖 HTTP 页面中的 `DeviceMotionEvent`。
 - `MPNowPlayingInfoCenter` 与 `MPRemoteCommandCenter` 提供播放、暂停、上下项、10/30 秒跳转和精确进度；能力不可用时对应系统命令被禁用。
 - CAATV 不播放静音音频、不声明虚假的后台音频模式；iOS 挂起后的保活时间由系统决定，但系统命令本身直接访问电脑，不依赖 WebView 定时器。
 

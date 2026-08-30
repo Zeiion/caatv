@@ -4,8 +4,13 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -58,12 +63,27 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     private lateinit var manualAddress: EditText
     private lateinit var webView: WebView
     private lateinit var discovery: ReceiverDiscovery
+    private lateinit var sensorManager: SensorManager
+    private var accelerometer: Sensor? = null
+    @Volatile private var motionSensorRequested = false
+    private var lastMotionDispatchNanos = 0L
     private var currentReceivers = emptyList<Receiver>()
     private var currentURL = ""
+    @Volatile private var loadedPageURL = ""
     private var allowDiscoveryAutoConnect = true
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    private val motionSensorListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!motionSensorRequested || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+            if (event.timestamp - lastMotionDispatchNanos < 33_000_000L) return
+            lastMotionDispatchNanos = event.timestamp
+            dispatchMotionSample(event.values[0], event.values[1], event.values[2])
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +94,8 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             setContentView(it)
         }
         webView = createWebView()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         picker = createPicker()
         root.addView(webView, FrameLayout.LayoutParams(-1, -1))
         root.addView(picker, FrameLayout.LayoutParams(-1, -1))
@@ -87,15 +109,18 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         super.onResume()
         discovery.start()
         webView.onResume()
+        if (motionSensorRequested) startMotionSensor()
     }
 
     override fun onPause() {
+        stopMotionSensor(preserveRequest = true)
         webView.onPause()
         discovery.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
+        stopMotionSensor(preserveRequest = false)
         discovery.stop()
         networkExecutor.shutdownNow()
         fileCallback?.onReceiveValue(null)
@@ -262,7 +287,18 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                 setAcceptThirdPartyCookies(targetWebView, true)
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val target = request.url
+                    val connected = Uri.parse(currentURL)
+                    if (request.isForMainFrame && currentURL.isNotBlank() && !sameOrigin(target, connected)) {
+                        startActivity(Intent(Intent.ACTION_VIEW, target))
+                        return true
+                    }
+                    return false
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
+                    loadedPageURL = url
                     status.text = "已连接"
                 }
 
@@ -303,9 +339,11 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     private fun connect(receiver: Receiver) {
+        stopMotionSensor(preserveRequest = false)
         val url = ensureRemotePath(receiver.remoteURL)
         allowDiscoveryAutoConnect = false
         currentURL = url
+        loadedPageURL = url
         preferences.edit()
             .putString(LAST_ID, receiver.id)
             .putString(LAST_NAME, receiver.name)
@@ -362,8 +400,10 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     private fun showPicker(allowAutoConnect: Boolean) {
+        stopMotionSensor(preserveRequest = false)
         allowDiscoveryAutoConnect = allowAutoConnect
         currentURL = ""
+        loadedPageURL = ""
         MediaControlService.clear(this)
         picker.visibility = View.VISIBLE
         webView.visibility = View.GONE
@@ -465,6 +505,58 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         @JavascriptInterface
         fun clearMediaSession() {
             runOnUiThread { MediaControlService.clear(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun setMotionSensorEnabled(enabled: Boolean): Boolean {
+            if (!trustedMotionOrigin()) return false
+            motionSensorRequested = enabled
+            return if (enabled) startMotionSensor() else {
+                stopMotionSensor(preserveRequest = false)
+                true
+            }
+        }
+    }
+
+    private fun startMotionSensor(): Boolean {
+        if (!trustedMotionOrigin()) return false
+        val sensor = accelerometer ?: return false
+        lastMotionDispatchNanos = 0L
+        return sensorManager.registerListener(
+            motionSensorListener,
+            sensor,
+            SensorManager.SENSOR_DELAY_GAME,
+        )
+    }
+
+    private fun stopMotionSensor(preserveRequest: Boolean) {
+        sensorManager.unregisterListener(motionSensorListener)
+        lastMotionDispatchNanos = 0L
+        if (!preserveRequest) motionSensorRequested = false
+    }
+
+    private fun dispatchMotionSample(x: Float, y: Float, z: Float) {
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        val payload = JSONObject()
+            .put("x", x.toDouble())
+            .put("y", y.toDouble())
+            .put("z", z.toDouble())
+            .toString()
+        runOnUiThread {
+            if (!motionSensorRequested || webView.visibility != View.VISIBLE || !trustedMotionOrigin()) return@runOnUiThread
+            webView.evaluateJavascript(
+                "window.CAATVNativeMotion && window.CAATVNativeMotion($payload)",
+                null,
+            )
+        }
+    }
+
+    private fun trustedMotionOrigin(): Boolean {
+        if (currentURL.isBlank() || loadedPageURL.isBlank()) return false
+        return try {
+            sameOrigin(Uri.parse(currentURL), Uri.parse(loadedPageURL))
+        } catch (_: Exception) {
+            false
         }
     }
 

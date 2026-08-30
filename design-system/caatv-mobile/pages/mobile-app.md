@@ -13,7 +13,7 @@ This page uses the master design system without visual overrides.
 - Keep pointer movement gestures isolated from horizontal page switching. Header and pagination regions may switch pages by swipe; visible 44×44px page buttons are always available as the non-gesture alternative.
 - Reserve round-screen and system safe areas on every edge. The status header, primary controls, and page switcher must fit without document scrolling.
 - Reuse the existing dark tokens and outline SVG language. Do not introduce a separate wearable color palette, miniature text-only links, or icon targets smaller than 44px.
-- “连接与偏好”提供可持久化的“圆表模式”开关。关闭时恢复完整 Remote；圆表“其他”页必须保留同样清晰的返回完整界面入口。
+- “连接与偏好”提供默认关闭、可持久化的“圆表模式”开关；只有本机显式开启后才在 451×500 以下视口使用基础遥控。普通手机必须说明生效范围，圆表小屏显示“使用中”；关闭时恢复完整 Remote，圆表“其他”页必须保留同样清晰的返回完整界面入口。
 - 圆表模式使用更大的左右安全边距，即使 WebView 不报告 CSS `shape: round`，关键状态和操作也不能落入物理圆屏裁切区。
 
 ## Current playback override

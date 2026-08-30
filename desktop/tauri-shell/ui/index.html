@@ -3,91 +3,234 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAATV 桌面壳</title>
+  <meta name="theme-color" content="#0b0b0c">
+  <title>CAATV Desktop</title>
   <link rel="stylesheet" href="./app.css">
 </head>
 <body>
-  <main class="shell">
-    <header class="shell-header">
-      <div>
-        <p class="eyebrow">CAATV / Tauri</p>
-        <h1>桌面电视壳</h1>
-        <p id="statusText" class="subline">正在启动本地服务...</p>
-      </div>
-      <div class="shell-actions">
-        <button id="openWebButton" type="button">打开 Web</button>
-        <button id="openHostButton" type="button">打开 Host</button>
-        <button id="openCastButton" type="button">打开 Cast</button>
-        <button id="reloadButton" type="button">重载</button>
-        <button id="trayButton" type="button">托盘</button>
-        <button id="fullscreenButton" type="button">全屏</button>
-      </div>
-    </header>
+  <svg class="icon-library" aria-hidden="true">
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8v8.7a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5Z"/><path d="M9 21v-7h6v7"/></symbol>
+    <symbol id="icon-cast" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12"/><path d="M3 17a4 4 0 0 1 4 4M3 12a9 9 0 0 1 9 9M3 7a14 14 0 0 1 14 14"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M18.5 9A7.5 7.5 0 1 0 19 16"/></symbol>
+    <symbol id="icon-minimize" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/></symbol>
+    <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M21 16v5h-5"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14M14 7l5 5-5 5"/></symbol>
+    <symbol id="icon-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4"/></symbol>
+    <symbol id="icon-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
+    <symbol id="icon-monitor" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M8 21h8M12 17.5V21"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></symbol>
+  </svg>
 
-    <section class="launcher-panel" aria-label="快捷入口">
-      <div class="route-tabs" role="tablist" aria-label="内嵌视图">
-        <button class="route-tab is-active" type="button" data-route="desktop" aria-pressed="true">桌面</button>
-        <button class="route-tab" type="button" data-route="web" aria-pressed="false">Web</button>
-        <button class="route-tab" type="button" data-route="host" aria-pressed="false">Host</button>
-        <button class="route-tab" type="button" data-route="cast" aria-pressed="false">Cast</button>
-      </div>
-      <div class="url-strip">
-        <span id="currentUrl">http://127.0.0.1:4545/desktop</span>
-        <div class="url-actions">
-          <button id="openCurrentButton" type="button">外部打开</button>
-          <button id="copyUrlButton" type="button">复制地址</button>
-          <button id="copyDiagnosticsButton" type="button">复制诊断</button>
-        </div>
-      </div>
-    </section>
+  <div class="desktop-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" data-view-link="overview" aria-label="CAATV Desktop 总览">
+        <span class="brand-mark">C</span>
+        <span><strong>CAATV</strong><small>Desktop</small></span>
+      </a>
 
-    <div class="ops-grid">
-      <section class="shell-toolbar" aria-label="桌面壳设置">
-        <div>
-          <strong>开机自启</strong>
-          <span id="autostartState">正在读取自启状态...</span>
+      <nav class="primary-nav" aria-label="桌面控制中心">
+        <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">
+          <svg><use href="#icon-home"/></svg><span>总览</span>
+        </button>
+        <button class="nav-item" type="button" data-view="receiver">
+          <svg><use href="#icon-cast"/></svg><span>接收与配对</span>
+          <span id="castNavDot" class="nav-indicator" aria-hidden="true"></span>
+        </button>
+        <button class="nav-item" type="button" data-view="settings">
+          <svg><use href="#icon-settings"/></svg><span>桌面设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="service-rail-status">
+          <span id="railStatusDot" class="status-dot is-starting" aria-hidden="true"></span>
+          <span><strong id="railStatusTitle">服务启动中</strong><small id="railStatusMeta">正在连接本机</small></span>
         </div>
-        <button id="autostartButton" type="button">自启设置</button>
+        <p>本机接收 · 后台常驻</p>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="page-heading">
+          <p id="pageEyebrow">桌面控制中心</p>
+          <h1 id="pageTitle">总览</h1>
+          <p id="pageDescription">查看本机接收状态与常用桌面操作。</p>
+        </div>
+        <div class="topbar-actions">
+          <span id="headerStatus" class="status-chip"><span class="status-dot is-starting"></span>正在启动</span>
+          <button id="refreshButton" class="icon-button" type="button" aria-label="刷新状态" title="刷新状态">
+            <svg><use href="#icon-refresh"/></svg>
+          </button>
+          <button id="trayButton" class="icon-button" type="button" aria-label="隐藏到托盘" title="隐藏到托盘">
+            <svg><use href="#icon-minimize"/></svg>
+          </button>
+          <button id="fullscreenButton" class="icon-button" type="button" aria-label="切换全屏" title="切换全屏">
+            <svg><use href="#icon-expand"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <p id="toast" class="toast" role="status" aria-live="polite"></p>
+
+      <section class="view is-active" data-view-panel="overview" aria-labelledby="overviewTitle">
+        <h2 id="overviewTitle" class="sr-only">桌面总览</h2>
+        <article class="receiver-hero">
+          <div class="hero-copy">
+            <span id="heroBadge" class="eyebrow-chip"><span class="status-dot is-starting"></span>本机服务启动中</span>
+            <h2 id="heroTitle">让这台电脑成为接收器。</h2>
+            <p id="heroDescription">CAATV 会在后台保持接收服务，手机和同一网络中的播放器可直接发现这台电脑。</p>
+          </div>
+          <div class="hero-actions">
+            <button class="primary-button" type="button" data-open-route="cast">
+              打开接收画面<svg><use href="#icon-arrow"/></svg>
+            </button>
+            <button class="secondary-button" type="button" data-view-jump="receiver">手机配对</button>
+          </div>
+          <dl class="hero-meta">
+            <div><dt>设备</dt><dd id="heroDevice">CAATV Desktop</dd></div>
+            <div><dt>本机地址</dt><dd id="heroAddress">127.0.0.1:4545</dd></div>
+            <div><dt>接收协议</dt><dd id="heroProtocols">正在检测</dd></div>
+          </dl>
+        </article>
+
+        <div class="overview-grid">
+          <article class="status-card">
+            <div class="card-heading"><span class="card-icon"><svg><use href="#icon-cast"/></svg></span><span id="castStatePill" class="quiet-pill">等待中</span></div>
+            <div><p>投屏接收</p><h3 id="castSummary">等待内容投到这台电脑</h3><small id="castMeta">Cast 页面无需常驻在主窗口</small></div>
+          </article>
+          <article class="status-card">
+            <div class="card-heading"><span class="card-icon"><svg><use href="#icon-phone"/></svg></span><span id="deviceStatePill" class="quiet-pill">0 台在线</span></div>
+            <div><p>手机控制</p><h3 id="deviceSummary">还没有已配对设备</h3><small id="deviceMeta">使用配对码连接手机遥控</small></div>
+          </article>
+          <article class="status-card">
+            <div class="card-heading"><span class="card-icon"><svg><use href="#icon-server"/></svg></span><span id="protocolStatePill" class="quiet-pill">检查中</span></div>
+            <div><p>后台接收</p><h3 id="protocolSummary">正在检查 DLNA 与 FCast</h3><small id="protocolMeta">本机服务随桌面端运行</small></div>
+          </article>
+        </div>
+
+        <div class="split-grid">
+          <article class="panel desktop-tools-panel">
+            <div class="section-heading">
+              <div><p class="section-kicker">桌面专属</p><h2>常用操作</h2></div>
+              <span>网页工具将在系统浏览器打开</span>
+            </div>
+            <div class="tool-list">
+              <button class="tool-row" type="button" data-open-route="remote">
+                <span class="tool-icon"><svg><use href="#icon-phone"/></svg></span>
+                <span><strong>打开网页遥控</strong><small>在这台电脑预览手机端控制界面</small></span>
+                <svg class="row-arrow"><use href="#icon-arrow"/></svg>
+              </button>
+              <button class="tool-row" type="button" data-open-route="host">
+                <span class="tool-icon"><svg><use href="#icon-monitor"/></svg></span>
+                <span><strong>主机高级控制</strong><small>应用、显示器、电源与媒体管理</small></span>
+                <svg class="row-arrow"><use href="#icon-arrow"/></svg>
+              </button>
+            </div>
+          </article>
+
+          <article class="panel activity-panel">
+            <div class="section-heading">
+              <div><p class="section-kicker">运行记录</p><h2>最近状态</h2></div>
+              <button class="text-button" type="button" data-view-jump="settings">诊断</button>
+            </div>
+            <ol id="eventList" class="event-list">
+              <li class="empty-row">服务就绪后显示最近事件</li>
+            </ol>
+          </article>
+        </div>
       </section>
 
-      <section class="service-panel" aria-label="本地服务状态">
-        <div class="service-head">
-          <div>
-            <strong>本地服务</strong>
-            <span id="sidecarSummary">等待启动</span>
-          </div>
-          <button id="sidecarRestartButton" type="button">重启服务</button>
-        </div>
-        <div class="service-grid">
-          <div>
-            <span>状态</span>
-            <strong id="sidecarState">启动中</strong>
-          </div>
-          <div>
-            <span>PID</span>
-            <strong id="sidecarPid">-</strong>
-          </div>
-          <div>
-            <span>视图</span>
-            <strong id="activeRouteLabel">桌面</strong>
-          </div>
-          <div>
-            <span>重启</span>
-            <strong id="sidecarRestartCount">0</strong>
-          </div>
-        </div>
-        <pre id="sidecarLog" class="service-log">暂无日志</pre>
-      </section>
-    </div>
+      <section class="view" data-view-panel="receiver" aria-labelledby="receiverTitle" hidden>
+        <h2 id="receiverTitle" class="sr-only">接收与配对</h2>
+        <div class="receiver-layout">
+          <article class="panel pair-panel">
+            <div class="section-heading">
+              <div><p class="section-kicker">手机控制</p><h2>连接手机</h2></div>
+              <span id="pairedCount">0 台已配对</span>
+            </div>
+            <div class="pair-content">
+              <div class="pair-copy">
+                <p>在手机浏览器打开配对地址，或扫描二维码。配对后即可把手机当作鼠标、控制器和媒体遥控器。</p>
+                <span>当前配对码</span>
+                <button id="pairCodeButton" class="pair-code" type="button" aria-label="复制配对码" title="复制配对码">—— —— ——</button>
+                <button id="copyPairLinkButton" class="secondary-button" type="button"><svg><use href="#icon-copy"/></svg>复制手机连接</button>
+              </div>
+              <div class="qr-frame"><img id="pairQRCode" alt="CAATV 手机配对二维码"></div>
+            </div>
+          </article>
 
-    <section class="shell-stage">
-      <div id="loadingCard" class="loading-card">
-        <strong>正在启动 CAATV 服务</strong>
-        <span>内置服务就绪后会自动加载当前视图。</span>
-      </div>
-      <iframe id="desktopFrame" class="desktop-frame hidden" title="CAATV 桌面"></iframe>
-    </section>
-  </main>
+          <article class="panel live-cast-panel">
+            <div class="section-heading">
+              <div><p class="section-kicker">当前接收</p><h2 id="liveCastTitle">暂无投屏</h2></div>
+              <span id="liveCastStatus" class="quiet-pill">等待中</span>
+            </div>
+            <div class="cast-visual"><span class="cast-visual-icon"><svg><use href="#icon-cast"/></svg></span><p id="liveCastDescription">接收器会在后台等待来自 DLNA、FCast 和 CAATV 手机端的内容。</p></div>
+            <button class="primary-button full-width" type="button" data-open-route="cast">打开独立接收画面<svg><use href="#icon-arrow"/></svg></button>
+          </article>
+        </div>
+
+        <div class="split-grid receiver-details">
+          <article class="panel">
+            <div class="section-heading"><div><p class="section-kicker">设备</p><h2>已配对手机</h2></div><span id="activeDeviceCount">0 台在线</span></div>
+            <div id="pairedDeviceList" class="device-list"><p class="empty-row">暂无已配对设备</p></div>
+          </article>
+          <article class="panel">
+            <div class="section-heading"><div><p class="section-kicker">兼容性</p><h2>接收服务</h2></div></div>
+            <dl class="protocol-list">
+              <div><dt><span id="dlnaDot" class="status-dot"></span>DLNA / DIAL</dt><dd id="dlnaStatus">检查中</dd></div>
+              <div><dt><span id="fcastDot" class="status-dot"></span>FCast</dt><dd id="fcastStatus">检查中</dd></div>
+              <div><dt><span id="mpvDot" class="status-dot"></span>本地播放器</dt><dd id="mpvStatus">检查中</dd></div>
+              <div><dt><span id="discoveryDot" class="status-dot"></span>局域网发现</dt><dd id="discoveryStatus">检查中</dd></div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section class="view" data-view-panel="settings" aria-labelledby="settingsTitle" hidden>
+        <h2 id="settingsTitle" class="sr-only">桌面设置</h2>
+        <div class="settings-grid">
+          <article class="panel service-control-panel">
+            <div class="section-heading"><div><p class="section-kicker">本机服务</p><h2>接收服务</h2></div><span id="serviceStatePill" class="status-chip"><span class="status-dot is-starting"></span>启动中</span></div>
+            <p class="panel-description">桌面端负责启动并守护本机 CAATV 服务。服务异常时会自动尝试恢复。</p>
+            <dl class="metric-grid">
+              <div><dt>进程 PID</dt><dd id="servicePid">—</dd></div>
+              <div><dt>重启次数</dt><dd id="restartCount">0</dd></div>
+              <div><dt>待播队列</dt><dd id="queueCount">0 / 24</dd></div>
+            </dl>
+            <button id="restartServiceButton" class="secondary-button full-width" type="button">重启本机服务</button>
+          </article>
+
+          <article class="panel preferences-panel">
+            <div class="section-heading"><div><p class="section-kicker">Windows</p><h2>桌面行为</h2></div></div>
+            <div class="preference-row">
+              <span><strong>开机时启动 CAATV</strong><small id="autostartDescription">正在读取系统设置</small></span>
+              <button id="autostartToggle" class="switch" type="button" role="switch" aria-checked="false" aria-label="开机时启动 CAATV"><span></span></button>
+            </div>
+            <button id="hideToTrayButton" class="preference-action" type="button"><span><strong>隐藏到系统托盘</strong><small>保持接收服务在后台运行</small></span><svg><use href="#icon-arrow"/></svg></button>
+            <button id="settingsFullscreenButton" class="preference-action" type="button"><span><strong>切换全屏显示</strong><small>仅改变桌面控制中心窗口</small></span><svg><use href="#icon-arrow"/></svg></button>
+          </article>
+
+          <article class="panel tools-panel">
+            <div class="section-heading"><div><p class="section-kicker">网页工具</p><h2>需要更多控制时</h2></div></div>
+            <p class="panel-description">这些是独立工具，不会再嵌进桌面主窗口。</p>
+            <div class="compact-tools">
+              <button type="button" data-open-route="remote"><strong>网页遥控</strong><small>手机端界面预览</small></button>
+              <button type="button" data-open-route="host"><strong>Host Console</strong><small>主机高级管理</small></button>
+              <button type="button" data-open-route="cast"><strong>Cast 接收页</strong><small>独立全屏接收</small></button>
+            </div>
+          </article>
+
+          <article class="panel diagnostics-panel">
+            <div class="section-heading"><div><p class="section-kicker">支持</p><h2>诊断信息</h2></div><button id="copyDiagnosticsButton" class="text-button" type="button">复制诊断</button></div>
+            <pre id="diagnosticsPreview">等待本机服务...</pre>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

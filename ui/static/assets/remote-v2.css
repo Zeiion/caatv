@@ -62,6 +62,11 @@ button:active { opacity: .72; }
 .secondary { min-height: 50px; padding: 0 18px; border-radius: 11px; background: var(--surface-3); font-weight: 650; }
 .wide { width: 100%; }
 .form-error { color: var(--red); margin: 0; font-size: 13px; }
+.pair-download { padding-top: 16px; border-top: 1px solid var(--border); display: grid; gap: 12px; }
+.pair-download > span { display: grid; gap: 3px; }
+.pair-download small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.app-download-button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--text); text-decoration: none; }
+.app-download-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .remote-shell { min-height: 100dvh; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .watch-remote { display: none; }
@@ -243,6 +248,12 @@ button:active { opacity: .72; }
 .source-volume label > span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; }
 .source-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
 .source-volume input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+.source-output { min-width: 0; min-height: 62px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255,255,255,.025); display: grid; grid-template-columns: minmax(0,1fr) minmax(132px,46%); align-items: center; gap: 10px; }
+.source-output > span { min-width: 0; display: grid; gap: 3px; }
+.source-output strong { font-size: 13px; }
+.source-output small { overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.source-output select { min-width: 0; min-height: 44px; padding: 8px 10px; }
+.source-output select:disabled { opacity: .56; cursor: not-allowed; }
 .source-timeline { min-width: 0; min-height: 58px; margin-top: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255,255,255,.025); display: grid; align-content: center; gap: 3px; }
 .source-timeline > span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; }
 .source-timeline output { color: var(--text); font-variant-numeric: tabular-nums; }

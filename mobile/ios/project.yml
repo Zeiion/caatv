@@ -16,8 +16,8 @@ targets:
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
-        CURRENT_PROJECT_VERSION: 2
-        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 3
+        MARKETING_VERSION: 0.2.1
     info:
       path: Sources/Info.plist
       properties:
@@ -26,6 +26,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: CAATV 需要访问本地网络，以自动发现并连接同一 Wi-Fi 下的电脑。
+        NSMotionUsageDescription: CAATV 使用动作传感器，让你通过摇晃手机在电脑上定位鼠标。
         NSBonjourServices:
           - _caatv._tcp
         NSAppTransportSecurity:

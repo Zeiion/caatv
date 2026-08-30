@@ -20,7 +20,7 @@
       : (localStorage.getItem(TAB_KEY) || "home"),
     mode: localStorage.getItem(MODE_KEY) || "context",
     watchMode: localStorage.getItem(WATCH_MODE_KEY) || "mouse",
-    watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) !== "off",
+    watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) === "on",
     watchSwipeAt: 0,
     online: true,
     wasCasting: false,
@@ -199,6 +199,7 @@
     $("#remoteScreen").classList.add("hidden");
     $("#pairScreen").classList.remove("hidden");
     $("#pairReceiverName").textContent = data.deviceName || "附近的电脑";
+    $("#pairAndroidDownload")?.classList.toggle("hidden", typeof window.CAATVNative?.openDevicePicker === "function");
     const params = new URLSearchParams(location.search);
     const code = params.get("code") || data.pairCode || "";
     if (code) $("#pairCodeInput").value = code;
@@ -532,6 +533,14 @@
 
   const WATCH_MODES = ["mouse", "controller", "other"];
 
+  function watchModeSettingState() {
+    const availableHere = compactWatchViewport.matches;
+    return {
+      description: availableHere ? "当前小屏可使用基础遥控" : "仅在 451×500 以下的小屏生效",
+      status: state.watchEnabled ? (availableHere ? "使用中" : "已开启") : "已关闭",
+    };
+  }
+
   function setWatchEnabled(enabled) {
     state.watchEnabled = Boolean(enabled);
     localStorage.setItem(WATCH_ENABLED_KEY, state.watchEnabled ? "on" : "off");
@@ -539,7 +548,9 @@
     renderWatch();
     renderMore();
     renderMiniPlayer();
-    showToast(state.watchEnabled ? "圆表模式已开启" : "圆表模式已关闭");
+    showToast(state.watchEnabled
+      ? (compactWatchViewport.matches ? "已切换到圆表基础遥控" : "圆表模式已开启，将在小屏设备生效")
+      : "圆表模式已关闭");
   }
 
   function setWatchMode(mode) {
@@ -923,6 +934,31 @@
     const label = audioApplicationLabel(application);
     const selected = application.routeDeviceId || "";
     return `<article class="audio-route-row"><span><strong>${escapeHTML(label)}</strong><small>当前从 ${escapeHTML(application.deviceName || "系统默认")} 播放 · ${volumePercent(application.volume)}%${application.muted ? " · 静音" : ""}</small></span><label><span class="sr-only">${escapeHTML(label)} 声音去向</span><select data-audio-route data-process-id="${Number(application.processId) || 0}" data-current-device-id="${escapeHTML(selected)}">${audioDeviceOptionsHTML(selected)}</select></label></article>`;
+  }
+
+  function mediaSessionAudioApplication(session = {}) {
+    const processNames = String(session.audioProcess || "")
+      .split(",")
+      .map((value) => value.trim().toLowerCase().replace(/\.exe$/, ""))
+      .filter(Boolean);
+    if (!processNames.length) return null;
+    return (state.data?.audioRouting?.applications || []).find((application) => {
+      const processName = String(application.processName || "").trim().toLowerCase().replace(/\.exe$/, "");
+      return processNames.includes(processName);
+    }) || null;
+  }
+
+  function mediaSessionAudioRouteHTML(session = {}) {
+    const devices = audioDevices();
+    const application = mediaSessionAudioApplication(session);
+    const enabled = devices.length > 1 && Boolean(application?.processId);
+    const status = devices.length < 2
+      ? "连接第二个扬声器后可切换"
+      : (application ? `当前从 ${application.deviceName || "系统默认"} 播放 · 按应用生效` : "开始播放后检测应用输出");
+    const options = application
+      ? audioDeviceOptionsHTML(application.routeDeviceId || "")
+      : `<option value="">${escapeHTML(devices.length < 2 ? "需要至少两个输出设备" : "等待应用开始播放")}</option>`;
+    return `<label class="source-output"><span><strong>声音去向</strong><small>${escapeHTML(status)}</small></span><select aria-label="${escapeHTML(mediaSessionLabel(session))} 声音去向" data-audio-route data-process-id="${Number(application?.processId) || 0}" data-current-device-id="${escapeHTML(application?.routeDeviceId || "")}" ${enabled ? "" : "disabled"}>${options}</select></label>`;
   }
 
   function runningApplicationHTML(application) {
@@ -1331,7 +1367,7 @@
       const forward30 = duration ? Math.min(duration, position + 30) : position + 30;
       const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(-1, 10, `data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", -1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(1, 10, `data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", 1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}`)}${seekControlHTML(1, 30, `data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}`)}</div>`;
       const transport = `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一项", `data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}`)}${playbackTransportControlHTML(playing ? "pause" : "play", playing ? "暂停" : "播放", `data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}`, true)}${playbackTransportControlHTML("next", "下一项", `data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}`)}</div>`;
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-control-stack">${transport}${seekControls}</div>${timeline}${volume}</article>`;
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-control-stack">${transport}${seekControls}</div>${timeline}${volume}${mediaSessionAudioRouteHTML(session)}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
@@ -1557,6 +1593,8 @@
       ? "检测失败"
       : (devices.length > 1 ? (audioRouting.status || "按应用选择声音去向") : `${devices.length} 个输出设备 · 需要至少 2 个`);
     const audioRoutingSection = `<section class="more-group" data-audio-routing-section><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRoutingStatus)}</span></div>${audioRoutingContent}</section>`;
+    const watchSetting = watchModeSettingState();
+    const showAndroidDownload = typeof window.CAATVNative?.openDevicePicker !== "function";
     const root = $("#moreContent");
     if (!root || state.applicationActionPending) return;
     const renderKey = JSON.stringify([
@@ -1569,8 +1607,10 @@
       launchers,
       macros,
       state.watchEnabled,
+      compactWatchViewport.matches,
       state.haptics,
       state.shakeLocate,
+      showAndroidDownload,
     ]);
     if (renderKey === state.moreRenderKey && root.childElementCount) return;
     const currentManager = $(".task-manager", root);
@@ -1589,9 +1629,10 @@
       ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
       ${macros.length ? `<section class="more-group"><h2>自动化</h2><div class="settings-list">${macros.slice(0, 8).map((item) => `<button class="setting-row" data-action-type="macro" data-target-id="${escapeHTML(item.id)}"><span><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.description || "执行一组动作")}</small></span><em>运行</em></button>`).join("")}</div></section>` : ""}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
-        <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>圆形小屏只保留基础遥控</small></span><em>${state.watchEnabled ? "已开启" : "已关闭"}</em></button>
+        <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>${watchSetting.description}</small></span><em>${watchSetting.status}</em></button>
         <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
+        ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.1 测试版</small></span><em>下载</em></a>` : ""}
         <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
         <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
@@ -2198,20 +2239,62 @@
     });
   }
 
-  let shakeLocateListening = false;
+  let shakeWebMotionListening = false;
+  let nativeMotionActive = false;
+  let shakeMotionSampleReceived = false;
+  let shakeMotionProbeTimer = 0;
   let shakeLastSign = 0;
   let shakeAlternations = 0;
   let shakeWindowStartedAt = 0;
   let shakeLastTriggeredAt = 0;
 
+  function motionAcceleration(event) {
+    return [event.nativeAcceleration, event.acceleration, event.accelerationIncludingGravity]
+      .find((candidate) => candidate && [candidate.x, candidate.y, candidate.z]
+        .some((value) => Number.isFinite(Number(value)))) || {};
+  }
+
   function motionAxis(event) {
-    const acceleration = event.acceleration || event.accelerationIncludingGravity || {};
+    const acceleration = motionAcceleration(event);
     const angle = Number(screen.orientation?.angle ?? window.orientation ?? 0);
     return Math.abs(angle) === 90 || Math.abs(angle) === 270 ? Number(acceleration.y) || 0 : Number(acceleration.x) || 0;
   }
 
+  function nativeMotionControl() {
+    const control = window.CAATVNative?.setMotionSensorEnabled;
+    return typeof control === "function" ? control.bind(window.CAATVNative) : null;
+  }
+
+  function motionUnavailableMessage() {
+    if (!window.isSecureContext && location.protocol !== "file:") {
+      return "浏览器通过局域网 HTTP 无法读取动作传感器，请使用 CAATV App";
+    }
+    return "当前浏览器未开放动作传感器，请检查网站权限或使用 CAATV App";
+  }
+
+  function handleNativeMotion(sample) {
+    if (sample?.error) {
+      if (state.shakeLocate) {
+        state.shakeLocate = false;
+        localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+        nativeMotionActive = false;
+        renderMore();
+        showToast("这台手机没有可用的动作传感器");
+      }
+      return;
+    }
+    handleShakeLocate({ nativeAcceleration: sample });
+  }
+
+  window.CAATVNativeMotion = handleNativeMotion;
+
   function handleShakeLocate(event) {
     if (!state.shakeLocate || document.hidden) return;
+    const acceleration = motionAcceleration(event);
+    if (![acceleration.x, acceleration.y, acceleration.z].some((value) => Number.isFinite(Number(value)))) return;
+    shakeMotionSampleReceived = true;
+    clearTimeout(shakeMotionProbeTimer);
+    shakeMotionProbeTimer = 0;
     const axis = motionAxis(event);
     const sign = Math.abs(axis) >= 8.5 ? Math.sign(axis) : 0;
     if (!sign) return;
@@ -2232,30 +2315,68 @@
   }
 
   function startShakeLocateListener() {
-    if (shakeLocateListening || !window.DeviceMotionEvent) return;
-    window.addEventListener("devicemotion", handleShakeLocate, { passive: true });
-    shakeLocateListening = true;
+    const nativeControl = nativeMotionControl();
+    const webMotionAvailable = "DeviceMotionEvent" in window;
+    if (!nativeControl && !webMotionAvailable) return false;
+    if (webMotionAvailable && !shakeWebMotionListening) {
+      window.addEventListener("devicemotion", handleShakeLocate, { passive: true });
+      shakeWebMotionListening = true;
+    }
+    if (nativeControl && !nativeMotionActive && !document.hidden) {
+      const started = nativeControl(true);
+      if (started === false) return false;
+      nativeMotionActive = true;
+    }
+    return true;
+  }
+
+  function stopNativeMotionSensor() {
+    const nativeControl = nativeMotionControl();
+    if (nativeControl && nativeMotionActive) nativeControl(false);
+    nativeMotionActive = false;
+  }
+
+  function armShakeMotionProbe() {
+    shakeMotionSampleReceived = false;
+    clearTimeout(shakeMotionProbeTimer);
+    shakeMotionProbeTimer = window.setTimeout(() => {
+      if (!state.shakeLocate || shakeMotionSampleReceived) return;
+      state.shakeLocate = false;
+      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      stopNativeMotionSensor();
+      renderMore();
+      showToast(motionUnavailableMessage());
+    }, 1800);
   }
 
   async function toggleShakeLocate(button) {
     if (state.shakeLocate) {
       state.shakeLocate = false;
       localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      clearTimeout(shakeMotionProbeTimer);
+      shakeMotionProbeTimer = 0;
+      stopNativeMotionSensor();
       renderMore();
       return;
     }
     try {
-      if (typeof window.DeviceMotionEvent?.requestPermission === "function") {
+      if (!nativeMotionControl() && typeof window.DeviceMotionEvent?.requestPermission === "function") {
         const permission = await window.DeviceMotionEvent.requestPermission();
         if (permission !== "granted") throw new Error("未获得动作传感器权限");
       }
-      if (!window.DeviceMotionEvent) throw new Error("这台手机不支持动作传感器");
       state.shakeLocate = true;
+      if (!startShakeLocateListener()) throw new Error(motionUnavailableMessage());
+      armShakeMotionProbe();
       localStorage.setItem(SHAKE_LOCATE_KEY, "on");
-      startShakeLocateListener();
       renderMore();
       showToast("已开启，左右摇手机即可找鼠标");
     } catch (error) {
+      state.shakeLocate = false;
+      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      clearTimeout(shakeMotionProbeTimer);
+      shakeMotionProbeTimer = 0;
+      stopNativeMotionSensor();
+      renderMore();
       showToast(error.message || "无法开启摇晃找鼠标");
       button?.setAttribute("aria-pressed", "false");
     }
@@ -2592,8 +2713,12 @@
   });
   setupWatchSwipe($("#watchSwipeHeader"));
   setupWatchSwipe($("#watchModeNav"));
-  if (compactWatchViewport.addEventListener) compactWatchViewport.addEventListener("change", renderMiniPlayer);
-  else compactWatchViewport.addListener?.(renderMiniPlayer);
+  const handleCompactWatchViewportChange = () => {
+    renderMore();
+    renderMiniPlayer();
+  };
+  if (compactWatchViewport.addEventListener) compactWatchViewport.addEventListener("change", handleCompactWatchViewportChange);
+  else compactWatchViewport.addListener?.(handleCompactWatchViewportChange);
   $("#receiverButton").addEventListener("click", (event) => {
     const openNativePicker = window.CAATVNative?.openDevicePicker;
     if (typeof openNativePicker !== "function") return;
@@ -2603,10 +2728,20 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) bootstrap({ quiet: true });
+    if (document.hidden) {
+      stopNativeMotionSensor();
+      return;
+    }
+    if (state.shakeLocate) startShakeLocateListener();
+    bootstrap({ quiet: true });
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  if (state.shakeLocate) startShakeLocateListener();
+  if (state.shakeLocate && !startShakeLocateListener()) {
+    state.shakeLocate = false;
+    localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+  } else if (state.shakeLocate) {
+    armShakeMotionProbe();
+  }
   state.refreshTimer = setInterval(() => {
     if (!document.hidden) bootstrap({ quiet: true });
   }, 3500);

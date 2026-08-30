@@ -1,0 +1,40 @@
+import { readFile } from "node:fs/promises";
+import process from "node:process";
+
+const root = new URL("../", import.meta.url);
+const files = {
+  html: await readFile(new URL("desktop/tauri-shell/ui/index.html", root), "utf8"),
+  css: await readFile(new URL("desktop/tauri-shell/ui/app.css", root), "utf8"),
+  js: await readFile(new URL("desktop/tauri-shell/ui/app.js", root), "utf8"),
+  api: await readFile(new URL("internal/app/app.go", root), "utf8"),
+  rust: await readFile(new URL("desktop/tauri-shell/src-tauri/src/main.rs", root), "utf8"),
+};
+
+const checks = [
+  ["主窗口不再包含 iframe", !/<iframe\b/i.test(files.html)],
+  ["没有旧网页路由标签栏", !/route-tabs|desktopFrame|setFrameRoute/.test(files.html + files.js)],
+  ["具备总览、接收与设置三个桌面任务区", ["overview", "receiver", "settings"].every((view) => files.html.includes(`data-view="${view}"`) && files.html.includes(`data-view-panel="${view}"`))],
+  ["网页功能只作为外部工具入口", ["remote", "host", "cast"].every((route) => files.html.includes(`data-open-route="${route}"`)) && files.js.includes('invoke("open_external_url"')],
+  ["桌面专属服务与系统操作齐全", ["restartServiceButton", "autostartToggle", "hideToTrayButton", "copyDiagnosticsButton"].every((id) => files.html.includes(`id="${id}"`))],
+  ["桌面壳使用紧凑本机状态接口", files.api.includes('"/api/desktop-shell"') && files.js.includes("/api/desktop-shell")],
+  ["Rust 健康检查不再轮询完整 Host 快照", files.rust.includes("GET /api/desktop-shell HTTP/1.1") && !files.rust.includes("GET /api/host HTTP/1.1")],
+  ["状态接口限制本机访问与 Tauri 来源", files.api.includes("isHostLocalRequest(r)") && files.api.includes('origin == "http://tauri.localhost"')],
+  ["视觉令牌对齐黑灰绿桌面体系", ["#0b0b0c", "#1c1c1e", "#32d583"].every((token) => files.css.includes(token))],
+  ["桌面按钮保持 44px 操作目标", /\.icon-button\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s.test(files.css) && /min-height:\s*46px/.test(files.css)],
+  ["包含清晰键盘焦点", files.css.includes("button:focus-visible") && files.css.includes("outline: 2px solid var(--focus)")],
+  ["支持减少动态效果", files.css.includes("prefers-reduced-motion")],
+  ["窄窗仅重排同一套内容", files.css.includes("@media (max-width: 860px)") && !/mobile-only|desktop-only/.test(files.html)],
+];
+
+let failed = 0;
+for (const [label, passed] of checks) {
+  if (passed) {
+    console.log(`PASS ${label}`);
+  } else {
+    failed += 1;
+    console.error(`FAIL ${label}`);
+  }
+}
+
+console.log(`desktop shell contract: ${checks.length - failed}/${checks.length} passed`);
+if (failed) process.exitCode = 1;

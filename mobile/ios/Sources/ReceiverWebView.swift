@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CoreMotion
 
 struct ReceiverWebView: UIViewRepresentable {
     let url: URL
@@ -19,6 +20,7 @@ struct ReceiverWebView: UIViewRepresentable {
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "caatvDevicePicker")
         controller.add(context.coordinator, name: "caatvMediaSession")
+        controller.add(context.coordinator, name: "caatvMotionSensor")
         controller.addUserScript(WKUserScript(
             source: """
             window.CAATVNative = window.CAATVNative || {};
@@ -30,6 +32,10 @@ struct ReceiverWebView: UIViewRepresentable {
             };
             window.CAATVNative.clearMediaSession = function () {
               window.webkit.messageHandlers.caatvMediaSession.postMessage("");
+            };
+            window.CAATVNative.setMotionSensorEnabled = function (enabled) {
+              window.webkit.messageHandlers.caatvMotionSensor.postMessage(Boolean(enabled));
+              return true;
             };
             """,
             injectionTime: .atDocumentStart,
@@ -43,6 +49,7 @@ struct ReceiverWebView: UIViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        context.coordinator.webView = webView
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -66,13 +73,19 @@ struct ReceiverWebView: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: "caatvMediaSession"
         )
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: "caatvMotionSensor"
+        )
+        coordinator.stopMotionSensor()
         coordinator.mediaController.clear()
         webView.navigationDelegate = nil
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var loadedURL: URL?
+        weak var webView: WKWebView?
         let mediaController: MobileNowPlayingController
+        private let motionManager = CMMotionManager()
         private let openDevicePicker: () -> Void
         private let connectionFailed: () -> Void
 
@@ -95,14 +108,60 @@ struct ReceiverWebView: UIViewRepresentable {
                 openDevicePicker()
                 return
             }
-            guard message.name == "caatvMediaSession", let loadedURL else { return }
+            guard let loadedURL,
+                  Self.sameOrigin(message.frameInfo.securityOrigin, loadedURL) else { return }
+            if message.name == "caatvMotionSensor" {
+                if (message.body as? Bool) == true {
+                    startMotionSensor()
+                } else {
+                    stopMotionSensor()
+                }
+                return
+            }
+            guard message.name == "caatvMediaSession" else { return }
             let configuration = message.body as? String ?? ""
             if configuration.isEmpty {
                 mediaController.clear()
                 return
             }
-            guard Self.sameOrigin(message.frameInfo.securityOrigin, loadedURL) else { return }
             mediaController.configure(configuration, pageURL: loadedURL)
+        }
+
+        private func startMotionSensor() {
+            guard motionManager.isAccelerometerAvailable else {
+                dispatchMotionPayload(["error": "unavailable"])
+                return
+            }
+            if motionManager.isAccelerometerActive { return }
+            motionManager.accelerometerUpdateInterval = 1.0 / 30.0
+            motionManager.startAccelerometerUpdates(to: .main) { [weak self] data, error in
+                guard let self else { return }
+                if error != nil {
+                    self.dispatchMotionPayload(["error": "unavailable"])
+                    self.stopMotionSensor()
+                    return
+                }
+                guard let acceleration = data?.acceleration else { return }
+                let gravity = 9.80665
+                self.dispatchMotionPayload([
+                    "x": acceleration.x * gravity,
+                    "y": acceleration.y * gravity,
+                    "z": acceleration.z * gravity,
+                ])
+            }
+        }
+
+        func stopMotionSensor() {
+            motionManager.stopAccelerometerUpdates()
+        }
+
+        private func dispatchMotionPayload(_ payload: [String: Any]) {
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            webView?.evaluateJavaScript(
+                "window.CAATVNativeMotion && window.CAATVNativeMotion(\(json))"
+            )
         }
 
         func webView(
@@ -110,6 +169,7 @@ struct ReceiverWebView: UIViewRepresentable {
             didFailProvisionalNavigation navigation: WKNavigation?,
             withError error: Error
         ) {
+            stopMotionSensor()
             mediaController.clear()
             connectionFailed()
         }
@@ -119,6 +179,7 @@ struct ReceiverWebView: UIViewRepresentable {
             didFail navigation: WKNavigation?,
             withError error: Error
         ) {
+            stopMotionSensor()
             mediaController.clear()
             connectionFailed()
         }

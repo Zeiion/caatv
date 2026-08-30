@@ -40,6 +40,9 @@ includes("internal/control/windows.go", [
   "procMouseEvent.Call(uintptr(mouseEventMove), 1",
 ]);
 includes("internal/app/app.go", [
+	'"/downloads/caatv-android.apk"',
+	"application/vnd.android.package-archive",
+	"androidAppFilename",
   "type MediaGroupState struct",
   'case "media_group":',
   'case "pause_all":',
@@ -164,6 +167,11 @@ includes("mobile/android/app/src/main/AndroidManifest.xml", [
 	'.MediaControlService',
 	'android:foregroundServiceType="mediaPlayback"',
   'android:usesCleartextTraffic="true"',
+  'android.hardware.sensor.accelerometer',
+]);
+includes("mobile/android/app/build.gradle.kts", [
+  'versionCode = 3',
+  'versionName = "0.2.1"',
 ]);
 includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt", [
   'SERVICE_TYPE = "_caatv._tcp."',
@@ -182,6 +190,11 @@ includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.
 	"clearMediaSession",
 	"trustedMediaConfiguration",
 	"MediaControlService.configure",
+	"SensorManager",
+	"Sensor.TYPE_ACCELEROMETER",
+	"setMotionSensorEnabled",
+	"window.CAATVNativeMotion",
+	"trustedMotionOrigin",
 ]);
 includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MediaControlService.kt", [
   "class MediaControlService : Service()",
@@ -207,6 +220,9 @@ includes("mobile/ios/project.yml", [
   "NSBonjourServices:",
   "- _caatv._tcp",
   "NSAllowsLocalNetworking: true",
+  "NSMotionUsageDescription",
+  "CURRENT_PROJECT_VERSION: 3",
+  "MARKETING_VERSION: 0.2.1",
 ]);
 includes("mobile/ios/Sources/ReceiverDiscovery.swift", [
   'searchForServices(ofType: "_caatv._tcp."',
@@ -219,6 +235,10 @@ includes("mobile/ios/Sources/ReceiverWebView.swift", [
 	"window.CAATVNative.configureMediaSession",
 	"window.CAATVNative.clearMediaSession",
 	"caatvMediaSession",
+	"caatvMotionSensor",
+	"CMMotionManager",
+	"setMotionSensorEnabled",
+	"window.CAATVNativeMotion",
 	"message.frameInfo.securityOrigin",
 ]);
 includes("mobile/ios/Sources/MobileNowPlayingController.swift", [
@@ -242,6 +262,9 @@ includes("mobile/ios/Sources/ContentView.swift", [
   ".accessibilityLabel",
 ]);
 includes("ui/static/assets/remote-v2.js", [
+	'window.CAATVNative?.openDevicePicker !== "function"',
+	'href="/downloads/caatv-android.apk"',
+	"0.2.1 测试版",
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
@@ -296,6 +319,9 @@ includes("ui/static/assets/remote-v2.js", [
   'autoFullscreen',
   "function sourceVolumeHTML",
   "function mediaSessionTimelineHTML",
+  "function mediaSessionAudioRouteHTML",
+  "function mediaSessionAudioApplication",
+  'class="source-output"',
   "function mediaGroupActionsHTML",
   "bootstrapSeq",
   "sequence !== state.bootstrapSeq",
@@ -339,6 +365,10 @@ includes("ui/static/assets/remote-v2.js", [
   'class="watch-dpad"',
   'class="watch-other-grid"',
   'const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled"',
+  'watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) === "on"',
+  "function watchModeSettingState",
+  "仅在 451×500 以下的小屏生效",
+  "handleCompactWatchViewportChange",
   "function setWatchEnabled",
   'id="watchModeToggle"',
   "localStorage.setItem(WATCH_ENABLED_KEY",
@@ -363,6 +393,11 @@ includes("ui/static/assets/remote-v2.js", [
   "gestureMaxPointers === 2",
   'button: "right"',
   "function handleShakeLocate",
+	"function nativeMotionControl",
+	"function motionUnavailableMessage",
+	"function armShakeMotionProbe",
+	"window.CAATVNativeMotion = handleNativeMotion",
+	"浏览器通过局域网 HTTP 无法读取动作传感器",
   'action: "locate"',
   "data-cast-value",
   "function queueActionsHTML",
@@ -412,9 +447,16 @@ includes("ui/static/assets/remote-v2.js", [
   "dialog.showModal()",
 	"function syncNativeMediaSession",
 	"native.configureMediaSession",
-	"native.clearMediaSession",
+  "native.clearMediaSession",
 ]);
+const remoteSource = file("ui/static/assets/remote-v2.js");
+if (remoteSource.includes('localStorage.getItem(WATCH_ENABLED_KEY) !== "off"')) {
+  throw new Error("remote-v2.js must not enable watch mode when the preference is missing");
+}
+checks.push("remote-v2.js: missing watch preference defaults to off");
 includes("ui/static/assets/remote-v2.css", [
+	".pair-download",
+	".app-download-button",
   "--bg: #0b0b0c",
   "min-height: 44px",
   "border-top: 1px solid var(--border)",
@@ -426,6 +468,7 @@ includes("ui/static/assets/remote-v2.css", [
   "-webkit-line-clamp: 2",
   ".audio-route-row",
   ".audio-route-empty",
+  ".source-output",
   ".task-manager",
   ".task-actions button",
   ".power-manager",
@@ -474,6 +517,9 @@ includes("ui/static/assets/remote-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
+	'id="pairAndroidDownload"',
+	'href="/downloads/caatv-android.apk"',
+	'download="CAATV-Mobile-0.2.1-debug.apk"',
   'id="watchRemote"',
   'data-watch-mode="mouse"',
   'data-watch-mode="controller"',
@@ -486,9 +532,16 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=95',
-	'hold-seek.js?v=95',
-	'remote-v2.js?v=95',
+	'remote-v2.css?v=98',
+	'hold-seek.js?v=98',
+	'remote-v2.js?v=98',
+]);
+includes("ui/embed.go", [
+	"static/downloads/*",
+]);
+includes("scripts/stage-mobile-download.ps1", [
+	"CAATV-Mobile-0.2.1-debug.apk",
+	"Get-FileHash -Algorithm SHA256",
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -533,6 +586,9 @@ includes("ui/static/assets/desktop-v2.js", [
   'data-desktop-playback-rule-form',
   "function desktopSourceVolumeHTML",
   "function desktopMediaSessionTimelineHTML",
+  "function desktopMediaSessionAudioRouteHTML",
+  "function desktopMediaSessionAudioApplication",
+  'class="desktop-source-output"',
   "function desktopMediaGroupActionsHTML",
   "refreshSeq",
   "sequence !== state.refreshSeq",
@@ -629,6 +685,9 @@ includes("ui/static/assets/host.js", [
   'type: "media_session", targetId: session.id, action, value',
   "function createHostMediaSessionVolume",
   "function createHostMediaSessionTimeline",
+  "function createHostMediaSessionAudioRoute",
+  "function hostMediaSessionAudioApplication",
+  "hostMediaAudioRoute",
   "function controlHostMediaGroup",
   "hostCanDuckOtherMedia",
   'controlHostMediaGroup("duck_others"',
@@ -708,6 +767,7 @@ includes("ui/static/assets/desktop-v2.css", [
   "--primary: #32d583",
   ".desktop-video-card",
   ".desktop-audio-route-row",
+  ".desktop-source-output",
   ".desktop-task-row",
   ".desktop-task-manager",
   ".desktop-task-manager-body",
@@ -756,9 +816,9 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=95',
-	'hold-seek.js?v=95',
-	'desktop-v2.js?v=95',
+	'desktop-v2.css?v=98',
+	'hold-seek.js?v=98',
+	'desktop-v2.js?v=98',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -784,9 +844,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=95',
-	'hold-seek.js?v=95',
-	'host.js?v=95',
+	'app.css?v=98',
+	'hold-seek.js?v=98',
+	'host.js?v=98',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -863,19 +923,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=95',
-	'cast.js?v=95',
+	'app.css?v=98',
+	'cast.js?v=98',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v95',
-	'remote-v2.css?v=95',
-	'hold-seek.js?v=95',
-	'remote-v2.js?v=95',
-	'app.css?v=95',
-	'host.js?v=95',
-	'desktop-v2.css?v=95',
-	'desktop-v2.js?v=95',
-	'cast.js?v=95',
+	'caatv-shell-v98',
+	'remote-v2.css?v=98',
+	'hold-seek.js?v=98',
+	'remote-v2.js?v=98',
+	'app.css?v=98',
+	'host.js?v=98',
+	'desktop-v2.css?v=98',
+	'desktop-v2.js?v=98',
+	'cast.js?v=98',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

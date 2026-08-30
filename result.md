@@ -2900,6 +2900,47 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 
 完整问题链、交互取舍、真实页面尺寸和失败修复记录见 `exp/application-manager-power-recovery-2026-08-30.md`。
 
+## 2026-08-30 桌面原生控制中心、Desktop 0.1.22
+
+实现内容：
+
+- Tauri 主窗口删除 Web / Host / Cast iframe、路线标签与 URL 地址条，改为总览、接收与配对、桌面设置三个桌面任务区。
+- 总览直接显示本机接收、配对手机、协议、待播和最近事件；接收页集中展示二维码、配对码与兼容性；设置页提供服务守护、开机自启、托盘、全屏和诊断。
+- Remote、Host Console、Cast 只保留为用途明确的系统浏览器入口，不再与桌面主导航混在一起。
+- 新增本机限定、Tauri Origin 白名单的 `/api/desktop-shell` 轻量接口；Rust 健康检查同步切换到该接口，修复完整 Host 快照超过 750ms 时桌面壳误报启动超时。
+- 视觉统一为 `#0B0B0C`、`#1C1C1E`、`#32D583`，使用线性 SVG 图标、清晰焦点、44px 目标、窄窗折叠侧栏与减少动态效果。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check desktop/tauri-shell/ui/app.js
+npm run desktop-shell:verify
+go test -count=1 ./internal/app -run DesktopShell -v
+go test -count=1 ./...
+go vet ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cargo fmt --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml -- --check
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build:windows
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.22_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/api/desktop-shell -Headers @{Origin='http://tauri.localhost';Accept='application/json'}
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 静态契约 | 13 / 13 通过；0 iframe，三任务区、外部网页工具、桌面操作、视觉令牌、44px、焦点、减少动态效果均锁定。 |
+| Go / Rust | Go 全量 5.515 秒通过，`internal/app` 3.216 秒；`go vet` 通过；Rust 0.1.22 的 1 项测试通过。 |
+| 轻量接口 | 响应 3,244 bytes，完整 Host 为 20,855 bytes（6.4 倍）；5 次请求平均 32.5ms，对比 Host 176.7ms。 |
+| 响应式实页 | 1600×960 与 760×800 均无横向溢出、0 iframe、控制台 0 error / warning；窄窗侧栏 76px，复用同一内容。 |
+| Windows 安装实页 | 三页切换正常；服务 ready，11 台配对设备、真实二维码、DLNA / FCast / mpv、开机自启、PID 与诊断正确。首次发现旧 `/api/host` 健康检查因 750ms 超时误报，已切换轻量接口并重新构建安装。 |
+| NSIS | 0.1.22；8,384,302 bytes；SHA-256 `8DCCC61C1066BA5A3E27F58AB324761F3CF5E93645C515DBCF64CBBE04AF51CC`；构建 27.624 秒，静默安装 4.124 秒、exit 0。 |
+| 已安装桌面壳 / 服务 | 壳 23,691,776 bytes，SHA-256 `E036B0D1565BEDB570B38A3D5848CD364256AE701B919512331C2C476FD684EA`，PID 35112；服务 14,681,600 bytes，SHA-256 `75D7B8EFBCF632D56FFCFF0802FB3BBBC4ABB99FB0867FFB20482A7DFFABE834`，PID 270784；4545 / 46899 正常。 |
+
+完整信息架构、接口安全、失败修复和视觉指标见 `exp/desktop-native-control-center-2026-08-30.md`。
+
 ## 2026-08-30 手机播放图标控制条、static v95
 
 实现内容：
@@ -2929,3 +2970,188 @@ git diff --check -- ui/static scripts/verify-mobile.mjs
 | 版本缓存 | Remote、Desktop、Host、Cast 资源统一引用 static v95，Service Worker 为 `caatv-shell-v95`。 |
 
 完整设计取舍、真实页面测量和并行工作区边界见 `exp/mobile-playback-controls-v95-2026-08-30.md`。
+
+## 2026-08-30 播放控制内切换应用扬声器（static v96）
+
+实现内容：
+
+- 根因确认：Remote 原先只在活动输出设备大于 1 时渲染整个“应用声音”区；系统只识别一个扬声器时，用户在「更多」里看不到入口，也没有任何原因说明。
+- 改为始终在「更多」首项显示“应用声音”。只有一个输出时显示当前设备名称、“需要至少 2 个”以及连接第二个扬声器后的操作说明；没有设备、检测失败、双设备但暂无活动应用也分别显示可恢复的空状态。
+- 两个及以上输出设备时继续显示原逐应用选择器，Chrome、PlayBridge、Steam 等应用仍按进程切换声音去向，不改变底层路由语义。
+- Remote、Desktop 与 Host 的系统媒体完整控制卡新增就近“声音去向”控件。它将 GSMTC 媒体来源的 `audioProcess` 与 Core Audio 应用会话匹配，直接复用已验证的按进程输出路由接口。
+- 媒体暂停且尚未建立音频会话时显示“开始播放后检测应用输出”；仅有一个输出设备时显示“连接第二个扬声器后可切换”，控件保留但禁用，避免功能再次消失。
+- Service Worker 与 Remote、Desktop、Host、Cast 的资源引用升级到 static v96，避免已安装手机继续命中修改前的 v95 缓存。
+- `ui-ux-pro-max` 的功能可发现性、引导型空状态、移动优先、无布局跳动规则用于本轮；保留现有黑色与绿色设计系统。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui/static/assets/remote-v2.js
+node scripts/verify-mobile.mjs
+go test -count=1 -p 1 ./...
+go run ./cmd/caatv-server -addr 127.0.0.1:4552 -assets-dir ui -data-dir .tmp/audio-entry-qa -name "CAATV Audio Entry QA"
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| JavaScript / 前端契约 | 通过；43 组契约，Remote JS 174 项、Remote CSS 58 项、Desktop JS 132 项、Host JS 83 项，三份主 JavaScript、helper 与交互行为全部通过 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.284s、`internal/app` 3.042s、`internal/control` 0.215s、`internal/store` 0.242s |
+| 375×812 Remote | 通过；「更多」首项显示“应用声音 / 1 个输出设备 · 需要至少 2 个”，并显示当前 DQ27F165L 及连接第二个扬声器提示；文档 360 / 360，无横向溢出 |
+| 812×375 Remote | 通过；入口与完整说明保持可见，文档 797 / 797，无横向溢出 |
+| 播放控制内控件 | 通过；PlayBridge 完整控制卡直接显示“声音去向 / 连接第二个扬声器后可切换”，375×812 为 294.4×62px、812×375 为 610.4×62px；当前单设备状态正确禁用，`aria-label` 为“PlayBridge 声音去向” |
+| 浏览器日志 | 通过；实页检查无 warning / error |
+| 双设备行为 | 原逻辑保持；设备数大于 1 且应用正在发声时，在同一位置原地显示逐应用“声音去向”选择器 |
+
+交互语义、响应式测量与按应用生效边界见 `exp/app-audio-routing-in-playback-control-2026-08-30.md`。
+
+## 2026-08-30 动作传感器原生兼容桥（static v97 / Mobile 0.2.1）
+
+根因与修复：
+
+- 标准 `DeviceMotionEvent` / 权限请求在部分浏览器只允许 HTTPS 安全上下文；CAATV 手机页通常从局域网 IP 的 HTTP 地址打开，旧代码又只检查接口对象是否存在，因此把安全上下文、站点权限和无事件数据统一误报为“手机不支持动作传感器”。
+- Remote 现在区分原生 bridge、标准 Web API、安全上下文和实际数据四层状态。开启后 1.8 秒仍收不到有效三轴数据会自动关闭并给出可行动原因，不再显示已经开启却没有反应。
+- Android 0.2.1 使用 `SensorManager + TYPE_ACCELEROMETER` 以约 30 Hz 采样，经受信任同源 WebView 的 `CAATVNativeMotion` 回调传入共享页面；切换电脑、返回发现页、App 暂停或关闭开关时注销 listener。
+- iOS 0.2.1 使用单个 `CMMotionManager`，按 30 Hz 读取加速度计并统一换算为 m/s²；只接受主 frame 且与已连接电脑同源的 bridge 请求，停止页面时终止更新，并声明 `NSMotionUsageDescription`。
+- 普通浏览器仍保留标准 `devicemotion` 与 iOS 用户点击触发的 `requestPermission()` 路径；局域网 HTTP 被限制时明确建议使用 CAATV App。Service Worker 与四端资源缓存统一升级为 static v97。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+go test -count=1 -p 1 ./...
+
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot'
+$env:ANDROID_HOME='C:\Users\Zeiion\AppData\Local\Android\Sdk'
+$gradle=(Get-ChildItem -LiteralPath 'C:\Users\Zeiion\.gradle\wrapper\dists' -Recurse -Filter gradle.bat | Select-Object -First 1 -ExpandProperty FullName)
+Set-Location mobile\android
+& $gradle :app:clean :app:assembleDebug --offline --console=plain
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 前端 / 原生契约 | 通过；45 组，Remote JS 183 项，Android manifest 9 项、Gradle 2 项、MainActivity 15 项，iOS project 7 项、ReceiverWebView 10 项；1.617s |
+| JavaScript | `remote-v2.js` 语法通过；原生 bridge、HTTP 诊断、1.8 秒实际数据探测均进入契约 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.268s、`internal/app` 3.300s、`internal/control` 0.252s、`internal/store` 0.233s；命令总耗时 7.201s |
+| Android clean build | 通过；最终 clean build 34 个 task 全量执行，3.107s；只有项目原有 deprecated API 警告，动作传感器代码无编译错误 |
+| Android APK | `mobile/android/app/build/outputs/apk/debug/app-debug.apk`；857,706 bytes；versionCode 3 / versionName 0.2.1 / minSdk 26 / targetSdk 35；加速度计为非必需硬件 |
+| APK SHA-256 | `BC6C64D4A395240BA3CE73B9FF4348DCEFD77499B64D2DA656221EBCD63DCD8E` |
+| 真机状态 | `adb devices -l` 当前无连接设备，未伪造左右摇晃结果；iOS 源码与静态契约已完成，真实构建需 macOS / Xcode |
+
+实现边界、数据流、安全约束和真机验收步骤见 `exp/motion-sensor-native-bridge-2026-08-30.md`。
+
+二次现场复查：
+
+- 用户首次重试仍失败后，直接请求运行中的 `http://127.0.0.1:4545/remote`，确认已安装 Desktop 实际仍返回 `remote-v2.js?v=95`；对应脚本 `HAS_NATIVE_MOTION=False`。这证明问题是桌面运行包未部署新网页，不是传感器桥实现或手机硬件判定。
+- 重新执行 `CAATV_FORCE_SIDECAR_REBUILD=1` 的 Tauri NSIS build，静默覆盖安装并启动 Desktop 0.1.22。运行态再次请求得到 `remote-v2.js?v=97`、`HAS_NATIVE_MOTION=True`、`HAS_HTTP_DIAGNOSTIC=True`。
+- 已安装 shell file/product version 均为 0.1.22；稳定 sidecar SHA-256 为 `06B81B512C136C955823FBC5868701AAD6BF73D67E7EA4E514355E7F9F08622B`。安装包 SHA-256 为 `37C89717E38D109EFD527D62F3210F35DB32F2EB0F346E6CCEA8FF8C14ABAAD3`，安装退出码 0。
+
+## 2026-08-30 圆表模式默认关闭与生效反馈（static v97）
+
+实现内容：
+
+- 修复 `localStorage` 无记录时被 `!== "off"` 错判为开启的问题；现在只有 `caatv.v2.watchEnabled === "on"` 才启用圆表基础遥控，首次打开默认保留完整 Remote。
+- 保留用户已经明确保存的开启 / 关闭选择；普通手机设置项显示“仅在 451×500 以下的小屏生效”，圆表断点内状态显示“使用中”。
+- 切换反馈按当前视口区分：圆表小屏确认已切到基础遥控，普通手机说明会在小屏设备生效；关闭时统一确认恢复完整界面。
+- 监听视口跨越圆表断点并重新渲染设置说明与紧凑播放条；静态资源与 Service Worker 并入 v97 缓存。
+- 本轮依据 `ui-ux-pro-max` 的成功反馈、状态清晰和移动端无横向滚动规则，补齐此前“按钮变化但当前设备无视觉变化”的解释缺口。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+node --check ui/static/assets/remote-v2.js
+node scripts/verify-mobile.mjs
+go test -count=1 -p 1 ./...
+go vet ./...
+go run ./cmd/caatv-server -addr 127.0.0.1:4553 -assets-dir ui -data-dir .tmp/watch-default-off-v97 -name "CAATV Watch Default QA"
+git diff --check -- TODO.md result.md exp design-system/caatv-mobile/pages/mobile-app.md scripts/verify-mobile.mjs ui/static/index.html ui/static/desktop.html ui/static/host.html ui/static/cast.html ui/static/sw.js ui/static/assets/remote-v2.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 缺省行为 | 新 origin、320×320 首次打开：`watch-mode-disabled` 生效，圆表区域隐藏，完整 Remote 保留；未读取或修改浏览器存储来伪造结果。 |
+| 普通手机 | 375×812 下开关默认“已关闭”，说明“仅在 451×500 以下的小屏生效”；开启后 toast 为“圆表模式已开启，将在小屏设备生效”，圆表区域仍不误显示，文档宽度 360 / 360。812×375 横屏仍显示完整 Remote 与主导航，文档 812 / 812；均无横向溢出。 |
+| 320×320 圆表 | 开启后立即只显示鼠标 / 控制器 / 其他基础遥控；文档 320×320，无横向或纵向溢出，刷新后保持开启。 |
+| 关闭闭环 | 圆表“其他 → 返回完整界面”立即恢复完整 Remote，toast 为“圆表模式已关闭”；刷新后仍关闭。 |
+| 前端契约 | 45 组通过；Remote JS 183 项，并新增“缺失偏好默认关闭”反向回归检查；耗时 1.656 秒。 |
+| Go / vet | `go test -count=1 -p 1 ./...` 全量通过，墙钟 7.780 秒；`go vet ./...` 通过，1.150 秒。 |
+| 浏览器日志 / 缓存 | 两种尺寸均 0 warning / error；Remote、Desktop、Host、Cast 与 Service Worker 统一引用 static v97。 |
+
+完整根因、状态矩阵和实页测量见 `exp/round-watch-default-off-v97-2026-08-30.md`。
+
+## 2026-08-30 Android 构建环境与 Debug APK
+
+已在 Windows 11 安装并持久配置 Microsoft OpenJDK 17.0.20.1、Android SDK Platform 35 revision 2、Build Tools 34.0.0、Platform Tools / ADB 37.0.1 和 Gradle 8.9。仓库补齐 Gradle Wrapper，并锁定官方发行包 SHA-256；Android Studio 与模拟器不是本轮命令行构建和 USB 真机调试的必要条件，因此未安装。
+
+Lint 首次与另一 Gradle 进程并行运行时缺失临时模型；单进程强制重建后定位到真实问题：Android 14+ `Notification.MediaStyle.setRemotePlaybackInfo` 需要普通 App 无法取得的签名级 `MEDIA_CONTENT_CONTROL` 权限。现在仅在系统确实授予权限时调用，并捕获权限变化；普通手机继续使用标准 MediaStyle，通知栏、锁屏和耳机播放动作不受影响。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run mobile:verify
+
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot'
+$env:ANDROID_HOME='C:\Users\Zeiion\AppData\Local\Android\Sdk'
+$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+cd mobile\android
+.\gradlew.bat :app:lintDebug --no-daemon
+.\gradlew.bat :app:assembleDebug --no-daemon
+adb devices -l
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 工具链 | JDK 17.0.20.1；SDK API 35；Build Tools 34.0.0；ADB 1.0.41 / Platform Tools 37.0.1；Gradle / Wrapper 8.9 |
+| 官方校验 | Google Command-line Tools SHA-256 `90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a`；Gradle 发行包 `d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab`；Wrapper JAR `498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17` |
+| Android Lint | 通过；26 个任务；修复 1 个特权权限错误，剩余为非阻断弃用 / 国际化 / 明文局域网提示 |
+| Android Build | `:app:assembleDebug` 通过；33 个任务，最终增量构建 6 秒 |
+| 移动契约 | 通过；45 组检查 |
+| APK | `mobile/android/app/build/outputs/apk/debug/app-debug.apk`；857,706 bytes；versionCode 3 / versionName 0.2.1 / minSdk 26 / targetSdk 35 |
+| APK SHA-256 | `bc6c64d4a395240ba3ce73b9ff4348dcefd77499b64d2da656221ebcd63dcd8e` |
+| APK 签名 | `apksigner verify` 通过；Android Debug RSA 2048，APK Signature Scheme v2 |
+| 真机状态 | ADB 服务正常，当前没有已连接设备；未伪造安装、自动发现、通知控制或传感器真机结果 |
+
+完整实现结构、环境路径、安装命令和已知非阻断警告见 `exp/android-build-environment-2026-08-30.md`。
+
+## 2026-08-30 Web 内下载 Android App（static v98 / Desktop 0.1.23）
+
+已把通过构建与 APK v2 签名校验的 Android 0.2.1 Debug 包纳入 Web / sidecar。未配对 Web 可在连接卡片下载，已配对 Web 可在“更多 → 连接与偏好”下载；Android / iOS 原生壳自动隐藏重复入口。固定端点为 `/downloads/caatv-android.apk`。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+.\scripts\stage-mobile-download.ps1
+node --check ui/static/assets/remote-v2.js
+node scripts/verify-mobile.mjs
+go test -count=1 -p 1 ./...
+go vet ./...
+
+cd desktop\tauri-shell
+$env:CAATV_FORCE_SIDECAR_REBUILD='1'
+npm run tauri:build
+
+$base='http://127.0.0.1:4545'
+Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$base/downloads/caatv-android.apk"
+Invoke-WebRequest -UseBasicParsing -Uri "$base/downloads/caatv-android.apk" -OutFile ..\..\.tmp\installed-download-v98.apk
+Get-FileHash ..\..\.tmp\installed-download-v98.apk -Algorithm SHA256
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 嵌入 APK | 857,706 bytes；SHA-256 `BC6C64D4A395240BA3CE73B9FF4348DCEFD77499B64D2DA656221EBCD63DCD8E` |
+| 端点 | GET / HEAD 单测通过；安装版 HEAD 200，APK MIME、attachment 文件名和 857,706 长度全部正确 |
+| Web / 契约 | 47 组通过，1.663s；Remote JS 186 项；竖屏 375×812、横屏 812×375 与已配对设置页无横向溢出 |
+| 触控 / 可访问性 | 未配对按钮高 48px，已配对设置行高 58px；明确可访问名、可见文字和装饰性 SVG |
+| Go / vet | 全量 Go 测试通过，8.249s；`go vet ./...` 通过，1.377s |
+| Desktop | 0.1.23 NSIS build 通过，57.308s；安装包 9,234,736 bytes，SHA-256 `678975CADE0A58184AEE86DFA6DBD6B1735EF45E03F66A2DE935E8C69AE386E6` |
+| 安装版 | 已静默覆盖安装并启动；`:4545/remote` 引用 static v98；实际 GET 下载后字节数和 SHA-256 与嵌入 APK 完全一致 |
+| 局域网 | 当前 WLAN `192.168.1.9`；通过该地址请求 `/remote` 和 APK 直链均为 200，证明不仅 loopback 可访问 |
+
+首次部署后的测试脚本误用了不存在的 `/health` 路由，导致假性“sidecar did not become ready”；当时进程和 4545 / 46899 监听都正常。改用 `/remote` 与下载端点后完整通过，该失败不是产品故障。
+
+完整实现、命令、实页尺寸和边界见 `exp/web-android-download-2026-08-30.md`。

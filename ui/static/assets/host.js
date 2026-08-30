@@ -1487,7 +1487,71 @@ function createHostMediaSessionItem(session, sessions = [], group = {}) {
   if (session.volumeAvailable) {
     item.appendChild(createHostMediaSessionVolume(session));
   }
+  item.appendChild(createHostMediaSessionAudioRoute(session));
   return item;
+}
+
+function hostMediaSessionAudioApplication(session = {}) {
+  const processNames = String(session.audioProcess || "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase().replace(/\.exe$/, ""))
+    .filter(Boolean);
+  if (!processNames.length) return null;
+  return (lastHostInfo?.audioRouting?.applications || []).find((application) => {
+    const processName = String(application.processName || "").trim().toLowerCase().replace(/\.exe$/, "");
+    return processNames.includes(processName);
+  }) || null;
+}
+
+function createHostMediaSessionAudioRoute(session = {}) {
+  const devices = lastHostInfo?.audioRouting?.devices || [];
+  const application = hostMediaSessionAudioApplication(session);
+  const enabled = devices.length > 1 && Boolean(application?.processId);
+  const control = document.createElement("label");
+  control.className = "host-audio-route-control";
+  control.dataset.hostMediaAudioRoute = "";
+  const title = document.createElement("span");
+  title.textContent = "声音去向（按应用）";
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", `${hostMediaSessionAppLabel(session.appId)} 声音去向`);
+  if (application) {
+    const defaultOption = document.createElement("option");
+    defaultOption.value = "";
+    defaultOption.textContent = "跟随系统默认";
+    select.appendChild(defaultOption);
+    devices.forEach((device) => {
+      const option = document.createElement("option");
+      option.value = device.id;
+      option.textContent = `${device.name || "音频输出"}${device.default ? "（默认）" : ""}`;
+      select.appendChild(option);
+    });
+    select.value = application.routeDeviceId || "";
+  } else {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = devices.length < 2 ? "需要至少两个输出设备" : "等待应用开始播放";
+    select.appendChild(option);
+  }
+  select.disabled = !enabled;
+  select.addEventListener("change", async () => {
+    const previous = application.routeDeviceId || "";
+    select.disabled = true;
+    try {
+      await hostRequest("/api/host/action", {
+        method: "POST",
+        body: { type: "audio_route", targetId: String(application.processId), text: select.value },
+      });
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await refreshHostInfo({ force: true });
+    } catch (error) {
+      hostUI.mediaSessionStatus.textContent = error.message;
+      select.value = previous;
+    } finally {
+      select.disabled = false;
+    }
+  });
+  control.append(title, select);
+  return control;
 }
 
 function createHostMediaSessionTimeline(session) {

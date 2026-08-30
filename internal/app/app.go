@@ -43,6 +43,11 @@ type Options struct {
 
 const authCookieName = "caatv_token"
 
+const (
+	androidAppDownloadPath = "downloads/CAATV-Mobile-0.2.1-debug.apk"
+	androidAppFilename     = "CAATV-Mobile-0.2.1-debug.apk"
+)
+
 type App struct {
 	deviceName string
 	store      *store.Store
@@ -331,6 +336,49 @@ type hostResponse struct {
 	AutomaticActions    []AutomaticAction                `json:"automaticActions,omitempty"`
 	CastCompatibility   CastCompatibilityInfo            `json:"castCompatibility"`
 	Discovery           DiscoveryInfo                    `json:"discovery"`
+}
+
+// desktopShellResponse is intentionally smaller than hostResponse. The Tauri
+// window only needs enough information to explain the local receiver and
+// desktop lifecycle; detailed computer controls remain in the Host tool.
+type desktopShellResponse struct {
+	DeviceName       string                      `json:"deviceName"`
+	Platform         string                      `json:"platform"`
+	PairCode         string                      `json:"pairCode"`
+	PairURL          string                      `json:"pairURL"`
+	PrimaryURL       string                      `json:"primaryURL"`
+	URLs             []string                    `json:"urls"`
+	ActiveController string                      `json:"activeController,omitempty"`
+	PairedDevices    []store.PairedDevice        `json:"pairedDevices"`
+	Cast             CastStatus                  `json:"cast"`
+	CastQueue        desktopShellQueueStatus     `json:"castQueue"`
+	Receiver         desktopShellReceiverStatus  `json:"receiver"`
+	Discovery        desktopShellDiscoveryStatus `json:"discovery"`
+	Events           []Event                     `json:"events"`
+}
+
+type desktopShellQueueStatus struct {
+	Count     int    `json:"count"`
+	Max       int    `json:"max"`
+	Persisted bool   `json:"persisted"`
+	ModeLabel string `json:"modeLabel"`
+}
+
+type desktopShellReceiverStatus struct {
+	DLNAAvailable  bool      `json:"dlnaAvailable"`
+	DIALAvailable  bool      `json:"dialAvailable"`
+	Status         string    `json:"status"`
+	FCastAvailable bool      `json:"fcastAvailable"`
+	FCastStatus    string    `json:"fcastStatus"`
+	FCastPort      int       `json:"fcastPort"`
+	FCastClients   int       `json:"fcastClients"`
+	MPV            MPVStatus `json:"mpv"`
+}
+
+type desktopShellDiscoveryStatus struct {
+	Available bool   `json:"available"`
+	Status    string `json:"status"`
+	Count     int    `json:"count"`
 }
 
 type CastCompatibilityInfo struct {
@@ -690,6 +738,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/logs", a.handleLogs)
 	mux.HandleFunc("/api/diagnostics", a.handleDiagnostics)
 	mux.HandleFunc("/api/config/backup", a.handleConfigBackup)
+	mux.HandleFunc("/api/desktop-shell", a.handleDesktopShell)
 	mux.HandleFunc("/api/host", a.handleHostInfo)
 	mux.HandleFunc("/api/host/action", a.handleHostAction)
 	mux.HandleFunc("/api/mobile/media", a.handleMobileMedia)
@@ -757,6 +806,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/host", a.handleHostPage)
 	mux.HandleFunc("/manifest.webmanifest", a.handleStaticFile("manifest.webmanifest", "application/manifest+json"))
 	mux.HandleFunc("/sw.js", a.handleStaticFile("sw.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("/downloads/caatv-android.apk", a.handleAndroidAppDownload)
 	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(mustSub(a.staticFS, "assets")))))
 	mux.HandleFunc("/", a.handleRemotePage)
 
@@ -910,6 +960,28 @@ func (a *App) handleStaticFile(name, contentType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		a.serveStatic(w, name, contentType)
 	}
+}
+
+func (a *App) handleAndroidAppDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := fs.ReadFile(a.staticFS, androidAppDownloadPath)
+	if err != nil {
+		a.logger.Printf("android app download missing: %v", err)
+		http.Error(w, "Android app package is not available", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, androidAppFilename))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "no-cache")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 func (a *App) serveStatic(w http.ResponseWriter, name, contentType string) {
@@ -1080,6 +1152,70 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		Discovery:           a.currentDiscovery(),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *App) handleDesktopShell(w http.ResponseWriter, r *http.Request) {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin == "http://tauri.localhost" || origin == "tauri://localhost" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+	}
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Methods", http.MethodGet)
+		w.Header().Set("Access-Control-Allow-Headers", "Accept")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isHostLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	_, activeController := a.activeController()
+	queue := a.currentCastQueue()
+	compatibility := a.currentCastCompatibility()
+	discovery := a.currentDiscovery()
+	events := a.listEvents()
+	if len(events) > 6 {
+		events = events[:6]
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, desktopShellResponse{
+		DeviceName:       a.deviceName,
+		Platform:         runtime.GOOS,
+		PairCode:         a.pairCodeValue(),
+		PairURL:          a.pairURL(),
+		PrimaryURL:       a.primaryURL,
+		URLs:             a.ListenURLs(),
+		ActiveController: activeController,
+		PairedDevices:    a.pairedDevicesSnapshot(),
+		Cast:             a.currentCastStatus(),
+		CastQueue: desktopShellQueueStatus{
+			Count:     len(queue.Items),
+			Max:       queue.Max,
+			Persisted: queue.Persisted,
+			ModeLabel: queue.PlaybackModeLabel,
+		},
+		Receiver: desktopShellReceiverStatus{
+			DLNAAvailable:  compatibility.SSDPAvailable,
+			DIALAvailable:  compatibility.DIALAvailable,
+			Status:         compatibility.Status,
+			FCastAvailable: compatibility.FCastAvailable,
+			FCastStatus:    compatibility.FCastStatus,
+			FCastPort:      compatibility.FCastPort,
+			FCastClients:   compatibility.FCastClients,
+			MPV:            compatibility.MPV,
+		},
+		Discovery: desktopShellDiscoveryStatus{
+			Available: discovery.Available,
+			Status:    discovery.Status,
+			Count:     len(discovery.Devices),
+		},
+		Events: events,
+	})
 }
 
 func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {

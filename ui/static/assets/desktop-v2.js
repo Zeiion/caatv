@@ -462,6 +462,31 @@
     return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${desktopAudioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
   }
 
+  function desktopMediaSessionAudioApplication(session = {}) {
+    const processNames = String(session.audioProcess || "")
+      .split(",")
+      .map((value) => value.trim().toLowerCase().replace(/\.exe$/, ""))
+      .filter(Boolean);
+    if (!processNames.length) return null;
+    return (state.data?.audioRouting?.applications || []).find((application) => {
+      const processName = String(application.processName || "").trim().toLowerCase().replace(/\.exe$/, "");
+      return processNames.includes(processName);
+    }) || null;
+  }
+
+  function desktopMediaSessionAudioRouteHTML(session = {}) {
+    const devices = desktopAudioDevices();
+    const application = desktopMediaSessionAudioApplication(session);
+    const enabled = devices.length > 1 && Boolean(application?.processId);
+    const status = devices.length < 2
+      ? "连接第二个扬声器后可切换"
+      : (application ? `当前从 ${application.deviceName || "系统默认"} 播放 · 按应用生效` : "开始播放后检测应用输出");
+    const options = application
+      ? desktopAudioOptionsHTML(application.routeDeviceId || "")
+      : `<option value="">${escapeHTML(devices.length < 2 ? "需要至少两个输出设备" : "等待应用开始播放")}</option>`;
+    return `<label class="desktop-source-output"><span><strong>声音去向</strong><small>${escapeHTML(status)}</small></span><select aria-label="${escapeHTML(mediaSessionLabel(session))} 声音去向" data-desktop-audio-route data-process-id="${Number(application?.processId) || 0}" data-current-device-id="${escapeHTML(application?.routeDeviceId || "")}" ${enabled ? "" : "disabled"}>${options}</select></label>`;
+  }
+
   function desktopSourceVolumeHTML(kind, targetId, volume, muted, label = "内容音量") {
     const value = volumePercent(volume);
     const target = escapeHTML(targetId || "");
@@ -806,7 +831,7 @@
       const duration = Math.max(0, Number(session.durationSeconds) || 0);
       const seekable = Boolean(session.canSeek) && duration > 0;
       const seekActions = `<button data-desktop-action-type="media_session" data-desktop-action="set_position" data-desktop-target-id="${escapeHTML(session.id)}" data-desktop-value="${Math.max(0, position - 30)}" ${seekable ? "" : "disabled"}>快退 30s</button><button data-desktop-action-type="media_session" data-desktop-action="seek_back" data-desktop-target-id="${escapeHTML(session.id)}" ${desktopHoldSeekAttributes("media_session", -1, position, duration, session.id)} ${seekable ? "" : "disabled"}>快退 10s</button><button data-desktop-action-type="media_session" data-desktop-action="seek_forward" data-desktop-target-id="${escapeHTML(session.id)}" ${desktopHoldSeekAttributes("media_session", 1, position, duration, session.id)} ${seekable ? "" : "disabled"}>快进 10s</button><button data-desktop-action-type="media_session" data-desktop-action="set_position" data-desktop-target-id="${escapeHTML(session.id)}" data-desktop-value="${Math.min(duration, position + 30)}" ${seekable ? "" : "disabled"}>快进 30s</button>`;
-      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button>${seekActions}<button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button><button data-desktop-action-type="media_group" data-desktop-action="duck_others" data-desktop-target-id="${escapeHTML(session.id)}" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></span>${timeline}${volume}</article>`;
+      return `<article class="desktop-session-row ${session.active ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(mediaSessionLabel(session).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(session.title || "系统媒体")}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="media_session" data-desktop-action="previous" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canPrevious ? "" : "disabled"}>上一项</button>${seekActions}<button class="primary-video-action" data-desktop-action-type="media_session" data-desktop-action="play_pause" data-desktop-target-id="${escapeHTML(session.id)}" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="media_session" data-desktop-action="next" data-desktop-target-id="${escapeHTML(session.id)}" ${session.canNext ? "" : "disabled"}>下一项</button><button data-desktop-action-type="media_group" data-desktop-action="focus_session" data-desktop-target-id="${escapeHTML(session.id)}" ${focusUseful ? "" : "disabled"}>只播此项</button><button data-desktop-action-type="media_group" data-desktop-action="duck_others" data-desktop-target-id="${escapeHTML(session.id)}" aria-pressed="${audioFocused ? "true" : "false"}" ${duckUseful ? "" : "disabled"}>${duckLabel}</button></span>${timeline}${volume}${desktopMediaSessionAudioRouteHTML(session)}</article>`;
     }).join("")}</div></section>`;
   }
 
