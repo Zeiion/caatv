@@ -579,3 +579,12 @@ function readableError(error) {
 function delay(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
+
+if (globalThis.__CAATV_DESKTOP_TEST__) {
+  globalThis.__castDesktopTest = {
+    castPresentationTargetFromStatus,
+    castPresentationKey,
+    castRouteQuery,
+    castContentReadyMessageMatchesTarget,
+  };
+}

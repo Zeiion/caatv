@@ -273,7 +273,7 @@ func buildDiagnosticChecks(resp DiagnosticsResponse) []DiagnosticCheck {
 			Label:  "投屏会话",
 			Status: castSessionDiagnosticStatus(resp.Cast),
 			Value:  castDiagnosticValue(resp.Cast),
-			Detail: fmt.Sprintf("待播 %d 条，收藏 / 最近由手机端维护", len(resp.CastQueue.Items)),
+			Detail: castSessionDiagnosticDetail(resp.Cast, len(resp.CastQueue.Items), resp.GeneratedAt),
 		},
 		DiagnosticCheck{
 			Label:  "DLNA / DIAL",
@@ -438,6 +438,11 @@ func formatDiagnosticsReport(resp DiagnosticsResponse) string {
 	writeReportLine(&builder, "")
 	writeReportLine(&builder, "Cast:")
 	writeReportLine(&builder, "- Status: %s", castDiagnosticValue(resp.Cast))
+	writeReportLine(&builder, "- Receiver: kind=%s, heartbeat=%s", blankDash(resp.Cast.ReceiverKind), castReceiverHeartbeatAge(resp.Cast, resp.GeneratedAt))
+	writeReportLine(&builder, "- Presentation: status=%s, generation=%d, updated=%s", blankDash(resp.Cast.PresentationStatus), resp.Cast.PresentationSeq, diagnosticTime(resp.Cast.PresentationUpdatedAt))
+	writeReportLine(&builder, "- Presentation Error: %s", blankDash(resp.Cast.PresentationError))
+	writeReportLine(&builder, "- Cleanup Pending: %t", resp.Cast.CleanupPending)
+	writeReportLine(&builder, "- Error: %s", blankDash(resp.Cast.Error))
 	writeReportLine(&builder, "- Queue: %d item(s)", len(resp.CastQueue.Items))
 	writeReportLine(&builder, "- Receiver Display: %s", blankDash(resp.Cast.ReceiverDisplayName))
 	writeReportLine(&builder, "- Compatibility: %s", castCompatibilityDiagnosticDetail(resp.CastCompatibility))
@@ -859,10 +864,50 @@ func castDiagnosticValue(cast CastStatus) string {
 }
 
 func castSessionDiagnosticStatus(cast CastStatus) string {
-	if cast.Active && strings.EqualFold(cast.Status, "error") {
+	if strings.EqualFold(cast.Status, "error") || strings.EqualFold(cast.PresentationStatus, "error") || cast.CleanupPending || cast.PresentationError != "" {
 		return "warn"
 	}
 	return "ok"
+}
+
+func castSessionDiagnosticDetail(cast CastStatus, queueItems int, now time.Time) string {
+	parts := []string{
+		fmt.Sprintf("待播 %d 条", queueItems),
+		"接收端 " + blankDash(cast.ReceiverKind),
+		"心跳 " + castReceiverHeartbeatAge(cast, now),
+		fmt.Sprintf("呈现 %s#%d", blankDash(cast.PresentationStatus), cast.PresentationSeq),
+	}
+	if cast.ReceiverDisplayID != "" || cast.ReceiverDisplayName != "" {
+		parts = append(parts, "目标 "+blankDash(firstNonEmpty(cast.ReceiverDisplayName, cast.ReceiverDisplayID)))
+	}
+	if cast.Error != "" {
+		parts = append(parts, "错误 "+cast.Error)
+	}
+	if cast.PresentationError != "" && cast.PresentationError != cast.Error {
+		parts = append(parts, "呈现错误 "+cast.PresentationError)
+	}
+	if cast.CleanupPending {
+		parts = append(parts, "窗口清理待重试")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func castReceiverHeartbeatAge(cast CastStatus, now time.Time) string {
+	if cast.ReceiverUpdatedAt.IsZero() {
+		return "无"
+	}
+	age := now.Sub(cast.ReceiverUpdatedAt)
+	if age < 0 {
+		age = 0
+	}
+	return fmt.Sprintf("%s 前", age.Round(time.Second))
+}
+
+func diagnosticTime(value time.Time) string {
+	if value.IsZero() {
+		return "-"
+	}
+	return value.Format(time.RFC3339)
 }
 
 func castCompatibilityDiagnosticDetail(info CastCompatibilityInfo) string {

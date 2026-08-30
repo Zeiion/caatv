@@ -58,6 +58,7 @@
   }
 
   body.command-drawer-open,
+  body.command-search-open,
   body.mobile-tab-sheet-open {
     @apply overflow-hidden;
   }
@@ -249,7 +250,7 @@
   }
 
   .remote-screen {
-    @apply gap-2 pb-[86px] animate-rise;
+    @apply gap-2 pb-[86px];
   }
 
   .rotate-note {
@@ -522,7 +523,7 @@
   }
 
   .command-search-recent-head .smart-cycle-button {
-    @apply min-h-8 px-2.5 text-[0.76rem];
+    @apply min-h-11 px-3 text-[0.76rem];
   }
 
   .command-search-results {
@@ -590,6 +591,159 @@
 
   .command-stack .panel {
     @apply border-0 bg-transparent p-0 shadow-none backdrop-blur-none;
+  }
+
+  /* ---- Redesign: 4-tab IA shell ---- */
+  .app-content {
+    @apply block;
+  }
+
+  .app-content .command-sheet {
+    grid-template-rows: none;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .app-content .command-stack {
+    overflow: visible !important;
+  }
+
+  .topbar-actions {
+    @apply flex flex-none items-center gap-2;
+  }
+
+  .topbar-icon-button {
+    @apply grid h-11 w-11 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.05] text-[1.15rem] text-caa-text transition hover:border-caa-lineStrong active:scale-95;
+  }
+
+  .topbar-icon-button.is-active {
+    @apply border-caa-accent/40 bg-caa-accent/20;
+  }
+
+  .sub-tab-bar {
+    @apply flex gap-1.5 overflow-x-auto rounded-full border border-caa-line bg-white/[0.03] p-1.5;
+  }
+
+  .sub-tab-button {
+    @apply min-h-11 flex-none cursor-pointer rounded-full border border-transparent bg-transparent px-4 text-[0.92rem] font-bold text-caa-muted transition;
+  }
+
+  .sub-tab-button.is-active {
+    @apply border-caa-accent/30 bg-caa-accent/20 text-caa-text;
+  }
+
+  .control-panel {
+    @apply grid gap-3;
+  }
+
+  .control-mode-switch {
+    @apply grid w-full;
+  }
+
+  .control-mode-switch .mode-switch-button {
+    @apply min-h-11;
+  }
+
+  /* Enforce an intentional stacking order inside the control tab, overriding
+     the responsive order utilities (incl. order-first = -9999) the cockpit
+     layout applied to these now-shared classes. !important is required because
+     several media queries re-assign order on the same single-class selectors. */
+  .control-panel > .control-mode-switch { order: 0 !important; }
+  .control-panel > .mode-panel { order: 1 !important; }
+  .control-panel > .media-remote-panel { order: 2 !important; }
+  .control-panel > .control-scenes-disclosure { order: 3 !important; }
+  .control-panel > .simple-remote-panel { order: 4 !important; }
+  .control-panel > .control-sleep-disclosure { order: 5 !important; }
+
+  .panel-disclosure {
+    @apply overflow-hidden rounded-lg border border-caa-line bg-white/[0.025];
+  }
+
+  .panel-disclosure > summary {
+    @apply flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-caa-text;
+  }
+
+  .panel-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .panel-disclosure > summary > span:first-child {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .panel-disclosure > summary strong {
+    @apply text-[0.95rem] font-semibold;
+  }
+
+  .panel-disclosure > summary small {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.76rem] text-caa-muted;
+  }
+
+  .disclosure-action {
+    @apply flex-none text-[0.76rem] font-semibold text-caa-cool;
+  }
+
+  .panel-disclosure[open] .disclosure-action {
+    font-size: 0;
+  }
+
+  .panel-disclosure[open] .disclosure-action::after {
+    @apply text-[0.76rem];
+    content: "收起";
+  }
+
+  .control-disclosure > section {
+    @apply m-2 mt-0;
+  }
+
+  .panel-disclosure-body {
+    @apply grid gap-2 p-2 pt-0;
+  }
+
+  .cast-library-disclosure .cast-queue-card,
+  .cast-library-disclosure .cast-favorites-card,
+  .cast-library-disclosure .cast-history-card {
+    @apply mb-0;
+  }
+
+  .bottom-nav {
+    @apply fixed inset-x-0 bottom-0 z-30 mx-auto grid max-w-[760px] grid-cols-4 gap-1 border-t border-caa-lineStrong bg-[rgba(9,13,18,0.96)] px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.45rem)] backdrop-blur;
+  }
+
+  .bottom-nav-button {
+    @apply relative grid cursor-pointer place-items-center gap-1 rounded-lg border border-transparent bg-transparent py-1.5 text-[0.72rem] font-bold text-caa-muted transition active:scale-95;
+  }
+
+  .cast-nav-status {
+    @apply absolute right-0.5 top-0.5 rounded-full border border-caa-lineStrong bg-caa-strong px-1.5 py-0.5 text-[0.58rem] font-black leading-none text-caa-text;
+  }
+
+  .cast-nav-status[data-state="error"] {
+    @apply border-red-400/70 bg-red-950 text-red-100;
+  }
+
+  .cast-nav-status[data-state="offline"] {
+    @apply border-amber-300/60 bg-amber-950 text-amber-100;
+  }
+
+  .bottom-nav-button .bottom-nav-icon {
+    @apply text-[1.3rem] leading-none;
+  }
+
+  .bottom-nav-button.is-active {
+    @apply text-caa-text;
+  }
+
+  .bottom-nav-button.is-active .bottom-nav-icon {
+    @apply text-caa-accent;
+  }
+
+  .command-search-panel {
+    @apply fixed inset-0 z-40 flex flex-col gap-3 bg-[rgba(6,9,13,0.92)] p-4 pt-[calc(env(safe-area-inset-top)+1rem)] backdrop-blur;
+  }
+
+  .command-search-close {
+    @apply grid h-11 w-11 flex-none place-items-center rounded-full border border-caa-line bg-white/[0.06] text-[1.1rem] text-caa-muted;
   }
 
   .remote-cockpit {
@@ -1217,7 +1371,7 @@
   }
 
   .ok-button {
-    @apply col-start-2 row-start-2 mx-auto grid h-full w-full select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:none];
+    @apply col-start-2 row-start-2 mx-auto grid h-full w-full select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:pan-y];
   }
 
   .ok-button strong {
@@ -1277,11 +1431,17 @@
   }
 
   body.is-simple-remote .thumb-flow-panel,
+  body.is-simple-remote .control-mode-switch,
+  body.is-simple-remote .control-disclosure,
   body.is-simple-remote .mode-panel,
   body.is-simple-remote .sleep-card,
   body.is-simple-remote .media-remote-panel,
   body.is-simple-remote .smart-panel {
     @apply hidden;
+  }
+
+  body.is-simple-remote .control-panel > .simple-remote-panel {
+    order: 0 !important;
   }
 
   .media-remote-panel {
@@ -1437,6 +1597,9 @@
   body.access-large-text .primary-button,
   body.access-large-text .remote-key-button,
   body.access-large-text .tab-button,
+  body.access-large-text .bottom-nav-button,
+  body.access-large-text .sub-tab-button,
+  body.access-large-text .sub-category-button,
   body.access-large-text .mode-switch-button,
   body.access-large-text .sleep-preset-button {
     @apply min-h-[58px] text-[1rem];
@@ -1484,6 +1647,9 @@
   body.access-high-contrast .primary-button,
   body.access-high-contrast .remote-key-button,
   body.access-high-contrast .tab-button,
+  body.access-high-contrast .bottom-nav-button,
+  body.access-high-contrast .sub-tab-button,
+  body.access-high-contrast .sub-category-button,
   body.access-high-contrast .mode-switch-button,
   body.access-high-contrast .simple-remote-button {
     @apply border-caa-lineStrong bg-white/[0.08];
@@ -1492,6 +1658,9 @@
   body.access-high-contrast .action-strong,
   body.access-high-contrast .primary-button,
   body.access-high-contrast .tab-button.is-active,
+  body.access-high-contrast .bottom-nav-button.is-active,
+  body.access-high-contrast .sub-tab-button.is-active,
+  body.access-high-contrast .sub-category-button.is-active,
   body.access-high-contrast .mode-switch-button.is-active,
   body.access-high-contrast .simple-remote-primary {
     @apply border-caa-accent/70 bg-caa-accent/25;
@@ -2140,6 +2309,18 @@
     @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
   }
 
+  .file-transfer-head {
+    @apply items-center;
+  }
+
+  .file-status-pill {
+    @apply inline-flex min-h-8 shrink-0 items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-muted;
+  }
+
+  .file-status-pill.has-selection {
+    @apply border-caa-cool/40 bg-caa-cool/10 text-caa-text;
+  }
+
   .launcher-recent-card,
   .launcher-editor-card,
   .launcher-manage-card {
@@ -2218,6 +2399,10 @@
 
   .file-filter-row {
     @apply grid grid-cols-[minmax(0,1fr)_118px_minmax(132px,0.62fr)_118px] items-end gap-3;
+  }
+
+  .file-library-tools {
+    @apply grid gap-3;
   }
 
   .file-filter-folder select,
@@ -2407,28 +2592,157 @@
   }
 
   .file-upload-row {
-    @apply grid grid-cols-[minmax(0,1fr)_132px] items-center gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
+    @apply grid grid-cols-1 gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3.5;
   }
 
-  .file-upload-actions {
-    @apply grid grid-cols-1 gap-2;
+  .file-upload-intro {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .file-upload-intro .section-label {
+    @apply mb-0;
+  }
+
+  .file-upload-intro strong {
+    @apply text-base text-caa-text;
+  }
+
+  .file-upload-intro > span:last-child {
+    @apply text-sm leading-snug text-caa-muted;
+  }
+
+  .file-upload-actions,
+  .file-upload-commit-actions {
+    @apply grid grid-cols-2 gap-2;
   }
 
   .file-upload-actions .action-button,
-  .file-upload-actions .primary-button {
-    @apply min-h-11 px-3 py-2 text-center;
+  .file-upload-commit-actions .action-button,
+  .file-upload-commit-actions .primary-button,
+  .file-picker-control {
+    @apply min-h-12 px-3 py-2 text-center;
   }
 
-  .file-upload-row input[type="file"] {
-    @apply min-w-0 text-sm text-caa-muted;
+  .file-picker-control {
+    @apply relative grid cursor-pointer select-none place-items-center overflow-hidden rounded-lg border border-caa-cool/35 bg-caa-cool/10 font-semibold text-caa-text transition hover:border-caa-cool/55 hover:bg-caa-cool/15;
+  }
+
+  .file-picker-control:focus-within {
+    @apply outline outline-2 outline-offset-2 outline-caa-cool;
+  }
+
+  .file-picker-control input[type="file"] {
+    @apply absolute inset-0 h-full w-full cursor-pointer opacity-0;
   }
 
   .file-selection-summary {
-    @apply col-span-2 rounded-md border border-caa-line bg-black/10 px-3 py-2 text-sm text-caa-muted;
+    @apply rounded-md border border-caa-cool/25 bg-caa-cool/10 px-3 py-2 text-sm text-caa-text;
   }
 
   .file-selection-summary.is-error {
     @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
+  }
+
+  .file-management-disclosure {
+    @apply overflow-hidden rounded-lg border border-caa-line bg-white/[0.025];
+  }
+
+  .file-management-summary {
+    @apply flex min-h-14 cursor-pointer list-none items-center gap-3 px-3.5 py-2.5 transition hover:bg-white/[0.045];
+  }
+
+  .file-management-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .file-management-summary::after {
+    content: "⌄";
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgba(223, 233, 240, 0.14);
+    border-radius: 999px;
+    color: oklch(77% 0.13 185);
+    background: rgba(255, 255, 255, 0.04);
+    transition: transform 160ms ease;
+  }
+
+  .file-management-disclosure[open] .file-management-summary::after {
+    transform: rotate(180deg);
+  }
+
+  .file-management-disclosure.has-selection {
+    @apply border-caa-cool/30 bg-caa-cool/5;
+  }
+
+  .file-management-summary-copy {
+    @apply grid min-w-0 flex-1 gap-0.5;
+  }
+
+  .file-management-summary-copy .section-label {
+    @apply mb-0;
+  }
+
+  .file-management-summary-copy strong {
+    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.98rem] text-caa-text;
+  }
+
+  .file-management-selection {
+    @apply inline-flex min-h-8 shrink-0 items-center rounded-full border border-caa-line bg-white/[0.04] px-2.5 text-[0.78rem] text-caa-muted;
+  }
+
+  .file-management-selection.is-active {
+    @apply border-caa-cool/45 bg-caa-cool/15 font-semibold text-caa-text;
+  }
+
+  .file-management-body {
+    @apply grid gap-3 border-t border-caa-line p-3;
+  }
+
+  .file-selection-toolbar {
+    @apply grid grid-cols-1 gap-3;
+  }
+
+  .file-selection-toolbar-copy {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .file-selection-toolbar-copy strong {
+    @apply text-sm text-caa-text;
+  }
+
+  .file-selection-toolbar-copy span,
+  .file-clear-row > span {
+    @apply text-[0.82rem] leading-snug text-caa-muted;
+  }
+
+  .file-selection-controls,
+  .file-bulk-actions {
+    @apply grid grid-cols-2 gap-2;
+  }
+
+  .file-selection-controls .action-button,
+  .file-bulk-actions .action-button,
+  .file-clear-row .action-button {
+    @apply min-h-11 justify-center px-2.5 py-2 text-center text-sm;
+  }
+
+  .file-clear-row {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-caa-danger/20 bg-caa-danger/10 p-2.5;
+  }
+
+  .file-empty {
+    @apply grid min-h-[118px] content-center justify-items-center gap-1.5 text-center;
+  }
+
+  .file-empty strong {
+    @apply text-[0.96rem] text-caa-text;
+  }
+
+  .file-empty span {
+    @apply max-w-[34rem] text-sm leading-relaxed text-caa-muted;
   }
 
   .file-download-button {
@@ -2505,7 +2819,7 @@
   }
 
   .file-card-actions {
-    @apply grid-cols-2;
+    @apply grid gap-2.5;
   }
 
   .file-card-actions .action-button,
@@ -3426,6 +3740,26 @@
     @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-3;
   }
 
+  .cast-page-control-guide {
+    @apply grid gap-3 rounded-lg border border-caa-cool/30 bg-caa-cool/10 p-3;
+  }
+
+  .cast-page-control-guide > div {
+    @apply grid min-w-0 gap-1;
+  }
+
+  .cast-page-control-guide strong {
+    @apply text-sm font-semibold text-caa-text;
+  }
+
+  .cast-page-control-guide span {
+    @apply text-xs leading-relaxed text-caa-muted;
+  }
+
+  .cast-page-control-guide .action-button {
+    @apply min-h-11 justify-center;
+  }
+
   .cast-browser-source-card {
     @apply grid gap-3.5 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-4;
   }
@@ -3484,9 +3818,12 @@
   }
 
   @media (min-width: 520px) {
-    .cast-source-actions,
-    .file-card-actions.with-cast-pins {
+    .cast-source-actions {
       grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+    }
+
+    .file-card-secondary-actions {
+      grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
     }
   }
 
@@ -3575,6 +3912,8 @@
   }
 
   .cast-control-card > .setting-head,
+  .cast-control-card > .cast-page-control-guide,
+  .cast-control-card > .inline-note,
   .cast-control-card > .cast-control-grid,
   .cast-control-card > .cast-display-panel,
   .cast-control-card > .action-wide {
@@ -3584,6 +3923,31 @@
 
 @layer utilities {
   @media (min-width: 780px) {
+    .file-upload-row {
+      @apply grid-cols-[minmax(0,1fr)_minmax(260px,0.78fr)] items-center;
+    }
+
+    .file-upload-actions,
+    .file-upload-commit-actions {
+      @apply col-start-2;
+    }
+
+    .file-selection-summary {
+      @apply col-span-2;
+    }
+
+    .file-selection-toolbar {
+      @apply grid-cols-[minmax(0,1fr)_auto] items-center;
+    }
+
+    .file-selection-controls {
+      @apply min-w-[240px];
+    }
+
+    .file-bulk-actions {
+      @apply grid-cols-4;
+    }
+
     .launch-columns {
       @apply grid-cols-2;
     }
@@ -3593,10 +3957,6 @@
     }
 
     .display-action-row-core {
-      @apply grid-cols-4;
-    }
-
-    .file-card-actions {
       @apply grid-cols-4;
     }
 
@@ -3677,6 +4037,11 @@
 
     h2 {
       @apply text-[1.55rem];
+    }
+
+    #panel-cast > .panel-header,
+    #panel-files > .panel-header {
+      @apply flex-col gap-1;
     }
 
     .shell-topbar,
@@ -3969,7 +4334,7 @@
     }
 
     .remote-key-button {
-      @apply min-h-[40px] p-1.5 text-[0.82rem];
+      @apply min-h-11 p-1.5 text-[0.82rem];
     }
 
     .dpad-shell {
@@ -3997,6 +4362,15 @@
       @apply hidden;
     }
 
+    .touchpad-edge,
+    .touchpad-copy span {
+      @apply hidden;
+    }
+
+    .touchpad-copy {
+      @apply top-1/2 -translate-y-1/2;
+    }
+
     .tab-button {
       @apply min-h-[46px] basis-[52px] px-1 py-1 text-[0.72rem];
     }
@@ -4006,7 +4380,7 @@
     }
 
     body.is-remote-active .toast {
-      @apply top-3 bottom-auto max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
+      @apply top-auto bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
     }
 
     .scheduler-row {
@@ -4026,6 +4400,48 @@
     .macro-text-row,
     .macro-actions {
       @apply grid-cols-1;
+    }
+
+    .file-transfer-card {
+      @apply gap-3 p-2.5;
+    }
+
+    .file-transfer-head {
+      @apply w-full flex-row items-center;
+    }
+
+    .file-transfer-head > div {
+      @apply min-w-0;
+    }
+
+    .file-upload-row {
+      @apply p-3;
+    }
+
+    .file-filter-row {
+      @apply grid-cols-2 gap-2;
+    }
+
+    .file-filter-search,
+    .file-filter-folder {
+      @apply col-span-2;
+    }
+
+    .file-filter-row .field {
+      @apply gap-1.5;
+    }
+
+    .file-management-summary {
+      @apply px-3 py-2.5;
+    }
+
+    .file-management-body {
+      @apply p-2.5;
+    }
+
+    .file-folder-trail,
+    .file-folder-browser {
+      @apply p-1.5;
     }
 
     .macro-step-controls {
@@ -4058,7 +4474,7 @@
     }
 
     .cast-control-grid {
-      grid-template-columns: minmax(0, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 

@@ -17,6 +17,9 @@
     "mobile:verify": "node ./scripts/verify-mobile.mjs"
   },
   "devDependencies": {
+    "dashjs": "5.2.0",
+    "hls.js": "1.6.16",
+    "playwright-core": "^1.60.0",
     "tailwindcss": "3.4.17"
   }
 }

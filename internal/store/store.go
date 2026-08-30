@@ -538,6 +538,9 @@ func (s *Store) RememberCastHistory(item CastHistoryItem) ([]CastHistoryItem, er
 		if item.Mode == "" {
 			item.Mode = existing.Mode
 		}
+		if item.ContentType == "" {
+			item.ContentType = existing.ContentType
+		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
 		}
@@ -729,6 +732,9 @@ func (s *Store) SaveCastFavorite(item CastFavoriteItem) ([]CastFavoriteItem, err
 		}
 		if item.Mode == "" {
 			item.Mode = existing.Mode
+		}
+		if item.ContentType == "" {
+			item.ContentType = existing.ContentType
 		}
 		if item.ReceiverDisplayID == "" {
 			item.ReceiverDisplayID = existing.ReceiverDisplayID
@@ -1681,6 +1687,7 @@ func normalizeState(state *State) {
 	seenHistory := map[string]bool{}
 	for _, item := range state.CastHistory {
 		item.URL = strings.TrimSpace(item.URL)
+		item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 		if item.URL == "" {
 			continue
 		}
@@ -1712,6 +1719,7 @@ func normalizeState(state *State) {
 	seenFavorites := map[string]bool{}
 	for _, item := range state.CastFavorites {
 		item.URL = strings.TrimSpace(item.URL)
+		item.ContentType = strings.ToLower(strings.TrimSpace(item.ContentType))
 		if item.URL == "" {
 			continue
 		}

@@ -2,9 +2,33 @@ package control
 
 import (
 	"context"
+	"errors"
 
 	"caatv/internal/store"
 )
+
+type CastWindowCleanupError struct {
+	Err error
+}
+
+func (e *CastWindowCleanupError) Error() string {
+	if e == nil || e.Err == nil {
+		return "cast window cleanup failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *CastWindowCleanupError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func IsCastWindowCleanupError(err error) bool {
+	var cleanupError *CastWindowCleanupError
+	return errors.As(err, &cleanupError)
+}
 
 type DisplayInfo struct {
 	ID         string `json:"id"`

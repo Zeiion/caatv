@@ -1,21 +1,42 @@
 const castUI = {};
 let castStatus = null;
+let castLastID = "";
 let castLastURL = "";
 let castLastMode = "";
+let castLastContentType = "";
 let castLastCommandSeq = 0;
 let castLastReportAt = 0;
 let castLastEventKey = "";
-let castExternalOpenedForID = "";
 let castEventsPrimed = false;
 let castOsdTimer = 0;
 let castOsdVolume = 50;
 let castOsdMuted = false;
-let castFrameFallbackTimer = 0;
-let castFrameLoadedForID = "";
 let castMediaRetry = 0;
 let castMediaRetryTimer = 0;
 let castResumeTarget = 0;
+let castAdaptivePlayer = null;
+let castAdaptiveKind = "";
+let castAdaptiveGeneration = 0;
+let castMediaTeardown = false;
+let castSoundProgressGuardTimer = 0;
+let castSoundProgressGuardGeneration = -1;
+let castMediaProgressGeneration = -1;
+let castMediaProgressID = "";
+let castMediaProgressURL = "";
+let castMediaProgressLastTime = Number.NaN;
+let castMediaProgressSeconds = 0;
+let castMediaProgressSamples = 0;
+let castMediaHealthyGeneration = -1;
 let castGateActive = false;
+let castSoundBlocked = false;
+let castMediaStalled = false;
+let castMediaStalledAt = Number.NaN;
+let castMediaTimelineFrozen = false;
+let castTimelineWatchGeneration = -1;
+let castTimelineWatchID = "";
+let castTimelineWatchURL = "";
+let castTimelineWatchLastTime = Number.NaN;
+let castTimelineWatchLastProgressAt = 0;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 // Keep one fast, receiver-local retry for a transient media element failure.
 // The Host owns the two visible shared retries after that so every controller
@@ -52,37 +73,143 @@ document.addEventListener("DOMContentLoaded", () => {
   castUI.externalOpenButton?.addEventListener("click", () => sendCastControl("open_external"));
   bindCastGate();
   bindReceiverStateEvents();
+  bindTauriContentProbe();
   reportReceiverPresence();
   refreshCastStatus();
   refreshCastEvents();
   window.setInterval(refreshCastStatus, 900);
   window.setInterval(refreshCastEvents, 1200);
   window.setInterval(reportReceiverHeartbeat, CAST_RECEIVER_HEARTBEAT_MS);
+  window.setInterval(observeCastMediaTimeline, CAST_TIMELINE_WATCH_INTERVAL_MS);
   window.addEventListener("pagehide", reportReceiverClosing);
   window.addEventListener("beforeunload", reportReceiverClosing);
 });
+
+function bindTauriContentProbe() {
+  if (CAST_RECEIVER_KIND !== "tauri") {
+    return;
+  }
+  window.addEventListener("message", handleTauriContentProbe);
+}
+
+async function handleTauriContentProbe(event) {
+  if (CAST_RECEIVER_KIND !== "tauri" || event?.source !== window.parent || event?.data?.type !== CAST_CONTENT_PROBE_TYPE) {
+    return;
+  }
+  const requestedID = String(event.data.castId || "").trim();
+  const requestedSeq = Number(event.data.presentationSeq || 0);
+  const probeID = String(event.data.probeId || "").trim().slice(0, 160);
+  if (!requestedID || !probeID || requestedID !== CAST_LAUNCH_ID || requestedSeq <= 0 || requestedSeq !== CAST_PRESENTATION_SEQ) {
+    return;
+  }
+  try {
+    const response = await fetch("/api/cast/status", {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      return;
+    }
+    const status = await response.json();
+    if (!status?.active || String(status.mode || "").toLowerCase() === "page" || status.presentationStatus !== "pending") {
+      return;
+    }
+    if (String(status.id || "") !== requestedID || Number(status.presentationSeq || 0) !== requestedSeq) {
+      return;
+    }
+    const heartbeatResponse = await fetch("/api/cast/receiver", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        id: requestedID,
+        receiverKind: "tauri",
+        presentationSeq: requestedSeq,
+        status: "loading",
+        contentReadyHeartbeat: true,
+      }),
+    });
+    if (!heartbeatResponse.ok) {
+      return;
+    }
+    const heartbeatStatus = await heartbeatResponse.json();
+    if (!heartbeatStatus?.active || String(heartbeatStatus.mode || "").toLowerCase() === "page" || heartbeatStatus.presentationStatus !== "pending") {
+      return;
+    }
+    if (String(heartbeatStatus.id || "") !== requestedID || Number(heartbeatStatus.presentationSeq || 0) !== requestedSeq) {
+      return;
+    }
+    const replyOrigin = event.origin && event.origin !== "null" ? event.origin : "*";
+    event.source.postMessage({
+      type: CAST_CONTENT_READY_TYPE,
+      castId: heartbeatStatus.id,
+      presentationSeq: requestedSeq,
+      probeId: probeID,
+      heartbeat: true,
+    }, replyOrigin);
+  } catch {
+    // A failed status read cannot prove that this iframe belongs to the pending cast.
+  }
+}
 
 function bindReceiverStateEvents() {
   const video = castUI.video;
   video.addEventListener("loadedmetadata", () => {
     applyCastResume();
-    reportReceiverState("loaded", true);
+    reportReceiverState(currentReceiverStatus(), true);
   });
-  video.addEventListener("durationchange", () => reportReceiverState("loaded", true));
-  video.addEventListener("canplay", () => reportReceiverState(video.paused ? "loaded" : "playing", true));
-  video.addEventListener("play", () => reportReceiverState("playing", true));
-  video.addEventListener("pause", () => reportReceiverState(video.ended ? "ended" : "paused", true));
-  video.addEventListener("ended", () => reportReceiverState("ended", true));
-  video.addEventListener("waiting", () => reportReceiverState("loading", true));
-  video.addEventListener("timeupdate", () => reportReceiverState(video.paused ? "paused" : "playing"));
+  video.addEventListener("durationchange", () => reportReceiverState(currentReceiverStatus(), true));
+  video.addEventListener("canplay", () => {
+    reportReceiverState(currentReceiverStatus(), true);
+  });
+  video.addEventListener("play", () => {
+    reportReceiverState(currentReceiverStatus(), true);
+  });
+  video.addEventListener("pause", () => {
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
+    clearCastSoundProgressGuard();
+    resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
+    reportReceiverState(video.ended ? "ended" : "paused", true);
+  });
+  video.addEventListener("ended", () => {
+    resetCastMediaTimelineWatchdog();
+    reportReceiverState("ended", true);
+  });
+  video.addEventListener("waiting", () => {
+    castMediaStalled = true;
+    castMediaStalledAt = Number(video.currentTime);
+    clearCastSoundProgressGuard();
+    resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
+    reportReceiverState("loading", true);
+  });
+  video.addEventListener("stalled", () => {
+    castMediaStalled = true;
+    castMediaStalledAt = Number(video.currentTime);
+    clearCastSoundProgressGuard();
+    resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
+    reportReceiverState("loading", true);
+  });
+  video.addEventListener("seeking", () => {
+    clearCastSoundProgressGuard();
+    resetCastMediaProgressWindow();
+    resetCastMediaTimelineWatchdog();
+  });
+  video.addEventListener("timeupdate", () => {
+    const currentTime = Number(video.currentTime);
+    if (castMediaStalled && Number.isFinite(currentTime) &&
+        (!Number.isFinite(castMediaStalledAt) || currentTime - castMediaStalledAt > 0.05)) {
+      castMediaStalled = false;
+      castMediaStalledAt = Number.NaN;
+    }
+    observeCastMediaProgress();
+    observeCastMediaTimeline();
+    reportReceiverState(currentReceiverStatus());
+  });
   video.addEventListener("volumechange", () => syncCastVideoVolumeState(video));
   video.addEventListener("error", handleCastMediaError);
-  castUI.frame.addEventListener("load", () => {
-    castFrameLoadedForID = castStatus?.id || "";
-    clearCastFrameFallback();
-    castUI.externalPanel?.classList.add("hidden");
-    reportReceiverState("loaded", true);
-  });
 }
 
 async function refreshCastStatus() {
@@ -249,21 +376,29 @@ function formatDuration(seconds) {
 
 function renderCastStatus(status) {
   castStatus = status;
+  if (status.active && !castReceiverOwns(status)) {
+    renderPassiveReceiver();
+    return;
+  }
   if (!status.active) {
     castUI.idle.classList.remove("hidden");
     castUI.stage.classList.add("hidden");
-    castUI.video.pause();
-    castUI.video.removeAttribute("src");
+    destroyCastMediaEngine();
     castUI.frame.removeAttribute("src");
+    castLastID = "";
     castLastURL = "";
     castLastMode = "";
+    castLastContentType = "";
     castLastReportAt = 0;
-    castExternalOpenedForID = "";
     castUI.externalPanel?.classList.add("hidden");
     window.clearTimeout(castMediaRetryTimer);
     castMediaRetry = 0;
     castResumeTarget = 0;
+    castSoundBlocked = false;
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
     hideCastGate();
+    closeDedicatedReceiverWindow();
     return;
   }
 
@@ -273,7 +408,8 @@ function renderCastStatus(status) {
   castUI.source.textContent = `${status.source || "CAATV Cast"} · ${status.mode || "page"}`;
   castUI.openLink.href = status.url;
 
-  if (status.url !== castLastURL || status.mode !== castLastMode) {
+  const nextContentType = normalizeCastMediaContentType(status.contentType, status.url);
+  if (status.id !== castLastID || status.url !== castLastURL || status.mode !== castLastMode || nextContentType !== castLastContentType) {
     loadCastTarget(status);
   }
   if (status.commandSeq > castLastCommandSeq) {
@@ -283,9 +419,10 @@ function renderCastStatus(status) {
 }
 
 function loadCastTarget(status) {
+  castLastID = status.id || "";
   castLastURL = status.url;
   castLastMode = status.mode;
-  clearCastFrameFallback();
+  castLastContentType = normalizeCastMediaContentType(status.contentType, status.url);
   const isMedia = status.mode === "media";
   castUI.video.classList.toggle("hidden", !isMedia);
   // Page casts run in the signed-in desktop browser. Embedding arbitrary video
@@ -297,17 +434,21 @@ function loadCastTarget(status) {
   if (isMedia) {
     castUI.frame.removeAttribute("src");
     window.clearTimeout(castMediaRetryTimer);
+    castMediaRetryTimer = 0;
     castMediaRetry = 0;
     // Resume where the session left off (e.g. after a receiver relaunch/crash);
     // a brand-new cast reports position 0 so it simply starts from the top.
     castResumeTarget = Number(status.positionSeconds) || 0;
     // Try sound-on for every new media so the computer auto-plays with audio
     // whenever the browser allows it (e.g. launched with the autoplay flag).
+    destroyCastMediaEngine();
+    castSoundBlocked = false;
+    castMediaStalled = false;
+    castMediaStalledAt = Number.NaN;
     castUI.video.muted = false;
-    castUI.video.src = status.url;
     syncCastVideoVolumeState(castUI.video);
     reportReceiverState("loading", true);
-    playCastVideo();
+    loadCastMediaSource(status);
   } else {
     castUI.video.pause();
     castUI.video.removeAttribute("src");
@@ -321,33 +462,318 @@ function loadCastTarget(status) {
   }
 }
 
-function maybeOpenExternalCast(status) {
-  if (!status?.id || castExternalOpenedForID === status.id) {
-    return;
+function normalizeCastMediaContentType(value, rawURL = "") {
+  let contentType = String(value || "").split(";", 1)[0].trim().toLowerCase();
+  if (["application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "video/mpegurl", "video/x-mpegurl"].includes(contentType)) {
+    contentType = "application/vnd.apple.mpegurl";
+  } else if (contentType === "video/vnd.mpeg.dash.mpd") {
+    contentType = "application/dash+xml";
   }
-  castExternalOpenedForID = status.id;
-  window.setTimeout(() => {
-    sendCastControl("open_external");
-  }, 120);
+  let pathname = "";
+  try {
+    pathname = new URL(String(rawURL || ""), window.location.href).pathname.toLowerCase();
+  } catch {
+    pathname = String(rawURL || "").toLowerCase();
+  }
+  if (pathname.endsWith(".m3u8")) {
+    return "application/vnd.apple.mpegurl";
+  }
+  if (pathname.endsWith(".mpd")) {
+    return "application/dash+xml";
+  }
+  return contentType;
 }
 
-function scheduleCastFrameFallback(status) {
-  clearCastFrameFallback();
-  castFrameFallbackTimer = window.setTimeout(() => {
-    if (!castStatus?.active || castStatus.id !== status.id || castFrameLoadedForID === status.id) {
+function castMediaEngineKind(status) {
+  const contentType = normalizeCastMediaContentType(status?.contentType, status?.url);
+  if (contentType === "application/vnd.apple.mpegurl") {
+    return "hls";
+  }
+  if (contentType === "application/dash+xml") {
+    return "dash";
+  }
+  return "native";
+}
+
+function loadCastMediaSource(status) {
+  const video = castUI.video;
+  const kind = castMediaEngineKind(status);
+  const generation = castAdaptiveGeneration;
+
+  if (kind === "hls") {
+    const nativeHLS = video.canPlayType?.("application/vnd.apple.mpegurl") || video.canPlayType?.("application/x-mpegURL");
+    if (nativeHLS) {
+      loadNativeCastMedia(status.url);
       return;
     }
-    castUI.externalPanel?.classList.remove("hidden");
-    maybeOpenExternalCast(status);
-  }, 2500);
-}
-
-function clearCastFrameFallback() {
-  if (!castFrameFallbackTimer) {
+    if (!window.Hls?.isSupported?.()) {
+      failCastMedia("当前接收器不支持 HLS 播放，请更新 Edge、Chrome 或 WebView2");
+      return;
+    }
+    const player = new window.Hls({
+      enableWorker: true,
+      backBufferLength: 90,
+    });
+    castAdaptivePlayer = player;
+    castAdaptiveKind = "hls";
+    player.on(window.Hls.Events.MEDIA_ATTACHED, () => {
+      if (!isCurrentCastMediaPlayer(player, generation, status)) {
+        return;
+      }
+      player.loadSource(status.url);
+    });
+    player.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (!isCurrentCastMediaPlayer(player, generation, status)) {
+        return;
+      }
+      applyCastResume();
+      playCastVideo();
+    });
+    player.on(window.Hls.Events.ERROR, (_event, data) => {
+      if (!data?.fatal || !isCurrentCastMediaPlayer(player, generation, status)) {
+        return;
+      }
+      scheduleCastMediaRetry(castAdaptiveErrorMessage("HLS", data));
+    });
+    player.attachMedia(video);
     return;
   }
-  window.clearTimeout(castFrameFallbackTimer);
-  castFrameFallbackTimer = 0;
+
+  if (kind === "dash") {
+    if (!window.MediaSource || !window.dashjs?.MediaPlayer) {
+      failCastMedia("当前接收器不支持 DASH 播放，请更新 Edge、Chrome 或 WebView2");
+      return;
+    }
+    const player = window.dashjs.MediaPlayer().create();
+    castAdaptivePlayer = player;
+    castAdaptiveKind = "dash";
+    const events = window.dashjs.MediaPlayer.events || {};
+    const readyEvent = events.PLAYBACK_METADATA_LOADED || events.STREAM_INITIALIZED;
+    if (readyEvent) {
+      player.on(readyEvent, () => {
+        if (!isCurrentCastMediaPlayer(player, generation, status)) {
+          return;
+        }
+        applyCastResume();
+        playCastVideo();
+      });
+    }
+    if (events.ERROR) {
+      player.on(events.ERROR, (data) => {
+        if (!isCurrentCastMediaPlayer(player, generation, status)) {
+          return;
+        }
+        scheduleCastMediaRetry(castAdaptiveErrorMessage("DASH", data));
+      });
+    }
+    player.initialize(video, status.url, false);
+    if (!readyEvent) {
+      playCastVideo();
+    }
+    return;
+  }
+
+  loadNativeCastMedia(status.url);
+}
+
+function loadNativeCastMedia(url) {
+  castAdaptiveKind = "native";
+  castUI.video.src = url;
+  castUI.video.load?.();
+  playCastVideo();
+}
+
+function destroyCastMediaEngine() {
+  window.clearTimeout(castMediaRetryTimer);
+  castMediaRetryTimer = 0;
+  clearCastSoundProgressGuard();
+  castAdaptiveGeneration += 1;
+  castSoundProgressGuardGeneration = -1;
+  clearCastMediaProgressObservation();
+  const player = castAdaptivePlayer;
+  const kind = castAdaptiveKind;
+  castAdaptivePlayer = null;
+  castAdaptiveKind = "";
+  castMediaTeardown = true;
+  if (player) {
+    try {
+      if (kind === "hls") {
+        player.destroy?.();
+      } else if (kind === "dash") {
+        player.reset?.();
+      }
+    } catch {
+      // The player may already have torn itself down after a fatal error.
+    }
+  }
+  const video = castUI.video;
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load?.();
+  }
+  castMediaTeardown = false;
+}
+
+function isCurrentCastMediaPlayer(player, generation, status) {
+  return castAdaptivePlayer === player &&
+    castAdaptiveGeneration === generation &&
+    castStatus?.active &&
+    castStatus.id === status?.id &&
+    castStatus.url === status?.url &&
+    castReceiverOwns(castStatus);
+}
+
+function castAdaptiveErrorMessage(label, data) {
+  const detail = data?.details || data?.error?.message || data?.event?.message || data?.message || "媒体流加载失败";
+  return `${label} ${detail}`.slice(0, 180);
+}
+
+function failCastMedia(message) {
+  window.clearTimeout(castMediaRetryTimer);
+  castMediaRetryTimer = 0;
+  destroyCastMediaEngine();
+  showCastOsd(message, "接收器不支持此媒体");
+  reportReceiverState("error", true, message);
+}
+
+function markCastMediaHealthy(target) {
+  if (!target || !castStatus?.active || castStatus.mode !== "media" ||
+      castStatus.id !== target.id || castStatus.url !== target.url ||
+      castAdaptiveGeneration !== target.generation || !castReceiverOwns(castStatus)) {
+    return;
+  }
+  castMediaRetry = 0;
+  window.clearTimeout(castMediaRetryTimer);
+  castMediaRetryTimer = 0;
+  castMediaHealthyGeneration = target.generation;
+  resetCastMediaProgressWindow();
+}
+
+function observeCastMediaProgress() {
+  const video = castUI.video;
+  if (!video || !castAdaptiveKind || !castStatus?.active || castStatus.mode !== "media" ||
+      !castReceiverOwns(castStatus) || video.paused || video.ended || video.seeking || video.error) {
+    return;
+  }
+  const target = {
+    id: castStatus.id,
+    url: castStatus.url,
+    generation: castAdaptiveGeneration,
+  };
+  if (castMediaHealthyGeneration === target.generation) {
+    return;
+  }
+  const currentTime = Number(video.currentTime);
+  if (!Number.isFinite(currentTime)) {
+    resetCastMediaProgressWindow();
+    return;
+  }
+  if (castMediaProgressGeneration !== target.generation ||
+      castMediaProgressID !== target.id || castMediaProgressURL !== target.url ||
+      !Number.isFinite(castMediaProgressLastTime)) {
+    castMediaProgressGeneration = target.generation;
+    castMediaProgressID = target.id;
+    castMediaProgressURL = target.url;
+    castMediaProgressLastTime = currentTime;
+    castMediaProgressSeconds = 0;
+    castMediaProgressSamples = 0;
+    return;
+  }
+  const delta = currentTime - castMediaProgressLastTime;
+  castMediaProgressLastTime = currentTime;
+  const playbackRate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+  const maxStableStep = Math.max(2, playbackRate * 2);
+  if (!(delta > 0) || delta > maxStableStep) {
+    castMediaProgressSeconds = 0;
+    castMediaProgressSamples = 0;
+    return;
+  }
+  castMediaProgressSeconds += delta;
+  castMediaProgressSamples += 1;
+  if (castMediaProgressSeconds >= CAST_MEDIA_HEALTHY_PROGRESS_SECONDS &&
+      castMediaProgressSamples >= CAST_MEDIA_HEALTHY_PROGRESS_SAMPLES) {
+    markCastMediaHealthy(target);
+  }
+}
+
+function resetCastMediaProgressWindow() {
+  castMediaProgressLastTime = Number.NaN;
+  castMediaProgressSeconds = 0;
+  castMediaProgressSamples = 0;
+}
+
+function clearCastMediaProgressObservation() {
+  castMediaProgressGeneration = -1;
+  castMediaProgressID = "";
+  castMediaProgressURL = "";
+  castMediaHealthyGeneration = -1;
+  resetCastMediaProgressWindow();
+  resetCastMediaTimelineWatchdog();
+}
+
+// A decoder/render pipeline can freeze without firing waiting, stalled, or
+// error while readyState remains high. This independent wall-clock watchdog
+// keeps checking currentTime after the one-time startup health gate has passed.
+// Paused, seeking, ended, and duration-less live streams are intentionally
+// excluded. Audio state is irrelevant so muted and volume=0 playback recover
+// exactly like audible playback.
+function observeCastMediaTimeline(now = Date.now()) {
+  const video = castUI.video;
+  const duration = Number(video?.duration);
+  if (!video || !castAdaptiveKind || !castStatus?.active || castStatus.mode !== "media" ||
+      !castReceiverOwns(castStatus) || video.paused || video.ended || video.seeking || video.error ||
+      video.readyState < 2 || !Number.isFinite(duration) || duration <= 0) {
+    resetCastMediaTimelineWatchdog();
+    return false;
+  }
+  const currentTime = Number(video.currentTime);
+  if (!Number.isFinite(currentTime)) {
+    resetCastMediaTimelineWatchdog();
+    return false;
+  }
+  const generationChanged = castTimelineWatchGeneration !== castAdaptiveGeneration ||
+    castTimelineWatchID !== castStatus.id || castTimelineWatchURL !== castStatus.url;
+  if (generationChanged || !Number.isFinite(castTimelineWatchLastTime) || castTimelineWatchLastProgressAt <= 0) {
+    castTimelineWatchGeneration = castAdaptiveGeneration;
+    castTimelineWatchID = castStatus.id;
+    castTimelineWatchURL = castStatus.url;
+    castTimelineWatchLastTime = currentTime;
+    castTimelineWatchLastProgressAt = now;
+    castMediaTimelineFrozen = false;
+    return false;
+  }
+
+  const delta = currentTime - castTimelineWatchLastTime;
+  if (Math.abs(delta) >= CAST_TIMELINE_MIN_PROGRESS_SECONDS) {
+    castTimelineWatchLastTime = currentTime;
+    castTimelineWatchLastProgressAt = now;
+    if (castMediaTimelineFrozen) {
+      castMediaTimelineFrozen = false;
+      castMediaStalled = false;
+      castMediaStalledAt = Number.NaN;
+    }
+    return false;
+  }
+  if (now - castTimelineWatchLastProgressAt < CAST_TIMELINE_FREEZE_MS) {
+    return false;
+  }
+  if (!castMediaTimelineFrozen) {
+    castMediaTimelineFrozen = true;
+    castMediaStalled = true;
+    castMediaStalledAt = currentTime;
+    reportReceiverState("error", true, "播放时间轴超过 35 秒未推进，正在自动恢复");
+  }
+  return true;
+}
+
+function resetCastMediaTimelineWatchdog() {
+  castTimelineWatchGeneration = -1;
+  castTimelineWatchID = "";
+  castTimelineWatchURL = "";
+  castTimelineWatchLastTime = Number.NaN;
+  castTimelineWatchLastProgressAt = 0;
+  castMediaTimelineFrozen = false;
 }
 
 // playCastVideo guarantees the receiver actually starts playing: it first tries
@@ -357,6 +783,13 @@ function clearCastFrameFallback() {
 // when the receiver was not launched with the autoplay flag.
 function playCastVideo() {
   const video = castUI.video;
+  const guardTarget = {
+    video,
+    id: castStatus?.id || "",
+    url: castStatus?.url || "",
+    generation: castAdaptiveGeneration,
+    audible: !video.muted && Number(video.volume) > 0,
+  };
   const promise = video.play();
   if (!promise?.catch) {
     hideCastGate();
@@ -364,10 +797,15 @@ function playCastVideo() {
   }
   promise
     .then(() => {
-      hideCastGate();
-      reportReceiverState("playing", true);
+      if (guardTarget.audible) {
+        castSoundBlocked = false;
+        hideCastGate();
+      }
+      reportReceiverState(currentReceiverStatus(), true);
+      armCastSoundProgressGuard(guardTarget);
     })
     .catch(() => {
+      castSoundBlocked = true;
       video.muted = true;
       syncCastVideoVolumeState(video);
       const muted = video.play();
@@ -378,7 +816,7 @@ function playCastVideo() {
       muted
         .then(() => {
           showCastGate("unmute");
-          reportReceiverState("playing", true);
+          reportReceiverState(currentReceiverStatus(), true);
         })
         .catch((error) => {
           showCastGate("play");
@@ -386,6 +824,70 @@ function playCastVideo() {
           reportReceiverState("paused", true, message);
         });
     });
+}
+
+function armCastSoundProgressGuard(target) {
+  if (!castSoundProgressGuardMatches(target) || target.video.paused || target.video.ended) {
+    return;
+  }
+  if (castSoundProgressGuardGeneration === target.generation) {
+    return;
+  }
+  clearCastSoundProgressGuard();
+  castSoundProgressGuardGeneration = target.generation;
+  const startedAt = Number(target.video.currentTime);
+  if (!Number.isFinite(startedAt)) {
+    return;
+  }
+  castSoundProgressGuardTimer = window.setTimeout(() => {
+    castSoundProgressGuardTimer = 0;
+    const video = target.video;
+    if (!castSoundProgressGuardMatches(target) || video.paused || video.ended || video.seeking || video.error || video.readyState < 2) {
+      return;
+    }
+    const progressed = Number(video.currentTime) - startedAt;
+    if (!Number.isFinite(progressed) || progressed >= CAST_SOUND_PROGRESS_MIN_SECONDS) {
+      return;
+    }
+    video.muted = true;
+    castSoundBlocked = true;
+    syncCastVideoVolumeState(video);
+    const muted = video.play();
+    if (!muted?.catch) {
+      showCastGate("unmute");
+      reportReceiverState(currentReceiverStatus(), true);
+      return;
+    }
+    muted
+      .then(() => {
+        showCastGate("unmute");
+        reportReceiverState(currentReceiverStatus(), true);
+      })
+      .catch(() => {
+        video.muted = false;
+        syncCastVideoVolumeState(video);
+      });
+  }, CAST_SOUND_PROGRESS_GUARD_MS);
+}
+
+function castSoundProgressGuardMatches(target) {
+  return Boolean(
+    target?.audible &&
+    target.video === castUI.video &&
+    castStatus?.active &&
+    castStatus.mode === "media" &&
+    castStatus.id === target.id &&
+    castStatus.url === target.url &&
+    castAdaptiveGeneration === target.generation &&
+    castReceiverOwns(castStatus) &&
+    !target.video.muted &&
+    Number(target.video.volume) > 0
+  );
+}
+
+function clearCastSoundProgressGuard() {
+  window.clearTimeout(castSoundProgressGuardTimer);
+  castSoundProgressGuardTimer = 0;
 }
 
 function castAutoplayErrorMessage(error) {
@@ -419,9 +921,11 @@ function resumeCastSound() {
   video.muted = false;
   syncCastVideoVolumeState(video);
   video.play().then(() => {
+    castSoundBlocked = false;
     hideCastGate();
     reportReceiverState(video.paused ? "paused" : "playing", true);
   }).catch(() => {
+    castSoundBlocked = true;
     video.muted = true;
     syncCastVideoVolumeState(video);
     video.play().catch(() => {});
@@ -478,27 +982,39 @@ function applyCastResume() {
 // dead-ending the cast on the first transient CDN/network error.
 function handleCastMediaError() {
   const video = castUI.video;
-  if (!castStatus?.active || castStatus.mode !== "media") {
+  if (!castStatus?.active || castStatus.mode !== "media" || !castReceiverOwns(castStatus) || !castAdaptiveKind) {
+    return;
+  }
+  const code = video.error?.code ? `媒体错误 ${video.error.code}` : "媒体加载失败";
+  scheduleCastMediaRetry(code);
+}
+
+function scheduleCastMediaRetry(message = "媒体加载失败") {
+  const video = castUI.video;
+  if (!castStatus?.active || castStatus.mode !== "media" || !castReceiverOwns(castStatus)) {
+    return;
+  }
+  if (castMediaRetryTimer) {
     return;
   }
   if (castMediaRetry >= CAST_MEDIA_MAX_RETRY) {
-    const code = video.error?.code ? `媒体错误 ${video.error.code}` : "媒体加载失败";
-    reportReceiverState("error", true, code);
+    failCastMedia(message);
     return;
   }
+  castResumeTarget = Number(video.currentTime) || Number(castStatus.positionSeconds) || castResumeTarget;
+  destroyCastMediaEngine();
   castMediaRetry += 1;
   const delay = Math.min(8000, 1000 * 2 ** (castMediaRetry - 1));
   reportReceiverState("loading", true);
-  showCastOsd("接收页重连中", `第 ${castMediaRetry} 次重试媒体`);
-  window.clearTimeout(castMediaRetryTimer);
+  showCastOsd("接收页重连中", `第 ${castMediaRetry} 次重试 · ${message}`);
+  const expectedID = castStatus.id;
+  const expectedURL = castStatus.url;
   castMediaRetryTimer = window.setTimeout(() => {
-    if (!castStatus?.active || castStatus.mode !== "media" || !castStatus.url) {
+    castMediaRetryTimer = 0;
+    if (!castStatus?.active || castStatus.mode !== "media" || castStatus.id !== expectedID || castStatus.url !== expectedURL) {
       return;
     }
-    castResumeTarget = Number(castStatus.positionSeconds) || castResumeTarget;
-    video.src = castStatus.url;
-    video.load?.();
-    playCastVideo();
+    loadCastMediaSource(castStatus);
   }, delay);
 }
 
@@ -506,7 +1022,7 @@ function applyCastCommand(status) {
   const video = castUI.video;
   switch (status.command) {
     case "load":
-      if (!video.classList.contains("hidden")) {
+      if (!video.classList.contains("hidden") && castAdaptiveKind === "native") {
         playCastVideo();
       }
       break;
@@ -583,7 +1099,6 @@ function applyCastCommand(status) {
       renderCastStatus({ active: false });
       break;
     case "open_external":
-      maybeOpenExternalCast(status);
       break;
   }
 }
@@ -605,12 +1120,19 @@ function setCastVideoVolume(video, delta, title) {
     video.muted = false;
   }
   syncCastVideoVolumeState(video);
+  if (next > 0 && castSoundBlocked) {
+    resumeCastSound();
+  }
   reportReceiverState(currentReceiverStatus(), true);
   showCastOsd(`投屏控制：${delta >= 0 ? "volume_up" : "volume_down"}`, "接收页", castVideoVolumeDescriptor(title));
 }
 
 function toggleCastVideoMute(video) {
   if (!isLocalCastVideoVisible(video)) {
+    return;
+  }
+  if (video.muted && castSoundBlocked) {
+    resumeCastSound();
     return;
   }
   video.muted = !video.muted;
@@ -646,7 +1168,7 @@ function isLocalCastVideoVisible(video = castUI.video) {
 }
 
 function reportReceiverState(status, force = false, error = "") {
-  if (!castStatus?.active) {
+  if (castMediaTeardown || !castStatus?.active || !castReceiverOwns(castStatus)) {
     return;
   }
   const now = Date.now();
@@ -657,12 +1179,26 @@ function reportReceiverState(status, force = false, error = "") {
 
   const payload = {
     id: castStatus.id,
+    receiverKind: CAST_RECEIVER_KIND,
     status,
   };
+  if (CAST_PRESENTATION_SEQ > 0) {
+    payload.presentationSeq = CAST_PRESENTATION_SEQ;
+  }
   if (error) {
     payload.error = error;
   }
   if (!castUI.video.classList.contains("hidden")) {
+    if (["native", "hls", "dash"].includes(castAdaptiveKind) && Number.isFinite(castUI.video.volume)) {
+      payload.receiverMediaEvidence = {
+        playbackEngine: castAdaptiveKind,
+        muted: Boolean(castUI.video.muted),
+        volume: Math.min(1, Math.max(0, castUI.video.volume)),
+        soundBlocked: castSoundBlocked,
+      };
+    } else {
+      payload.clearReceiverMediaEvidence = true;
+    }
     if (Number.isFinite(castUI.video.currentTime)) {
       payload.positionSeconds = castUI.video.currentTime;
     }
@@ -690,10 +1226,13 @@ function reportReceiverHeartbeat() {
 }
 
 function reportReceiverPresence() {
+  if (!CAST_RECEIVER_ELIGIBLE || CAST_LAUNCH_ID) {
+    return;
+  }
   fetch("/api/cast/receiver", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ status: "idle" }),
+    body: JSON.stringify({ receiverKind: CAST_RECEIVER_KIND, status: "idle" }),
   }).catch(() => {});
 }
 
@@ -708,41 +1247,128 @@ function currentReceiverStatus() {
   if (video.ended) {
     return "ended";
   }
-  if (video.readyState < 2) {
+  if (castMediaTimelineFrozen) {
+    return "error";
+  }
+  if (castMediaStalled || video.readyState < 2) {
     return "loading";
   }
   return video.paused ? "paused" : "playing";
 }
 
 function reportReceiverClosing() {
-  if (!castStatus?.active || castStatus.mode !== "media" || !navigator.sendBeacon) {
+  if (!CAST_RECEIVER_ELIGIBLE || CAST_RECEIVER_KIND === "tauri" || !navigator.sendBeacon) {
     return;
   }
-  const payload = JSON.stringify({
-    id: castStatus.id,
-    status: "stopped",
-    error: "投屏接收页已关闭",
-  });
-  navigator.sendBeacon("/api/cast/receiver", new Blob([payload], { type: "application/json" }));
+  const activeMediaOwner = castStatus?.active && castReceiverOwns(castStatus) && castStatus.mode === "media";
+  const inactiveReceiver = !castStatus?.active;
+  if (!activeMediaOwner && !inactiveReceiver) {
+    return;
+  }
+  const closing = {
+    id: activeMediaOwner ? castStatus.id : "",
+    receiverKind: CAST_RECEIVER_KIND,
+    status: activeMediaOwner ? "stopped" : "offline",
+    error: activeMediaOwner ? "投屏接收页已关闭" : "",
+    presentationSeq: activeMediaOwner ? CAST_PRESENTATION_SEQ : 0,
+  };
+  if (activeMediaOwner) {
+    closing.clearReceiverMediaEvidence = true;
+  }
+  navigator.sendBeacon("/api/cast/receiver", new Blob([JSON.stringify(closing)], { type: "application/json" }));
+}
+
+function castReceiverOwns(status) {
+  if (!CAST_RECEIVER_ELIGIBLE) {
+    return false;
+  }
+  const selectedKind = String(status?.receiverKind || "").trim();
+  if (CAST_RECEIVER_KIND === "tauri") {
+    return selectedKind === "tauri";
+  }
+  if (CAST_LAUNCH_ID && String(status?.id || "") !== CAST_LAUNCH_ID) {
+    return false;
+  }
+  if (CAST_PRESENTATION_SEQ > 0 && Number(status?.presentationSeq || 0) !== CAST_PRESENTATION_SEQ) {
+    return false;
+  }
+  return !selectedKind || selectedKind === "browser";
+}
+
+function renderPassiveReceiver() {
+  castUI.idle.classList.remove("hidden");
+  castUI.stage.classList.add("hidden");
+  destroyCastMediaEngine();
+  castUI.frame.removeAttribute("src");
+  castUI.externalPanel?.classList.add("hidden");
+  castLastID = "";
+  castLastURL = "";
+  castLastMode = "";
+  castLastContentType = "";
+  castLastReportAt = 0;
+  hideCastGate();
+  closeDedicatedReceiverWindow();
+}
+
+function closeDedicatedReceiverWindow() {
+  if (CAST_RECEIVER_KIND !== "browser" || !CAST_LAUNCH_ID || castWindowCloseRequested) {
+    return;
+  }
+  castWindowCloseRequested = true;
+  window.setTimeout(() => window.close(), 0);
 }
 
 async function sendCastControl(action) {
-  await fetch("/api/cast/control", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ action }),
-  }).catch(() => {});
-  if (action === "fullscreen") {
-    requestCastFullscreen();
+  const expectedID = castStatus?.id || "";
+  if (!expectedID) {
+    return false;
+  }
+  try {
+    const response = await fetch("/api/cast/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ id: expectedID, action }),
+    });
+    if (!response.ok) {
+      await refreshCastStatus();
+      return false;
+    }
+    const status = await response.json();
+    if (castStatus?.id === expectedID) {
+      renderCastStatus(status);
+    }
+    if (action === "fullscreen") {
+      requestCastFullscreen();
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
 async function stopCast() {
-  await fetch("/api/cast/stop", {
-    method: "POST",
-    headers: { Accept: "application/json" },
-  }).catch(() => {});
-  renderCastStatus({ active: false });
+  const expectedID = castStatus?.id || "";
+  if (!expectedID) {
+    return false;
+  }
+  try {
+    const response = await fetch("/api/cast/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ id: expectedID }),
+    });
+    if (!response.ok) {
+      await refreshCastStatus();
+      return false;
+    }
+    const status = await response.json();
+    if (castStatus?.id === expectedID) {
+      renderCastStatus(status);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function requestCastFullscreen() {

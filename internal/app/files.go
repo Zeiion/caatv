@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"caatv/internal/control"
 )
 
 const maxSharedFileBytes int64 = 128 << 20
@@ -518,9 +521,30 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 	}
 	notifyAVTransport := false
 	now := time.Now()
+	stoppedSessionID := ""
+	stoppedMode := ""
+	stoppedReceiverKind := ""
+	stoppedReceiverReservation := ""
+	stoppedWasActive := false
+	retryPageCleanup := false
+	retryReceiverCleanup := false
+	closePageProfile := false
+	closeReceiverProfile := false
 
+	a.castOpMu.Lock()
 	a.castMu.Lock()
 	if castFavoriteURLMatchesSharedFile(a.castSession.URL, fileID) {
+		a.markNativeCastRestorePendingLocked()
+		stoppedSessionID = a.castSession.ID
+		stoppedMode = a.castSession.Mode
+		stoppedReceiverKind = a.castSession.ReceiverKind
+		stoppedReceiverReservation = a.castReceiverReservation
+		stoppedWasActive = a.castSession.Active
+		retryPageCleanup = a.castPageCleanupPending
+		retryReceiverCleanup = a.castReceiverCleanupPending
+		closePageProfile = retryPageCleanup || (stoppedWasActive && strings.EqualFold(stoppedMode, "page"))
+		closeReceiverProfile = retryReceiverCleanup || (stoppedWasActive && strings.EqualFold(stoppedMode, "media") &&
+			(strings.EqualFold(stoppedReceiverKind, "browser") || strings.EqualFold(stoppedReceiverReservation, "browser")))
 		a.castSession.Active = false
 		a.castSession.URL = ""
 		a.castSession.Title = ""
@@ -535,6 +559,21 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 		a.castSession.AudioDeviceName = ""
 		a.castSession.ReceiverDisplayID = ""
 		a.castSession.ReceiverDisplayName = ""
+		a.castSession.ReceiverDisplayX = 0
+		a.castSession.ReceiverDisplayY = 0
+		a.castSession.ReceiverDisplayWidth = 0
+		a.castSession.ReceiverDisplayHeight = 0
+		a.castSession.ReceiverKind = ""
+		a.castReceiverReservation = ""
+		a.castReceiverUnhealthySince = time.Time{}
+		a.castReceiverUnhealthyStatus = ""
+		a.castSession.ReceiverUpdatedAt = time.Time{}
+		a.castSession.PresentationStatus = "stopped"
+		a.castSession.PresentationError = ""
+		a.castSession.PresentationUpdatedAt = now
+		a.castPageCleanupPending = closePageProfile
+		a.castReceiverCleanupPending = closeReceiverProfile
+		a.castSession.CleanupPending = closePageProfile || closeReceiverProfile
 		a.castSession.UpdatedAt = now
 		a.castSession.Command = "stop"
 		a.castSession.CommandSeq++
@@ -548,6 +587,46 @@ func (a *App) removeSharedFileCastReferences(fileID string) (sharedFileCastRefer
 	}
 	a.castBackStack, summary.BackStack = removeSharedFileCastQueueItems(a.castBackStack, fileID)
 	a.castMu.Unlock()
+	if summary.Current {
+		var cleanupError error
+		pageCleanupFailed := false
+		receiverCleanupFailed := false
+		if closePageProfile {
+			if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
+				if err := presenter.CloseCastExternal(context.Background()); err != nil {
+					pageCleanupFailed = true
+					cleanupError = errors.Join(cleanupError, fmt.Errorf("删除文件后清理网页投屏窗口失败：%w", err))
+					a.logger.Printf("cast page cleanup after file deletion failed: %v", err)
+				}
+			} else if retryPageCleanup {
+				pageCleanupFailed = true
+				cleanupError = errors.Join(cleanupError, errors.New("删除文件后无法重试网页投屏窗口清理"))
+			}
+		}
+		if closeReceiverProfile {
+			if err := a.closeDedicatedCastReceiver("删除当前投屏文件"); err != nil {
+				receiverCleanupFailed = true
+				cleanupError = errors.Join(cleanupError, fmt.Errorf("删除文件后清理媒体投屏窗口失败：%w", err))
+			}
+		}
+		a.castMu.Lock()
+		if a.castSession.ID == stoppedSessionID && !a.castSession.Active {
+			a.castPageCleanupPending = pageCleanupFailed
+			a.castReceiverCleanupPending = receiverCleanupFailed
+			a.castSession.CleanupPending = pageCleanupFailed || receiverCleanupFailed
+			if cleanupError != nil {
+				message := cleanupError.Error()
+				a.castSession.Status = "error"
+				a.castSession.Error = message
+				a.castSession.PresentationStatus = "error"
+				a.castSession.PresentationError = message
+				a.castSession.PresentationUpdatedAt = time.Now()
+				a.castSession.UpdatedAt = a.castSession.PresentationUpdatedAt
+			}
+		}
+		a.castMu.Unlock()
+	}
+	a.castOpMu.Unlock()
 
 	for _, history := range a.store.CastHistory() {
 		if !castFavoriteURLMatchesSharedFile(history.URL, fileID) {
