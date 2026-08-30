@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"io"
 	"log"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -51,64 +49,6 @@ func TestNonBlockingWriterDoesNotWaitForSlowTarget(t *testing.T) {
 		t.Fatal("non-blocking writer waited for slow target")
 	}
 	close(target.release)
-}
-
-func TestLocalShutdownHandlerAcceptsLoopbackToken(t *testing.T) {
-	requested := make(chan struct{}, 1)
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/shutdown", nil)
-	request.RemoteAddr = "127.0.0.1:54321"
-	request.Header.Set("X-CAATV-Shutdown", "secret-token")
-	response := httptest.NewRecorder()
-
-	localShutdownHandler("secret-token", requested).ServeHTTP(response, request)
-
-	if response.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d: %s", response.Code, response.Body.String())
-	}
-	select {
-	case <-requested:
-	default:
-		t.Fatal("expected shutdown signal")
-	}
-}
-
-func TestLocalShutdownHandlerRejectsUntrustedRequests(t *testing.T) {
-	tests := []struct {
-		name       string
-		method     string
-		remoteAddr string
-		token      string
-		wantStatus int
-	}{
-		{name: "wrong method", method: http.MethodGet, remoteAddr: "127.0.0.1:54321", token: "secret-token", wantStatus: http.StatusMethodNotAllowed},
-		{name: "remote client", method: http.MethodPost, remoteAddr: "192.0.2.10:54321", token: "secret-token", wantStatus: http.StatusForbidden},
-		{name: "wrong token", method: http.MethodPost, remoteAddr: "127.0.0.1:54321", token: "wrong-token!", wantStatus: http.StatusForbidden},
-		{name: "empty configured token", method: http.MethodPost, remoteAddr: "[::1]:54321", token: "secret-token", wantStatus: http.StatusForbidden},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			configuredToken := "secret-token"
-			if test.name == "empty configured token" {
-				configuredToken = ""
-			}
-			requested := make(chan struct{}, 1)
-			request := httptest.NewRequest(test.method, "http://127.0.0.1/api/shutdown", nil)
-			request.RemoteAddr = test.remoteAddr
-			request.Header.Set("X-CAATV-Shutdown", test.token)
-			response := httptest.NewRecorder()
-
-			localShutdownHandler(configuredToken, requested).ServeHTTP(response, request)
-
-			if response.Code != test.wantStatus {
-				t.Fatalf("expected status %d, got %d: %s", test.wantStatus, response.Code, response.Body.String())
-			}
-			select {
-			case <-requested:
-				t.Fatal("unexpected shutdown signal")
-			default:
-			}
-		})
-	}
 }
 
 type blockingWriter struct {

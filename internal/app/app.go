@@ -580,17 +580,6 @@ type wsMessage struct {
 	Button string  `json:"button,omitempty"`
 }
 
-type wsControlSession struct {
-	mu      sync.Mutex
-	conn    *websocket.Conn
-	revoked bool
-	pressed map[string]struct{}
-}
-
-func newWSControlSession(conn *websocket.Conn) *wsControlSession {
-	return &wsControlSession{conn: conn, pressed: map[string]struct{}{}}
-}
-
 func New(opts Options) (*App, error) {
 	if opts.Store == nil {
 		return nil, errors.New("store is required")
@@ -655,7 +644,6 @@ func New(opts Options) (*App, error) {
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
 	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
 	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
-	app.cleanupStaleCastProfilesOnStartup()
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.restorePersistedCastQueue(opts.Store.CastQueue())
 	app.startDLNAResponder()
@@ -665,18 +653,6 @@ func New(opts Options) (*App, error) {
 	app.startPlaybackObserver()
 	app.startBrowserAudioFocusWatchdog()
 	return app, nil
-}
-
-func (a *App) cleanupStaleCastProfilesOnStartup() {
-	cleaner, ok := a.executor.(control.CastStartupCleaner)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
-	defer cancel()
-	if err := cleaner.CleanupStaleCastProfiles(ctx); err != nil {
-		a.logger.Printf("startup cast profile cleanup failed: %v", err)
-	}
 }
 
 func (a *App) Close() {
@@ -721,28 +697,6 @@ func (a *App) Close() {
 			a.sendMDNSGoodbye(mdnsConn)
 			_ = mdnsConn.Close()
 		}
-		a.castOpMu.Lock()
-		defer a.castOpMu.Unlock()
-		var castCleanup sync.WaitGroup
-		if presenter, ok := a.executor.(control.CastExternalPresenter); ok {
-			castCleanup.Add(1)
-			go func() {
-				defer castCleanup.Done()
-				if err := presenter.CloseCastExternal(context.Background()); err != nil {
-					a.logger.Printf("cast page cleanup failed: %v", err)
-				}
-			}()
-		}
-		if closer, ok := a.executor.(control.CastReceiverCloser); ok {
-			castCleanup.Add(1)
-			go func() {
-				defer castCleanup.Done()
-				if err := closer.CloseCastReceiver(context.Background()); err != nil {
-					a.logger.Printf("cast receiver cleanup failed: %v", err)
-				}
-			}()
-		}
-		castCleanup.Wait()
 	})
 }
 
@@ -815,7 +769,6 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/favorites/clear", a.handleCastFavoriteClear)
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
-	mux.HandleFunc("/api/cast/acceptance/receiver", a.handleCastAcceptanceReceiverLease)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
 	mux.HandleFunc("/api/playback/rules", a.handlePlaybackRules)
 	mux.HandleFunc("/api/playback/rules/session", a.handlePlaybackRuleSession)
@@ -3725,12 +3678,6 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		a.releaseControl(device.Token)
 		return
 	}
-	session := newWSControlSession(conn)
-	if !a.registerWSControlSession(device.Token, session) {
-		_ = conn.Close()
-		a.releaseControl(device.Token)
-		return
-	}
 
 	var writeMu sync.Mutex
 	writeWSJSON := func(payload any) error {
@@ -3746,12 +3693,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		close(done)
 		pingTicker.Stop()
-		releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancelRelease()
-		for _, releaseErr := range session.revoke(releaseCtx, a.executor) {
-			a.logger.Printf("ws pointer release failed: label=%q remote=%s err=%v", device.Label, r.RemoteAddr, releaseErr)
-		}
-		a.unregisterWSControlSession(device.Token, session)
+		_ = conn.Close()
 		a.releaseControl(device.Token)
 		a.logEvent("控制设备断开：%s（%s）", device.Label, disconnectReason)
 	}()
@@ -3797,92 +3739,25 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-		session.mu.Lock()
-		if session.revoked {
-			session.mu.Unlock()
-			disconnectReason = "主控已切换给其他设备"
-			break
-		}
 		if _, stillPaired := a.store.ValidateToken(device.Token); !stillPaired {
-			session.mu.Unlock()
 			_ = writeWSJSON(map[string]string{"type": "device_removed"})
 			disconnectReason = "配对设备已解绑"
 			break
 		}
 		if response, ok := wsHeartbeatResponse(msg); ok {
-			session.mu.Unlock()
 			if err := writeWSJSON(response); err != nil {
 				disconnectReason = "写入心跳响应失败：" + err.Error()
 				break
 			}
 			continue
 		}
-		handleErr := a.handleWSMessage(r.Context(), msg)
-		trackWSPointerButton(session.pressed, msg, handleErr)
-		session.mu.Unlock()
-		if handleErr != nil {
-			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": handleErr.Error()}); writeErr != nil {
+		if err := a.handleWSMessage(r.Context(), msg); err != nil {
+			if writeErr := writeWSJSON(map[string]string{"type": "error", "message": err.Error()}); writeErr != nil {
 				disconnectReason = "写入错误消息失败：" + writeErr.Error()
 				break
 			}
 		}
 	}
-}
-
-func trackWSPointerButton(pressed map[string]struct{}, msg wsMessage, actionErr error) {
-	if actionErr != nil {
-		return
-	}
-	button := strings.ToLower(strings.TrimSpace(msg.Button))
-	if button == "" {
-		return
-	}
-	switch msg.Type {
-	case "pointer.down":
-		pressed[button] = struct{}{}
-	case "pointer.up":
-		delete(pressed, button)
-	}
-}
-
-func releaseWSPointerButtons(ctx context.Context, executor control.Executor, pressed map[string]struct{}) []error {
-	buttons := make([]string, 0, len(pressed))
-	for button := range pressed {
-		buttons = append(buttons, button)
-	}
-	slices.Sort(buttons)
-
-	errs := make([]error, 0, len(buttons))
-	for _, button := range buttons {
-		if err := executor.ButtonUp(ctx, button); err != nil {
-			errs = append(errs, fmt.Errorf("release %s: %w", button, err))
-			continue
-		}
-		delete(pressed, button)
-	}
-	return errs
-}
-
-func (session *wsControlSession) revoke(ctx context.Context, executor control.Executor) []error {
-	session.mu.Lock()
-	session.revoked = true
-	conn := session.conn
-	pressed := session.pressed
-	session.pressed = map[string]struct{}{}
-	session.mu.Unlock()
-
-	if conn != nil {
-		_ = conn.Close()
-	}
-	errs := releaseWSPointerButtons(ctx, executor, pressed)
-	if len(pressed) > 0 {
-		session.mu.Lock()
-		for button := range pressed {
-			session.pressed[button] = struct{}{}
-		}
-		session.mu.Unlock()
-	}
-	return errs
 }
 
 func wsHeartbeatResponse(msg wsMessage) (map[string]string, bool) {
@@ -4066,32 +3941,6 @@ func (a *App) canControl(token string) (bool, string) {
 	a.controlMu.RLock()
 	defer a.controlMu.RUnlock()
 	return true, a.activeControllerSummaryLocked()
-}
-
-func (a *App) registerWSControlSession(token string, session *wsControlSession) bool {
-	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
-	if a.controlSwitching || a.activeToken != token {
-		return false
-	}
-	if a.controlWSSessions == nil {
-		a.controlWSSessions = map[string]map[*wsControlSession]struct{}{}
-	}
-	if a.controlWSSessions[token] == nil {
-		a.controlWSSessions[token] = map[*wsControlSession]struct{}{}
-	}
-	a.controlWSSessions[token][session] = struct{}{}
-	return true
-}
-
-func (a *App) unregisterWSControlSession(token string, session *wsControlSession) {
-	a.controlMu.Lock()
-	defer a.controlMu.Unlock()
-	sessions := a.controlWSSessions[token]
-	delete(sessions, session)
-	if len(sessions) == 0 {
-		delete(a.controlWSSessions, token)
-	}
 }
 
 func (a *App) renameActiveController(token, label string) {

@@ -45,7 +45,6 @@ const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 const MAX_UPLOAD_BATCH_COUNT = 12;
 const WS_HEARTBEAT_MS = 25 * 1000;
 const WS_PONG_TIMEOUT_MS = 10 * 1000;
-const CAST_STATUS_POLL_MS = 3 * 1000;
 const VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 const CASTABLE_FILE_EXTENSIONS = new Set([...VIDEO_FILE_EXTENSIONS, ...AUDIO_FILE_EXTENSIONS]);
@@ -70,16 +69,11 @@ const TOUCH_TWO_FINGER_SWIPE_PX = 68;
 const TOUCH_TWO_FINGER_VERTICAL_PX = 86;
 const TOUCH_TWO_FINGER_AXIS_RATIO = 1.35;
 const TOUCH_EDGE_HOLD_MS = 520;
-const CONFIRM_HOLD_POINTER_SLOP_PX = 18;
-const CONFIRM_HOLD_BOUNDARY_SLOP_PX = 6;
 const AIR_MOUSE_DEADZONE = 0.08;
 const AIR_MOUSE_SCALE = 7.2;
 const AIR_MOUSE_MAX_STEP = 42;
 const ACTION_REPEAT_DELAY_MS = 340;
 const ACTION_REPEAT_INTERVAL_MS = 170;
-const TOUCH_REPEAT_INTENT_DELAY_MS = 520;
-const REMOTE_REPEAT_DELAY_MS = 320;
-const REMOTE_REPEAT_INTERVAL_MS = 120;
 const ACTION_REPEAT_KEYS = new Set(["up", "down", "left", "right"]);
 const ACTION_REPEAT_MEDIA = new Set(["volume_up", "volume_down"]);
 const ACTION_REPEAT_SHORTCUTS = new Set([
@@ -91,8 +85,6 @@ const ACTION_REPEAT_SHORTCUTS = new Set([
   "browser_zoom_out",
 ]);
 const ACTION_REPEAT_CAST = new Set(["seek_back", "seek_forward", "volume_down", "volume_up"]);
-const ACTION_BUTTON_INTERACTION_CANCELS = new WeakMap();
-const ACTION_GRID_SIGNATURES = new WeakMap();
 const MACRO_DEFAULT_DELAY_MS = 160;
 const MACRO_MAX_DELAY_MS = 3000;
 const MACRO_CATEGORY_OPTIONS = [
@@ -228,9 +220,6 @@ const state = {
   foregroundError: "",
   sceneSuggestion: null,
   cast: null,
-  castStatusUnavailable: false,
-  castStatusRequestSeq: 0,
-  bootstrapRequestSeq: 0,
   castProbeDraft: null,
   castProbeCandidates: [],
   castReceiverDisplayID: localStorage.getItem(STORAGE_KEYS.castReceiverDisplay) || "",
@@ -254,8 +243,6 @@ const state = {
   pendingSharedCast: null,
   commandSearchQuery: "",
   commandSearchResults: [],
-  commandSearchReturnFocus: null,
-  commandSearchInertRecords: [],
   hostDiscoveryRefreshing: false,
   ws: null,
   wsReady: false,
@@ -263,7 +250,6 @@ const state = {
   wsPongTimer: 0,
   reconnectTimer: 0,
   pollTimer: 0,
-  castPollTimer: 0,
   toastTimer: 0,
   shutdownStatusTimer: 0,
   smartBatch: 0,
@@ -271,27 +257,18 @@ const state = {
   confirmHoldTimer: 0,
   confirmProgressTimer: 0,
   confirmHoldStartedAt: 0,
-  confirmReturnFocus: null,
-  confirmPointerId: null,
-  confirmPointerStartX: 0,
-  confirmPointerStartY: 0,
-  confirmPointerCaptured: false,
   autoPairCode: "",
   autoTrustPairing: false,
   dragLocked: false,
-  activeInteractionCancels: new Set(),
   pointerQueue: { dx: 0, dy: 0, scroll: 0, raf: 0 },
   okGesture: {
     active: false,
-    pointerId: null,
     lastX: 0,
     lastY: 0,
     startX: 0,
     startY: 0,
     dragging: false,
     longPress: false,
-    pointerType: "",
-    moved: false,
     holdTimer: 0,
   },
   touch: {
@@ -301,8 +278,6 @@ const state = {
     startAt: 0,
     lastX: 0,
     lastY: 0,
-    travelDistance: 0,
-    movementStarted: false,
     startAverageX: 0,
     startAverageY: 0,
     lastAverageX: 0,
@@ -319,7 +294,6 @@ const state = {
     doubleTapHoldTimer: 0,
     twoFingerSwipeTriggered: false,
     twoFingerVerticalTriggered: false,
-    twoFingerTapEligible: false,
     lastTapAt: 0,
     lastTapX: 0,
     lastTapY: 0,
@@ -668,9 +642,6 @@ const SMART_ACTIONS = {
   ],
 };
 
-// Cast control actions reused by the macro action library.
-const CAST_ACTION_GROUPS = { cast: SMART_ACTIONS.cast };
-
 const ACTION_GROUPS = {
   keyboard: [
     { id: "all", label: "全部", hint: "文本 + 原键盘按钮", type: "all", actions: KEYBOARD_ACTIONS },
@@ -716,7 +687,7 @@ const ACTION_GROUPS = {
     { id: "hosts", label: "主机", hint: "历史 / 发现", type: "settings-hosts" },
     { id: "transfer", label: "迁移", hint: "Host 备份", type: "settings-transfer" },
     { id: "profiles", label: "成员", hint: "本机配置档", type: "settings-profiles" },
-    { id: "dock", label: "场景", hint: "快捷场景动作", type: "settings-dock" },
+    { id: "dock", label: "Dock", hint: "首屏高频动作", type: "settings-dock" },
     { id: "quick", label: "快捷", hint: "视频遥控条", type: "settings-quick" },
     { id: "voice", label: "语音", hint: "短指令", type: "settings-voice" },
     { id: "accessibility", label: "辅助", hint: "防息屏 / 大字", type: "settings-accessibility" },
@@ -749,11 +720,6 @@ document.addEventListener("DOMContentLoaded", () => {
       refreshBootstrap(true);
     }
   }, 10000);
-  state.castPollTimer = window.setInterval(() => {
-    if (!document.hidden && castStatusNeedsPolling()) {
-      refreshCastStatus(true);
-    }
-  }, CAST_STATUS_POLL_MS);
 });
 
 function applyRouteFromURL() {
@@ -1056,13 +1022,6 @@ function cacheUI() {
   ui.commandSearchRecentLabel = document.getElementById("commandSearchRecentLabel");
   ui.commandSearchClearButton = document.getElementById("commandSearchClearButton");
   ui.commandSearchResults = document.getElementById("commandSearchResults");
-  ui.commandSearchPanel = document.getElementById("commandSearchPanel");
-  ui.commandSearchCloseButton = document.getElementById("commandSearchCloseButton");
-  ui.bottomNav = document.getElementById("bottomNav");
-  ui.bottomNavButtons = Array.from(document.querySelectorAll(".bottom-nav-button"));
-  ui.subTabBar = document.getElementById("subTabBar");
-  ui.headerSearchButton = document.getElementById("headerSearchButton");
-  ui.headerAdvancedButton = document.getElementById("headerAdvancedButton");
   ui.subCategoryBar = document.getElementById("subCategoryBar");
   ui.mobileMoreButton = document.getElementById("mobileMoreButton");
   ui.mobileTabSheet = document.getElementById("mobileTabSheet");
@@ -1094,7 +1053,6 @@ function cacheUI() {
   ui.castStartDisplayStatus = document.getElementById("castStartDisplayStatus");
   ui.castStartDisplayList = document.getElementById("castStartDisplayList");
   ui.castCompatibilityCard = document.getElementById("castCompatibilityCard");
-  ui.castDiagnosticsDetails = document.getElementById("castDiagnosticsDetails");
   ui.castCompatibilityStatus = document.getElementById("castCompatibilityStatus");
   ui.castCompatibilityGrid = document.getElementById("castCompatibilityGrid");
   ui.castCompatibilityAnnounceButton = document.getElementById("castCompatibilityAnnounceButton");
@@ -1127,15 +1085,11 @@ function cacheUI() {
   ui.castNowPlayingState = document.getElementById("castNowPlayingState");
   ui.castStatusTitle = document.getElementById("castStatusTitle");
   ui.castStatusMeta = document.getElementById("castStatusMeta");
-  ui.castAdvancedControlGrid = document.getElementById("castAdvancedControlGrid");
-  ui.castAdvancedControls = document.getElementById("castAdvancedControls");
   ui.castProgressPanel = document.getElementById("castProgressPanel");
   ui.castProgressRange = document.getElementById("castProgressRange");
   ui.castProgressCurrent = document.getElementById("castProgressCurrent");
   ui.castProgressDuration = document.getElementById("castProgressDuration");
   ui.castErrorText = document.getElementById("castErrorText");
-  ui.castPageControlGuide = document.getElementById("castPageControlGuide");
-  ui.castTouchpadButton = document.getElementById("castTouchpadButton");
   ui.castControlGrid = document.getElementById("castControlGrid");
   ui.castDisplayPanel = document.getElementById("castDisplayPanel");
   ui.castDisplayStatus = document.getElementById("castDisplayStatus");
@@ -1147,14 +1101,7 @@ function cacheUI() {
   ui.fileFolderPickButton = document.getElementById("fileFolderPickButton");
   ui.fileUploadButton = document.getElementById("fileUploadButton");
   ui.fileUploadCastButton = document.getElementById("fileUploadCastButton");
-  ui.fileUploadCommitActions = document.getElementById("fileUploadCommitActions");
   ui.fileSelectionSummary = document.getElementById("fileSelectionSummary");
-  ui.fileManageDetails = document.getElementById("fileManageDetails");
-  ui.fileManageTitle = document.getElementById("fileManageTitle");
-  ui.fileManageSelection = document.getElementById("fileManageSelection");
-  ui.fileBulkSelectionStatus = document.getElementById("fileBulkSelectionStatus");
-  ui.fileBulkActions = document.getElementById("fileBulkActions");
-  ui.fileLibraryTools = document.getElementById("fileLibraryTools");
   ui.fileSearchInput = document.getElementById("fileSearchInput");
   ui.fileTypeFilter = document.getElementById("fileTypeFilter");
   ui.fileFolderFilter = document.getElementById("fileFolderFilter");
@@ -1374,7 +1321,6 @@ function bindStaticEvents() {
   ui.castDiagnosticsCopyButton?.addEventListener("click", copyDiagnosticsReport);
   ui.castValidationCopyButton?.addEventListener("click", copyValidationChecklist);
   ui.castStopButton.addEventListener("click", stopRemoteCast);
-  ui.castTouchpadButton?.addEventListener("click", () => setControlMode("touch"));
   ui.castProgressRange.addEventListener("input", renderPendingCastSeek);
   ui.castProgressRange.addEventListener("change", seekRemoteCastFromRange);
   ui.fileInput?.addEventListener("change", () => {
@@ -1491,8 +1437,8 @@ function bindStaticEvents() {
   ui.sceneSuggestionButton?.addEventListener("click", applySceneSuggestion);
   ui.refreshHostDiscoveryButton?.addEventListener("click", () => refreshHostDiscovery(ui.refreshHostDiscoveryButton));
   ui.pairRefreshHostDiscoveryButton?.addEventListener("click", () => refreshHostDiscovery(ui.pairRefreshHostDiscoveryButton));
-  ui.smartNextButton?.addEventListener("click", cycleSmartActions);
-  ui.commandDrawerClose?.addEventListener("click", closeCommandDrawer);
+  ui.smartNextButton.addEventListener("click", cycleSmartActions);
+  ui.commandDrawerClose.addEventListener("click", closeCommandDrawer);
   ui.commandRouteDockButton?.addEventListener("click", () => pinCurrentRouteToThumbFlow(ui.commandRouteDockButton));
   ui.commandRouteQuickButton?.addEventListener("click", () => pinCurrentRouteToPrimary(ui.commandRouteQuickButton));
   ui.quickCommandButton?.addEventListener("click", openQuickCommandSearch);
@@ -1501,7 +1447,6 @@ function bindStaticEvents() {
   ui.mobileTabCloseButton?.addEventListener("click", closeMobileTabSheet);
   ui.commandSearchInput?.addEventListener("input", handleCommandSearchInput);
   ui.commandSearchInput?.addEventListener("keydown", handleCommandSearchKeydown);
-  ui.commandSearchPanel?.addEventListener("keydown", handleCommandSearchDialogKeydown);
   ui.commandSearchClearButton?.addEventListener("click", clearCommandHistory);
   ui.macroNewButton.addEventListener("click", () => {
     startNewMacro();
@@ -1531,12 +1476,9 @@ function bindStaticEvents() {
     }
   });
   bindConfirmSheet();
-  ui.bottomNavButtons.forEach((button) => {
-    button.addEventListener("click", () => setPrimaryTab(button.dataset.primary));
+  ui.tabButtons.forEach((button) => {
+    button.addEventListener("click", () => setActiveTab(button.dataset.tab, { openDrawer: true }));
   });
-  ui.headerSearchButton?.addEventListener("click", openQuickCommandSearch);
-  ui.headerAdvancedButton?.addEventListener("click", () => setPrimaryTab("advanced"));
-  ui.commandSearchCloseButton?.addEventListener("click", closeQuickCommandSearch);
   bindRemoteButton(ui.backRemoteButton, () => executeAction({ type: "key", key: "esc" }));
   bindRemoteButton(ui.homeRemoteButton, () => executeAction({ type: "shortcut", action: "desktop" }));
   bindRemoteButton(ui.menuRemoteButton, () => sendPointer({ type: "pointer.click", button: "right" }));
@@ -1549,11 +1491,10 @@ function bindStaticEvents() {
   window.addEventListener("resize", syncViewportMode);
   window.addEventListener("orientationchange", syncViewportMode);
   document.addEventListener("visibilitychange", handleVisibilityChange);
-  window.addEventListener("pagehide", () => {
-    cancelPointerInteractions({ releaseLocked: true });
-  });
   window.addEventListener("beforeunload", () => {
-    cancelPointerInteractions({ releaseLocked: true });
+    if (state.dragLocked) {
+      sendPointer({ type: "pointer.up", button: "left" }, true);
+    }
     disableAirMouse(true);
     stopVoiceControl(true);
     void releaseScreenWakeLock();
@@ -1561,18 +1502,17 @@ function bindStaticEvents() {
 }
 
 function renderStaticPanels() {
-  // Read the incoming panel deep-link BEFORE setControlMode runs, because
-  // setControlMode -> syncRemoteRouteURL rewrites the URL from the current
-  // (still-default) activeTab and would otherwise poison this read.
-  const urlPanel = new URL(window.location.href).searchParams.get("panel");
-  const startSub = state.pendingSharedCast
-    ? "cast"
-    : (state.pendingSharedFiles
-      ? "files"
-      : (urlPanel && ACTION_GROUPS[urlPanel] ? urlPanel : "control"));
   renderPrimaryActions();
+  renderActionGrid(ui.browserQuickGrid, QUICK_BROWSER_ACTIONS);
+  renderActionGrid(ui.mediaQuickGrid, QUICK_MEDIA_ACTIONS);
+  renderActionGrid(ui.systemQuickGrid, QUICK_SYSTEM_ACTIONS);
+  renderSceneGrid();
+  renderMobileTabSheet();
+  renderMobileEntryPanel();
   renderThumbFlows();
+  renderRoutineGrid();
   renderSleepPresets();
+  renderSmartActions();
   renderTextSnippets();
   renderCastQueue();
   renderCastFavorites();
@@ -1581,13 +1521,10 @@ function renderStaticPanels() {
   renderFileSelectionSummary();
   startNewLauncher();
   setControlMode(state.controlMode || "button", true);
-  setPrimaryTab(primaryTabForPanel(startSub), { sub: startSub, silent: true });
+  setActiveTab(state.activeTab, { silent: true });
 }
 
 function renderSceneGrid() {
-  if (!ui.sceneGrid) {
-    return;
-  }
   ui.sceneGrid.replaceChildren(...SCENE_TABS.map((item) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -2409,7 +2346,7 @@ function pinThumbFlowID(flowID, label, sourceElement) {
     renderThumbFlowSettings();
   }
   flashElement(sourceElement);
-  showToast(`${label || "入口"}已放到快捷场景`);
+  showToast(`${label || "入口"}已放到首屏`);
   return true;
 }
 
@@ -2432,9 +2369,9 @@ function createPinShortcutButton(target, handler) {
   button.type = "button";
   button.className = "action-button";
   if (target === "dock") {
-    button.textContent = "场景";
-    button.title = "固定到快捷场景";
-    button.ariaLabel = "固定到快捷场景";
+    button.textContent = "首屏";
+    button.title = "固定到 Flow Dock";
+    button.ariaLabel = "固定到首屏 Flow Dock";
   } else {
     button.textContent = "快捷";
     button.title = "固定到快捷操作条";
@@ -2457,23 +2394,13 @@ function renderActionGrid(container, actions) {
   if (!container) {
     return;
   }
-  const signature = JSON.stringify(actions);
-  if (ACTION_GRID_SIGNATURES.get(container) === signature && container.childElementCount === actions.length) {
-    return;
-  }
-  container.querySelectorAll("button.is-repeatable").forEach((button) => {
-    ACTION_BUTTON_INTERACTION_CANCELS.get(button)?.();
-  });
   container.replaceChildren(...actions.map(createActionButton));
-  ACTION_GRID_SIGNATURES.set(container, signature);
 }
 
 function createActionButton(config) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "action-button";
-  button.dataset.actionType = String(config.type || "");
-  button.dataset.action = String(config.action || "");
   if (config.strong) {
     button.classList.add("action-strong");
   }
@@ -2528,12 +2455,6 @@ function bindActionButton(button, config) {
   let repeatTimer = 0;
   let ignoreClickUntil = 0;
   let running = false;
-  let activePointerID = null;
-  let touchPointerID = null;
-  let touchStartX = 0;
-  let touchStartY = 0;
-  let touchMoved = false;
-  let touchActivated = false;
 
   const run = () => {
     if (running) {
@@ -2553,56 +2474,14 @@ function bindActionButton(button, config) {
     repeatTimer = 0;
   };
 
-  const resetTouchPointer = () => {
-    touchPointerID = null;
-    touchMoved = false;
-    touchActivated = false;
-  };
-
-  const cancelInteraction = (event) => {
-    if (event && activePointerID !== null && event.pointerId !== activePointerID) {
-      return;
-    }
-    ignoreClickUntil = Date.now() + 520;
-    clearTimers();
-    resetTouchPointer();
-    activePointerID = null;
-    state.activeInteractionCancels.delete(cancelInteraction);
-  };
-  ACTION_BUTTON_INTERACTION_CANCELS.set(button, cancelInteraction);
-
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button !== 0) {
       return;
     }
-    if (activePointerID !== null) {
-      event.preventDefault();
-      return;
-    }
-    activePointerID = event.pointerId;
-    ignoreClickUntil = Date.now() + 520;
-    if (event.pointerType === "touch") {
-      touchPointerID = event.pointerId;
-      touchStartX = event.clientX;
-      touchStartY = event.clientY;
-      touchMoved = false;
-      touchActivated = false;
-      button.classList.add("is-pressed");
-      state.activeInteractionCancels.add(cancelInteraction);
-      delayTimer = window.setTimeout(() => {
-        if (touchMoved || touchPointerID !== event.pointerId) {
-          return;
-        }
-        touchActivated = true;
-        run();
-        repeatTimer = window.setInterval(run, ACTION_REPEAT_INTERVAL_MS);
-      }, TOUCH_REPEAT_INTENT_DELAY_MS);
-      return;
-    }
     event.preventDefault();
+    ignoreClickUntil = Date.now() + 520;
     button.setPointerCapture?.(event.pointerId);
     button.classList.add("is-pressed");
-    state.activeInteractionCancels.add(cancelInteraction);
     run();
     delayTimer = window.setTimeout(() => {
       run();
@@ -2610,39 +2489,9 @@ function bindActionButton(button, config) {
     }, ACTION_REPEAT_DELAY_MS);
   });
 
-  button.addEventListener("pointermove", (event) => {
-    if (event.pointerId !== touchPointerID || touchMoved) {
-      return;
-    }
-    if (Math.hypot(event.clientX - touchStartX, event.clientY - touchStartY) >= TOUCH_POINTER_ACTIVATION_PX) {
-      touchMoved = true;
-      cancelInteraction();
-    }
-  });
-  button.addEventListener("pointerup", (event) => {
-    if (event.pointerId !== activePointerID) {
-      return;
-    }
-    event.preventDefault();
-    ignoreClickUntil = Date.now() + 320;
-    if (event.pointerId === touchPointerID) {
-      const shouldRun = !touchMoved && !touchActivated;
-      cancelInteraction(event);
-      if (shouldRun) {
-        run();
-      }
-      return;
-    }
-    cancelInteraction(event);
-  });
-  button.addEventListener("pointercancel", cancelInteraction);
-  button.addEventListener("lostpointercapture", cancelInteraction);
-  button.addEventListener("pointerleave", (event) => {
-    if (event.pointerId === touchPointerID) {
-      touchMoved = true;
-    }
-    cancelInteraction(event);
-  });
+  button.addEventListener("pointerup", clearTimers);
+  button.addEventListener("pointercancel", clearTimers);
+  button.addEventListener("pointerleave", clearTimers);
   button.addEventListener("click", (event) => {
     if (Date.now() < ignoreClickUntil) {
       event.preventDefault();
@@ -2678,7 +2527,7 @@ function getGroupsForTab(tab) {
 function getActiveGroup(tab) {
   const groups = getGroupsForTab(tab);
   const saved = state.activeSubcategories[tab];
-  return groups.find((group) => group.id === saved) || (tab === "cast" ? groups.find((group) => group.id === "start") : null) || groups[0];
+  return groups.find((group) => group.id === saved) || groups[0];
 }
 
 function setActiveSubcategory(tab, groupId, keepDrawerOpen = false) {
@@ -2697,12 +2546,6 @@ function setActiveSubcategory(tab, groupId, keepDrawerOpen = false) {
 
 function renderSubCategoryBar(tab) {
   const groups = getGroupsForTab(tab);
-  if (groups.length <= 1) {
-    ui.subCategoryBar.replaceChildren();
-    ui.subCategoryBar.classList.add("hidden");
-    return;
-  }
-  ui.subCategoryBar.classList.remove("hidden");
   const activeGroup = getActiveGroup(tab);
   ui.subCategoryBar.replaceChildren(...groups.map((group) => {
     const button = document.createElement("button");
@@ -2725,9 +2568,6 @@ function renderSubCategoryBar(tab) {
 }
 
 function renderCommandPanel() {
-  if (state.activeTab === "control") {
-    return;
-  }
   const tab = state.activeTab || "keyboard";
   const group = getActiveGroup(tab);
   const scene = SCENE_TABS.find((item) => item.tab === tab) || SCENE_TABS[0];
@@ -2748,106 +2588,12 @@ function renderCommandPanel() {
 }
 
 function openQuickCommandSearch() {
-  if (!ui.commandSearchPanel) {
-    return;
-  }
-  const wasHidden = ui.commandSearchPanel.classList.contains("hidden");
-  if (wasHidden) {
-    state.commandSearchReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setCommandSearchBackgroundInert(true);
-  }
-  ui.commandSearchPanel.classList.remove("hidden");
-  ui.commandSearchPanel.setAttribute("aria-hidden", "false");
-  document.body.classList.add("command-search-open");
+  openCommandDrawer();
   renderCommandSearchResults();
   window.requestAnimationFrame(() => {
     ui.commandSearchInput?.focus({ preventScroll: true });
     ui.commandSearchInput?.select();
   });
-}
-
-function closeQuickCommandSearch() {
-  if (!ui.commandSearchPanel) {
-    return;
-  }
-  const wasOpen = !ui.commandSearchPanel.classList.contains("hidden");
-  ui.commandSearchPanel.classList.add("hidden");
-  ui.commandSearchPanel.setAttribute("aria-hidden", "true");
-  document.body.classList.remove("command-search-open");
-  setCommandSearchBackgroundInert(false);
-  const returnFocus = state.commandSearchReturnFocus;
-  state.commandSearchReturnFocus = null;
-  if (wasOpen && returnFocus?.isConnected && !returnFocus.disabled) {
-    returnFocus.focus({ preventScroll: true });
-  }
-}
-
-function setCommandSearchBackgroundInert(inert) {
-  if (!ui.commandSearchPanel?.parentElement) {
-    return;
-  }
-  if (inert) {
-    if (state.commandSearchInertRecords.length) {
-      return;
-    }
-    state.commandSearchInertRecords = Array.from(ui.commandSearchPanel.parentElement.children)
-      .filter((element) => element !== ui.commandSearchPanel)
-      .map((element) => ({ element, inertAttribute: element.getAttribute("inert") }));
-    state.commandSearchInertRecords.forEach(({ element }) => element.setAttribute("inert", ""));
-    return;
-  }
-  state.commandSearchInertRecords.forEach(({ element, inertAttribute }) => {
-    if (!element?.isConnected) {
-      return;
-    }
-    if (inertAttribute === null) {
-      element.removeAttribute("inert");
-    } else {
-      element.setAttribute("inert", inertAttribute);
-    }
-  });
-  state.commandSearchInertRecords = [];
-}
-
-function commandSearchFocusableElements() {
-  if (!ui.commandSearchPanel) {
-    return [];
-  }
-  const selector = [
-    "button:not([disabled])",
-    "a[href]",
-    "input:not([disabled])",
-    "select:not([disabled])",
-    "textarea:not([disabled])",
-    "[tabindex]:not([tabindex='-1'])",
-  ].join(",");
-  return Array.from(ui.commandSearchPanel.querySelectorAll(selector)).filter((element) => {
-    const style = window.getComputedStyle(element);
-    return !element.closest(".hidden") && style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
-  });
-}
-
-function handleCommandSearchDialogKeydown(event) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    closeQuickCommandSearch();
-    return;
-  }
-  if (event.key !== "Tab") {
-    return;
-  }
-  const focusable = commandSearchFocusableElements();
-  if (!focusable.length) {
-    event.preventDefault();
-    return;
-  }
-  const currentIndex = focusable.indexOf(document.activeElement);
-  const nextIndex = event.shiftKey
-    ? (currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1)
-    : (currentIndex < 0 || currentIndex === focusable.length - 1 ? 0 : currentIndex + 1);
-  event.preventDefault();
-  focusable[nextIndex].focus({ preventScroll: true });
 }
 
 function handleCommandSearchInput(event) {
@@ -2856,6 +2602,15 @@ function handleCommandSearchInput(event) {
 }
 
 function handleCommandSearchKeydown(event) {
+  if (event.key === "Escape") {
+    if (ui.commandSearchInput?.value) {
+      event.preventDefault();
+      clearCommandSearch();
+      return;
+    }
+    closeCommandDrawer();
+    return;
+  }
   if (event.key === "Enter") {
     const first = state.commandSearchResults[0];
     if (!first) {
@@ -2958,7 +2713,6 @@ async function executeCommandSearchResult(item, sourceElement) {
     if (ok !== false) {
       rememberCommandHistory(item);
       clearCommandSearch();
-      closeQuickCommandSearch();
     }
     return ok !== false;
   } finally {
@@ -3213,7 +2967,7 @@ function buildCommandSearchItems() {
     },
     {
       id: "route:pin-dock-current",
-      label: "当前入口放到快捷场景",
+      label: "当前入口放到首屏",
       hint: currentRemoteRouteHint(),
       icon: "＋",
       keywords: ["固定", "当前", "遥控", "入口", "首屏", "Flow Dock", "dock", "面板", "分组"],
@@ -3319,7 +3073,7 @@ function buildCommandSearchItems() {
   addActionSearchItems(add, "浏览器", BROWSER_ACTIONS);
   addActionSearchItems(add, "视频", [...MEDIA_ACTIONS, ...VIDEO_SITE_ACTIONS]);
   addActionSearchItems(add, "系统", SYSTEM_ACTIONS);
-  addActionSearchItems(add, "投屏", castActionsForStatus(state.cast));
+  addActionSearchItems(add, "投屏", SMART_ACTIONS.cast || []);
   addActionSearchItems(add, "常用", [...SMART_ACTIONS.keyboard, ...SMART_ACTIONS.launch, ...SMART_ACTIONS.system]);
 
   [
@@ -4762,9 +4516,6 @@ function persistLocalProfiles() {
 }
 
 function renderRoutineGrid() {
-  if (!ui.routineGrid) {
-    return;
-  }
   ui.routineGrid.replaceChildren(...ROUTINES.map(createRoutineButton));
 }
 
@@ -4984,9 +4735,6 @@ function createRoutineButton(routine) {
 }
 
 function renderSmartActions() {
-  if (!ui.smartActionGrid) {
-    return;
-  }
   const actions = smartActionsForTab(state.activeTab);
   const pageSize = 3;
   const pages = Math.max(1, Math.ceil(actions.length / pageSize));
@@ -6175,7 +5923,7 @@ function matchVoiceCommand(text) {
     return { label: "复制当前遥控入口", run: (sourceElement) => copyCurrentRemoteRoute(sourceElement) };
   }
   if (hasAny([["当前", "首屏"], ["当前", "dock"], ["入口", "首屏"], ["面板", "首屏"]])) {
-    return { label: "当前入口放到快捷场景", run: (sourceElement) => pinCurrentRouteToThumbFlow(sourceElement) };
+    return { label: "当前入口放到首屏", run: (sourceElement) => pinCurrentRouteToThumbFlow(sourceElement) };
   }
   if (hasAny([["当前", "快捷"], ["入口", "快捷"], ["面板", "快捷"], ["当前", "3x3"]])) {
     return { label: "当前入口放到快捷", run: (sourceElement) => pinCurrentRouteToPrimary(sourceElement) };
@@ -6278,71 +6026,34 @@ function wait(ms) {
 
 function bindConfirmSheet() {
   ui.confirmCancel.addEventListener("click", () => resolveConfirm(false));
-  ui.confirmSheet.addEventListener("pointerdown", (event) => {
-    if (!state.confirmResolve || !state.confirmHoldTimer) {
-      return;
-    }
-    const secondaryPointer = state.confirmPointerId === null || event.pointerId !== state.confirmPointerId;
-    if (!secondaryPointer) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    cancelConfirmHold();
-  }, true);
   ui.confirmSheet.addEventListener("pointerup", (event) => {
     if (event.target?.dataset?.confirmCancel !== undefined) {
       resolveConfirm(false);
     }
   });
   ui.confirmHoldButton.addEventListener("pointerdown", startConfirmHold);
-  ui.confirmHoldButton.addEventListener("pointermove", handleConfirmPointerMove);
-  ui.confirmHoldButton.addEventListener("pointerup", finishConfirmPointer);
-  ui.confirmHoldButton.addEventListener("pointerleave", finishConfirmPointer);
-  ui.confirmHoldButton.addEventListener("pointercancel", finishConfirmPointer);
-  ui.confirmHoldButton.addEventListener("lostpointercapture", finishConfirmPointer);
-  ui.confirmHoldButton.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
-      startConfirmHold(event);
-    }
-  });
-  ui.confirmHoldButton.addEventListener("keyup", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      cancelConfirmHold();
-    }
-  });
-  ui.confirmHoldButton.addEventListener("blur", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointerup", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointerleave", cancelConfirmHold);
+  ui.confirmHoldButton.addEventListener("pointercancel", cancelConfirmHold);
   document.addEventListener("keydown", (event) => {
-    if (state.confirmResolve) {
-      if (event.key === "Escape") {
-        resolveConfirm(false);
-      } else if (event.key === "Tab") {
-        const focusable = [ui.confirmCancel, ui.confirmHoldButton];
-        const currentIndex = focusable.indexOf(document.activeElement);
-        const nextIndex = event.shiftKey
-          ? (currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1)
-          : (currentIndex < 0 || currentIndex === focusable.length - 1 ? 0 : currentIndex + 1);
-        event.preventDefault();
-        focusable[nextIndex].focus({ preventScroll: true });
-      }
-    } else if (event.key === "Escape" && ui.commandSearchPanel && !ui.commandSearchPanel.classList.contains("hidden")) {
-      closeQuickCommandSearch();
+    if (event.key === "Escape" && state.confirmResolve) {
+      resolveConfirm(false);
+    } else if (event.key === "Escape" && ui.mobileTabSheet && !ui.mobileTabSheet.classList.contains("hidden")) {
+      closeMobileTabSheet();
+    } else if (event.key === "Escape" && !ui.commandDrawer.classList.contains("hidden")) {
+      closeCommandDrawer();
     }
   });
-  window.addEventListener("blur", cancelConfirmHold);
 }
 
 function confirmWithHold(title, message) {
   return new Promise((resolve) => {
     cancelConfirmHold();
-    state.confirmReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     state.confirmResolve = resolve;
     ui.confirmTitle.textContent = title;
     ui.confirmMessage.textContent = message;
     ui.confirmHoldFill.style.transform = "scaleX(0)";
     ui.confirmSheet.classList.remove("hidden");
-    ui.confirmSheet.setAttribute("aria-hidden", "false");
     ui.confirmCancel.focus({ preventScroll: true });
   });
 }
@@ -6351,43 +6062,12 @@ function startConfirmHold(event) {
   if (!state.confirmResolve) {
     return;
   }
-  const pointerId = Number.isFinite(event.pointerId) ? event.pointerId : null;
-  if (pointerId !== null && ((event.button !== undefined && event.button !== 0) || event.isPrimary === false)) {
-    event.preventDefault();
-    cancelConfirmHold();
-    return;
-  }
   event.preventDefault();
-  if (state.confirmHoldTimer) {
-    return;
-  }
-  if (pointerId !== null) {
-    if (state.confirmPointerId !== null) {
-      cancelConfirmHold();
-      return;
-    }
-    state.confirmPointerId = pointerId;
-    state.confirmPointerStartX = event.clientX;
-    state.confirmPointerStartY = event.clientY;
-  } else if (state.confirmPointerId !== null) {
-    return;
-  }
   const holdMs = 1000;
   state.confirmHoldStartedAt = performance.now();
   ui.confirmHoldButton.classList.add("is-holding");
-  if (pointerId !== null) {
-    try {
-      ui.confirmHoldButton.setPointerCapture?.(pointerId);
-      state.confirmPointerCaptured = Boolean(ui.confirmHoldButton.hasPointerCapture?.(pointerId));
-    } catch {
-      state.confirmPointerCaptured = false;
-    }
-  }
+  ui.confirmHoldButton.setPointerCapture?.(event.pointerId);
   const tick = () => {
-    if (state.confirmPointerCaptured && state.confirmPointerId !== null && !ui.confirmHoldButton.hasPointerCapture?.(state.confirmPointerId)) {
-      cancelConfirmHold();
-      return;
-    }
     const progress = Math.min(1, (performance.now() - state.confirmHoldStartedAt) / holdMs);
     ui.confirmHoldFill.style.transform = `scaleX(${progress})`;
   };
@@ -6398,31 +6078,6 @@ function startConfirmHold(event) {
   }, holdMs);
 }
 
-function handleConfirmPointerMove(event) {
-  if (state.confirmPointerId === null || event.pointerId !== state.confirmPointerId) {
-    return;
-  }
-  const rect = ui.confirmHoldButton.getBoundingClientRect();
-  const outside = event.clientX < rect.left - CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
-    event.clientX > rect.right + CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
-    event.clientY < rect.top - CONFIRM_HOLD_BOUNDARY_SLOP_PX ||
-    event.clientY > rect.bottom + CONFIRM_HOLD_BOUNDARY_SLOP_PX;
-  const moved = Math.hypot(
-    event.clientX - state.confirmPointerStartX,
-    event.clientY - state.confirmPointerStartY,
-  ) > CONFIRM_HOLD_POINTER_SLOP_PX;
-  if (outside || moved) {
-    cancelConfirmHold();
-  }
-}
-
-function finishConfirmPointer(event) {
-  if (state.confirmPointerId === null || event.pointerId !== state.confirmPointerId) {
-    return;
-  }
-  cancelConfirmHold();
-}
-
 function cancelConfirmHold() {
   window.clearTimeout(state.confirmHoldTimer);
   window.clearInterval(state.confirmProgressTimer);
@@ -6431,18 +6086,6 @@ function cancelConfirmHold() {
   ui.confirmHoldButton?.classList.remove("is-holding");
   if (ui.confirmHoldFill) {
     ui.confirmHoldFill.style.transform = "scaleX(0)";
-  }
-  const pointerId = state.confirmPointerId;
-  state.confirmPointerId = null;
-  state.confirmPointerStartX = 0;
-  state.confirmPointerStartY = 0;
-  state.confirmPointerCaptured = false;
-  if (Number.isFinite(pointerId) && ui.confirmHoldButton?.hasPointerCapture?.(pointerId)) {
-    try {
-      ui.confirmHoldButton.releasePointerCapture(pointerId);
-    } catch {
-      // Pointer capture can disappear when the page loses focus.
-    }
   }
 }
 
@@ -6455,10 +6098,6 @@ function resolveConfirm(confirmed) {
   state.confirmResolve = null;
   cancelConfirmHold();
   ui.confirmSheet.classList.add("hidden");
-  ui.confirmSheet.setAttribute("aria-hidden", "true");
-  const returnFocus = state.confirmReturnFocus;
-  state.confirmReturnFocus = null;
-  returnFocus?.focus?.({ preventScroll: true });
   if (confirmed) {
     vibrate([12, 24, 12]);
   }
@@ -6499,19 +6138,10 @@ async function handlePairSubmit(event) {
 }
 
 async function refreshBootstrap(silent = false) {
-  const requestSeq = ++state.bootstrapRequestSeq;
-  const castRequestSeq = ++state.castStatusRequestSeq;
   try {
     const data = await request("/api/bootstrap", { method: "GET", auth: true });
-    if (requestSeq !== state.bootstrapRequestSeq) {
-      return false;
-    }
     state.bootstrap = data;
-    const applyCast = castRequestSeq === state.castStatusRequestSeq;
-    if (applyCast) {
-      state.castStatusUnavailable = false;
-    }
-    renderBootstrap(data, { applyCast });
+    renderBootstrap(data);
 
     if (!data.paired && state.token) {
       resetStoredPairing();
@@ -6527,58 +6157,12 @@ async function refreshBootstrap(silent = false) {
     } else if (!data.canControl) {
       closeSocket();
     }
-    return true;
   } catch (error) {
-    if (requestSeq !== state.bootstrapRequestSeq) {
-      return false;
-    }
     if (!silent) {
       showToast(error.message);
     }
     setConnectionState("服务不可达", "status-danger");
-    if (castRequestSeq === state.castStatusRequestSeq) {
-      markCastStatusUnavailable();
-    }
-    return false;
   }
-}
-
-function castStatusNeedsPolling(status = state.cast) {
-  return Boolean(status?.active || castNeedsRecovery(status));
-}
-
-async function refreshCastStatus(silent = true) {
-  if (!state.token || !state.bootstrap?.paired || !castStatusNeedsPolling()) {
-    return false;
-  }
-  const requestSeq = ++state.castStatusRequestSeq;
-  try {
-    const status = await request("/api/cast/status", { method: "GET", auth: true });
-    if (requestSeq !== state.castStatusRequestSeq) {
-      return false;
-    }
-    state.castStatusUnavailable = false;
-    state.cast = status || null;
-    renderRemoteCast(state.cast);
-    return true;
-  } catch (error) {
-    if (requestSeq !== state.castStatusRequestSeq) {
-      return false;
-    }
-    markCastStatusUnavailable();
-    if (!silent) {
-      showToast(error.message);
-    }
-    return false;
-  }
-}
-
-function markCastStatusUnavailable() {
-  if (!castStatusNeedsPolling()) {
-    return;
-  }
-  state.castStatusUnavailable = true;
-  renderRemoteCast(state.cast);
 }
 
 async function pairTrustedLANDevice(silent = false) {
@@ -6612,10 +6196,8 @@ async function pairTrustedLANDevice(silent = false) {
   }
 }
 
-function renderBootstrap(data, options = {}) {
-  if (options.applyCast !== false) {
-    state.cast = data.cast || null;
-  }
+function renderBootstrap(data) {
+  state.cast = data.cast || null;
   state.browserSource = data.browserSource || null;
   state.castCompatibility = data.castCompatibility || null;
   if (data.castQueue) {
@@ -7370,8 +6952,8 @@ function renderLaunchers(launchers, tvProfiles, syncPanel = true) {
   const recentLaunchItems = recentLaunchTargets(launchers, sortedTVProfiles);
   ui.launcherGrid.replaceChildren(...launchers.map((launcher) => createLaunchCard(launcher, "launcher")));
   ui.tvGrid.replaceChildren(...sortedTVProfiles.map((profile) => createLaunchCard(profile, "tv")));
-  ui.quickLaunchGrid?.replaceChildren(...shortcutLaunchers.slice(0, 3).map((launcher) => createLaunchCard(launcher, "launcher")));
-  ui.quickTvGrid?.replaceChildren(...sortedTVProfiles.slice(0, 3).map((profile) => createLaunchCard(profile, "tv")));
+  ui.quickLaunchGrid.replaceChildren(...shortcutLaunchers.slice(0, 3).map((launcher) => createLaunchCard(launcher, "launcher")));
+  ui.quickTvGrid.replaceChildren(...sortedTVProfiles.slice(0, 3).map((profile) => createLaunchCard(profile, "tv")));
   renderMobileEntryPanel();
   renderRecentLaunchTargets(recentLaunchItems);
   renderLauncherManager();
@@ -7754,7 +7336,7 @@ function macroActionLibrary() {
 }
 
 function macroCastActionLibrary() {
-  const controlActions = castActionsForStatus(state.cast).filter((action) => !action.disabled).flatMap((action) => {
+  const controlActions = CAST_ACTION_GROUPS.cast.flatMap((action) => {
     if (action.type === "cast-control") {
       return [{
         label: castMacroActionLabel(action),
@@ -7815,8 +7397,7 @@ function macroCastActionLibrary() {
       step: { type: "cast", action: "handoff_display", targetId: target },
     }];
   });
-  return [...controlActions, ...savedCastActions, ...handoffActions]
-    .filter((item) => !macroStepConflictsWithPageCastTransition(item.step, state.cast));
+  return [...controlActions, ...savedCastActions, ...handoffActions];
 }
 
 function castMacroActionLabel(action) {
@@ -8219,18 +7800,6 @@ function macroNeedsConfirm(macro) {
   return (macro?.steps || []).some(isDangerousMacroStep);
 }
 
-function macroStepConflictsWithPageCastTransition(step, status) {
-  if (!pageCastTransitionBlocked(status) || step?.type !== "cast") {
-    return false;
-  }
-  const safeActions = new Set(["stop", "favorite_queue", "history_queue"]);
-  return !safeActions.has(String(step.action || "").toLowerCase());
-}
-
-function macroConflictsWithPageCastTransition(macro, status = state.cast) {
-  return (macro?.steps || []).some((step) => macroStepConflictsWithPageCastTransition(step, status));
-}
-
 function startNewMacro() {
   state.macroEditingId = "";
   state.macroDraftSteps = [];
@@ -8325,10 +7894,6 @@ async function deleteMacro(macro) {
 async function executeMacro(macro, sourceElement) {
   if (!macro?.targetId && !macro?.id) {
     showToast("宏命令不存在");
-    return false;
-  }
-  if (macroConflictsWithPageCastTransition(macro)) {
-    showToast(pageCastTransitionBlockMessage(state.cast));
     return false;
   }
   const needsConfirm = macroNeedsConfirm(macro);
@@ -9711,7 +9276,6 @@ function renderRemoteCast(status) {
   if (!ui.castStatusTitle || !ui.castControlGrid) {
     return;
   }
-  renderBottomNavCastStatus(status);
   const active = Boolean(status?.active);
   const playbackState = String(status?.status || "").toLowerCase();
   const stateLabel = !active
@@ -9742,8 +9306,6 @@ function renderRemoteCast(status) {
   ui.castControlGrid.classList.toggle("hidden", !active);
   ui.castStopButton.classList.toggle("hidden", !active);
   renderCastProgress(status);
-  ui.castProgressPanel?.classList.toggle("hidden", pageMode || !active);
-  ui.castPageControlGuide?.classList.toggle("hidden", !pageMode || Boolean(status?.cleanupPending));
   renderCastDisplayHandoff(status);
   renderActionGrid(ui.castControlGrid, SMART_ACTIONS.cast);
 }
@@ -10634,7 +10196,6 @@ function createCastDisplayAction(display, status) {
   button.classList.toggle("action-strong", Boolean(active));
   button.textContent = `移到 ${displayActionLabel(display)}`;
   button.title = displayPreferredName(display);
-  button.disabled = pageCastTransitionBlocked(status);
   button.addEventListener("click", () => handoffRemoteCast(display, button));
   return button;
 }
@@ -10754,7 +10315,6 @@ function applyCastProbe(result) {
     url,
     title,
     mode: String(result?.mode || "").trim().slice(0, 24),
-    contentType: String(result?.contentType || "").trim().toLowerCase().slice(0, 96),
     sourceUrl: normalizeCastInputURL(result?.sourceUrl || ""),
   };
   setCastProbeStatus(castProbeStatusLabel(result));
@@ -10886,7 +10446,6 @@ function useCastProbeCandidate(candidate) {
     url: candidate.url,
     title: candidate.title || "",
     mode: candidate.mode || "",
-    contentType: candidate.contentType || "",
     sourceUrl: "",
   };
   setCastProbeStatus(`${candidate.mode === "media" ? "媒体" : "网页"} · 已选择候选`);
@@ -10900,7 +10459,6 @@ function castProbeCandidatePayload(candidate) {
     title: candidate.title || ui.castTitleInput.value.trim(),
     source: "链接解析",
     mode: candidate.mode || "",
-    contentType: candidate.contentType || "",
     addedAt: new Date().toISOString(),
   };
 }
@@ -10938,18 +10496,11 @@ function castQueuePayloadFromInputs() {
     title,
     source: "手机遥控器",
     mode: state.castProbeDraft?.url === castURL ? state.castProbeDraft.mode : "",
-    contentType: state.castProbeDraft?.url === castURL ? state.castProbeDraft.contentType : "",
     addedAt: new Date().toISOString(),
   };
 }
 
 async function startCastPayload(payload, options = {}) {
-  const startButton = ui.castStartButton;
-  const previousStartLabel = startButton?.textContent || "投到桌面端";
-  if (startButton) {
-    startButton.disabled = true;
-    startButton.textContent = "正在唤起电脑…";
-  }
   try {
     const castPayload = withCastReceiverDisplay(payload);
     const status = await request("/api/cast/start", {
@@ -10960,7 +10511,6 @@ async function startCastPayload(payload, options = {}) {
         title: castPayload.title || "",
         source: castPayload.source || "手机遥控器",
         mode: castPayload.mode || "",
-        contentType: castPayload.contentType || "",
         receiverDisplayId: castPayload.receiverDisplayId || "",
       },
     });
@@ -10977,18 +10527,12 @@ async function startCastPayload(payload, options = {}) {
       ? false
       : (options.toastMessage || (options.fromQueue ? "已播放下一条" : "已发送到桌面端投屏"));
     if (toastMessage !== false) {
-      showToast(status.status === "playing" ? toastMessage : "请求已发送，正在等待电脑接收");
+      showToast(toastMessage);
     }
-    window.requestAnimationFrame(() => ui.castControlCard?.scrollIntoView({ behavior: "smooth", block: "start" }));
     return true;
   } catch (error) {
     showToast(error.message);
     return false;
-  } finally {
-    if (startButton) {
-      startButton.disabled = false;
-      startButton.textContent = previousStartLabel;
-    }
   }
 }
 
@@ -11053,29 +10597,6 @@ async function saveCastFavoritePayload(payload, toastMessage = "已收藏投屏�
 }
 
 async function playNextCast() {
-  if (pageCastTransitionBlocked(state.cast)) {
-    showToast(pageCastTransitionBlockMessage(state.cast));
-    return false;
-  }
-  if (state.cast?.active) {
-    try {
-      state.cast = await request("/api/cast/control", {
-        method: "POST",
-        auth: true,
-        body: { id: state.cast.id, action: "queue_next" },
-      });
-      rememberCastHistoryLocal(state.cast);
-      renderRemoteCast(state.cast);
-      setActiveSubcategory("cast", "control", true);
-      showToast("已播放下一条");
-      await refreshBootstrap(true);
-      return true;
-    } catch (error) {
-      showToast(error.message);
-      void refreshBootstrap(true);
-      return false;
-    }
-  }
   try {
     const response = await request("/api/cast/queue/next", {
       method: "POST",
@@ -11194,7 +10715,6 @@ function normalizeCastQueue(items, limit = MAX_CAST_QUEUE) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "手机遥控器").trim().slice(0, 32) || "手机遥控器",
       mode: String(item?.mode || "").trim().slice(0, 24),
-      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       addedAt: String(item?.addedAt || new Date().toISOString()),
     });
@@ -11244,7 +10764,6 @@ function rememberCastHistoryLocal(item) {
     title: item?.title,
     source: item?.source,
     mode: item?.mode,
-    contentType: item?.contentType,
     receiverDisplayId: item?.receiverDisplayId,
     lastCastAt: new Date().toISOString(),
     count: 1,
@@ -11328,7 +10847,6 @@ function normalizeCastHistory(items, limit = MAX_CAST_HISTORY) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "").trim().slice(0, 32),
       mode: String(item?.mode || "").trim().slice(0, 24),
-      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       lastCastAt: String(item?.lastCastAt || item?.addedAt || new Date().toISOString()),
       count: Math.max(1, Number(item?.count || 1) || 1),
@@ -11355,7 +10873,6 @@ function normalizeCastFavorites(items, limit = MAX_CAST_FAVORITES) {
       title: String(item?.title || "").trim().slice(0, 80),
       source: String(item?.source || "").trim().slice(0, 32),
       mode: String(item?.mode || "").trim().slice(0, 24),
-      contentType: String(item?.contentType || "").trim().toLowerCase().slice(0, 96),
       receiverDisplayId: String(item?.receiverDisplayId || "").trim().slice(0, 48),
       savedAt: String(item?.savedAt || item?.addedAt || new Date().toISOString()),
       lastUsedAt: String(item?.lastUsedAt || ""),
@@ -12110,28 +11627,16 @@ async function controlRemoteCast(action, value = 0) {
     showToast("当前没有投屏内容");
     return false;
   }
-  if (String(state.cast.mode || "").toLowerCase() === "page") {
-    const allowed = new Set(["open_external", "previous"]);
-    if (!allowed.has(action) || (action === "previous" && !state.cast.canPrevious)) {
-      showToast("网页投屏请用触控板操作桌面窗口");
-      return false;
-    }
-    if (pageCastTransitionBlocked(state.cast)) {
-      showToast(pageCastTransitionBlockMessage(state.cast));
-      return false;
-    }
-  }
   try {
     state.cast = await request("/api/cast/control", {
       method: "POST",
       auth: true,
-      body: { id: state.cast.id, action, value },
+      body: { action, value },
     });
     renderRemoteCast(state.cast);
     return true;
   } catch (error) {
     showToast(error.message);
-    void refreshBootstrap(true);
     return false;
   }
 }
@@ -12139,10 +11644,6 @@ async function controlRemoteCast(action, value = 0) {
 async function handoffRemoteCast(display, sourceElement) {
   if (!state.cast?.active) {
     showToast("当前没有投屏内容");
-    return false;
-  }
-  if (pageCastTransitionBlocked(state.cast)) {
-    showToast(pageCastTransitionBlockMessage(state.cast));
     return false;
   }
   const target = castDisplayTarget(display);
@@ -12154,7 +11655,7 @@ async function handoffRemoteCast(display, sourceElement) {
     state.cast = await request("/api/cast/control", {
       method: "POST",
       auth: true,
-      body: { id: state.cast.id, action: "handoff_display", targetId: target },
+      body: { action: "handoff_display", targetId: target },
     });
     flashElement(sourceElement);
     renderRemoteCast(state.cast);
@@ -12165,32 +11666,21 @@ async function handoffRemoteCast(display, sourceElement) {
     return true;
   } catch (error) {
     showToast(error.message);
-    void refreshBootstrap(true);
     return false;
   }
 }
 
 async function stopRemoteCast() {
-  const recovery = castNeedsRecovery(state.cast);
-  if (!state.cast?.active && !recovery) {
+  if (!state.cast?.active) {
     showToast("当前没有投屏内容");
     return;
   }
   try {
-    state.cast = await request("/api/cast/stop", {
-      method: "POST",
-      auth: true,
-      body: { id: state.cast.id },
-    });
-    state.castStatusUnavailable = false;
+    state.cast = await request("/api/cast/stop", { method: "POST", auth: true });
     renderRemoteCast(state.cast);
-    if (!castNeedsRecovery(state.cast)) {
-      setActiveSubcategory("cast", "start");
-    }
-    showToast(recovery ? "投屏窗口已清理" : "已停止投屏");
+    showToast("已停止投屏");
   } catch (error) {
     showToast(error.message);
-    void refreshBootstrap(true);
   }
 }
 
@@ -12199,7 +11689,6 @@ function renderSharedFiles() {
     return;
   }
   const files = state.files || [];
-  const hasFiles = files.length > 0;
   pruneSelectedFileIDs(files);
   renderSharedFileFolderOptions(files);
   renderSharedFileFolderBrowser(files);
@@ -12209,19 +11698,16 @@ function renderSharedFiles() {
     ? `${filtered.length} / ${files.length} 个文件`
     : (files.length ? `${files.length} 个文件` : "暂无文件");
   ui.fileStatus.textContent = selectedCount > 0 ? `${statusText} · 已选 ${selectedCount}` : statusText;
-  ui.fileStatus.classList.toggle("has-selection", selectedCount > 0);
-  ui.fileLibraryTools?.classList.toggle("hidden", !hasFiles);
-  ui.fileList.classList.toggle("is-empty", !hasFiles || filtered.length === 0);
   if (ui.fileClearButton) {
-    ui.fileClearButton.disabled = !hasFiles;
+    ui.fileClearButton.disabled = files.length === 0;
   }
   renderSharedFileSelectionState(filtered);
-  if (!hasFiles) {
-    ui.fileList.replaceChildren(createFileEmpty("还没有传到电脑的文件", "先从上方选择文件或文件夹，选好后再上传。"));
+  if (!files.length) {
+    ui.fileList.replaceChildren(createFileEmpty("还没有传到电脑的文件"));
     return;
   }
   if (!filtered.length) {
-    ui.fileList.replaceChildren(createFileEmpty("没有匹配文件", "试试更换类型、目录，或清除搜索条件。"));
+    ui.fileList.replaceChildren(createFileEmpty("没有匹配文件"));
     return;
   }
   ui.fileList.replaceChildren(...filtered.map(createFileCard));
@@ -12237,48 +11723,18 @@ function pruneSelectedFileIDs(files) {
 }
 
 function renderSharedFileSelectionState(visibleFiles = currentVisibleSharedFiles()) {
-  const files = state.files || [];
-  const hasFiles = files.length > 0;
   const selectedCount = state.selectedFileIDs.size;
-  const hasSelection = selectedCount > 0;
   const selectedFiles = selectedSharedFiles(visibleFiles);
   const selectedCastableCount = selectedFiles.filter(fileCastable).length;
   const selectedFavoriteableCount = selectedFiles.filter((file) => fileCastable(file) && !fileIsFavorited(file)).length;
   const visibleSelectable = (visibleFiles || []).map((file) => file.id).filter(Boolean);
   const visibleUnselected = visibleSelectable.filter((id) => !state.selectedFileIDs.has(id));
-  if (ui.fileManageDetails) {
-    const hadSelection = ui.fileManageDetails.dataset.selectionActive === "true";
-    ui.fileManageDetails.classList.toggle("hidden", !hasFiles);
-    ui.fileManageDetails.classList.toggle("has-selection", hasSelection);
-    if (!hasFiles) {
-      ui.fileManageDetails.open = false;
-    } else if (hasSelection && !hadSelection) {
-      ui.fileManageDetails.open = true;
-    } else if (!hasSelection && hadSelection) {
-      ui.fileManageDetails.open = false;
-    }
-    ui.fileManageDetails.dataset.selectionActive = String(hasSelection);
-  }
-  if (ui.fileManageTitle) {
-    const filtered = visibleSelectable.length;
-    const filterActive = fileFilterActive(state.fileSearchQuery, state.fileTypeFilter, state.fileFolderFilter);
-    ui.fileManageTitle.textContent = filterActive ? `管理 ${filtered} / ${files.length} 个文件` : `管理 ${files.length} 个文件`;
-  }
-  if (ui.fileManageSelection) {
-    ui.fileManageSelection.textContent = hasSelection ? `已选 ${selectedCount}` : "选择与批量";
-    ui.fileManageSelection.classList.toggle("is-active", hasSelection);
-  }
-  if (ui.fileBulkSelectionStatus) {
-    ui.fileBulkSelectionStatus.textContent = hasSelection ? `已选择 ${selectedCount} 个文件` : "选择文件后批量操作";
-  }
-  ui.fileBulkActions?.classList.toggle("hidden", !hasSelection);
   if (ui.fileSelectVisibleButton) {
     ui.fileSelectVisibleButton.disabled = visibleUnselected.length === 0;
     ui.fileSelectVisibleButton.textContent = visibleSelectable.length > 0 && visibleUnselected.length === 0 ? "已全选" : "全选当前";
   }
   if (ui.fileClearSelectionButton) {
-    ui.fileClearSelectionButton.disabled = !hasSelection;
-    ui.fileClearSelectionButton.classList.toggle("hidden", !hasSelection);
+    ui.fileClearSelectionButton.disabled = selectedCount === 0;
   }
   if (ui.fileCastSelectedButton) {
     ui.fileCastSelectedButton.disabled = selectedCastableCount === 0;
@@ -12695,14 +12151,10 @@ function renderFileSelectionSummary() {
   }
   const files = selectedSharedUploadFiles();
   const summary = summarizeSelectedFiles(files);
-  const hasSelection = summary.count > 0;
   ui.fileSelectionSummary.textContent = summary.text;
   ui.fileSelectionSummary.classList.toggle("is-error", summary.tooLargeCount > 0);
-  ui.fileSelectionSummary.classList.toggle("hidden", !hasSelection);
-  ui.fileUploadCommitActions?.classList.toggle("hidden", !hasSelection);
   if (ui.fileUploadButton) {
-    ui.fileUploadButton.disabled = !hasSelection || summary.tooLargeCount > 0;
-    ui.fileUploadButton.textContent = hasSelection ? `上传 ${summary.count} 个文件` : "上传文件";
+    ui.fileUploadButton.disabled = summary.count === 0 || summary.tooLargeCount > 0;
   }
   if (ui.fileUploadCastButton) {
     ui.fileUploadCastButton.disabled = summary.castableCount === 0 || summary.tooLargeCount > 0;
@@ -12794,17 +12246,10 @@ function fileMatchesTypeFilter(file, type) {
   return kind === type;
 }
 
-function createFileEmpty(text, hint = "") {
+function createFileEmpty(text) {
   const item = document.createElement("div");
-  item.className = "display-empty file-empty";
-  const title = document.createElement("strong");
-  title.textContent = text;
-  item.appendChild(title);
-  if (hint) {
-    const copy = document.createElement("span");
-    copy.textContent = hint;
-    item.appendChild(copy);
-  }
+  item.className = "display-empty inline-note";
+  item.textContent = text;
   return item;
 }
 
@@ -12841,42 +12286,38 @@ function createFileCard(file) {
   card.appendChild(head);
 
   const actions = document.createElement("div");
-  actions.className = "file-card-actions";
-  const primaryActions = document.createElement("div");
-  primaryActions.className = "file-card-primary-actions";
-  const secondaryActions = document.createElement("div");
-  secondaryActions.className = "file-card-secondary-actions";
+  actions.className = "display-card-actions file-card-actions";
   const download = document.createElement("a");
   download.className = "primary-button file-download-button";
   download.href = fileDownloadHref(file);
   download.target = "_blank";
   download.rel = "noreferrer";
   download.textContent = "下载";
-  primaryActions.appendChild(download);
+  actions.appendChild(download);
 
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.className = "action-button";
   copyLink.textContent = "复制链接";
   copyLink.addEventListener("click", () => copySharedFileDownloadLink(file, copyLink));
-  secondaryActions.appendChild(copyLink);
+  actions.appendChild(copyLink);
 
   if (fileCastable(file)) {
-    primaryActions.classList.add("with-cast-action");
+    actions.classList.add("with-cast-pins");
 
     const cast = document.createElement("button");
     cast.type = "button";
     cast.className = "action-button action-strong";
     cast.textContent = "投屏";
     cast.addEventListener("click", () => castSharedFile(file));
-    primaryActions.appendChild(cast);
+    actions.appendChild(cast);
 
     const queue = document.createElement("button");
     queue.type = "button";
     queue.className = "action-button";
     queue.textContent = "待播";
     queue.addEventListener("click", () => queueSharedFile(file));
-    secondaryActions.appendChild(queue);
+    actions.appendChild(queue);
 
     const favorite = document.createElement("button");
     favorite.type = "button";
@@ -12884,9 +12325,9 @@ function createFileCard(file) {
     favorite.textContent = fileIsFavorited(file) ? "已收藏" : "收藏";
     favorite.disabled = fileIsFavorited(file);
     favorite.addEventListener("click", () => favoriteSharedFile(file));
-    secondaryActions.appendChild(favorite);
+    actions.appendChild(favorite);
 
-    appendSharedFilePinButtons(secondaryActions, file);
+    appendSharedFilePinButtons(actions, file);
   }
 
   const rename = document.createElement("button");
@@ -12894,27 +12335,14 @@ function createFileCard(file) {
   rename.className = "action-button";
   rename.textContent = "重命名";
   rename.addEventListener("click", () => enterSharedFileRename(card, file));
-  secondaryActions.appendChild(rename);
+  actions.appendChild(rename);
 
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "action-button action-danger";
   remove.textContent = "删除";
   remove.addEventListener("click", () => deleteSharedFile(file));
-  secondaryActions.appendChild(remove);
-
-  const moreActions = document.createElement("details");
-  moreActions.className = "file-card-more";
-  const moreSummary = document.createElement("summary");
-  moreSummary.className = "file-card-more-summary";
-  const moreLabel = document.createElement("span");
-  moreLabel.textContent = "更多操作";
-  const moreHint = document.createElement("span");
-  moreHint.className = "file-card-more-hint";
-  moreHint.textContent = fileCastable(file) ? "待播、收藏、整理" : "复制、整理、删除";
-  moreSummary.append(moreLabel, moreHint);
-  moreActions.append(moreSummary, secondaryActions);
-  actions.append(primaryActions, moreActions);
+  actions.appendChild(remove);
   card.appendChild(actions);
   return card;
 }
@@ -14053,10 +13481,13 @@ function ensureSocket() {
   });
 
   socket.addEventListener("close", () => {
-    cancelPointerInteractions({ releaseLocked: true, sendRelease: false });
     state.wsReady = false;
     state.ws = null;
     stopWSHeartbeat();
+    if (state.dragLocked) {
+      state.dragLocked = false;
+      syncDragState();
+    }
     if (state.bootstrap?.paired && state.bootstrap.canControl) {
       setConnectionState("控制通道断开", "status-danger");
       scheduleReconnect();
@@ -14071,7 +13502,6 @@ function ensureSocket() {
 }
 
 function closeSocket() {
-  cancelPointerInteractions({ releaseLocked: true });
   if (state.reconnectTimer) {
     window.clearTimeout(state.reconnectTimer);
     state.reconnectTimer = 0;
@@ -14119,7 +13549,6 @@ function sendWSHeartbeat() {
 }
 
 function reconnectSocket(reason) {
-  cancelPointerInteractions({ releaseLocked: true });
   stopWSHeartbeat();
   state.wsReady = false;
   if (state.ws) {
@@ -14148,27 +13577,10 @@ function scheduleReconnect() {
   }, 1600);
 }
 
-function setConnectionState(label, className, controllerLabel = label) {
-  setTextIfChanged(ui.connectionBadge, label);
+function setConnectionState(label, className) {
+  ui.connectionBadge.textContent = label;
   ui.connectionBadge.classList.remove("status-ok", "status-danger", "status-pending");
   ui.connectionBadge.classList.add(className);
-  if (ui.controllerState) {
-    ui.controllerState.classList.remove("status-ok", "status-danger", "status-pending");
-    ui.controllerState.classList.add(className);
-    setTextIfChanged(ui.controllerState, controllerLabel);
-  }
-}
-
-function setTextIfChanged(element, value) {
-  if (!element) {
-    return false;
-  }
-  const next = String(value ?? "");
-  if (element.textContent === next) {
-    return false;
-  }
-  element.textContent = next;
-  return true;
 }
 
 function handleSensitivityChange(event) {
@@ -14271,7 +13683,6 @@ async function handleScreenWakeToggle(event) {
 
 function handleVisibilityChange() {
   if (document.hidden) {
-    cancelPointerInteractions({ releaseLocked: true });
     void releaseScreenWakeLock();
     syncAccessibilityUI();
     return;
@@ -14281,7 +13692,6 @@ function handleVisibilityChange() {
   } else {
     syncAccessibilityUI();
   }
-  void refreshBootstrap(true);
 }
 
 async function syncScreenWakeLock(options = {}) {
@@ -14444,120 +13854,67 @@ function screenWakeStateText() {
   return state.keepScreenAwake ? "等待浏览器恢复" : "未开启";
 }
 
-const PRIMARY_TABS = [
-  { id: "control", label: "控制", icon: "◉", subs: ["control", "keyboard", "browser", "media"] },
-  { id: "cast", label: "投屏", icon: "▣", subs: ["cast"] },
-  { id: "launch", label: "启动", icon: "▦", subs: ["launch"] },
-  { id: "files", label: "文件", icon: "⇪", subs: ["files"] },
-  { id: "advanced", label: "更多", icon: "⚙", subs: ["settings", "system", "custom"] },
-];
-
-const PANEL_META = {
-  control: { label: "遥控", hint: "方向键 / 触控板 / 空鼠" },
-  keyboard: { label: "键盘", hint: "文本 / Enter" },
-  browser: { label: "浏览器", hint: "地址栏 / 标签" },
-  media: { label: "视频", hint: "音量 / 快进" },
-  cast: { label: "投屏", hint: "链接 / 播控" },
-  launch: { label: "启动", hint: "TV Mode / 直接打开" },
-  files: { label: "文件", hint: "上传 / 下载" },
-  custom: { label: "自定", hint: "宏 / 组合键" },
-  system: { label: "系统", hint: "关机 / 亮度 / 唤醒" },
-  settings: { label: "设置", hint: "迁移 / 手势 / 偏好" },
-};
-
-function primaryTabForPanel(panel) {
-  const found = PRIMARY_TABS.find((item) => item.subs.includes(panel));
-  return found ? found.id : "control";
-}
-
-function setPrimaryTab(primaryId, options = {}) {
-  const primary = PRIMARY_TABS.find((item) => item.id === primaryId) || PRIMARY_TABS[0];
-  const sub = options.sub && primary.subs.includes(options.sub) ? options.sub : primary.subs[0];
-  setActiveTab(sub, { silent: options.silent });
-}
-
-function syncPrimaryForPanel(panel) {
-  const primaryId = primaryTabForPanel(panel);
-  state.primaryTab = primaryId;
-  const primary = PRIMARY_TABS.find((item) => item.id === primaryId);
-  ui.bottomNavButtons?.forEach((button) => {
-    const active = button.dataset.primary === primaryId;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-  });
-  ui.headerAdvancedButton?.classList.toggle("is-active", primaryId === "advanced");
-  ui.headerAdvancedButton?.setAttribute("aria-pressed", String(primaryId === "advanced"));
-  renderSubTabBar(primary);
-}
-
-function renderSubTabBar(primary) {
-  if (!ui.subTabBar) {
-    return;
-  }
-  if (!primary || primary.subs.length <= 1) {
-    ui.subTabBar.replaceChildren();
-    ui.subTabBar.classList.add("hidden");
-    return;
-  }
-  ui.subTabBar.classList.remove("hidden");
-  ui.subTabBar.replaceChildren(...primary.subs.map((sub) => {
-    const meta = PANEL_META[sub] || { label: sub };
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "sub-tab-button";
-    button.dataset.sub = sub;
-    button.setAttribute("role", "tab");
-    const active = sub === state.activeTab;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-    const title = document.createElement("span");
-    title.textContent = meta.label;
-    button.appendChild(title);
-    button.addEventListener("click", () => setActiveTab(sub));
-    return button;
-  }));
-}
-
 function setActiveTab(tab, options = {}) {
-  const normalizedTab = tab === "control" || ACTION_GROUPS[tab] ? tab : "control";
-  if (normalizedTab !== state.activeTab) {
-    cancelPointerInteractions({ releaseLocked: true });
-  }
+  const normalizedTab = ACTION_GROUPS[tab] ? tab : "keyboard";
   state.activeTab = normalizedTab;
   localStorage.setItem(STORAGE_KEYS.activeTab, normalizedTab);
   state.smartBatch = 0;
+  ui.tabButtons.forEach((button) => {
+    const active = button.dataset.tab === normalizedTab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  renderMobileTabSheet();
+  renderMobileEntryPanel();
+  syncMobileMoreState();
   document.querySelectorAll(".panel").forEach((panel) => {
     panel.classList.toggle("hidden", panel.id !== `panel-${normalizedTab}`);
     panel.classList.toggle("is-active", panel.id === `panel-${normalizedTab}`);
   });
-  if (normalizedTab === "control") {
-    if (ui.commandDrawerTitle) ui.commandDrawerTitle.textContent = "控制";
-    if (ui.commandDrawerHint) ui.commandDrawerHint.textContent = "遥控盘 / 触控板 / 空鼠";
-    ui.subCategoryBar?.replaceChildren();
-    ui.subCategoryBar?.classList.add("hidden");
-  } else {
-    ui.subCategoryBar?.classList.remove("hidden");
-    renderCommandPanel();
-    renderSmartActions();
-  }
-  syncPrimaryForPanel(normalizedTab);
+  document.querySelectorAll(".rail-scene-button").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.tab === normalizedTab);
+  });
+  renderCommandPanel();
+  renderSmartActions();
   syncRemoteRouteURL();
+  if (options.openDrawer) {
+    openCommandDrawer();
+  }
   if (!options.silent) {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    const meta = PANEL_META[normalizedTab];
-    if (meta) {
-      showToast(`已切到${meta.label}`);
+    const scene = SCENE_TABS.find((item) => item.tab === normalizedTab);
+    if (scene) {
+      showToast(`已切到${scene.label}`);
     }
   }
 }
 
-// The panel content is now inline (always visible); the former drawer
-// open/close maps onto the quick-command search overlay so existing callers
-// (sub-category navigation, search result selection, Escape) keep working.
-function openCommandDrawer() {}
+function openCommandDrawer() {
+  closeMobileTabSheet();
+  ui.commandDrawer.classList.remove("hidden");
+  ui.commandDrawer.setAttribute("aria-hidden", "false");
+  document.body.classList.add("command-drawer-open");
+  if (isMobileViewport()) {
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    ui.commandDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
 
 function closeCommandDrawer() {
-  closeQuickCommandSearch();
+  const wasOpen = !ui.commandDrawer.classList.contains("hidden");
+  ui.commandDrawer.classList.add("hidden");
+  ui.commandDrawer.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("command-drawer-open");
+  if (!wasOpen) {
+    return;
+  }
+  if (isMobileViewport()) {
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    ui.remoteScreen.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 }
 
 function isMobileViewport() {
@@ -14566,14 +13923,7 @@ function isMobileViewport() {
 
 function setControlMode(mode, silent = false) {
   const shouldCloseDrawer = !silent && !ui.commandDrawer.classList.contains("hidden");
-  const normalizedMode = normalizeControlMode(mode);
-  if (normalizedMode !== state.controlMode) {
-    cancelPointerInteractions({ releaseLocked: true });
-  }
-  state.controlMode = normalizedMode;
-  if (!silent && state.activeTab !== "control") {
-    setPrimaryTab("control", { sub: "control", silent: true });
-  }
+  state.controlMode = normalizeControlMode(mode);
   if (!silent) {
     clearActiveLocalProfile();
   }
@@ -14966,137 +14316,43 @@ function configureTouchpad() {
 function bindRemoteButton(button, handler, repeat = false) {
   let delayTimer = 0;
   let repeatTimer = 0;
-  let activePointerId = null;
-  let touchPointerId = null;
-  let touchStartX = 0;
-  let touchStartY = 0;
-  let touchMoved = false;
-  let touchActivated = false;
 
-  const cancelInteraction = (event) => {
-    if (event && activePointerId !== null && event.pointerId !== activePointerId) {
-      return;
-    }
+  const clearTimers = () => {
     button.classList.remove("is-pressed");
     window.clearTimeout(delayTimer);
     window.clearInterval(repeatTimer);
     delayTimer = 0;
     repeatTimer = 0;
-    activePointerId = null;
-    touchPointerId = null;
-    touchMoved = false;
-    touchActivated = false;
-    state.activeInteractionCancels.delete(cancelInteraction);
-  };
-
-  const run = () => {
-    handler();
-    flashElement(button);
   };
 
   button.addEventListener("pointerdown", (event) => {
-    if (activePointerId !== null) {
-      return;
-    }
-    activePointerId = event.pointerId;
-    state.activeInteractionCancels.add(cancelInteraction);
-    try {
-      button.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Pointer capture is a best-effort guard on older mobile browsers.
-    }
-    button.classList.add("is-pressed");
-    if (event.pointerType === "touch") {
-      touchPointerId = event.pointerId;
-      touchStartX = event.clientX;
-      touchStartY = event.clientY;
-      touchMoved = false;
-      touchActivated = false;
-      if (repeat) {
-        delayTimer = window.setTimeout(() => {
-          if (touchMoved || touchPointerId !== event.pointerId) {
-            return;
-          }
-          touchActivated = true;
-          run();
-          repeatTimer = window.setInterval(run, REMOTE_REPEAT_INTERVAL_MS);
-        }, TOUCH_REPEAT_INTENT_DELAY_MS);
-      }
-      return;
-    }
-
     event.preventDefault();
-    run();
+    button.classList.add("is-pressed");
+    handler();
+    flashElement(button);
     if (!repeat) {
       return;
     }
     delayTimer = window.setTimeout(() => {
-      repeatTimer = window.setInterval(handler, REMOTE_REPEAT_INTERVAL_MS);
-    }, REMOTE_REPEAT_DELAY_MS);
+      repeatTimer = window.setInterval(handler, 120);
+    }, 320);
   });
 
-  button.addEventListener("pointermove", (event) => {
-    if (event.pointerId !== touchPointerId || touchMoved) {
-      return;
-    }
-    if (Math.hypot(event.clientX - touchStartX, event.clientY - touchStartY) >= TOUCH_POINTER_ACTIVATION_PX) {
-      touchMoved = true;
-      cancelInteraction(event);
-    }
-  });
-
-  button.addEventListener("pointerup", (event) => {
-    if (event.pointerId === touchPointerId) {
-      if (!touchMoved && !touchActivated) {
-        run();
-      }
-      cancelInteraction(event);
-      return;
-    }
-    cancelInteraction(event);
-  });
-  button.addEventListener("pointercancel", cancelInteraction);
-  button.addEventListener("lostpointercapture", cancelInteraction);
-  button.addEventListener("pointerleave", (event) => {
-    if (event.pointerId === touchPointerId && !button.hasPointerCapture?.(event.pointerId)) {
-      touchMoved = true;
-    }
-    if (!button.hasPointerCapture?.(event.pointerId)) {
-      cancelInteraction(event);
-    }
-  });
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    if (event.detail === 0) {
-      run();
-    }
-  });
+  button.addEventListener("pointerup", clearTimers);
+  button.addEventListener("pointercancel", clearTimers);
+  button.addEventListener("pointerleave", clearTimers);
 }
 
 function bindOKButton() {
   ui.okButton.addEventListener("pointerdown", (event) => {
-    if (event.button !== undefined && event.button !== 0) {
-      return;
-    }
-    if (state.okGesture.active) {
-      return;
-    }
+    event.preventDefault();
     state.okGesture.active = true;
-    state.okGesture.pointerId = event.pointerId;
-    state.okGesture.pointerType = event.pointerType || "mouse";
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
-    state.okGesture.moved = false;
     state.okGesture.startX = event.clientX;
     state.okGesture.startY = event.clientY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
-    if (state.okGesture.pointerType === "touch") {
-      ui.okButton.classList.add("is-confirming");
-      setRemoteHint("轻点发送 OK；纵向滑动用于滚动页面，不会拖动电脑鼠标。");
-      return;
-    }
-    event.preventDefault();
     ui.okButton.setPointerCapture?.(event.pointerId);
     ui.okButton.classList.add("is-confirming");
     setRemoteHint("按住中：松手确认；移动手指才会开始拖动鼠标。");
@@ -15110,21 +14366,13 @@ function bindOKButton() {
   });
 
   ui.okButton.addEventListener("pointermove", (event) => {
-    if (!state.okGesture.active || event.pointerId !== state.okGesture.pointerId) {
+    if (!state.okGesture.active) {
       return;
     }
     const dx = event.clientX - state.okGesture.lastX;
     const dy = event.clientY - state.okGesture.lastY;
     state.okGesture.lastX = event.clientX;
     state.okGesture.lastY = event.clientY;
-    if (state.okGesture.pointerType === "touch") {
-      if (Math.hypot(event.clientX - state.okGesture.startX, event.clientY - state.okGesture.startY) >= TOUCH_POINTER_ACTIVATION_PX) {
-        state.okGesture.moved = true;
-        ui.okButton.classList.remove("is-confirming");
-        setRemoteHint("正在滚动手机页面，OK 不会发送到电脑。");
-      }
-      return;
-    }
     if (!state.okGesture.dragging && (Math.abs(event.clientX - state.okGesture.startX) > 10 || Math.abs(event.clientY - state.okGesture.startY) > 10)) {
       startOKDrag();
     }
@@ -15133,20 +14381,12 @@ function bindOKButton() {
     }
   });
 
-  const finish = (event, shouldConfirm = true) => {
-    if (!state.okGesture.active || event.pointerId !== state.okGesture.pointerId) {
+  const finish = (shouldConfirm = true) => {
+    window.clearTimeout(state.okGesture.holdTimer);
+    if (!state.okGesture.active) {
       return;
     }
-    window.clearTimeout(state.okGesture.holdTimer);
-    state.okGesture.holdTimer = 0;
-    if (state.okGesture.pointerType === "touch") {
-      if (shouldConfirm && !state.okGesture.moved) {
-        sendPointer({ type: "pointer.click", button: "left" });
-        setRemoteHint("OK 确认已发送。");
-      } else {
-        setRemoteHint("OK 已取消，没有发送确认。");
-      }
-    } else if (state.okGesture.dragging) {
+    if (state.okGesture.dragging) {
       sendPointer({ type: "pointer.up", button: "left" }, true);
       setRemoteHint("拖动完成。OK 已松开鼠标左键。");
     } else if (shouldConfirm) {
@@ -15160,29 +14400,13 @@ function bindOKButton() {
       setRemoteHint("OK 已取消，没有发送确认。");
     }
     state.okGesture.active = false;
-    state.okGesture.pointerId = null;
     state.okGesture.dragging = false;
     state.okGesture.longPress = false;
-    state.okGesture.pointerType = "";
-    state.okGesture.moved = false;
     ui.okButton.classList.remove("is-holding", "is-confirming");
   };
 
-  ui.okButton.addEventListener("pointerup", (event) => finish(event, true));
-  ui.okButton.addEventListener("pointercancel", (event) => finish(event, false));
-  ui.okButton.addEventListener("lostpointercapture", (event) => finish(event, false));
-  ui.okButton.addEventListener("pointerleave", (event) => {
-    if (!ui.okButton.hasPointerCapture?.(event.pointerId)) {
-      finish(event, false);
-    }
-  });
-  ui.okButton.addEventListener("click", (event) => {
-    event.preventDefault();
-    if (event.detail === 0 && !state.okGesture.active && sendPointer({ type: "pointer.click", button: "left" })) {
-      flashElement(ui.okButton);
-      setRemoteHint("OK 确认已发送。");
-    }
-  });
+  ui.okButton.addEventListener("pointerup", () => finish(true));
+  ui.okButton.addEventListener("pointercancel", () => finish(false));
 }
 
 function startOKDrag() {
@@ -15207,9 +14431,6 @@ function setRemoteHint(message) {
 }
 
 function handleTouchStart(event) {
-  if (state.touch.dragActive) {
-    resetTouchGesture();
-  }
   if (event.touches.length >= 3) {
     if (state.threeFingerDrag && !state.dragLocked) {
       const average = averagePoint(event.touches);
@@ -15232,21 +14453,14 @@ function handleTouchStart(event) {
 
   if (event.touches.length === 2) {
     const average = averagePoint(event.touches);
-    const priorPointerMovement = state.touch.mode === "pointer" && (
-      state.touch.moved ||
-      state.touch.movementStarted ||
-      state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX
-    );
     state.touch.mode = "scroll";
     state.touch.startAverageX = average.x;
     state.touch.startAverageY = average.y;
     state.touch.lastAverageX = average.x;
     state.touch.lastAverageY = average.y;
-    state.touch.moved = priorPointerMovement;
-    state.touch.travelDistance = 0;
+    state.touch.moved = false;
     state.touch.twoFingerSwipeTriggered = false;
     state.touch.twoFingerVerticalTriggered = false;
-    state.touch.twoFingerTapEligible = !priorPointerMovement;
     setTouchpadMode("scroll", "双指滚动 · 左右滑切换");
     updateTouchpadCursor(average.x, average.y);
     event.preventDefault();
@@ -15303,15 +14517,9 @@ function handleTouchMove(event) {
     const average = averagePoint(event.touches);
     const totalX = average.x - state.touch.startAverageX;
     const totalY = average.y - state.touch.startAverageY;
-    const deltaX = average.x - state.touch.lastAverageX;
     const deltaY = state.touch.lastAverageY - average.y;
-    state.touch.travelDistance += Math.hypot(deltaX, -deltaY);
     state.touch.lastAverageX = average.x;
     state.touch.lastAverageY = average.y;
-    if (Math.hypot(totalX, totalY) >= TOUCH_POINTER_ACTIVATION_PX || state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX) {
-      state.touch.moved = true;
-      state.touch.twoFingerTapEligible = false;
-    }
     if (maybeTriggerTwoFingerSwipe(totalX, totalY, average)) {
       event.preventDefault();
       return;
@@ -15329,13 +14537,6 @@ function handleTouchMove(event) {
     return;
   }
 
-  if (state.touch.mode === "scroll" && event.touches.length === 1) {
-    state.touch.twoFingerTapEligible = false;
-    state.touch.moved = true;
-    event.preventDefault();
-    return;
-  }
-
   const touch = event.touches[0];
   if (!touch || state.touch.mode !== "pointer") {
     return;
@@ -15345,13 +14546,10 @@ function handleTouchMove(event) {
   const dy = touch.clientY - state.touch.lastY;
   state.touch.lastX = touch.clientX;
   state.touch.lastY = touch.clientY;
-  state.touch.travelDistance += Math.hypot(dx, dy);
 
-  const totalDX = touch.clientX - state.touch.startX;
-  const totalDY = touch.clientY - state.touch.startY;
   const movedBeyondTapSlop =
-    Math.hypot(totalDX, totalDY) >= TOUCH_POINTER_ACTIVATION_PX ||
-    state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX;
+    Math.abs(touch.clientX - state.touch.startX) > TOUCH_TAP_SLOP_PX ||
+    Math.abs(touch.clientY - state.touch.startY) > TOUCH_TAP_SLOP_PX;
   if (movedBeyondTapSlop) {
     state.touch.moved = true;
   }
@@ -15370,44 +14568,19 @@ function handleTouchMove(event) {
 
   maybeTriggerEdgeGesture(touch.clientX, touch.clientY);
   updateTouchpadCursor(touch.clientX, touch.clientY);
-  if (state.touch.edgeTriggered) {
-    event.preventDefault();
-    return;
-  }
-
-  if (!state.touch.movementStarted) {
-    if (!movedBeyondTapSlop) {
-      event.preventDefault();
-      return;
-    }
-    state.touch.movementStarted = true;
-    clearDoubleTapHold();
-    setTouchpadMode("pointer", "正在移动指针");
-    queuePointerMove(totalDX * state.sensitivity, totalDY * state.sensitivity);
-  } else if (dx !== 0 || dy !== 0) {
+  if (!state.touch.edgeTriggered) {
     queuePointerMove(dx * state.sensitivity, dy * state.sensitivity);
   }
   event.preventDefault();
 }
 
 function handleTouchEnd(event) {
-  if (state.touch.mode === "pointer" && event.changedTouches?.length) {
-    const touch = event.changedTouches[0];
-    const finalDX = touch.clientX - state.touch.lastX;
-    const finalDY = touch.clientY - state.touch.lastY;
-    state.touch.lastX = touch.clientX;
-    state.touch.lastY = touch.clientY;
-    state.touch.travelDistance += Math.hypot(finalDX, finalDY);
-    if (Math.hypot(touch.clientX - state.touch.startX, touch.clientY - state.touch.startY) >= TOUCH_POINTER_ACTIVATION_PX || state.touch.travelDistance >= TOUCH_POINTER_TRAVEL_PX) {
-      state.touch.moved = true;
-      state.touch.movementStarted = true;
-    }
-  }
   const tapCandidate = isTouchTapCandidate();
 
   if (state.touch.mode === "drag" && state.touch.dragActive) {
     if (event.touches.length < 3) {
-      releaseTouchDrag();
+      sendPointer({ type: "pointer.up", button: "left" }, true);
+      state.touch.dragActive = false;
       resetTouchGesture();
       resetTouchpadVisual();
       syncDragState();
@@ -15424,12 +14597,7 @@ function handleTouchEnd(event) {
     return;
   }
 
-  if (state.touch.mode === "scroll" && event.touches.length > 0) {
-    event.preventDefault();
-    return;
-  }
-
-  if (!state.touch.moved && state.touch.twoFingerTapEligible && state.touch.mode === "scroll") {
+  if (!state.touch.moved && state.touch.mode === "scroll") {
     const x = state.touch.lastAverageX;
     const y = state.touch.lastAverageY;
     resetTouchGesture();
@@ -15450,6 +14618,11 @@ function handleTouchEnd(event) {
 }
 
 function handleTouchCancel() {
+  if (state.touch.dragActive) {
+    sendPointer({ type: "pointer.up", button: "left" }, true);
+  }
+  state.touch.dragActive = false;
+  state.touch.dragSource = "";
   clearDoubleTapHold();
   clearPendingEdgeGesture();
   resetTouchGesture();
@@ -15587,13 +14760,16 @@ function triggerTap() {
 }
 
 function isTouchTapCandidate() {
-  if (state.touch.mode !== "pointer" || state.dragLocked || !state.tapToClick || state.touch.movementStarted) {
+  if (state.touch.mode !== "pointer" || state.dragLocked || !state.tapToClick) {
     return false;
   }
+  if (!state.touch.moved) {
+    return true;
+  }
   const elapsed = Date.now() - state.touch.startAt;
-  return elapsed <= TOUCH_TAP_MAX_MS &&
-    state.touch.travelDistance < TOUCH_POINTER_TRAVEL_PX &&
-    Math.hypot(state.touch.lastX - state.touch.startX, state.touch.lastY - state.touch.startY) < TOUCH_POINTER_ACTIVATION_PX;
+  const dx = Math.abs(state.touch.lastX - state.touch.startX);
+  const dy = Math.abs(state.touch.lastY - state.touch.startY);
+  return elapsed <= TOUCH_TAP_RESCUE_MS && dx <= TOUCH_TAP_RESCUE_SLOP_PX && dy <= TOUCH_TAP_RESCUE_SLOP_PX;
 }
 
 function maybeTriggerEdgeGesture(currentX, currentY) {
@@ -15800,14 +14976,11 @@ function edgeHint(edge) {
   }
 }
 
-function resetTouchGesture(options = {}) {
-  releaseTouchDrag(options.sendRelease !== false);
+function resetTouchGesture() {
   clearPendingEdgeGesture();
   clearDoubleTapHold();
   state.touch.mode = "idle";
   state.touch.moved = false;
-  state.touch.travelDistance = 0;
-  state.touch.movementStarted = false;
   state.touch.startAt = 0;
   state.touch.edge = "";
   state.touch.edgeTriggered = false;
@@ -15816,70 +14989,9 @@ function resetTouchGesture(options = {}) {
   state.touch.dragSource = "";
   state.touch.twoFingerSwipeTriggered = false;
   state.touch.twoFingerVerticalTriggered = false;
-  state.touch.twoFingerTapEligible = false;
-}
-
-function releaseTouchDrag(sendRelease = true) {
-  if (!state.touch.dragActive) {
-    return false;
-  }
-  if (sendRelease) {
-    sendPointer({ type: "pointer.up", button: "left" }, true);
-  }
-  state.touch.dragActive = false;
-  state.touch.dragSource = "";
-  syncDragState();
-  return true;
-}
-
-function cancelPointerInteractions(options = {}) {
-  const sendRelease = options.sendRelease !== false;
-  const releaseLocked = options.releaseLocked === true;
-  cancelConfirmHold();
-  [...state.activeInteractionCancels].forEach((cancel) => cancel());
-  state.activeInteractionCancels.clear();
-  resetTouchGesture({ sendRelease });
-  if (ui.touchpad) {
-    resetTouchpadVisual();
-  }
-
-  window.clearTimeout(state.okGesture.holdTimer);
-  state.okGesture.holdTimer = 0;
-  if (state.okGesture.dragging && sendRelease) {
-    sendPointer({ type: "pointer.up", button: "left" }, true);
-  }
-  state.okGesture.active = false;
-  state.okGesture.pointerId = null;
-  state.okGesture.dragging = false;
-  state.okGesture.longPress = false;
-  state.okGesture.pointerType = "";
-  state.okGesture.moved = false;
-  ui.okButton?.classList.remove("is-holding", "is-confirming");
-
-  state.touch.mouseActive = false;
-  if (state.pointerQueue.raf) {
-    window.cancelAnimationFrame(state.pointerQueue.raf);
-  }
-  state.pointerQueue.dx = 0;
-  state.pointerQueue.dy = 0;
-  state.pointerQueue.scroll = 0;
-  state.pointerQueue.raf = 0;
-
-  if (releaseLocked && state.dragLocked) {
-    if (sendRelease) {
-      sendPointer({ type: "pointer.up", button: "left" }, true);
-    }
-    state.dragLocked = false;
-  }
-  if (ui.dragState && ui.dragToggleButton) {
-    syncDragState();
-  }
 }
 
 function detectEdge(x, y, rect) {
-  if (window.matchMedia("(max-width: 760px), (pointer: coarse), (any-pointer: coarse)").matches || navigator.maxTouchPoints > 0) {
-    return "";
-  }
   if (x - rect.left < 28) return "left";
   if (rect.right - x < 28) return "right";
   if (y - rect.top < 34) return "top";

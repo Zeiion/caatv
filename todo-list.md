@@ -1,106 +1,5 @@
 # CAATV Todo List
 
-## 2026-07-16 目标续验
-
-- [x] 重新核对 `main`、工作树、PRD 与当前目标，保持所有开发继续落在主分支
-- [x] 建立并确认产品上下文，固定手机优先、低认知负担与可访问性约束
-- [x] 独立复核手机端入口层级、触控 / 触控板误触防护和实际短屏交互
-- [x] 独立复核 Windows 投屏端到端生命周期及无真机条件下可补强的运行证据
-- [x] 修复 HLS / DASH 只宣告不播放：贯通 `contentType`，随包本地播放器并覆盖切换 / Stop / 错误销毁验证
-- [x] 拆分 Tauri `windowPresented` / `contentReady`，仅在同一投屏会话完成 iframe 精确握手与 Host 心跳后登记呈现成功
-- [x] 收紧网页投屏控制边界：同 URL 来源页只做候选提取，手机端隐藏虚假播控并提供触控板入口，后端拒绝搜索 / 宏 / 旧 DOM 绕过
-- [x] 加固媒体接收恢复：旧 profile 清理失败即停止，浏览器接收页绑定 cast ID / `presentationSeq`，真实心跳前保持 `pending`
-- [x] 将 Windows 投屏目标迁移为稳定显示器 ID，旧 `display-N` 仅唯一映射时兼容，歧义直接拒绝
-- [x] 完成移动端自动验收 15 / 15：345 / 390 短屏、拖动误点、普通 / 慢启动滚动误触、切页停止连发、按键释放、搜索焦点、高风险确认中断、文件渐进披露、网页投屏门禁和运行时异常检查全部通过
-- [x] 完成真实 HLS / DASH 网络流验收：同会话 `presented`、持续解码、音频卡顿单次静音续播与恢复声音入口均通过且无浏览器错误
-- [x] 完成 Go 全仓、播放器 VM、Tauri Rust / JS、PowerShell parser / analyzer 与 CSS / JS 回归
-- [x] 修复终审发现的自适应流连续 fatal 无限重试：仅在同一播放器代次稳定推进后恢复三次重试预算，并补 HLS / DASH 耗尽回归
-- [x] 修复终审发现的投屏会话竞态：网页 `pending` / `preparing` 禁止宏与队列抢跑，浏览器换屏保留有效接收身份，新会话不继承旧心跳
-- [x] 移除浏览器来源助手残留的命令轮询、页面快捷键与播放器控制代码，并用嵌入资源测试锁定“只上报候选”边界
-- [x] 修复终审发现的主控接管卡键：批准接管先关闭旧 WebSocket、释放仍按下的鼠标键，再开放新主控操作
-- [x] 完成终审后 Go 全仓 / race / vet、Windows Go 交叉编译、播放器、Tauri、移动端 15 / 15、真实 HLS / DASH 与 345px 视觉复验
-- [x] 同步 PRD / README，记录真实能力边界、自动验收命令与 Windows 真机限制
-- [x] 提交本轮改动到 `main`
-- [x] 续审并修正文档冲突：统一浏览器 / Tauri `presentationSeq` 规则、媒体 / 网页播控边界和四项一级导航口径
-- [x] 重跑 Go、HLS / DASH 播放器、Tauri JS / Rust 与移动端 15 / 15 自动验收
-- [x] 加固 Windows 真机验收脚本：呈现握手、接收端新鲜心跳、精确播控、严格代次、唯一大窗和网页触控板人工验证不得假通过
-- [x] 修复移动端后台按住确认、搜索层焦点闭环和 500ms 级慢启动滚动误触，并扩充方向键 / 动作按钮自动验收
-- [x] 修复触摸从 OK 键起手滚动时的误确认：触摸仅保留安全轻点，纵向滑动只滚手机页面；鼠标拖动继续保留
-- [x] 收紧普通连发按钮与高风险按住确认的单 pointer 契约，次级触点、越界、超阈值移动、capture 丢失、窗口失焦和键盘按住期间 Tab 换焦均立即取消
-- [x] 为主控连接与投屏异步状态补齐原子 live status，消除 bootstrap 轮询中间播报，并将移动端真实浏览器验收扩充到 20 / 20
-- [x] 移除包裹固定底栏的遥控主容器位移动画，避免首屏 `transform` 临时改写 fixed 定位参照系并让长按松手落到底栏；投屏连发验收先确认目标真实可命中
-- [x] 修复 Windows 默认 MP4 只有约 5 秒导致控制 / 换屏链不可验：改用长 VOD，并在 controls / 人工确认 / handoff 前强制校验有限总时长与剩余时长
-- [x] Windows 专用网页投屏只有窗口几何与前台 HWND 同时成立才算呈现成功，焦点失败明确报错而非继续把触控输入发给其它窗口
-- [x] 接收端心跳新增实际播放引擎、静音与音量证据，Stop、换接收器与恢复边界清除旧证据
-- [x] Windows 验收报告严格绑定媒体接收器、MP4 / HLS / DASH 实际引擎、声音状态及桌面壳 / sidecar / 安装包 provenance
-- [x] 新增 Windows 报告聚合器，强制核对 Tauri / Chrome / Edge × MP4 / HLS / DASH 九格及网页、负例和清理证据
-- [x] 新增投屏中托盘退出专项验收模式，核对桌面壳、sidecar、本地 API 和两类专用 profile 均无残留
-- [x] 将接收端播放证据收紧为 cast ID、接收器和 `presentationSeq` 精确绑定的原子快照，拒绝匿名 / 旧代次 / 部分字段更新并在失效时清空或隐藏
-- [x] Windows 网页投屏呈现 / `rebind_page` 时持久绑定唯一可见 HWND、专用 profile PID 与进程创建时间；每次鼠标、滚轮、键盘和文本输入只复核该 HWND，限制光标在目标窗内并以 WindowFromPoint 命中复核，同 PID 新窗口不得自动取代绑定，失焦、越窗或 PID 复用时拒绝全局输入
-- [x] Windows 验收报告精确证明 BaseUrl 监听 PID → 唯一 sidecar → 唯一桌面壳父进程，并核对浏览器 SHA-256、产品版本、完整 build 与三个注册表视图均查询成功的真实 NSIS 安装 / 精确 `uninstall.exe`
-- [x] 将 Chrome / Edge fallback 改为仅限 loopback 的临时 browser receiver 租约：桌面壳始终保持运行响应，Tauri 心跳在租约期不得抢占当前验收代次
-- [x] 网页 fallback 使用显式 `rebind_page` 强制同屏重新呈现，并回传 / 核对 cast、代次、profile、浏览器路径、PID、创建时间、HWND、窗口与显示器矩形
-- [x] 浏览器 profile 发现与清理先按 Windows argv 规则拆参，再按 Chromium 语义只接受 `--` 前唯一、大小写精确且同 argv 带等号的 `--user-data-dir=<profile>`；同时核对已安装浏览器完整路径和同一进程 handle 上的创建时间，拒绝分离值、重复参数与其它带引号参数内的伪 flag，禁止旧 PID 快照直接强杀
-- [x] 收紧 Windows runtime / NSIS 来源证据：BaseUrl 必须 loopback，监听链路须双快照稳定并携带创建时间；注册表视图须为唯一 HKCU / HKLM64 / HKLM32 集合，卸载器必须位于 InstallLocation 内
-- [x] 收紧 Windows 矩阵聚合：逐格核对唯一完整浏览器证据、顶层 fallback / page binding / lease 详情、runtime 稳定性及 NSIS 精确集合，并用篡改负例锁定不可伪造边界
-- [x] 同步本轮 PRD / README，完成全仓回归并提交到 `main`
-- [x] 最终自动回归：手机 Chrome 20 / 20、Windows 矩阵聚合器自测 74 / 74、PowerShell probes 44 / 44、Go 全仓 / race / vet / Windows amd64+386 交叉编译、Cast Player、Tauri JS、Rust 11 / 11、AST、PSScriptAnalyzer 非排除项和 diff check 全部通过
-- [ ] Windows 真机最终验收矩阵：NSIS 安装启动、托盘隐藏、Tauri / Chrome / Edge、MP4 / HLS / DASH 实际画面与声音、网页触控板操作、负坐标副屏、换屏和 Stop 无残窗，并保留交互式 JSON 报告
-
-## 2026-07-16 手机交互与 Windows 投屏补强（待终验）
-
-- [x] 确认本地开发分支已被 `main` 包含，本轮继续直接在 `main` 开发
-- [x] 手机 / 粗指针默认禁用左、右、上、下边缘快捷手势，避免从屏幕边缘正常拖动时误触浏览器后退、前进、桌面或快速指令
-- [x] 纠正遥控盘 OK 辅助文案：触摸只承诺轻点确认与上下滚动页面，鼠标拖动能力明确留在触控板，不再暗示触摸 OK 可拖动电脑鼠标
-- [x] 四项底栏的“投屏”入口新增持续可见状态徽标，在离开投屏页时仍能看到连接中、进行中或异常；Service Worker 缓存版本升级到 v25
-- [x] Windows Chromium 接收窗口按 exact-profile 枚举，要求恰好一个可见 `CAATV Cast` 顶层 HWND，并核对精确前台或经 Win32 验证的置顶状态、目标屏中心、目标屏覆盖率与窗口落屏率均至少 90%；歧义或不可感知均明确报错
-- [x] Windows Tauri 呈现改为核对桌面壳自身 exact HWND，要求可见、非最小化、精确前台或经 Win32 验证置顶、位于目标屏且双向覆盖率至少 90%，并保存 / 恢复原最大化与置顶状态，不再仅相信窗口 API 调用成功
-- [x] Windows 网页投屏在系统拒绝后台抢焦点时执行一次受控 Alt 解锁重试，初次呈现和每次手机输入仍必须严格核对 exact 前台 HWND，失败继续闭锁输入
-- [x] Tauri `presentationStatus=error`、同一代次持续 `loading` 超时或接收页明确 `soundBlocked` 时自动切换到精确的新 Chromium 接收代次；用户主动静音不触发声音降级
-- [x] 按投屏会话 owner 精确清理专用 profile：page 只清 page profile，browser media 只清 receiver profile，Tauri media 不触碰 Chromium；Stop / 文件删除清理失败只重试原失败目标，服务启动另做不写业务 blocker 的两类 exact-profile best-effort 清理
-- [x] 兼容升级前已运行的接收页：旧原子媒体证据缺少 `soundBlocked` 时安全解释为 `false`，仍拒绝矛盾的 `soundBlocked=true, muted=false`
-- [x] 补齐 exact HWND / 前台与覆盖校验、Tauri 错误 / 连续 loading / soundBlocked 降级、owner 精确清理、接收端声音与卡顿证据、手机边缘拖动 / OK 文案 / 底栏状态 / SW 缓存版本的自动回归用例
-- [x] 修复 Tauri 媒体切网页的反向遮挡：先恢复桌面壳投屏前状态，再打开并验证最终网页 exact HWND，恢复确认的本机请求使用独立 9 秒冷启动预算
-- [x] 为 Chromium 媒体、网页和 Tauri 媒体补齐 `presented` 后持续窗口复核：绑定 PID 创建标识 / exact HWND，检测关闭、最小化、失焦、移窗与显示器拓扑变化，自动重新呈现或进入明确错误
-- [x] 为所有媒体接收器增加独立 35 秒墙钟时间轴冻结 watchdog，排除暂停、拖动、结束与未知时长直播，静音 / 音量 0 仍会触发恢复
-- [x] Windows 首次“自动”投屏在 Host 侧确定为当前主屏稳定 ID 与非零矩形，Tauri / Chromium 不再各自猜测目标屏
-- [x] 手机清理失败二次 Stop、1→2→1 触点转换、回前台刷新、离线状态、粗指针边缘标签与底栏可访问名称均已补回归，Chrome 自动验收扩充到 29 / 29
-- [x] 本轮自动终验通过：手机 Chrome 29 / 29、Cast Player、Tauri JS 6 / 6、Rust 11 / 11、Go 全仓 / vet、投屏相关 race 127 项、Windows Go amd64 / 386 交叉编译、Windows 矩阵聚合器自测 74 / 74、CSS / JS 和 diff check
-- [ ] 真实 iPhone / Android 触控终验：四边拖动不触发快捷动作、OK 滚动不误确认、离开投屏页仍可感知投屏异常
-- [ ] 真实 Win10 / Win11、多屏 / 负坐标 / HDMI 电视终验继续使用顶部唯一的 Windows 真机最终验收矩阵，不以源码测试、交叉编译或矩阵聚合器自测代替
-
-## 2026-07-16 当前迭代
-
-- [x] 核对 `main`、提交与工作树状态，确认所有本地分支仍已被 `main` 包含
-- [x] 探测本机 Windows 验收环境：无 Parallels / VirtualBox / QEMU / PowerShell，Remote Desktop 只读检查通道不可用
-- [x] 安装 Windows Rust 目标并对 Tauri `cfg(windows)` 路径执行交叉类型检查，覆盖单实例与窗口恢复代码
-- [x] 使用 cargo-xwin 完成 Windows MSVC Release 桌面壳实际链接，确认生成 PE32+ GUI x86-64，并验证原生 FFI、资源与内嵌 sidecar 可完成链接
-- [x] 补齐 Windows Tauri 必需的 `icons/icon.ico` 和缺失的平台打包入口，解除资源构建与 NSIS 启动阻断
-- [x] 加固 Windows 管理脚本：所有非空输出目录均校验所有权标记、拒绝 junction / 符号链接与未授权压缩包覆盖，并仅在 PID、进程名和启动时间均匹配时强制停止，旧数字 PID 一律不接管
-- [x] 复核 Windows 投屏验收脚本可移植性，消除跨会话 / CIM / owner / profile 清理假通过，并补齐 PowerShell 5.1、无 BOM、严格开关与文档证据
-- [x] 运行本轮回归并提交到 `main`
-
-## 2026-07-15 当前迭代
-
-- [x] 审计分支关系：`redesign/ia-4tab` 与 `main` 同提交，`master` 已被 `main` 完整包含
-- [x] 保留现有未提交 UI 改动并切回 `main`，后续统一在 `main` 开发
-- [x] 完成手机优先的信息架构收敛，精简一级入口和高频操作路径
-- [x] 修复触控板移动 / 拖动结束后误触发左键，并覆盖双指误右键、可连发按钮滚动误触和抬手最终坐标
-- [x] 加固多指并发：触控拖动切换模式前强制释放左键，OK 与连发按钮绑定单一 pointer，避免卡键和定时器永久连发
-- [x] 完成 345×734 短竖屏适配与浏览器视口验收，收起非核心说明并确保触控板不被固定底栏遮挡
-- [x] 优化 Windows 媒体 / 网页投屏窗口的原生监测、接收端所有权、目标屏呈现、全屏、关闭恢复与失败反馈
-- [x] 同步 PRD 与 README 中的交互、投屏行为及限制
-- [x] 完成 JS / CSS / Go 测试、Windows 交叉构建、Tauri locked check 和手机端 / 投屏页浏览器视觉验证
-- [x] 新增 Windows 投屏一键验收脚本，覆盖媒体 / 网页 start、handoff、stop、真实窗口坐标、浏览器 profile、负坐标屏自动选择和残窗 / 进程报告
-- [x] 补齐独立接收器在 Stop、自然结束、媒体 / 网页跨模式、共享文件删除和应用退出时的清理，并串行化自动续播与换屏
-- [x] 加固 Windows 专用 profile 窗口绑定、DPI-aware 目标屏全屏覆盖校验、呈现失败反馈、Tauri 恢复重试和 sidecar 优雅退出
-- [x] 为 Tauri 呈现增加 generation + 显示器矩形精确回写，隔离换屏迟到结果、同屏切换和失效旧屏
-- [x] 增加 `preparing` / `pending` 呈现事务与 `cleanupPending` 清理锁，阻止跨模式清理失败后继续换屏、播控或自动下一条
-- [x] 统一 Rust 窗口呈现职责，移除桌面壳前端重复全屏 / 恢复路径，并补齐 Stop / 自然结束 / 文件删除后的恢复确认、立即续播 Tauri 预留、网页交接、sidecar 失联恢复和不确定 claim 收敛
-- [x] 增加 Windows 桌面壳单实例互斥与二次启动唤醒，并在 watchdog 转为 browser owner 后强制恢复旧 Tauri 窗口
-- [x] 补齐呈现代次、跨模式双播、清理失败重试、网页恢复失败后成功、失效继承屏幕和本机 receiver 安全回归测试
-- [x] 本节 Windows 真机验证已并入顶部唯一的最终验收矩阵，避免重复维护不同口径
-
 ## 2026-05-29 当前迭代
 
 - [x] 审计显示器能力链路：后端已有枚举、识别、前台窗口移屏和 Windows 显示模式动作，手机端未完整暴露
@@ -133,7 +32,7 @@
 - [x] Tauri 桌面壳新增 Windows 开机自启开关：通过 HKCU Run 注册表项启用 / 关闭
 - [x] Tauri 桌面壳在非 Windows 平台显式禁用开机自启开关，避免把“不支持”误显示成“未开启”
 - [x] 本轮 Tauri 开机自启平台状态 JS/Rust/构建验证
-- [x] 2026-07-16 已在 `main` 正常完成暂存与提交；当前本地 `main` 超前 `origin/main` 4 个提交，因用户未要求推送而保持本地
+- [ ] 当前环境无法完成提交推送：常规 `git add -A` 创建 `.git/index.lock` 被沙箱拒绝；临时索引 / 对象库已生成提交对象 `aa926ad`，但 `git push` 先被本机代理 `127.0.0.1:7897` 拒绝，去掉代理后又无法解析 `gitee.com`，需要在本机终端开启网络 / 代理后执行 commit & push
 - [x] Tauri 桌面壳新增 sidecar 状态面板，展示 PID、重启次数、最近日志并支持手动重启
 - [x] Tauri 桌面壳启动前先复用已有 `127.0.0.1:4545` 服务，避免脚本和桌面壳重复拉起导致端口冲突
 - [x] Tauri 桌面壳新增本地服务健康检查：连续掉线后自动恢复 sidecar 或从外部服务切回内置 sidecar
@@ -164,7 +63,7 @@
 - [x] 本轮剪贴板 / 片段 JS 检查、CSS 构建、Go 回归测试与差异检查
 - [x] 后端新增前台窗口摘要：Windows 读取标题、进程、窗口类和 PID，noop 返回演示窗口
 - [x] 后端根据前台窗口推断浏览器、视频网页、播放器、桌面 / 文件、输入窗口等场景建议
-- [x] 手机端曾新增低干扰场景建议条；2026-07-11 信息架构收敛时移除可见条目，后端场景推断继续保留
+- [x] 手机端新增低干扰场景建议条，可一键切到推荐一级面板和二级分组
 - [x] 本轮前台场景识别 Go/JS/CSS/构建验证
 - [x] 新增轻量 `/api/events` 事件接口，供大屏 OSD 轮询而不拉完整 Host 信息
 - [x] Desktop 页面新增 OSD 短提示，显示手机动作、定时、接管、文件、WOL 等事件
@@ -199,7 +98,7 @@
 - [x] Desktop / Cast OSD 新增媒体与音量状态条，识别播放、全屏、快进快退、亮度和音量类事件
 - [x] Cast OSD 在投屏媒体有时长时显示播放进度条和当前时间 / 总时长
 - [x] 本轮媒体 OSD 状态条 JS/CSS/Go/构建验证
-- [x] 手机端支持 `?cast=` / `?url=` / Web Share Target 参数预填投屏链接，保留投屏落点并在配对且取得控制权后自动提交
+- [x] 手机端支持 `?cast=` / `?url=` / Web Share Target 参数预填投屏链接，进入投屏发起分组但不自动播放
 - [x] PWA manifest 新增 share target 与投屏快捷方式，Service Worker 避免缓存带分享 URL 的导航请求
 - [x] PWA share target 改为 multipart POST，支持系统分享本地音视频文件到 CAATV
 - [x] 配对成功和已有本地 token 会同步同源 cookie，让 PWA 分享文件 POST 仍沿用配对权限
@@ -378,9 +277,9 @@
 - [x] 投屏链接解析补齐多候选源：页面 meta、video/source、预加载链接、媒体链接和 JSON-LD 会返回候选列表
 - [x] 手机端解析链接后展示候选源，可一键使用或直接投屏
 - [x] 本轮投屏多候选解析 JS/Go/Windows 交叉/构建验证
-- [x] 历史实现：曾增加桌面浏览器助手命令桥；2026-07-16 已撤销命令下发，助手仅保留候选提取与来源摘要，避免控制错误标签页
-- [x] 历史实现：曾让浏览器助手轮询命令并回报播放器状态；2026-07-16 已移除命令轮询，专用网页投屏统一由手机触控板操作
-- [x] 历史验证：浏览器助手命令桥当时完成 JS/Go/Windows 交叉/构建验证；当前以候选提取边界回归取代
+- [x] 增加桌面浏览器助手命令桥：手机端投屏播控可下发 play / pause / seek / 音量 / 全屏到已上报网页
+- [x] 浏览器助手改为轮询命令并周期性回报播放器状态，减少外部浏览器播放时只靠媒体键降级
+- [x] 本轮浏览器助手命令桥 JS/Go/Windows 交叉/构建验证
 - [x] DLNA RenderingControl 音量 / 静音改为有状态响应，`SetVolume` / `SetMute` 会最佳努力驱动系统媒体键
 - [x] DLNA RenderingControl LastChange 事件返回当前音量 / 静音状态，不再固定为 50 / 未静音
 - [x] 本轮 DLNA RenderingControl JS/Go/Windows 交叉/构建验证
@@ -451,12 +350,12 @@
 - [x] 触控板新增双击按住拖拽，不延迟原有单击发送
 - [x] 触控板双指上下大幅滑动在媒体 / 投屏场景调节音量，普通场景保留滚动
 - [x] 本轮触控板点击本地反馈 JS/CSS/VM/构建验证
-- [x] 历史实现：page 模式曾加入上一集 / 下一集助手控制；2026-07-16 已撤销虚假精确播控，仅保留真实投屏历史上一条 / 待播下一条与触控板操作
+- [x] 投屏 page 模式补齐上一集 / 下一集控制，手机端按钮和语音短指令优先走浏览器助手，失败时降级为视频站快捷键
 - [x] 投屏链接解析与浏览器助手补齐内联脚本媒体 URL 扫描，覆盖更多视频网站把 m3u8/mp4 藏在页面 JSON 里的情况
-- [x] 历史实现：page 模式曾暴露清晰度与倍速助手控制；2026-07-16 已从网页投屏 UI / API 移除，本机 `/cast` 媒体接收页仍保留真实倍速能力
+- [x] 投屏 page 模式补齐清晰度菜单与倍速控制，浏览器助手直接操作页面播放器，本机 `/cast` 媒体接收页支持倍速命令
 - [x] `/cast` 接收页回传 playbackRate，手机端投屏状态可直接看到当前倍速
-- [x] 历史实现：浏览器助手命令桥曾加入页面键盘降级；2026-07-16 已随命令桥撤销，避免把快捷键发到错误页面或控件
-- [x] 历史实现：页面快捷键降级曾规避输入框；2026-07-16 已改为不向来源页派发任何投屏播控
+- [x] 浏览器助手命令桥新增页面级键盘降级，未找到 video / audio 或播放 / 全屏被页面拒绝时仍尽量触发播放器快捷键
+- [x] 浏览器助手页面级快捷键降级避开网页输入框，优先派发到播放器容器 / 文档 / window，减少搜索框或评论框误接收遥控键
 - [x] 手机端显示器卡片新增 DDC/CI 只读检测，Windows 执行层可探测指定 E 屏亮度 / 电源 VCP 支持，降低真机兼容验证盲区
 - [x] DDC/CI 检测结果接入显示器卡片和快速指令：明确不支持亮度或电源时禁用 / 拦截对应操作
 - [x] Host Console 真机自检可逐个 E 屏触发 DDC/CI 探测，方便 Windows 现场确认 E2 等物理屏兼容性
@@ -641,7 +540,7 @@
 - [x] 本机动作接口 `/api/host/action`
 - [x] Tauri 壳骨架与 sidecar 构建脚本
 - [x] Tauri Rust 侧 `cargo check`
-- [x] Tauri Windows 真机联调与打包验证已并入顶部最终验收矩阵；交叉编译、MSVC 链接和自动测试已完成，真实安装 / 硬件结果仍以该矩阵为准
+- [ ] Tauri Windows 真机联调与打包验证
 - [ ] Windows 真机验证亮度与显示器电源兼容性
 
 ## 既有一期范围

@@ -8,15 +8,12 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -25,28 +22,12 @@ import (
 )
 
 type WindowsExecutor struct {
-	logger                     *log.Logger
-	castReceiverProcessPID     atomic.Uint32
-	castReceiverProcessCreated atomic.Uint64
-	castReceiverWindowHWND     atomic.Uint64
-	castPageInputMu            sync.Mutex
-	castPageInputState         atomic.Int32
-	castPageProcessPID         atomic.Uint32
-	castPageProcessCreated     atomic.Uint64
-	castPageWindowHWND         atomic.Uint64
-	castPageRebindRequired     atomic.Bool
+	logger *log.Logger
 }
 
 type point struct {
 	X int32
 	Y int32
-}
-
-type castPageInputTarget struct {
-	hwnd     uintptr
-	pid      uint32
-	created  uint64
-	required bool
 }
 
 var (
@@ -61,14 +42,6 @@ var (
 	procGetClassName        = user32.NewProc("GetClassNameW")
 	procGetWindowThreadPID  = user32.NewProc("GetWindowThreadProcessId")
 	procGetWindowRect       = user32.NewProc("GetWindowRect")
-	procGetClientRect       = user32.NewProc("GetClientRect")
-	procClientToScreen      = user32.NewProc("ClientToScreen")
-	procEnumWindows         = user32.NewProc("EnumWindows")
-	procIsWindow            = user32.NewProc("IsWindow")
-	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
-	procIsIconic            = user32.NewProc("IsIconic")
-	procBringWindowToTop    = user32.NewProc("BringWindowToTop")
-	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	procEnumDisplayDevices  = user32.NewProc("EnumDisplayDevicesW")
 	procEnumDisplaySettings = user32.NewProc("EnumDisplaySettingsW")
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
@@ -82,7 +55,6 @@ var (
 	procAttachThreadInput   = user32.NewProc("AttachThreadInput")
 	procMoveWindow          = user32.NewProc("MoveWindow")
 	procShowWindow          = user32.NewProc("ShowWindow")
-	procSetProcessDPI       = user32.NewProc("SetProcessDpiAwarenessContext")
 	dxva2                   = syscall.NewLazyDLL("dxva2.dll")
 	procPhysicalCount       = dxva2.NewProc("GetNumberOfPhysicalMonitorsFromHMONITOR")
 	procPhysicalMonitors    = dxva2.NewProc("GetPhysicalMonitorsFromHMONITOR")
@@ -106,7 +78,6 @@ const (
 	mouseEventWheel     = 0x0800
 
 	keyEventFKeyUp = 0x0002
-	virtualKeyMenu = 0x12
 
 	hwndBroadcast  = 0xffff
 	wmSysCommand   = 0x0112
@@ -119,10 +90,7 @@ const (
 	showWindowRestore  = 9
 	showWindowMaximize = 3
 
-	processQueryLimitedInformation      = 0x1000
-	getAncestorRoot                     = 2
-	castPageProfileAmbiguousProcessExit = 13
-	castReceiverAmbiguousWindowExit     = 14
+	processQueryLimitedInformation = 0x1000
 
 	vcpCodeBrightness  = 0x10
 	vcpCodeContrast    = 0x12
@@ -196,13 +164,6 @@ type physicalMonitor struct {
 }
 
 func NewWindowsExecutor(logger *log.Logger) *WindowsExecutor {
-	if err := procSetProcessDPI.Find(); err == nil {
-		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4) keeps display bounds,
-		// negative coordinates and HWND movement in the same physical-pixel space.
-		if result, _, _ := procSetProcessDPI.Call(^uintptr(3)); result == 0 && logger != nil {
-			logger.Printf("could not enable per-monitor V2 DPI awareness; Windows cast presentation will verify bounds before reporting success")
-		}
-	}
 	return &WindowsExecutor{logger: logger}
 }
 
@@ -229,6 +190,7 @@ func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
 		}
 
 		display := DisplayInfo{
+			ID:         fmt.Sprintf("display-%d", len(displays)+1),
 			Index:      len(displays) + 1,
 			DeviceName: deviceName,
 			Adapter:    utf16String(adapter.DeviceString[:]),
@@ -250,7 +212,6 @@ func (w *WindowsExecutor) Displays(_ context.Context) ([]DisplayInfo, error) {
 				display.MonitorID = utf16String(monitor.DeviceID[:])
 			}
 		}
-		display.ID = WindowsDisplayStableID(display.DeviceName, display.MonitorID)
 		if display.Name == "" {
 			display.Name = display.Adapter
 		}
@@ -345,42 +306,20 @@ func (w *WindowsExecutor) ForegroundWindow(ctx context.Context) (ForegroundWindo
 	return info, nil
 }
 
-func (w *WindowsExecutor) MovePointer(ctx context.Context, dx, dy float64) error {
-	return w.withCastPageInputTarget(ctx, func(target castPageInputTarget) error {
-		pos, err := currentPointer()
-		if err != nil {
-			return err
-		}
+func (w *WindowsExecutor) MovePointer(_ context.Context, dx, dy float64) error {
+	pos, err := currentPointer()
+	if err != nil {
+		return err
+	}
 
-		x := int32(math.Round(float64(pos.X) + dx))
-		y := int32(math.Round(float64(pos.Y) + dy))
-		if target.required {
-			rect, err := castPageInputClientBounds(target.hwnd)
-			if err != nil {
-				return fmt.Errorf("读取网页投屏专用窗口边界失败；已拒绝输入：%w", err)
-			}
-			x, y, err = clampCastPagePointer(
-				float64(pos.X)+dx,
-				float64(pos.Y)+dy,
-				rect.Left,
-				rect.Top,
-				rect.Right,
-				rect.Bottom,
-			)
-			if err != nil {
-				return err
-			}
-		}
+	x := int32(math.Round(float64(pos.X) + dx))
+	y := int32(math.Round(float64(pos.Y) + dy))
 
-		result, _, callErr := procSetCursor.Call(uintptr(x), uintptr(y))
-		if result == 0 {
-			return fmt.Errorf("set cursor: %w", callErr)
-		}
-		if target.required {
-			return w.verifyCastPagePointerTarget(target)
-		}
-		return nil
-	})
+	result, _, callErr := procSetCursor.Call(uintptr(x), uintptr(y))
+	if result == 0 {
+		return fmt.Errorf("set cursor: %w", callErr)
+	}
+	return nil
 }
 
 func (w *WindowsExecutor) Click(ctx context.Context, button string, double bool) error {
@@ -392,30 +331,18 @@ func (w *WindowsExecutor) Click(ctx context.Context, button string, double bool)
 	if double {
 		clicks = 2
 	}
-	return w.withCastPageInputTarget(ctx, func(target castPageInputTarget) error {
-		for idx := 0; idx < clicks; idx++ {
-			if idx > 0 && target.required {
-				if err := w.focusCastPageInputWindow(ctx, target.hwnd, target.pid, target.created); err != nil {
-					return err
-				}
-			}
-			if target.required {
-				if err := w.verifyCastPagePointerTarget(target); err != nil {
-					return err
-				}
-			}
-			if err := w.fireMouse(ctx, downFlag); err != nil {
-				return err
-			}
-			if err := w.fireMouse(ctx, upFlag); err != nil {
-				return err
-			}
-			if double && idx == 0 {
-				time.Sleep(70 * time.Millisecond)
-			}
+	for idx := 0; idx < clicks; idx++ {
+		if err := w.fireMouse(ctx, downFlag); err != nil {
+			return err
 		}
-		return nil
-	})
+		if err := w.fireMouse(ctx, upFlag); err != nil {
+			return err
+		}
+		if double && idx == 0 {
+			time.Sleep(70 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 func (w *WindowsExecutor) ButtonDown(ctx context.Context, button string) error {
@@ -423,14 +350,7 @@ func (w *WindowsExecutor) ButtonDown(ctx context.Context, button string) error {
 	if err != nil {
 		return err
 	}
-	return w.withCastPageInputTarget(ctx, func(target castPageInputTarget) error {
-		if target.required {
-			if err := w.verifyCastPagePointerTarget(target); err != nil {
-				return err
-			}
-		}
-		return w.fireMouse(ctx, downFlag)
-	})
+	return w.fireMouse(ctx, downFlag)
 }
 
 func (w *WindowsExecutor) ButtonUp(ctx context.Context, button string) error {
@@ -438,48 +358,24 @@ func (w *WindowsExecutor) ButtonUp(ctx context.Context, button string) error {
 	if err != nil {
 		return err
 	}
-	guardErr := w.withCastPageInputTarget(ctx, func(target castPageInputTarget) error {
-		if target.required {
-			if err := w.ensureCastPagePointerTarget(target, true); err != nil {
-				return err
-			}
-		}
-		return w.fireMouse(ctx, upFlag)
-	})
-	if guardErr == nil {
-		return nil
-	}
-	// A failed focus check must still release an already-held global mouse
-	// button. Skipping the release would leave Windows in a stuck drag state and
-	// make the next physical or remote movement more dangerous than a lone up.
-	if releaseErr := w.fireMouse(ctx, upFlag); releaseErr != nil {
-		return errors.Join(guardErr, fmt.Errorf("释放鼠标按键失败：%w", releaseErr))
-	}
-	return guardErr
+	return w.fireMouse(ctx, upFlag)
 }
 
-func (w *WindowsExecutor) Scroll(ctx context.Context, delta int) error {
-	return w.withCastPageInputTarget(ctx, func(target castPageInputTarget) error {
-		if target.required {
-			if err := w.verifyCastPagePointerTarget(target); err != nil {
-				return err
-			}
-		}
-		_, _, err := procMouseEvent.Call(
-			uintptr(mouseEventWheel),
-			0,
-			0,
-			uintptr(uint32(int32(delta))),
-			0,
-		)
-		if err != syscall.Errno(0) {
-			return fmt.Errorf("mouse wheel: %w", err)
-		}
-		return nil
-	})
+func (w *WindowsExecutor) Scroll(_ context.Context, delta int) error {
+	_, _, err := procMouseEvent.Call(
+		uintptr(mouseEventWheel),
+		0,
+		0,
+		uintptr(uint32(int32(delta))),
+		0,
+	)
+	if err != syscall.Errno(0) {
+		return fmt.Errorf("mouse wheel: %w", err)
+	}
+	return nil
 }
 
-func (w *WindowsExecutor) KeyTap(ctx context.Context, key string, modifiers []string) error {
+func (w *WindowsExecutor) KeyTap(_ context.Context, key string, modifiers []string) error {
 	mainKey, err := keyCode(key)
 	if err != nil {
 		return err
@@ -494,17 +390,15 @@ func (w *WindowsExecutor) KeyTap(ctx context.Context, key string, modifiers []st
 		modifierCodes = append(modifierCodes, code)
 	}
 
-	return w.withCastPageInputFocus(ctx, func() error {
-		for _, modifier := range modifierCodes {
-			keyDown(modifier)
-		}
-		keyDown(mainKey)
-		keyUp(mainKey)
-		for idx := len(modifierCodes) - 1; idx >= 0; idx-- {
-			keyUp(modifierCodes[idx])
-		}
-		return nil
-	})
+	for _, modifier := range modifierCodes {
+		keyDown(modifier)
+	}
+	keyDown(mainKey)
+	keyUp(mainKey)
+	for idx := len(modifierCodes) - 1; idx >= 0; idx-- {
+		keyUp(modifierCodes[idx])
+	}
+	return nil
 }
 
 func (w *WindowsExecutor) SendText(ctx context.Context, text string) error {
@@ -693,34 +587,21 @@ func (w *WindowsExecutor) Launch(ctx context.Context, launcher store.Launcher) e
 		// browser launched with the autoplay policy disabled in a clean app
 		// window. Fall back to the default browser when none is available.
 		if launcher.ID == "cast-receiver" {
-			receiver := w.chromiumCastReceiverCommand(ctx, launcher.Target)
-			if receiver == nil {
-				return errors.New("找不到可用于媒体投屏的 Chrome、Edge、Brave 或 Chromium")
+			if receiver := chromiumCastReceiverCommand(ctx, launcher.Target); receiver != nil {
+				if err := receiver.Start(); err == nil {
+					return nil
+				}
 			}
-			if err := startDetached(receiver); err != nil {
-				return fmt.Errorf("launch cast receiver: %w", err)
-			}
-			return nil
 		}
-		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
+		cmd = exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", launcher.Target)
 	case "command":
-		cmd = exec.Command(launcher.Target)
+		cmd = exec.CommandContext(ctx, launcher.Target)
 	default:
 		return fmt.Errorf("unsupported launcher kind: %s", launcher.Kind)
 	}
-	if err := startDetached(cmd); err != nil {
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch %s: %w", launcher.Name, err)
 	}
-	return nil
-}
-
-func startDetached(cmd *exec.Cmd) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	// GUI launchers must outlive the HTTP request that triggered them. Releasing
-	// the process handle avoids both request-context termination and handle leaks.
-	_ = cmd.Process.Release()
 	return nil
 }
 
@@ -728,1047 +609,23 @@ func startDetached(cmd *exec.Cmd) error {
 // dedicated Chromium app window with autoplay unlocked. A separate user-data-dir
 // guarantees a fresh process so the --autoplay-policy flag actually takes effect
 // even when the user already has the browser open. Returns nil when no supported
-// Chromium browser is installed; media casting reports that condition explicitly.
-func (w *WindowsExecutor) chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
+// Chromium browser is installed so the caller can fall back to the default one.
+func chromiumCastReceiverCommand(ctx context.Context, target string) *exec.Cmd {
 	browser := findChromiumBrowser()
 	if browser == "" {
 		return nil
 	}
 	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
-	args := []string{
-		"--app=" + target,
+	return exec.CommandContext(ctx, browser,
+		"--app="+target,
 		"--autoplay-policy=no-user-gesture-required",
-		"--user-data-dir=" + profileDir,
-		"--start-fullscreen",
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--disable-session-crashed-bubble",
-	}
-	if display, ok := w.castReceiverLaunchDisplay(ctx, target); ok && display.Width > 0 && display.Height > 0 {
-		args = append(args,
-			fmt.Sprintf("--window-position=%d,%d", display.X, display.Y),
-			fmt.Sprintf("--window-size=%d,%d", display.Width, display.Height),
-		)
-	}
-	return exec.Command(browser, args...)
-}
-
-func (w *WindowsExecutor) castReceiverLaunchDisplay(ctx context.Context, target string) (DisplayInfo, bool) {
-	if parsed, err := url.Parse(target); err == nil {
-		if displayID := strings.TrimSpace(parsed.Query().Get("caatvDisplay")); displayID != "" {
-			if display, err := w.displayByID(ctx, displayID); err == nil {
-				return display, true
-			}
-			return DisplayInfo{}, false
-		}
-	}
-	displays, err := w.Displays(ctx)
-	if err != nil || len(displays) == 0 {
-		return DisplayInfo{}, false
-	}
-	for _, display := range displays {
-		if display.Primary {
-			return display, true
-		}
-	}
-	return displays[0], true
-}
-
-// PresentCastReceiver binds the CAATV receiver to its dedicated browser profile,
-// waits for the titled app window, then moves and foregrounds that specific HWND.
-// It never moves the user's unrelated foreground app.
-func (w *WindowsExecutor) PresentCastReceiver(ctx context.Context, displayID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	w.clearCastReceiverPresentationIdentity()
-	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
-	if !ok {
-		return errors.New("找不到投屏接收显示器")
-	}
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		return errors.New("找不到可核对投屏接收器身份的 Chromium 浏览器")
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
-	profilePrelude := castChromiumProfilePowerShellPrelude(profileDir, browsers, 4)
-	script := fmt.Sprintf(`Add-Type @'
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class CAATVCastWindow {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
-  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hWnd, int index);
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-  public static IntPtr[] VisibleCastWindows(int processId) {
-    var windows = new List<IntPtr>();
-    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      uint owner;
-      GetWindowThreadProcessId(hWnd, out owner);
-      if (owner != (uint)processId || !IsWindowVisible(hWnd)) return true;
-      int length = GetWindowTextLength(hWnd);
-      if (length <= 0) return true;
-      var title = new StringBuilder(length + 1);
-      GetWindowText(hWnd, title, title.Capacity);
-      if (title.ToString().IndexOf("CAATV Cast", StringComparison.OrdinalIgnoreCase) >= 0) windows.Add(hWnd);
-      return true;
-    }, IntPtr.Zero);
-    return windows.ToArray();
-  }
-}
-'@
-try {
-  if ([CAATVCastWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 }
-} catch { exit 3 }
-%s
-$targetX = %d
-$targetY = %d
-$targetWidth = %d
-$targetHeight = %d
-$result = 1
-$focusFailureObserved = $false
-$deadline = [DateTime]::UtcNow.AddSeconds(5)
-do {
-  $windowCandidates = @()
-  foreach ($process in @(@(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })) {
-    foreach ($handle in @([CAATVCastWindow]::VisibleCastWindows([int]$process.Id))) {
-      $windowCandidates += [PSCustomObject]@{ Process = $process; Handle = $handle }
-    }
-  }
-  if ($windowCandidates.Count -gt 1) {
-    Write-Output ('CAATV_CAST_RECEIVER_AMBIGUOUS_WINDOW_COUNT=' + [string]$windowCandidates.Count)
-    exit %d
-  }
-  if ($windowCandidates.Count -eq 1) {
-    $candidate = $windowCandidates[0]
-    $p = $candidate.Process
-    $h = [IntPtr]$candidate.Handle
-    [CAATVCastWindow]::ShowWindowAsync($h, 9) | Out-Null
-    $moved = [CAATVCastWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true)
-    [CAATVCastWindow]::ShowWindowAsync($h, 3) | Out-Null
-    $top = [CAATVCastWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
-    [CAATVCastWindow]::BringWindowToTop($h) | Out-Null
-    $focusRequested = [CAATVCastWindow]::SetForegroundWindow($h)
-    Start-Sleep -Milliseconds 80
-    $foreground = [CAATVCastWindow]::GetForegroundWindow()
-    $isForeground = $foreground -eq $h
-    $topmost = (([CAATVCastWindow]::GetWindowLong($h, -20) -band 0x00000008) -ne 0)
-    $rect = New-Object 'CAATVCastWindow+RECT'
-    $rectOK = [CAATVCastWindow]::GetWindowRect($h, [ref]$rect)
-    $centerX = [int](($rect.Left + $rect.Right) / 2)
-    $centerY = [int](($rect.Top + $rect.Bottom) / 2)
-    $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight)
-    $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX))
-    $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY))
-    $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight)
-    $windowCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]($rect.Right - $rect.Left) * [double]($rect.Bottom - $rect.Top))
-    $visible = [CAATVCastWindow]::IsWindowVisible($h)
-    $geometryPass = $moved -and $top -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90 -and $windowCoverage -ge 0.90
-    if ($geometryPass -and ($isForeground -or $topmost)) {
-      Write-Output ('CAATV_CAST_RECEIVER_IDENTITY=' + [string]$p.Id + ',' + [string]($h.ToInt64()))
-      exit 0
-    }
-    if ($geometryPass -and ((-not $focusRequested) -or (-not ($isForeground -or $topmost)))) { $focusFailureObserved = $true }
-    $result = 2
-  }
-  Start-Sleep -Milliseconds 120
-} while ([DateTime]::UtcNow -lt $deadline)
-if ($focusFailureObserved) { exit 5 }
-exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height, castReceiverAmbiguousWindowExit)
-	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			switch exitErr.ExitCode() {
-			case castReceiverAmbiguousWindowExit:
-				return errors.New("present cast receiver: exact profile 存在多个可见投屏窗口，目标有歧义")
-			case 5:
-				return errors.New("present cast receiver: 专用媒体投屏窗口既未取得 Windows 前台焦点也未保持置顶")
-			}
-		}
-		return fmt.Errorf("present cast receiver: %w (%s)", err, strings.TrimSpace(string(output)))
-	}
-	identity, err := parseCastReceiverWindowIdentity(string(output))
-	if err != nil {
-		return fmt.Errorf("present cast receiver: %w", err)
-	}
-	created, err := processCreationToken(identity.pid)
-	if err != nil {
-		return fmt.Errorf("present cast receiver: 无法绑定进程创建标识：%w", err)
-	}
-	w.castReceiverProcessPID.Store(identity.pid)
-	w.castReceiverProcessCreated.Store(created)
-	w.castReceiverWindowHWND.Store(identity.hwnd)
-	return nil
-}
-
-func (w *WindowsExecutor) clearCastReceiverPresentationIdentity() {
-	w.castReceiverProcessPID.Store(0)
-	w.castReceiverProcessCreated.Store(0)
-	w.castReceiverWindowHWND.Store(0)
-}
-
-// VerifyCastReceiverPresentation performs a read-only health check against the
-// exact PID creation token and HWND captured by PresentCastReceiver.
-func (w *WindowsExecutor) VerifyCastReceiverPresentation(ctx context.Context, displayID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	pid := w.castReceiverProcessPID.Load()
-	created := w.castReceiverProcessCreated.Load()
-	hwnd := uintptr(w.castReceiverWindowHWND.Load())
-	if pid == 0 || created == 0 || hwnd == 0 {
-		return errors.New("媒体投屏窗口身份未绑定")
-	}
-	if err := verifyCastPresentationWindowIdentity(hwnd, pid, created, "媒体投屏"); err != nil {
-		return err
-	}
-	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
-		return errors.New("媒体投屏窗口已最小化")
-	}
-	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
-	if !ok {
-		return errors.New("媒体投屏目标显示器已失效")
-	}
-	rect, err := windowRect(hwnd)
-	if err != nil {
-		return fmt.Errorf("读取媒体投屏窗口边界：%w", err)
-	}
-	if !castPresentationRectCoversDisplay(rect, display) {
-		return errors.New("媒体投屏窗口已离开目标显示器或覆盖不足 90%")
-	}
-	foreground, _, _ := procGetForegroundWindow.Call()
-	topmost, _, _ := procGetWindowLong.Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE (-20)
-	if foreground != hwnd && int32(topmost)&0x00000008 == 0 {
-		return errors.New("媒体投屏窗口既非 Windows 前台也未保持置顶")
-	}
-	return nil
-}
-
-// VerifyCastExternalPresentation performs the equivalent read-only check for
-// the exact page HWND protected by the remote-input guard.
-func (w *WindowsExecutor) VerifyCastExternalPresentation(ctx context.Context, displayID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	w.castPageInputMu.Lock()
-	defer w.castPageInputMu.Unlock()
-	if castPageInputState(w.castPageInputState.Load()) != castPageInputActive || w.castPageRebindRequired.Load() {
-		return errors.New("网页投屏窗口身份未绑定或需要重新绑定")
-	}
-	pid := w.castPageProcessPID.Load()
-	created := w.castPageProcessCreated.Load()
-	hwnd := uintptr(w.castPageWindowHWND.Load())
-	if err := verifyCastPresentationWindowIdentity(hwnd, pid, created, "网页投屏"); err != nil {
-		return err
-	}
-	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
-		return errors.New("网页投屏窗口已最小化")
-	}
-	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
-	if !ok {
-		return errors.New("网页投屏目标显示器已失效")
-	}
-	rect, err := windowRect(hwnd)
-	if err != nil {
-		return fmt.Errorf("读取网页投屏窗口边界：%w", err)
-	}
-	if !castPresentationRectCoversDisplay(rect, display) {
-		return errors.New("网页投屏窗口已离开目标显示器或覆盖不足 90%")
-	}
-	foreground, _, _ := procGetForegroundWindow.Call()
-	if foreground != hwnd {
-		return errors.New("网页投屏窗口已失去 Windows 前台焦点")
-	}
-	return nil
-}
-
-func verifyCastPresentationWindowIdentity(hwnd uintptr, pid uint32, created uint64, label string) error {
-	if hwnd == 0 || pid == 0 || created == 0 {
-		return fmt.Errorf("%s窗口身份不完整", label)
-	}
-	if valid, _, _ := procIsWindow.Call(hwnd); valid == 0 {
-		return fmt.Errorf("%s窗口句柄已失效", label)
-	}
-	if visible, _, _ := procIsWindowVisible.Call(hwnd); visible == 0 {
-		return fmt.Errorf("%s窗口当前不可见", label)
-	}
-	root, _, _ := procGetAncestor.Call(hwnd, uintptr(getAncestorRoot))
-	if root != hwnd {
-		return fmt.Errorf("%s窗口不再是已绑定的顶层窗口", label)
-	}
-	var actualPID uint32
-	procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&actualPID)))
-	if actualPID != pid || !processCreationMatches(pid, created) {
-		return fmt.Errorf("%s窗口进程身份已变化", label)
-	}
-	return nil
-}
-
-func castPresentationRectCoversDisplay(rect monitorRect, display DisplayInfo) bool {
-	windowWidth := int(rect.Right - rect.Left)
-	windowHeight := int(rect.Bottom - rect.Top)
-	if windowWidth <= 0 || windowHeight <= 0 || display.Width <= 0 || display.Height <= 0 {
-		return false
-	}
-	centerX := int(rect.Left) + windowWidth/2
-	centerY := int(rect.Top) + windowHeight/2
-	if !pointInsideDisplay(centerX, centerY, display) {
-		return false
-	}
-	intersection := rectDisplayIntersectionArea(rect, display)
-	displayArea := int64(display.Width) * int64(display.Height)
-	windowArea := int64(windowWidth) * int64(windowHeight)
-	intersectionArea := int64(intersection)
-	return intersectionArea*100 >= displayArea*90 && intersectionArea*100 >= windowArea*90
-}
-
-// CloseCastReceiver closes only Chromium processes using CAATV's dedicated
-// receiver profile. Regular Chrome / Edge windows use another profile and are
-// never matched by this cleanup.
-func (w *WindowsExecutor) CloseCastReceiver(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		w.clearCastReceiverPresentationIdentity()
-		return nil
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-receiver")
-	script := castChromiumProfileClosePowerShell(profileDir, browsers)
-	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("close cast receiver: %w", err)
-	}
-	w.clearCastReceiverPresentationIdentity()
-	return nil
-}
-
-func (w *WindowsExecutor) CleanupStaleCastProfiles(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if len(findChromiumBrowsers()) == 0 {
-		w.castPageInputMu.Lock()
-		w.clearCastPageInputIdentity(castPageInputInactive)
-		w.castPageInputMu.Unlock()
-		return nil
-	}
-	var cleanupError error
-	if err := w.CloseCastReceiver(ctx); err != nil {
-		cleanupError = errors.Join(cleanupError, fmt.Errorf("startup receiver profile cleanup: %w", err))
-	}
-	if err := w.CloseCastExternal(ctx); err != nil {
-		cleanupError = errors.Join(cleanupError, fmt.Errorf("startup page profile cleanup: %w", err))
-	}
-	return cleanupError
-}
-
-func (w *WindowsExecutor) OpenCastExternal(ctx context.Context, targetURL, displayID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := w.CloseCastExternal(ctx); err != nil {
-		return &CastWindowCleanupError{Err: err}
-	}
-	browser := findChromiumBrowser()
-	if browser == "" {
-		return errors.New("找不到可用于网页投屏的 Chromium 浏览器")
-	}
-	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
-	if !ok {
-		return errors.New("找不到网页投屏显示器")
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-page")
-	cmd := exec.Command(browser,
-		"--app="+targetURL,
-		"--new-window",
 		"--user-data-dir="+profileDir,
-		"--start-fullscreen",
 		"--no-first-run",
 		"--no-default-browser-check",
-		"--disable-session-crashed-bubble",
-		fmt.Sprintf("--window-position=%d,%d", display.X, display.Y),
-		fmt.Sprintf("--window-size=%d,%d", display.Width, display.Height),
 	)
-	w.castPageInputMu.Lock()
-	w.castPageInputState.Store(int32(castPageInputActive))
-	if err := cmd.Start(); err != nil {
-		w.clearCastPageInputIdentity(castPageInputInactive)
-		w.castPageInputMu.Unlock()
-		return fmt.Errorf("launch cast page: %w", err)
-	}
-	pid := uint32(cmd.Process.Pid)
-	_ = cmd.Process.Release()
-	w.markCastPageInputActive(pid)
-	w.castPageInputMu.Unlock()
-	return w.PresentCastExternal(ctx, displayID)
-}
-
-func (w *WindowsExecutor) PresentCastExternal(ctx context.Context, displayID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	w.castPageInputMu.Lock()
-	defer w.castPageInputMu.Unlock()
-	w.castPageInputState.Store(int32(castPageInputActive))
-	// PresentCastExternal is the only explicit page rebind path. Drop any old
-	// handle before attempting it so a failed presentation cannot keep accepting
-	// input for a window that no longer represents the requested cast target.
-	w.castPageWindowHWND.Store(0)
-	w.castPageRebindRequired.Store(true)
-	display, ok := w.castReceiverPresentationDisplay(ctx, displayID)
-	if !ok {
-		return errors.New("找不到网页投屏显示器")
-	}
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		return errors.New("找不到可核对网页投屏身份的 Chromium 浏览器")
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-page")
-	profilePrelude := castChromiumProfilePowerShellPrelude(profileDir, browsers, castPageProfileQueryExit)
-	script := fmt.Sprintf(`Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class CAATVCastPageWindow {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
-  public static void UnlockForeground() {
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(0x12, 0, 0x0002, UIntPtr.Zero);
-  }
-}
-'@
-try {
-  if ([CAATVCastPageWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) { exit 3 }
-} catch { exit 3 }
-%s
-$targetX = %d
-$targetY = %d
-$targetWidth = %d
-$targetHeight = %d
-$result = 1
-$focusFailureObserved = $false
-$deadline = [DateTime]::UtcNow.AddSeconds(5)
-do {
-  $windowProcesses = @(@(Get-CAATVProfileProcesses) | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and [CAATVCastPageWindow]::IsWindowVisible($_.MainWindowHandle) })
-  if ($windowProcesses.Count -gt 1) {
-    Write-Output ('CAATV_CAST_PAGE_AMBIGUOUS_PROCESS_COUNT=' + [string]$windowProcesses.Count)
-    exit %d
-  }
-  if ($windowProcesses.Count -eq 1) {
-    $p = $windowProcesses[0]
-    $h = $p.MainWindowHandle
-    [CAATVCastPageWindow]::ShowWindowAsync($h, 9) | Out-Null
-    $moved = [CAATVCastPageWindow]::MoveWindow($h, $targetX, $targetY, $targetWidth, $targetHeight, $true)
-    [CAATVCastPageWindow]::ShowWindowAsync($h, 3) | Out-Null
-    $top = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-1), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
-    $untop = [CAATVCastPageWindow]::SetWindowPos($h, [IntPtr](-2), $targetX, $targetY, $targetWidth, $targetHeight, 0x0040)
-    [CAATVCastPageWindow]::BringWindowToTop($h) | Out-Null
-    $focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)
-    if ((-not $focusRequested) -or ([CAATVCastPageWindow]::GetForegroundWindow() -ne $h)) {
-      [CAATVCastPageWindow]::UnlockForeground()
-      $focusRequested = [CAATVCastPageWindow]::SetForegroundWindow($h)
-    }
-    Start-Sleep -Milliseconds 80
-    $foreground = [CAATVCastPageWindow]::GetForegroundWindow()
-    $isForeground = $foreground -eq $h
-    $rect = New-Object 'CAATVCastPageWindow+RECT'
-    $rectOK = [CAATVCastPageWindow]::GetWindowRect($h, [ref]$rect)
-    $centerX = [int](($rect.Left + $rect.Right) / 2)
-    $centerY = [int](($rect.Top + $rect.Bottom) / 2)
-    $inside = $centerX -ge $targetX -and $centerX -lt ($targetX + $targetWidth) -and $centerY -ge $targetY -and $centerY -lt ($targetY + $targetHeight)
-    $intersectionWidth = [Math]::Max(0, [Math]::Min($rect.Right, $targetX + $targetWidth) - [Math]::Max($rect.Left, $targetX))
-    $intersectionHeight = [Math]::Max(0, [Math]::Min($rect.Bottom, $targetY + $targetHeight) - [Math]::Max($rect.Top, $targetY))
-    $displayCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]$targetWidth * [double]$targetHeight)
-    $windowCoverage = ([double]$intersectionWidth * [double]$intersectionHeight) / [Math]::Max(1, [double]($rect.Right - $rect.Left) * [double]($rect.Bottom - $rect.Top))
-    $visible = [CAATVCastPageWindow]::IsWindowVisible($h)
-    $geometryPass = $moved -and $top -and $untop -and $rectOK -and $visible -and $inside -and $displayCoverage -ge 0.90 -and $windowCoverage -ge 0.90
-    if ($geometryPass -and $isForeground) {
-      Write-Output ('CAATV_CAST_PAGE_PID=' + [string]$p.Id)
-      exit 0
-    }
-    if ($geometryPass -and ((-not $focusRequested) -or (-not $isForeground))) { $focusFailureObserved = $true }
-    $result = 2
-  }
-  Start-Sleep -Milliseconds 120
-} while ([DateTime]::UtcNow -lt $deadline)
-if ($focusFailureObserved) { exit 5 }
-exit $result`, profilePrelude, display.X, display.Y, display.Width, display.Height, castPageProfileAmbiguousProcessExit)
-	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			switch exitErr.ExitCode() {
-			case castPageProfileAmbiguousProcessExit:
-				return errors.New("present cast page: exact profile 存在多个具有可见顶层窗口的浏览器进程，目标有歧义；已拒绝输入，请显式执行 rebind_page")
-			case 5:
-				return errors.New("present cast page: 专用网页投屏窗口未取得 Windows 前台焦点")
-			}
-		}
-		return fmt.Errorf("present cast page: %w (%s)", err, strings.TrimSpace(string(output)))
-	}
-	pid, err := parseCastPageProfilePID(string(output))
-	if err != nil {
-		return fmt.Errorf("present cast page: %w", err)
-	}
-	if err := w.rememberCastPageProcess(pid); err != nil {
-		return fmt.Errorf("present cast page: 无法核对专用窗口进程身份：%w", err)
-	}
-	created := w.castPageProcessCreated.Load()
-	if _, err := w.bindUniqueCastPageInputWindow(pid, created); err != nil {
-		return fmt.Errorf("present cast page: %w", err)
-	}
-	return nil
-}
-
-func (w *WindowsExecutor) CloseCastExternal(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	w.castPageInputMu.Lock()
-	defer w.castPageInputMu.Unlock()
-	// Keep the guard active while cleanup is in flight. If cleanup fails, the
-	// residual profile remains guarded and input cannot fall through to another
-	// foreground application.
-	w.castPageInputState.Store(int32(castPageInputActive))
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		return errors.New("找不到可核对残留网页投屏进程身份的 Chromium 浏览器")
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-page")
-	script := castChromiumProfileClosePowerShell(profileDir, browsers)
-	commandCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("close cast page: %w", err)
-	}
-	w.clearCastPageInputIdentity(castPageInputInactive)
-	return nil
-}
-
-func (w *WindowsExecutor) withCastPageInputFocus(ctx context.Context, inject func() error) error {
-	return w.withCastPageInputTarget(ctx, func(_ castPageInputTarget) error {
-		return inject()
-	})
-}
-
-func (w *WindowsExecutor) withCastPageInputTarget(ctx context.Context, inject func(castPageInputTarget) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	w.castPageInputMu.Lock()
-	defer w.castPageInputMu.Unlock()
-
-	hwnd, pid, created, required, err := w.resolveCastPageInputWindow(ctx)
-	if err != nil {
-		return err
-	}
-	if !required {
-		return inject(castPageInputTarget{})
-	}
-	if err := w.focusCastPageInputWindow(ctx, hwnd, pid, created); err != nil {
-		return err
-	}
-	// Keep the focus-to-injection gap as small as possible and reject the event
-	// if another application stole focus after SetForegroundWindow returned.
-	if err := w.verifyCastPageInputWindow(hwnd, pid, created); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return inject(castPageInputTarget{
-		hwnd:     hwnd,
-		pid:      pid,
-		created:  created,
-		required: true,
-	})
-}
-
-func (w *WindowsExecutor) resolveCastPageInputWindow(ctx context.Context) (uintptr, uint32, uint64, bool, error) {
-	state := castPageInputState(w.castPageInputState.Load())
-	if state == castPageInputInactive {
-		return 0, 0, 0, false, nil
-	}
-	if w.castPageRebindRequired.Load() {
-		return 0, 0, 0, true, errors.New("网页投屏窗口需要重新绑定；已拒绝输入，请显式执行 rebind_page")
-	}
-
-	pid := w.castPageProcessPID.Load()
-	created := w.castPageProcessCreated.Load()
-	hwnd := uintptr(w.castPageWindowHWND.Load())
-	if hwnd != 0 {
-		if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
-			return 0, 0, 0, true, w.requireCastPageRebind("已绑定的网页投屏窗口已失效", err)
-		}
-		return hwnd, pid, created, true, nil
-	}
-	if pid != 0 && created != 0 && processCreationMatches(pid, created) {
-		boundHWND, bindErr := w.bindUniqueCastPageInputWindow(pid, created)
-		if bindErr != nil {
-			return 0, 0, 0, true, bindErr
-		}
-		return boundHWND, pid, created, true, nil
-	}
-
-	resolvedPID, required, err := w.queryCastPageProfilePID(ctx, state)
-	if err != nil || !required {
-		return 0, 0, 0, required, err
-	}
-	if err := w.rememberCastPageProcess(resolvedPID); err != nil {
-		return 0, 0, 0, true, fmt.Errorf("无法核对网页投屏专用进程身份；已拒绝输入：%w", err)
-	}
-	pid = w.castPageProcessPID.Load()
-	created = w.castPageProcessCreated.Load()
-	boundHWND, bindErr := w.bindUniqueCastPageInputWindow(pid, created)
-	if bindErr != nil {
-		return 0, 0, 0, true, bindErr
-	}
-	return boundHWND, pid, created, true, nil
-}
-
-func (w *WindowsExecutor) bindUniqueCastPageInputWindow(pid uint32, created uint64) (uintptr, error) {
-	if pid == 0 || created == 0 || !processCreationMatches(pid, created) {
-		return 0, w.requireCastPageRebind("网页投屏专用进程身份无效", nil)
-	}
-	hwnd, err := uniqueVisibleWindowForProcess(pid)
-	if err != nil {
-		return 0, w.requireCastPageRebind("无法唯一绑定网页投屏专用窗口", err)
-	}
-	if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
-		return 0, w.requireCastPageRebind("网页投屏专用窗口身份在绑定前已变化", err)
-	}
-	w.castPageWindowHWND.Store(uint64(hwnd))
-	w.castPageRebindRequired.Store(false)
-	return hwnd, nil
-}
-
-func (w *WindowsExecutor) requireCastPageRebind(reason string, err error) error {
-	w.castPageRebindRequired.Store(true)
-	message := reason + "；已拒绝输入，请显式执行 rebind_page"
-	if err == nil {
-		return errors.New(message)
-	}
-	return fmt.Errorf("%s：%w", message, err)
-}
-
-func (w *WindowsExecutor) queryCastPageProfilePID(ctx context.Context, current castPageInputState) (uint32, bool, error) {
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		failure := classifyCastPageProfileFailure(current, castPageProfileNotRunningExit, "找不到受支持的 Chromium 浏览器")
-		if failure.state == castPageInputInactive {
-			w.clearCastPageInputIdentity(castPageInputInactive)
-		}
-		return 0, failure.required, failure.err
-	}
-	profileDir := filepath.Join(os.TempDir(), "caatv-cast-page")
-	profilePrelude := castChromiumProfilePowerShellPrelude(profileDir, browsers, castPageProfileQueryExit)
-	script := fmt.Sprintf(`Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class CAATVCastPageProfileWindow {
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-}
-'@; %s; $matches = @(Get-CAATVProfileProcesses); if ($matches.Count -eq 0) { exit %d }; $windowProcesses = @($matches | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 -and [CAATVCastPageProfileWindow]::IsWindowVisible($_.MainWindowHandle) }); if ($windowProcesses.Count -eq 0) { exit %d }; if ($windowProcesses.Count -ne 1) { Write-Output ('CAATV_CAST_PAGE_AMBIGUOUS_PROCESS_COUNT=' + [string]$windowProcesses.Count); exit %d }; $p = $windowProcesses[0]; Write-Output ('%s' + [string]$p.Id); exit 0`, profilePrelude, castPageProfileNotRunningExit, castPageWindowMissingExit, castPageProfileAmbiguousProcessExit, castPageProfilePIDMarker)
-	commandCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	output, err := cmd.CombinedOutput()
-	if err == nil {
-		pid, parseErr := parseCastPageProfilePID(string(output))
-		if parseErr != nil {
-			w.castPageInputState.Store(int32(castPageInputActive))
-			return 0, true, fmt.Errorf("%w；已拒绝输入", parseErr)
-		}
-		w.castPageInputState.Store(int32(castPageInputActive))
-		return pid, true, nil
-	}
-	if commandCtx.Err() != nil {
-		return 0, true, fmt.Errorf("核对网页投屏专用窗口超时；已拒绝输入：%w", commandCtx.Err())
-	}
-	exitCode := -1
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		exitCode = exitErr.ExitCode()
-	}
-	if exitCode == castPageProfileAmbiguousProcessExit {
-		w.castPageInputState.Store(int32(castPageInputActive))
-		detail := strings.TrimSpace(string(output))
-		if detail == "" {
-			return 0, true, w.requireCastPageRebind("exact profile 存在多个具有可见顶层窗口的浏览器进程，目标有歧义", nil)
-		}
-		return 0, true, w.requireCastPageRebind("exact profile 存在多个具有可见顶层窗口的浏览器进程，目标有歧义", errors.New(detail))
-	}
-	result := classifyCastPageProfileFailure(current, exitCode, string(output))
-	if result.state == castPageInputInactive {
-		w.clearCastPageInputIdentity(castPageInputInactive)
-	} else {
-		w.castPageInputState.Store(int32(result.state))
-	}
-	return 0, result.required, result.err
-}
-
-func (w *WindowsExecutor) focusCastPageInputWindow(ctx context.Context, hwnd uintptr, pid uint32, created uint64) error {
-	if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
-		return w.requireCastPageRebind("已绑定的网页投屏窗口已失效", err)
-	}
-	foreground, _, _ := procGetForegroundWindow.Call()
-	if foreground == hwnd {
-		return nil
-	}
-	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
-		procShowWindow.Call(hwnd, uintptr(showWindowRestore))
-	}
-
-	focusAccepted := false
-	for attempt := 0; attempt < 3; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		procBringWindowToTop.Call(hwnd)
-		accepted, _, _ := procSetForegroundWindow.Call(hwnd)
-		focusAccepted = focusAccepted || accepted != 0
-		if accepted != 0 {
-			time.Sleep(12 * time.Millisecond)
-			if err := w.verifyCastPageInputWindow(hwnd, pid, created); err == nil {
-				return nil
-			}
-		}
-		if attempt == 0 {
-			if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
-				return w.requireCastPageRebind("已绑定的网页投屏窗口已失效", err)
-			}
-			// Windows may reject a foreground request that originates from a phone
-			// because the sidecar has no recent local input. Tao/WebView uses the same
-			// bounded Alt pulse before retrying; exact HWND verification below remains
-			// mandatory, so the pulse cannot redirect input to another application.
-			tapVirtualKey(virtualKeyMenu)
-		}
-	}
-	if !focusAccepted {
-		return errors.New("Windows 拒绝聚焦网页投屏专用窗口；已拒绝输入以防误操作其他窗口")
-	}
-	foreground, _, _ = procGetForegroundWindow.Call()
-	return fmt.Errorf("网页投屏专用窗口未保持前台焦点（目标 HWND=%d，当前 HWND=%d）；已拒绝输入", hwnd, foreground)
-}
-
-func (w *WindowsExecutor) verifyCastPageInputWindow(hwnd uintptr, pid uint32, created uint64) error {
-	if err := w.verifyCastPageWindowIdentity(hwnd, pid, created); err != nil {
-		return w.requireCastPageRebind("已绑定的网页投屏窗口已失效", err)
-	}
-	foreground, _, _ := procGetForegroundWindow.Call()
-	if foreground != hwnd {
-		return fmt.Errorf("网页投屏专用窗口已失去前台焦点（目标 HWND=%d，当前 HWND=%d）；已拒绝输入", hwnd, foreground)
-	}
-	return nil
-}
-
-func (w *WindowsExecutor) verifyCastPagePointerTarget(target castPageInputTarget) error {
-	if !target.required {
-		return nil
-	}
-	if err := w.verifyCastPageInputWindow(target.hwnd, target.pid, target.created); err != nil {
-		return err
-	}
-	pos, err := currentPointer()
-	if err != nil {
-		return fmt.Errorf("读取鼠标位置失败；已拒绝输入：%w", err)
-	}
-	rect, err := castPageInputClientBounds(target.hwnd)
-	if err != nil {
-		return fmt.Errorf("读取网页投屏专用窗口边界失败；已拒绝输入：%w", err)
-	}
-	if pos.X < rect.Left || pos.X >= rect.Right || pos.Y < rect.Top || pos.Y >= rect.Bottom {
-		return fmt.Errorf("鼠标不在网页投屏专用窗口内（%d,%d）；已拒绝点击或滚动", pos.X, pos.Y)
-	}
-	hit := windowFromScreenPoint(pos)
-	if hit == 0 {
-		return errors.New("无法确认鼠标下方窗口；已拒绝点击或滚动")
-	}
-	root, _, _ := procGetAncestor.Call(hit, uintptr(getAncestorRoot))
-	if root == 0 {
-		root = hit
-	}
-	if root != target.hwnd {
-		return fmt.Errorf("鼠标下方不是网页投屏专用窗口（目标 HWND=%d，命中 HWND=%d，根 HWND=%d）；已拒绝点击或滚动", target.hwnd, hit, root)
-	}
-	var rootPID uint32
-	procGetWindowThreadPID.Call(root, uintptr(unsafe.Pointer(&rootPID)))
-	if rootPID != target.pid || !processCreationMatches(rootPID, target.created) {
-		return fmt.Errorf("鼠标命中的网页投屏窗口进程身份已变化（期望 PID=%d，实际 PID=%d）；已拒绝输入", target.pid, rootPID)
-	}
-	// WindowFromPoint and identity checks take several syscalls. Re-check the
-	// foreground HWND last so a focus steal during hit-testing still fails closed.
-	return w.verifyCastPageInputWindow(target.hwnd, target.pid, target.created)
-}
-
-func (w *WindowsExecutor) ensureCastPagePointerTarget(target castPageInputTarget, reposition bool) error {
-	if err := w.verifyCastPagePointerTarget(target); err == nil {
-		return nil
-	} else if !reposition {
-		return err
-	}
-
-	// Releasing a held global button is safer than leaving Windows in a stuck
-	// drag. If the exact page HWND remains foreground, move to the center of its
-	// client area, verify the hit again, and release there.
-	if err := w.verifyCastPageInputWindow(target.hwnd, target.pid, target.created); err != nil {
-		return err
-	}
-	rect, err := castPageInputClientBounds(target.hwnd)
-	if err != nil {
-		return err
-	}
-	x := int32((int64(rect.Left) + int64(rect.Right) - 1) / 2)
-	y := int32((int64(rect.Top) + int64(rect.Bottom) - 1) / 2)
-	result, _, callErr := procSetCursor.Call(uintptr(x), uintptr(y))
-	if result == 0 {
-		return fmt.Errorf("将鼠标安全移回网页投屏专用窗口失败：%w", callErr)
-	}
-	if err := w.verifyCastPagePointerTarget(target); err != nil {
-		return fmt.Errorf("鼠标未能安全回到网页投屏专用窗口；已拒绝输入：%w", err)
-	}
-	return nil
-}
-
-func castPageInputClientBounds(hwnd uintptr) (monitorRect, error) {
-	if hwnd == 0 {
-		return monitorRect{}, errors.New("网页投屏专用窗口句柄为空；已拒绝输入")
-	}
-	var client monitorRect
-	result, _, callErr := procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
-	if result == 0 {
-		return monitorRect{}, fmt.Errorf("读取网页投屏专用窗口客户区失败：%w", callErr)
-	}
-	topLeft := point{X: client.Left, Y: client.Top}
-	bottomRight := point{X: client.Right, Y: client.Bottom}
-	result, _, callErr = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&topLeft)))
-	if result == 0 {
-		return monitorRect{}, fmt.Errorf("换算网页投屏专用窗口左上角失败：%w", callErr)
-	}
-	result, _, callErr = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&bottomRight)))
-	if result == 0 {
-		return monitorRect{}, fmt.Errorf("换算网页投屏专用窗口右下角失败：%w", callErr)
-	}
-	bounds := monitorRect{
-		Left:   topLeft.X,
-		Top:    topLeft.Y,
-		Right:  bottomRight.X,
-		Bottom: bottomRight.Y,
-	}
-	if bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top {
-		return monitorRect{}, errors.New("网页投屏专用窗口客户区为空；已拒绝输入")
-	}
-	return bounds, nil
-}
-
-func (w *WindowsExecutor) verifyCastPageWindowIdentity(hwnd uintptr, pid uint32, created uint64) error {
-	if hwnd == 0 || pid == 0 || created == 0 {
-		return errors.New("网页投屏专用窗口身份不完整；已拒绝输入")
-	}
-	if valid, _, _ := procIsWindow.Call(hwnd); valid == 0 {
-		return errors.New("网页投屏专用窗口句柄已失效；已拒绝输入")
-	}
-	if visible, _, _ := procIsWindowVisible.Call(hwnd); visible == 0 {
-		return errors.New("网页投屏专用窗口当前不可见；已拒绝输入")
-	}
-	root, _, _ := procGetAncestor.Call(hwnd, uintptr(getAncestorRoot))
-	if root != hwnd {
-		return errors.New("网页投屏专用窗口不再是已绑定的顶层窗口；已拒绝输入")
-	}
-	var actualPID uint32
-	procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&actualPID)))
-	if actualPID != pid {
-		return fmt.Errorf("网页投屏专用窗口进程已变化（期望 PID=%d，实际 PID=%d）；已拒绝输入", pid, actualPID)
-	}
-	if !processCreationMatches(pid, created) {
-		return errors.New("网页投屏专用进程身份已变化；已拒绝输入")
-	}
-	return nil
-}
-
-func (w *WindowsExecutor) markCastPageInputActive(pid uint32) {
-	// Opening a profile process alone is not enough to authorize input. Keep the
-	// guard closed until PresentCastExternal has focused and uniquely bound its
-	// top-level window.
-	w.castPageRebindRequired.Store(true)
-	if pid != 0 {
-		if err := w.rememberCastPageProcess(pid); err == nil {
-			return
-		}
-	}
-	w.castPageProcessPID.Store(0)
-	w.castPageProcessCreated.Store(0)
-	w.castPageWindowHWND.Store(0)
-	w.castPageInputState.Store(int32(castPageInputActive))
-}
-
-func (w *WindowsExecutor) rememberCastPageProcess(pid uint32) error {
-	w.castPageWindowHWND.Store(0)
-	w.castPageProcessPID.Store(0)
-	w.castPageProcessCreated.Store(0)
-	created, err := processCreationToken(pid)
-	if err != nil {
-		return err
-	}
-	w.castPageProcessCreated.Store(created)
-	w.castPageProcessPID.Store(pid)
-	w.castPageInputState.Store(int32(castPageInputActive))
-	return nil
-}
-
-func (w *WindowsExecutor) clearCastPageInputIdentity(state castPageInputState) {
-	w.castPageProcessPID.Store(0)
-	w.castPageProcessCreated.Store(0)
-	w.castPageWindowHWND.Store(0)
-	w.castPageRebindRequired.Store(false)
-	w.castPageInputState.Store(int32(state))
-}
-
-func uniqueVisibleWindowForProcess(pid uint32) (uintptr, error) {
-	if pid == 0 {
-		return 0, errors.New("进程标识为空")
-	}
-	var visibleWindows []uintptr
-	callback := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
-		if visible, _, _ := procIsWindowVisible.Call(hwnd); visible == 0 {
-			return 1
-		}
-		var windowPID uint32
-		procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&windowPID)))
-		if windowPID != pid {
-			return 1
-		}
-		visibleWindows = append(visibleWindows, hwnd)
-		return 1
-	})
-	result, _, callErr := procEnumWindows.Call(callback, 0)
-	if result == 0 && callErr != syscall.Errno(0) {
-		return 0, fmt.Errorf("枚举窗口失败: %w", callErr)
-	}
-	if len(visibleWindows) == 0 {
-		return 0, fmt.Errorf("PID %d 没有可见顶层窗口", pid)
-	}
-	if len(visibleWindows) != 1 {
-		return 0, fmt.Errorf("PID %d 存在 %d 个可见顶层窗口，目标有歧义", pid, len(visibleWindows))
-	}
-	return visibleWindows[0], nil
-}
-
-func windowFromScreenPoint(pos point) uintptr {
-	if unsafe.Sizeof(uintptr(0)) == 8 {
-		packed := uint64(uint32(pos.X)) | uint64(uint32(pos.Y))<<32
-		hwnd, _, _ := procWindowFromPoint.Call(uintptr(packed))
-		return hwnd
-	}
-	hwnd, _, _ := procWindowFromPoint.Call(uintptr(uint32(pos.X)), uintptr(uint32(pos.Y)))
-	return hwnd
-}
-
-func processCreationMatches(pid uint32, expected uint64) bool {
-	if pid == 0 || expected == 0 {
-		return false
-	}
-	actual, err := processCreationToken(pid)
-	return err == nil && actual == expected
-}
-
-func processCreationToken(pid uint32) (uint64, error) {
-	handle, _, callErr := procOpenProcess.Call(
-		uintptr(processQueryLimitedInformation),
-		0,
-		uintptr(pid),
-	)
-	if handle == 0 {
-		return 0, fmt.Errorf("open process %d: %w", pid, callErr)
-	}
-	defer procCloseHandle.Call(handle)
-
-	var created syscall.Filetime
-	var exited syscall.Filetime
-	var kernel syscall.Filetime
-	var user syscall.Filetime
-	result, _, callErr := procGetProcessTimes.Call(
-		handle,
-		uintptr(unsafe.Pointer(&created)),
-		uintptr(unsafe.Pointer(&exited)),
-		uintptr(unsafe.Pointer(&kernel)),
-		uintptr(unsafe.Pointer(&user)),
-	)
-	if result == 0 {
-		return 0, fmt.Errorf("read process %d creation time: %w", pid, callErr)
-	}
-	token := uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
-	if token == 0 {
-		return 0, fmt.Errorf("process %d creation time is empty", pid)
-	}
-	return token, nil
-}
-
-func (w *WindowsExecutor) castReceiverPresentationDisplay(ctx context.Context, displayID string) (DisplayInfo, bool) {
-	if strings.TrimSpace(displayID) != "" {
-		if display, err := w.displayByID(ctx, displayID); err == nil {
-			return display, true
-		}
-		return DisplayInfo{}, false
-	}
-	displays, err := w.Displays(ctx)
-	if err != nil || len(displays) == 0 {
-		return DisplayInfo{}, false
-	}
-	for _, display := range displays {
-		if display.Primary {
-			return display, true
-		}
-	}
-	return displays[0], true
 }
 
 func findChromiumBrowser() string {
-	browsers := findChromiumBrowsers()
-	if len(browsers) == 0 {
-		return ""
-	}
-	return browsers[0]
-}
-
-func findChromiumBrowsers() []string {
 	roots := make([]string, 0, 3)
 	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
 		if dir := os.Getenv(env); dir != "" {
@@ -1781,23 +638,15 @@ func findChromiumBrowsers() []string {
 		`BraveSoftware\Brave-Browser\Application\brave.exe`,
 		`Chromium\Application\chrome.exe`,
 	}
-	browsers := make([]string, 0, len(candidates))
-	seen := make(map[string]struct{})
 	for _, suffix := range candidates {
 		for _, root := range roots {
 			path := filepath.Join(root, suffix)
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				canonical := filepath.Clean(path)
-				key := strings.ToLower(canonical)
-				if _, exists := seen[key]; exists {
-					continue
-				}
-				seen[key] = struct{}{}
-				browsers = append(browsers, canonical)
+				return path
 			}
 		}
 	}
-	return browsers
+	return ""
 }
 
 func (w *WindowsExecutor) StartTVMode(ctx context.Context, launcher store.Launcher, fullscreenKey string) error {
@@ -2401,11 +1250,18 @@ func (w *WindowsExecutor) maximizeForegroundWindow(_ context.Context) error {
 }
 
 func (w *WindowsExecutor) displayByID(ctx context.Context, target string) (DisplayInfo, error) {
+	target = strings.ToLower(strings.TrimSpace(target))
 	displays, err := w.Displays(ctx)
 	if err != nil {
 		return DisplayInfo{}, err
 	}
-	return ResolveWindowsDisplayTarget(displays, target)
+	for _, display := range displays {
+		index := strconv.Itoa(display.Index)
+		if target == display.ID || target == index || target == "e"+index || target == strings.ToLower(display.DeviceName) {
+			return display, nil
+		}
+	}
+	return DisplayInfo{}, fmt.Errorf("display not found: %s", target)
 }
 
 func (w *WindowsExecutor) displayContainingRect(ctx context.Context, rect monitorRect) (DisplayInfo, bool) {
