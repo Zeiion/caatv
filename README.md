@@ -184,7 +184,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - `/api/cast/control` 的 `handoff_display`：把当前投屏窗口移动到指定显示器，并在状态中记录接收显示器
 - `/api/cast/stop`：停止投屏
 - `/api/cast/status`：读取当前投屏状态、进度、时长、倍速和接收显示器；媒体接收页心跳超时会返回明确错误，避免手机端显示假播放
-- `/api/cast/queue`、`/api/cast/queue/next`、`/api/cast/queue/play`、`/api/cast/queue/remove`、`/api/cast/queue/reorder`、`/api/cast/queue/move`、`/api/cast/queue/batch`、`/api/cast/queue/shuffle`、`/api/cast/queue/display`、`/api/cast/queue/clear`、`/api/cast/queue/undo`：Host 级待播队列，支持加入、播放下一条、播放指定项、移除、原子移动、批量管理、打乱待播、单条改接收显示器、清空和共享撤销。加入时可传 `queuePosition: "next" | "end"`；相同 URL 已存在时移动原条目而不重复，保留原 `addedBy` 添加者，队列项也可带 `receiverDisplayId`。`move` 除置顶 / 上移 / 下移外，还支持 `action: "position"` 与零基 `index` 直接定位；`batch` 接收队列项 `ids` 和 `action: "next" | "end" | "remove"`，始终保留所选内容在当前队列里的相对顺序，任一 ID 失效时整批拒绝且不产生修订；`shuffle` 在服务端当前队列锁内随机重排，至少两条才可执行，并保证顺序实际改变、内容和当前播放不变。响应带单调 `revision` 和 `lastChange`；一批操作或一次打乱都只产生一个共享修订与撤销快照，撤销必须提交全局最新且仍可逆的修订号。Remote / Desktop / Host 会用修订号识别外部更新；已打开的单条或批量管理弹层会按最新队列同步位置、选区和焦点，已删除内容不会继续执行旧动作，新加入内容默认不选中
+- `/api/cast/queue`、`/api/cast/queue/next`、`/api/cast/queue/play`、`/api/cast/queue/remove`、`/api/cast/queue/reorder`、`/api/cast/queue/move`、`/api/cast/queue/batch`、`/api/cast/queue/shuffle`、`/api/cast/queue/display`、`/api/cast/queue/clear`、`/api/cast/queue/undo`：Host 级待播队列，支持加入、播放下一条、播放指定项、移除、原子移动、批量管理、打乱待播、单条改接收显示器、清空和共享撤销。加入时可传 `queuePosition: "next" | "end"`；相同 URL 已存在时移动原条目而不重复，保留原 `addedBy` 添加者，队列项也可带 `receiverDisplayId`。`move` 除置顶 / 上移 / 下移外，还支持 `action: "position"` 与零基 `index` 直接定位；`batch` 接收队列项 `ids` 和 `action: "next" | "end" | "remove"`，始终保留所选内容在当前队列里的相对顺序，任一 ID 失效时整批拒绝且不产生修订；`shuffle` 在服务端当前队列锁内随机重排，至少两条才可执行，并保证顺序实际改变、内容和当前播放不变。响应带单调 `revision`、真实磁盘状态 `persisted` 和 `lastChange`；一批操作或一次打乱都只产生一个共享修订与撤销快照，撤销必须提交全局最新且仍可逆的修订号。Remote / Desktop / Host 会用修订号识别外部更新；已打开的单条或批量管理弹层会按最新队列同步位置、选区和焦点，已删除内容不会继续执行旧动作，新加入内容默认不选中。队列顺序、来源、添加者、续播点、音频与目标屏会在每次共享变更后自动写入 Host 状态；桌面服务重启或升级后恢复，重启前的撤销快照不会恢复，已删除的本地媒体会在恢复时自动剔除。Bilibili 临时取流凭据只留在运行内存，不写入磁盘
 - 最近投屏：成功投屏、加入待播或播放队列项后会写入 Host 级最近投屏，手机与 Desktop 可立即重投，也可选择“接着播放 / 加到队尾”，并继续支持单条改接收显示器、移除或清空历史
 - 投屏收藏：手机端可收藏当前链接、链接解析候选、桌面浏览器候选或最近投屏内容，Host 持久保存后可立即投屏，也可选择“接着播放 / 加到队尾”，并在使用已收藏链接后更新上次使用时间
 - `/api/cast/probe`：解析投屏链接，识别直连媒体、HTML 标题、页面元数据、video/source、预加载媒体链接、媒体后缀链接、JSON-LD、页面脚本里的候选媒体源、Bilibili 分 P / 剧集、YouTube 播放列表，以及常见视频站页面里的可见剧集链接候选
@@ -193,7 +193,7 @@ CAATV 的投屏是内容投屏，不是手机屏幕镜像。手机端发送“�
 - `/api/files/media`：把上传到电脑暂存区的音视频作为 inline 媒体源提供给投屏接收页，支持 HEAD 与 HTTP Range，便于播放器预探测、拖动进度和分段读取
 - `/cast`：桌面端投屏接收页
 - `/cast` 接收页空闲时会上报 presence；媒体接收时会定时上报播放状态、进度和心跳；页面关闭时用 beacon 上报停止
-- 手机端待播队列：刷新后读取 Host 队列，多个控制端看到同一批待播链接；每条待播可在排队后改投到自动 / 指定 E 屏；没有本机默认目标时，新加入的待播会继承当前投屏所在屏；接收页上报 `ended` 后会自动播放队首下一条
+- 手机端待播队列：刷新后读取 Host 队列，多个控制端看到同一批待播链接；每条待播可在排队后改投到自动 / 指定 E 屏；没有本机默认目标时，新加入的待播会继承当前投屏所在屏；接收页上报 `ended` 后会自动播放队首下一条。Remote、Desktop、Host 都会显示“重启后保留”，只有真实保存失败时才降级为“暂未保存”，不会静默承诺已经落盘
 - Host Console 的“投屏助手”会生成 `CAATV 投屏` 书签按钮、复制加载脚本，并展示 20 秒内仍在线的全部浏览器来源及各自播放设置；展开来源后可设置该站点的默认倍速、字幕、播放屏幕和自动全屏。桌面本机打开时优先走 `127.0.0.1` 加载 `/assets/cast-helper.js`，减少 HTTPS 视频站拦截局域网 HTTP 脚本 / 上报的概率；从局域网远端打开时优先使用当前 Host 地址，避免复制出的 `127.0.0.1` 指向错误设备；加载器会保留其它 Host 地址作为备用，主地址脚本加载失败时自动尝试下一项，脚本加载成功后仍会把备用上报端点交给助手内部继续兜底
 
 阶段 1.5 是 Macast / FCast 路线：

@@ -942,7 +942,8 @@
 
 	function desktopQueuePlaybackModeSummaryHTML() {
 	  const queue = state.data?.castQueue || {};
-	  const actor = queue.playbackModeActor ? `${escapeHTML(queue.playbackModeActor)} 最近设置` : "所有控制设备共享";
+	  const persistence = queue.persisted === false ? "暂未保存" : "重启后保留";
+	  const actor = queue.playbackModeActor ? `${escapeHTML(queue.playbackModeActor)} 最近设置 · ${persistence}` : `多设备共享 · ${persistence}`;
 	  return `<button class="queue-playback-mode-summary" type="button" data-desktop-playback-mode-open aria-haspopup="dialog" aria-controls="desktopQueuePlaybackModeDialog"><span><small>播放方式 · ${actor}</small><strong>${escapeHTML(desktopQueuePlaybackModeLabel(queue))}</strong></span><em>更改</em></button>`;
 	}
 
@@ -973,7 +974,8 @@
 	  const options = desktopPlaybackModeOptions().map(([mode, label, hint]) => `<button type="button" data-desktop-playback-mode="${mode}" aria-pressed="${mode === activeMode}"><span><strong>${label}</strong><small>${hint}</small></span><em>${mode === activeMode ? "已选" : ""}</em></button>`).join("");
 	  const itemCount = Array.isArray(queue.items) ? queue.items.length : 0;
 	  const shuffle = itemCount > 1 ? `<button class="playback-mode-shuffle" type="button" data-desktop-queue-shuffle><span><strong>打乱待播</strong><small>随机重排 ${itemCount} 条，不影响当前播放</small></span><em>可撤销</em></button>` : "";
-	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="desktopQueuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>所有控制设备共享</small><strong id="desktopQueuePlaybackModeTitle">播放方式</strong></span><button type="button" data-desktop-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="desktopQueuePlaybackModeTitle">${options}</div>${shuffle}<p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
+	  const persistence = queue.persisted === false ? "当前运行可用 · 暂未保存" : "多设备共享 · 重启后保留";
+	  dialog.innerHTML = `<div class="queue-sheet playback-mode-sheet" role="document" aria-labelledby="desktopQueuePlaybackModeTitle"><div class="queue-sheet-head"><span><small>${persistence}</small><strong id="desktopQueuePlaybackModeTitle">播放方式</strong></span><button type="button" data-desktop-playback-mode-close aria-label="关闭播放方式">关闭</button></div><div class="playback-mode-options" role="group" aria-labelledby="desktopQueuePlaybackModeTitle">${options}</div>${shuffle}<p class="playback-mode-note">“本集结束后暂停”仍是一次性设置，并优先于这里的循环方式。</p></div>`;
 	  if (focusedMode) dialog.querySelector(`[data-desktop-playback-mode="${focusedMode}"]`)?.focus();
 	}
 

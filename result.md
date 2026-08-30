@@ -2814,3 +2814,47 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=89`，Service Worker 为 `caatv-shell-v89`；三端正式资源包含打乱动作，新路由 GET 返回预期 405。 |
 
 完整并发语义、交互取舍、真实闭环、响应式尺寸与后续候选见 `exp/shared-queue-shuffle-2026-08-30.md`。
+
+## 2026-08-30 共享待播队列重启恢复、v90 / Desktop 0.1.20
+
+实现内容：
+
+- 待播队列不再只存在于 App 内存。每次新增、移动、批量、打乱、改目标屏、播放、自动下一条、撤销、共享文件重命名 / 删除和服务退出都会自动写入现有 Host 状态；最多保留 24 条。
+- 持久内容覆盖稳定 ID、URL、标题、来源、原添加者、播放模式、音频设备、目标屏、续播点和加入时间。Bilibili 临时播放地址的刷新凭据保持只在运行内存，不写入 `state.json`。
+- 重启后按原顺序恢复，并发布新的 `电脑 · 恢复待播 · N 条内容` 共享修订；旧撤销快照不恢复。失效 URL、重复项和已经删除的本地媒体会在恢复时剔除并写回清理结果。
+- 队列响应新增真实 `persisted`。Remote、Desktop、Host 复用已有播放方式 / 队列预览显示“重启后保留”，写盘失败才显示“暂未保存”；没有新增页面、导航、保存按钮或紫色视觉。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+go test -count=1 ./internal/store ./internal/app
+npm run build:css
+npm run mobile:verify
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build:windows
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.20_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| Store / App 定向 | 通过；覆盖 24 条上限、字段清洗、复制隔离、磁盘重载、真实 App 停止再启动、顺序 / ID / 续播点恢复、清空不复活和失效本地媒体清理。 |
+| 隔离服务真实重启 | 3 条队列原顺序恢复；`persisted=true`、`revision=1`、`电脑 · 恢复待播 · 3 条内容`、`undoAvailable=false`。 |
+| 响应式实页 | Remote 375×812 与 812×375、Desktop 1280×800、Host 375×812 均无横向溢出；Remote / Desktop 摘要 56px，Host 播放方式与打乱按钮 44px；三端均显示“重启后保留”。 |
+| CSS / 前端契约 | Tailwind 1.611s；41 组契约 1.836s 通过，Store 5、Cast 20、Remote JS 153、Desktop JS 119、Host JS 73 项检查；三份主 JavaScript、helper 与长按行为通过。 |
+| Go 全量回归 | 通过，完整命令 4.759s；`cmd/caatv-server` 0.362s、`internal/app` 3.355s、`internal/control` 0.275s、`internal/store` 0.300s。 |
+| Rust / release | Desktop 0.1.20 的 1 项 Rust 测试通过，4.099s；release 编译 21.14s，完整 NSIS 构建 29.866s。 |
+| Tauri / NSIS | 0.1.20；8,358,028 bytes；SHA-256 `B898B019EF30BAE0BCB740959D37C76C62CB869DDDFAE73DB2591163069180AE`；静默安装 exit 0，3.445s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.20，23,605,760 bytes；SHA-256 `967160C2F1A1D5EE41A4E31552AB0E6FC9ADEF14759922982FCF332F81137D05`；PID 244468，已启动。 |
+| 已安装服务 | PID 222536；14,602,240 bytes；SHA-256 `02422A0C9E252B936F991E974A430E058D2DA74813B0B68CD1519C877B07688B`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均引用 `?v=90`，Service Worker 为 `caatv-shell-v90`；三端正式资源包含保存状态，正式 API 返回 `persisted=true`。 |
+
+完整恢复边界、交互取舍、响应式尺寸与失败修复记录见 `exp/persistent-cast-queue-2026-08-30.md`。

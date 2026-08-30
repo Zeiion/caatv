@@ -949,9 +949,10 @@ function renderHostQueuePreview(queue = {}) {
   if (!hostUI.queuePreview || !hostUI.queuePreviewCount || !hostUI.queuePreviewList) {
     return;
   }
-  const items = Array.isArray(queue?.items) ? queue.items : [];
+	const items = Array.isArray(queue?.items) ? queue.items : [];
 	hostUI.queuePreview.classList.remove("hidden");
-	hostUI.queuePreviewCount.textContent = `${items.length} 条 · ${queue.playbackModeLabel || "顺序播放"}`;
+	const persistence = queue.persisted === false ? "暂未保存" : "重启后保留";
+	hostUI.queuePreviewCount.textContent = `${items.length} 条 · ${queue.playbackModeLabel || "顺序播放"} · ${persistence}`;
 	const activeMode = queue.playbackMode || "sequence";
 	hostUI.queuePlaybackModeButtons?.forEach((button) => {
 	  const selected = button.dataset.hostPlaybackMode === activeMode;

@@ -2141,6 +2141,107 @@ func TestCastQueuePlaybackModesAdvanceAndPersist(t *testing.T) {
 	}
 }
 
+func TestCastQueuePersistsAndRestoresAcrossAppRestart(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	openApp := func(deviceName string) *App {
+		t.Helper()
+		stateStore, err := store.New(statePath)
+		if err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		application, err := New(Options{
+			Addr: "127.0.0.1:4545", DeviceName: deviceName, Store: stateStore,
+			Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
+		})
+		if err != nil {
+			t.Fatalf("app: %v", err)
+		}
+		return application
+	}
+
+	first := openApp("CAATV Queue Save")
+	for _, item := range []map[string]any{
+		{"url": "https://example.com/episode-a.mp4", "title": "Episode A", "source": "手机 A", "mode": "media", "startTime": 12},
+		{"url": "https://example.com/episode-b.mp4", "title": "Episode B", "source": "手机 B", "mode": "media", "startTime": 34},
+		{"url": "https://example.com/episode-c.mp4", "title": "Episode C", "source": "手机 C", "mode": "media", "startTime": 56},
+	} {
+		response := doCastTestRequest(t, first.Routes(), http.MethodPost, "/api/cast/queue", item)
+		if response.Code != http.StatusOK {
+			first.Close()
+			t.Fatalf("queue status=%d body=%s", response.Code, response.Body.String())
+		}
+	}
+	shuffled := doCastTestRequest(t, first.Routes(), http.MethodPost, "/api/cast/queue/shuffle", nil)
+	var before CastQueueResponse
+	decodeCastTestJSON(t, shuffled.Body, &before)
+	if shuffled.Code != http.StatusOK || !before.Persisted || len(before.Items) != 3 {
+		first.Close()
+		t.Fatalf("shuffle status=%d queue=%+v", shuffled.Code, before)
+	}
+	first.Close()
+
+	second := openApp("CAATV Queue Restore")
+	restored := second.currentCastQueue()
+	if !restored.Persisted || restored.Revision != 1 || len(restored.Items) != len(before.Items) {
+		second.Close()
+		t.Fatalf("unexpected restored queue: %+v", restored)
+	}
+	for index := range before.Items {
+		if restored.Items[index].ID != before.Items[index].ID || restored.Items[index].URL != before.Items[index].URL || restored.Items[index].Title != before.Items[index].Title || restored.Items[index].StartTime != before.Items[index].StartTime {
+			second.Close()
+			t.Fatalf("restored item %d mismatch: before=%+v after=%+v", index, before.Items[index], restored.Items[index])
+		}
+	}
+	if restored.LastChange == nil || restored.LastChange.Actor != "电脑" || restored.LastChange.Action != "恢复待播" || restored.LastChange.ItemTitle != "3 条内容" || restored.LastChange.UndoAvailable {
+		second.Close()
+		t.Fatalf("unexpected restore explanation: %+v", restored)
+	}
+	cleared := doCastTestRequest(t, second.Routes(), http.MethodPost, "/api/cast/queue/clear", nil)
+	if cleared.Code != http.StatusOK {
+		second.Close()
+		t.Fatalf("clear status=%d body=%s", cleared.Code, cleared.Body.String())
+	}
+	second.Close()
+
+	third := openApp("CAATV Queue Cleared")
+	defer third.Close()
+	if queue := third.currentCastQueue(); len(queue.Items) != 0 || !queue.Persisted || queue.LastChange != nil {
+		t.Fatalf("cleared queue returned after restart: %+v", queue)
+	}
+}
+
+func TestCastQueueRestoreDropsMissingLocalMediaAndPersistsCleanup(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	stateStore, err := store.New(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := stateStore.SetCastQueue([]store.CastQueueItem{
+		{ID: "missing-local", URL: "http://127.0.0.1:4545/api/files/media?id=missing", Title: "Missing Local", AddedAt: now},
+		{ID: "remote", URL: "https://example.com/remote.mp4", Title: "Remote", AddedBy: "手机", Mode: "media", AddedAt: now.Add(time.Second)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	application, err := New(Options{
+		Addr: "127.0.0.1:4545", DeviceName: "CAATV Queue Cleanup", Store: stateStore,
+		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	restored := application.currentCastQueue()
+	if !restored.Persisted || len(restored.Items) != 1 || restored.Items[0].ID != "remote" || restored.LastChange == nil || restored.LastChange.ItemTitle != "1 条内容" {
+		t.Fatalf("missing local item was not cleaned: %+v", restored)
+	}
+	persisted := stateStore.CastQueue()
+	if len(persisted) != 1 || persisted[0].ID != "remote" {
+		t.Fatalf("cleaned queue was not written back: %+v", persisted)
+	}
+}
+
 func TestCastQueueRepeatOneRestartsMediaWithoutConsumingQueue(t *testing.T) {
 	application := newCastTestApp(t)
 	handler := application.Routes()

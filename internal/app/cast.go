@@ -124,6 +124,7 @@ type CastQueueResponse struct {
 	Items                 []CastQueueItem  `json:"items"`
 	Max                   int              `json:"max"`
 	Revision              uint64           `json:"revision"`
+	Persisted             bool             `json:"persisted"`
 	LastChange            *CastQueueChange `json:"lastChange,omitempty"`
 	PlaybackMode          string           `json:"playbackMode"`
 	PlaybackModeLabel     string           `json:"playbackModeLabel"`
@@ -2646,6 +2647,7 @@ func (a *App) castQueueResponseLocked() CastQueueResponse {
 		Items:                 cloneCastQueue(a.castQueue),
 		Max:                   maxCastQueueItems,
 		Revision:              a.castQueueRevision,
+		Persisted:             a.castQueuePersisted,
 		LastChange:            lastChange,
 		PlaybackMode:          normalizeCastQueuePlaybackMode(a.castQueuePlaybackMode),
 		PlaybackModeLabel:     castQueuePlaybackModeLabel(a.castQueuePlaybackMode),
@@ -2726,6 +2728,7 @@ func (a *App) recordCastQueueChangeLocked(before []CastQueueItem, origin string,
 	} else {
 		a.castQueueUndo = nil
 	}
+	a.persistCastQueueLocked()
 }
 
 func (a *App) undoCastQueue(revision uint64, origin string) (CastQueueResponse, error) {
@@ -2751,6 +2754,7 @@ func (a *App) undoCastQueue(revision uint64, origin string) (CastQueueResponse, 
 		ItemTitle: firstNonEmpty(undoneTitle, undoneAction),
 		ChangedAt: time.Now(),
 	}
+	a.persistCastQueueLocked()
 	a.logEvent("投屏队列操作已撤销：%s -> %s", origin, undoneAction)
 	return a.castQueueResponseLocked(), nil
 }
@@ -2789,6 +2793,109 @@ func cloneCastQueue(items []CastQueueItem) []CastQueueItem {
 	cloned := make([]CastQueueItem, len(items))
 	copy(cloned, items)
 	return cloned
+}
+
+func (a *App) restorePersistedCastQueue(items []store.CastQueueItem) {
+	now := time.Now()
+	restored := make([]CastQueueItem, 0, min(len(items), maxCastQueueItems))
+	seenIDs := make(map[string]bool, len(items))
+	seenURLs := make(map[string]bool, len(items))
+	dropped := 0
+	for _, saved := range items {
+		normalizedURL, parsed, err := normalizeCastURL(saved.URL)
+		if err != nil || seenIDs[saved.ID] || seenURLs[normalizedURL] {
+			dropped++
+			continue
+		}
+		if parsed.Path == "/api/files/media" {
+			fileID := strings.TrimSpace(parsed.Query().Get("id"))
+			if fileID == "" {
+				dropped++
+				continue
+			}
+			if _, _, err := a.sharedFileByID(fileID); err != nil {
+				dropped++
+				continue
+			}
+		}
+		id := strings.TrimSpace(saved.ID)
+		if id == "" {
+			id = newCastQueueItemID("restored-")
+		}
+		mode := strings.TrimSpace(saved.Mode)
+		if mode == "" {
+			mode = inferCastMode(parsed)
+		}
+		addedAt := saved.AddedAt
+		if addedAt.IsZero() {
+			addedAt = now
+		}
+		restored = append(restored, CastQueueItem{
+			ID:                id,
+			URL:               normalizedURL,
+			Title:             firstNonEmpty(strings.TrimSpace(saved.Title), castTitleFromURL(parsed)),
+			Source:            firstNonEmpty(strings.TrimSpace(saved.Source), "已恢复待播"),
+			AddedBy:           firstNonEmpty(strings.TrimSpace(saved.AddedBy), "电脑"),
+			Mode:              mode,
+			AudioDeviceID:     sanitizeAudioDeviceID(saved.AudioDeviceID),
+			ReceiverDisplayID: sanitizeCastTargetID(saved.ReceiverDisplayID),
+			StartTime:         clampSeconds(saved.StartTime),
+			AddedAt:           addedAt,
+		})
+		seenIDs[id] = true
+		seenURLs[normalizedURL] = true
+		if len(restored) == maxCastQueueItems {
+			break
+		}
+	}
+
+	a.castMu.Lock()
+	a.castQueue = restored
+	a.castQueuePersisted = true
+	if len(restored) > 0 {
+		a.castQueueRevision = 1
+		a.castQueueLastChange = &CastQueueChange{
+			Revision:  1,
+			Actor:     "电脑",
+			Action:    "恢复待播",
+			ItemTitle: fmt.Sprintf("%d 条内容", len(restored)),
+			ChangedAt: now,
+		}
+	}
+	if dropped > 0 {
+		a.persistCastQueueLocked()
+	}
+	a.castMu.Unlock()
+	if len(restored) > 0 {
+		a.logEvent("已恢复待播队列：电脑 -> %d 条", len(restored))
+	}
+	if dropped > 0 {
+		a.logger.Printf("恢复待播时清理失效内容：%d 条", dropped)
+	}
+}
+
+func (a *App) persistCastQueueLocked() {
+	items := make([]store.CastQueueItem, len(a.castQueue))
+	for index, item := range a.castQueue {
+		items[index] = store.CastQueueItem{
+			ID:                item.ID,
+			URL:               item.URL,
+			Title:             item.Title,
+			Source:            item.Source,
+			AddedBy:           item.AddedBy,
+			Mode:              item.Mode,
+			AudioDeviceID:     item.AudioDeviceID,
+			ReceiverDisplayID: item.ReceiverDisplayID,
+			StartTime:         item.StartTime,
+			AddedAt:           item.AddedAt,
+		}
+	}
+	if err := a.store.SetCastQueue(items); err != nil {
+		a.castQueuePersisted = false
+		a.logger.Printf("保存待播队列失败：%v", err)
+		return
+	}
+	a.castQueuePersisted = true
 }
 
 func (a *App) describeCastDisplayTarget(ctx context.Context, target string) (string, string) {

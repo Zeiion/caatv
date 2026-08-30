@@ -62,6 +62,10 @@ includes("internal/app/playback_audio_focus.go", [
 ]);
 includes("internal/store/store.go", [
 	'AutoAudioFocus  bool      `json:"autoAudioFocus,omitempty"`',
+	'type CastQueueItem struct',
+	'CastQueue             []CastQueueItem',
+	"func (s *Store) SetCastQueue",
+	"func normalizeCastQueue",
 ]);
 includes("internal/app/mobile_media.go", [
   "type MobileMediaState struct",
@@ -108,6 +112,9 @@ includes("internal/app/cast.go", [
   "func (a *App) batchQueuedCasts",
 	"func (a *App) shuffleCastQueue",
 	'"打乱待播"',
+	'Persisted             bool             `json:"persisted"`',
+	"func (a *App) restorePersistedCastQueue",
+	"func (a *App) persistCastQueueLocked",
   'action != "next" && action != "end" && action != "remove"',
   "type CastRecoveryInfo struct",
   "func (a *App) noteCastPlaybackFailureLocked",
@@ -349,6 +356,8 @@ includes("ui/static/assets/remote-v2.js", [
 	'"/api/cast/queue/shuffle"',
 	"data-queue-shuffle",
 	'aria-pressed="${mode === activeMode}"',
+	'"多设备共享 · 重启后保留"',
+	'"当前运行可用 · 暂未保存"',
   "function castRecoveryHTML",
   "function observeCastRecovery",
   '"refreshing_source"',
@@ -436,9 +445,9 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=89',
-	'hold-seek.js?v=89',
-	'remote-v2.js?v=89',
+	'remote-v2.css?v=90',
+	'hold-seek.js?v=90',
+	'remote-v2.js?v=90',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -536,6 +545,8 @@ includes("ui/static/assets/desktop-v2.js", [
 	"function shuffleDesktopQueue",
 	'"/api/cast/queue/shuffle"',
 	"data-desktop-queue-shuffle",
+	'"多设备共享 · 重启后保留"',
+	'"当前运行可用 · 暂未保存"',
   "focusState.itemID",
   "target?.focus({ preventScroll: true })",
   'data-desktop-queue-batch-action="next"',
@@ -616,7 +627,8 @@ includes("ui/static/assets/host.js", [
   "queuePosition",
   "function renderHostQueueChange",
   "function undoHostQueueChange",
-  "function renderHostQueuePreview",
+	"function renderHostQueuePreview",
+	'queue.persisted === false ? "暂未保存" : "重启后保留"',
   "function observeHostQueueRevision",
   "function hostQueueExternalNotice",
 	"function setHostQueuePlaybackMode",
@@ -679,9 +691,9 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=89',
-	'hold-seek.js?v=89',
-	'desktop-v2.js?v=89',
+	'desktop-v2.css?v=90',
+	'hold-seek.js?v=90',
+	'desktop-v2.js?v=90',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -702,9 +714,9 @@ includes("ui/static/host.html", [
   'id="hostCastRecoveryRetry"',
   'id="hostCastRecoverySkip"',
   'id="hostCastRecoveryCancel"',
-	'app.css?v=89',
-	'hold-seek.js?v=89',
-	'host.js?v=89',
+	'app.css?v=90',
+	'hold-seek.js?v=90',
+	'host.js?v=90',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -776,19 +788,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=89',
-	'cast.js?v=89',
+	'app.css?v=90',
+	'cast.js?v=90',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v89',
-	'remote-v2.css?v=89',
-	'hold-seek.js?v=89',
-	'remote-v2.js?v=89',
-	'app.css?v=89',
-	'host.js?v=89',
-	'desktop-v2.css?v=89',
-	'desktop-v2.js?v=89',
-	'cast.js?v=89',
+	'caatv-shell-v90',
+	'remote-v2.css?v=90',
+	'hold-seek.js?v=90',
+	'remote-v2.js?v=90',
+	'app.css?v=90',
+	'host.js?v=90',
+	'desktop-v2.css?v=90',
+	'desktop-v2.js?v=90',
+	'cast.js?v=90',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

@@ -106,6 +106,7 @@ type App struct {
 	castQueueRevision         uint64
 	castQueueLastChange       *CastQueueChange
 	castQueueUndo             *castQueueUndoState
+	castQueuePersisted        bool
 	castQueuePlaybackMode     string
 	castPlaybackModeActor     string
 	castPlaybackModeChangedAt time.Time
@@ -587,6 +588,7 @@ func New(opts Options) (*App, error) {
 		fcastStatus:              "未启动",
 		fcastSessions:            map[*fcastSession]struct{}{},
 		fcastUpdate:              make(chan struct{}, 1),
+		castQueuePersisted:       true,
 		castQueuePlaybackMode:    opts.Store.CastQueuePlaybackMode(),
 		nvaHTTPClient:            http.DefaultClient,
 	}
@@ -595,6 +597,7 @@ func New(opts Options) (*App, error) {
 	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
 	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
+	app.restorePersistedCastQueue(opts.Store.CastQueue())
 	app.startDLNAResponder()
 	app.startMDNSResponder()
 	app.startFCastReceiver(":46899")
@@ -610,6 +613,7 @@ func (a *App) Close() {
 		a.restoreBrowserAudioFocusOnClose()
 		close(a.done)
 		a.castMu.Lock()
+		a.persistCastQueueLocked()
 		a.stopCastRecoveryTimerLocked()
 		a.castMu.Unlock()
 		a.stopPlaybackTimer()

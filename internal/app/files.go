@@ -479,6 +479,9 @@ func (a *App) syncSharedFileCastTitles(file SharedFile) (sharedFileCastTitleSync
 		a.castBackStack[index].Title = name
 		summary.BackStack++
 	}
+	if summary.Queue > 0 {
+		a.persistCastQueueLocked()
+	}
 	a.castMu.Unlock()
 
 	for _, history := range a.store.CastHistory() {

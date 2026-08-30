@@ -99,6 +99,21 @@ type CastFavoriteItem struct {
 	ResumeUpdatedAt   time.Time `json:"resumeUpdatedAt,omitempty"`
 }
 
+// CastQueueItem is the restart-safe part of one pending cast. Runtime-only
+// refresh credentials stay in the app layer and are intentionally excluded.
+type CastQueueItem struct {
+	ID                string    `json:"id"`
+	URL               string    `json:"url"`
+	Title             string    `json:"title,omitempty"`
+	Source            string    `json:"source,omitempty"`
+	AddedBy           string    `json:"addedBy,omitempty"`
+	Mode              string    `json:"mode,omitempty"`
+	AudioDeviceID     string    `json:"audioDeviceId,omitempty"`
+	ReceiverDisplayID string    `json:"receiverDisplayId,omitempty"`
+	StartTime         float64   `json:"startTime,omitempty"`
+	AddedAt           time.Time `json:"addedAt"`
+}
+
 type PlaybackRule struct {
 	Site            string    `json:"site"`
 	Label           string    `json:"label,omitempty"`
@@ -127,6 +142,7 @@ type State struct {
 	WakeTargets           []WakeTarget       `json:"wakeTargets"`
 	CastHistory           []CastHistoryItem  `json:"castHistory"`
 	CastFavorites         []CastFavoriteItem `json:"castFavorites"`
+	CastQueue             []CastQueueItem    `json:"castQueue,omitempty"`
 	PlaybackRules         []PlaybackRule     `json:"playbackRules,omitempty"`
 	DisplayAliases        map[string]string  `json:"displayAliases,omitempty"`
 	CastQueuePlaybackMode string             `json:"castQueuePlaybackMode,omitempty"`
@@ -154,6 +170,7 @@ type Store struct {
 const (
 	maxCastHistoryItems   = 24
 	maxCastFavoriteItems  = 48
+	maxCastQueueItems     = 24
 	maxPlaybackRules      = 32
 	castResumeMinDuration = 60.0
 	castResumeMinPosition = 30.0
@@ -1251,6 +1268,19 @@ func (s *Store) SetCastQueuePlaybackMode(mode string) error {
 	return s.persistLocked()
 }
 
+func (s *Store) CastQueue() []CastQueueItem {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneCastQueue(s.data.CastQueue)
+}
+
+func (s *Store) SetCastQueue(items []CastQueueItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.CastQueue = normalizeCastQueue(items)
+	return s.persistLocked()
+}
+
 func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1607,6 +1637,7 @@ func castFavoriteSortTime(item CastFavoriteItem) time.Time {
 
 func normalizeState(state *State) {
 	state.CastQueuePlaybackMode = normalizeCastQueuePlaybackMode(state.CastQueuePlaybackMode)
+	state.CastQueue = normalizeCastQueue(state.CastQueue)
 	if len(state.Launchers) == 0 {
 		state.Launchers = defaultState().Launchers
 	}
@@ -1746,6 +1777,7 @@ func defaultState() State {
 		WakeTargets:           []WakeTarget{},
 		CastHistory:           []CastHistoryItem{},
 		CastFavorites:         []CastFavoriteItem{},
+		CastQueue:             []CastQueueItem{},
 		PlaybackRules:         []PlaybackRule{},
 		DisplayAliases:        map[string]string{},
 		CastQueuePlaybackMode: "sequence",
@@ -1871,6 +1903,51 @@ func defaultState() State {
 			},
 		},
 	}
+}
+
+func normalizeCastQueue(items []CastQueueItem) []CastQueueItem {
+	if len(items) == 0 {
+		return []CastQueueItem{}
+	}
+	now := time.Now()
+	out := make([]CastQueueItem, 0, min(len(items), maxCastQueueItems))
+	seenIDs := make(map[string]bool, len(items))
+	seenURLs := make(map[string]bool, len(items))
+	for _, item := range items {
+		item.ID = strings.TrimSpace(item.ID)
+		item.URL = strings.TrimSpace(item.URL)
+		if item.ID == "" || item.URL == "" || seenIDs[item.ID] || seenURLs[item.URL] {
+			continue
+		}
+		item.Title = strings.TrimSpace(item.Title)
+		item.Source = strings.TrimSpace(item.Source)
+		item.AddedBy = strings.TrimSpace(item.AddedBy)
+		item.Mode = strings.TrimSpace(item.Mode)
+		item.AudioDeviceID = strings.TrimSpace(item.AudioDeviceID)
+		item.ReceiverDisplayID = strings.TrimSpace(item.ReceiverDisplayID)
+		if math.IsNaN(item.StartTime) || math.IsInf(item.StartTime, 0) || item.StartTime < 0 {
+			item.StartTime = 0
+		}
+		if item.AddedAt.IsZero() {
+			item.AddedAt = now
+		}
+		out = append(out, item)
+		seenIDs[item.ID] = true
+		seenURLs[item.URL] = true
+		if len(out) == maxCastQueueItems {
+			break
+		}
+	}
+	return out
+}
+
+func cloneCastQueue(items []CastQueueItem) []CastQueueItem {
+	if len(items) == 0 {
+		return []CastQueueItem{}
+	}
+	out := make([]CastQueueItem, len(items))
+	copy(out, items)
+	return out
 }
 
 func normalizeCastQueuePlaybackMode(mode string) string {
