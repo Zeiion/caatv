@@ -1,5 +1,6 @@
 package com.zeiion.caatv.mobile
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -334,10 +336,23 @@ class MediaControlService : Service() {
         val style = Notification.MediaStyle()
             .setMediaSession(mediaSession.sessionToken)
             .setShowActionsInCompactView(*compact.take(3).toIntArray())
-        if (Build.VERSION.SDK_INT >= 34) {
-            style.setRemotePlaybackInfo("CAATV Desktop", R.drawable.ic_caatv_notification, contentIntent())
-        }
+        applyRemotePlaybackInfoIfPermitted(style)
         return builder.setStyle(style).build()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun applyRemotePlaybackInfoIfPermitted(style: Notification.MediaStyle) {
+        if (
+            Build.VERSION.SDK_INT < 34 ||
+            checkSelfPermission(android.Manifest.permission.MEDIA_CONTENT_CONTROL) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            style.setRemotePlaybackInfo("CAATV Desktop", R.drawable.ic_caatv_notification, contentIntent())
+        } catch (_: SecurityException) {
+            // The notification remains a normal MediaStyle controller if a device revokes the privileged permission.
+        }
     }
 
     private fun loadingNotification(): Notification {
