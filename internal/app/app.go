@@ -2532,6 +2532,11 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 			return errors.New("不支持的浏览器选集动作")
 		}
 		return a.queueBrowserEpisodeSelection(req.TargetID, req.Text)
+	case "browser_chapter":
+		if strings.ToLower(strings.TrimSpace(req.Action)) != "seek" {
+			return errors.New("不支持的浏览器章节动作")
+		}
+		return a.queueBrowserChapterSelection(req.TargetID, req.Value)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "playback_timer":

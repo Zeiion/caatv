@@ -2203,6 +2203,8 @@ function createHostBrowserSourceItem(source, candidates) {
   if (commandResult) item.appendChild(commandResult);
   const episodePicker = createHostBrowserEpisodes(source);
   if (episodePicker) item.appendChild(episodePicker);
+  const chapterPicker = createHostBrowserChapters(source);
+  if (chapterPicker) item.appendChild(chapterPicker);
 
   const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
   const meta = [`${Number(rate.toFixed(2))}×`, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
@@ -2291,6 +2293,73 @@ function createHostBrowserEpisodes(source) {
   });
   details.appendChild(list);
   return details;
+}
+
+function createHostBrowserChapters(source) {
+  const chapters = Array.isArray(source.chapters) ? source.chapters.filter((chapter) => chapter?.title && Number.isFinite(Number(chapter.startSeconds)) && Number(chapter.startSeconds) >= 0) : [];
+  if (!source.pageId || chapters.length < 2) return null;
+  const position = Math.max(0, Number(source.player?.positionSeconds) || 0);
+  const currentIndex = hostBrowserChapterIndex(chapters, position);
+  const current = currentIndex >= 0 ? chapters[currentIndex] : null;
+  const details = document.createElement("details");
+  details.className = "host-browser-episodes host-browser-chapters";
+  const key = `chapter:${source.pageId}`;
+  details.open = hostEpisodePickerOpen.has(key);
+  details.addEventListener("toggle", () => {
+    if (details.open) hostEpisodePickerOpen.add(key);
+    else hostEpisodePickerOpen.delete(key);
+  });
+  const summary = document.createElement("summary");
+  const name = document.createElement("span");
+  name.textContent = "章节";
+  const meta = document.createElement("em");
+  meta.textContent = current ? `${current.title} · ${currentIndex + 1}/${chapters.length}` : `${chapters.length} 章`;
+  summary.append(name, meta);
+  details.appendChild(summary);
+  const list = document.createElement("div");
+  list.className = "host-browser-episode-list";
+  chapters.forEach((chapter, index) => {
+    const start = Math.max(0, Number(chapter.startSeconds) || 0);
+    const nextStart = Number(chapters[index + 1]?.startSeconds);
+    const reportedEnd = Number(chapter.endSeconds);
+    const end = Number.isFinite(nextStart) && nextStart > start
+      ? nextStart
+      : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : start);
+    const isCurrent = index === currentIndex;
+    const title = String(chapter.title);
+    const range = end > start ? `${formatHostMediaTime(start)} – ${formatHostMediaTime(end)}` : formatHostMediaTime(start);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `host-browser-episode${isCurrent ? " current" : ""}`;
+    button.disabled = isCurrent;
+    button.setAttribute("aria-current", isCurrent ? "true" : "false");
+    button.setAttribute("aria-label", `${isCurrent ? "当前章节" : "跳到章节"} ${title}，${formatHostMediaTime(start)}`);
+    const copy = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    const small = document.createElement("small");
+    small.textContent = range;
+    copy.append(strong, small);
+    const action = document.createElement("em");
+    action.textContent = isCurrent ? "当前" : "跳转";
+    button.append(copy, action);
+    if (!isCurrent) button.addEventListener("click", () => selectHostBrowserChapter(source, chapter, title, button));
+    list.appendChild(button);
+  });
+  details.appendChild(list);
+  return details;
+}
+
+function hostBrowserChapterIndex(chapters, position) {
+  let current = -1;
+  chapters.forEach((chapter, index) => {
+    const start = Number(chapter.startSeconds);
+    const next = Number(chapters[index + 1]?.startSeconds);
+    const reportedEnd = Number(chapter.endSeconds);
+    const end = Number.isFinite(next) && next > start ? next : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : Infinity);
+    if (position >= start && position < end) current = index;
+  });
+  return current;
 }
 
 function createHostBrowserVolume(source) {
@@ -2551,7 +2620,7 @@ function createHostBrowserCommandResult(source = {}) {
     play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
     seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
     seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-    prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
+    prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", select_chapter: "已跳转章节", fullscreen: "已触发播放器全屏",
     speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
     captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
     set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
@@ -2561,7 +2630,7 @@ function createHostBrowserCommandResult(source = {}) {
     ? `未执行 · ${result.message || label}`
     : result.status === "fallback"
       ? `已发送网页快捷键 · ${result.message || label}`
-      : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${formatHostMediaTime(position)}` : ""}`;
+      : `网页已确认 · ${label}${position > 0 && /seek|restart|chapter/.test(result.action) ? `，当前 ${formatHostMediaTime(position)}` : ""}`;
   const node = document.createElement("p");
   node.className = `host-browser-command-result ${result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied"}`;
   node.setAttribute("aria-label", "最近网页执行结果");
@@ -2597,6 +2666,25 @@ async function selectHostBrowserEpisode(source, episode, label, control) {
       body: { type: "browser_episode", action: "select", targetId: source.pageId, text: episode.url },
     });
     hostUI.castHelperStatus.textContent = `正在切换到 ${label}`;
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    control.disabled = false;
+    control.removeAttribute("aria-busy");
+  }
+}
+
+async function selectHostBrowserChapter(source, chapter, label, control) {
+  control.disabled = true;
+  control.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "browser_chapter", action: "seek", targetId: source.pageId, value: Number(chapter.startSeconds) || 0 },
+    });
+    hostUI.castHelperStatus.textContent = `正在跳到 ${label}`;
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     await refreshHostInfo({ force: true });
   } catch (error) {

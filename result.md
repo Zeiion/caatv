@@ -2680,3 +2680,46 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 均引用 `?v=86`，Service Worker 为 `caatv-shell-v86`；未配对访问新端点返回 401。 |
 
 完整能力选择、安全边界、双端生命周期和后续真机矩阵见 `exp/mobile-system-media-controls-2026-08-30.md`。
+
+## 2026-08-30 真实播放器章节跳转、v87 / Desktop 0.1.17
+
+实现内容：
+
+- 浏览器助手只读取当前最佳媒体元素的标准 `kind=chapters` TextTrack cue，独立上报章节标题、起点和终点；不从网页标题、简介、评论或普通时间文本猜测章节。
+- 服务端最多保留 64 个经过清理和排序的章节，只接受目标在线标签最近上报过的起点；客户端 50ms 内的浮点偏差会落回服务端精确起点，未上报、超时长或陈旧目标不会产生命令。`select_chapter` 不进入通用浏览器命令白名单，无法绕过专用校验。
+- Remote、Desktop、Host 在至少两章时复用原选集折叠区，显示当前标题、序号和起止时间；当前章使用文字、绿色状态、`aria-current` 与原生 disabled，不新增页面、导航或首屏常驻按钮。
+- 章节动作定向到 `pageId` 并生成 `select_chapter`，helper 精确设置目标媒体 `currentTime` 后回报执行状态与最终位置；多台设备继续共享单调命令序号，不新增租约或抢占。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+gofmt -w internal/app/cast_browser_source.go internal/app/browser_chapters_test.go
+node scripts/test-browser-episodes.mjs
+go test -count=1 ./internal/app -run 'Browser(Episodes|Chapters)' -v
+npm run build:css
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build:windows
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.17_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe' -WindowStyle Hidden
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| helper 行为 | 通过；3 个真实 cue 按 0 / 90 / 240 秒上报，`select_chapter=240` 精确改变目标媒体时间并回报 `applied + positionSeconds=240`。 |
+| Go 定向安全 | 通过；覆盖乱序、重复起点、负数、NaN、空标题、超出 duration 清理；90.02 秒请求匹配服务端 90 秒 cue，91 秒未上报目标和通用命令旁路均被拒绝且序号不增长。 |
+| CSS / 前端契约 | Tailwind 构建 1.078s；39 组契约通过，包含 Remote 145、Desktop 111、Host 67、helper 30 项静态检查，以及章节 / 选集 / 长按行为和四份相关 JavaScript 语法检查。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.345s、`internal/app` 3.127s、`internal/control` 0.247s、`internal/store` 0.263s。 |
+| Rust / release | Desktop 0.1.17 的 1 项 Rust 测试通过，测试编译 3.74s；最终 release 编译 19.21s，完整 NSIS 构建 28.04s。 |
+| 响应式与辅助语义 | Host 390×844 内容宽 375px、摘要 44px、章节项约 59.6px；Desktop 1280×800 内容宽 1265px、摘要 46px、章节项约 52.2px、双列约 425.6px。两端均无横向溢出，当前章 disabled / 文字 / aria 正确，控制台 0 error。 |
+| Tauri / NSIS | 0.1.17；8,324,781 bytes；SHA-256 `9D9A81C4D05F6B6F616D88CA56A579A94CD2F30E6811A126D620B38CB02D34A6`；静默安装 exit 0，3.32s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.17，23,515,136 bytes；SHA-256 `145A3E80A15EF2D7F5C234BD9FE8C457E07DFF6856E4A04C97D72899C1C86A69`；PID 238044，已启动。 |
+| 已安装服务 | PID 238972；14,511,616 bytes；SHA-256 `6F55CFD28B7C5A739DA7CFF37209AAE34548FF7CD4DEF25A062E87E50F02B05C`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host、Cast 均加载 `?v=87`，Service Worker 为 `caatv-shell-v87`；正式 helper 包含 `chapters` 和 `select_chapter`。 |
+
+完整数据契约、UI 取舍、响应式指标与后续候选见 `exp/browser-chapters-2026-08-30.md`。

@@ -45,7 +45,14 @@ function createFixture({ command = null } = {}) {
     volume: 0.75,
     playbackRate: 1,
     poster: "",
-    textTracks: [],
+    textTracks: [{
+      kind: "chapters",
+      cues: [
+        { startTime: 0, endTime: 90, text: "开场" },
+        { startTime: 90, endTime: 240, text: "准备" },
+        { startTime: 240, endTime: 600, text: "深入" },
+      ],
+    }],
     getBoundingClientRect: () => ({ width: 960, height: 540 }),
     querySelectorAll: () => [],
     querySelector: () => null,
@@ -106,7 +113,7 @@ function createFixture({ command = null } = {}) {
     Array,
     Set,
   });
-  return { context, anchors, posts };
+  return { context, anchors, posts, video };
 }
 
 async function runFixture(options) {
@@ -127,6 +134,7 @@ assert.deepEqual(Array.from(report.episodes, (episode) => episode.index), [1, 2,
 assert.equal(report.episodes.filter((episode) => episode.current).length, 1, "exactly one reported episode must be current");
 assert.equal(report.episodes.find((episode) => episode.current).index, 2);
 assert.ok(report.candidates.every((candidate) => candidate.type !== "Bilibili 分 P"), "episodes must not remain mixed with direct media candidates");
+assert.deepEqual(Array.from(report.chapters, (chapter) => [chapter.title, chapter.startSeconds]), [["开场", 0], ["准备", 90], ["深入", 240]], "real chapter cues must be reported in timeline order");
 
 const selectFixture = await runFixture({
   command: {
@@ -141,4 +149,17 @@ assert.equal(selectFixture.anchors[2].clicks, 1, "selection must click the exact
 assert.equal(selectFixture.anchors[0].clicks + selectFixture.anchors[1].clicks, 0, "selection must not click another episode");
 assert.ok(selectFixture.posts.some((entry) => entry.commandResult?.action === "select_episode" && entry.commandResult.status === "applied"), "selection must report an applied receipt before navigation");
 
-console.log("Browser episode tests passed (Bilibili extraction, current item, exact selection receipt).");
+const chapterFixture = await runFixture({
+  command: {
+    seq: 1,
+    action: "select_chapter",
+    pageId: "page-fixture",
+    url: "https://www.bilibili.com/video/BV1TEST?p=2",
+    value: 240,
+    label: "深入",
+  },
+});
+assert.equal(chapterFixture.video.currentTime, 240, "chapter selection must seek the targeted media element exactly");
+assert.ok(chapterFixture.posts.some((entry) => entry.commandResult?.action === "select_chapter" && entry.commandResult.status === "applied" && entry.commandResult.positionSeconds === 240), "chapter selection must report an applied receipt with the resulting position");
+
+console.log("Browser episode/chapter tests passed (Bilibili selection and exact timed-cue seek receipt).");

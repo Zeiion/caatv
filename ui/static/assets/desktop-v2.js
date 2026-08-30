@@ -62,7 +62,7 @@
       play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
       seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
       seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", select_chapter: "已跳转章节", fullscreen: "已触发播放器全屏",
       speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
       captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
       set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
@@ -72,7 +72,7 @@
       ? `未执行 · ${result.message || label}`
       : result.status === "fallback"
         ? `已发送网页快捷键 · ${result.message || label}`
-        : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${time(position)}` : ""}`;
+        : `网页已确认 · ${label}${position > 0 && /seek|restart|chapter/.test(result.action) ? `，当前 ${time(position)}` : ""}`;
     const stateClass = result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied";
     return `<p class="desktop-command-result ${stateClass}" aria-label="最近网页执行结果">${escapeHTML(detail)}</p>`;
   }
@@ -93,6 +93,41 @@
       return `<button type="button" class="desktop-browser-episode ${episode.current ? "current" : ""}" data-desktop-browser-episode data-desktop-target-id="${escapeHTML(source.pageId)}" data-desktop-episode-url="${escapeHTML(episode.url)}" data-desktop-episode-label="${escapeHTML(label)}" aria-current="${episode.current ? "true" : "false"}" aria-label="${episode.current ? `当前播放 ${escapeHTML(label)}` : `切换到 ${escapeHTML(label)}`}" ${episode.current ? "disabled" : ""}><span><strong>${escapeHTML(label)}</strong><small>${episode.current ? "当前播放" : escapeHTML(type)}</small></span><em>${episode.current ? "当前" : "播放"}</em></button>`;
     }).join("");
     return `<details class="desktop-browser-episodes" data-desktop-browser-episodes="${escapeHTML(source.pageId)}" ${state.episodePickerOpen.has(source.pageId) ? "open" : ""}><summary><span>${escapeHTML(heading)}</span><em>${escapeHTML(currentLabel)} · ${episodes.length} 项</em></summary><div class="desktop-browser-episode-list">${items}</div></details>`;
+  }
+
+  function desktopBrowserChaptersHTML(source = {}) {
+    const chapters = Array.isArray(source.chapters) ? source.chapters.filter((chapter) => chapter?.title && Number.isFinite(Number(chapter.startSeconds)) && Number(chapter.startSeconds) >= 0) : [];
+    if (!source.pageId || chapters.length < 2) return "";
+    const position = Math.max(0, Number(source.player?.positionSeconds) || 0);
+    const currentIndex = desktopBrowserChapterIndex(chapters, position);
+    const current = currentIndex >= 0 ? chapters[currentIndex] : null;
+    const items = chapters.map((chapter, index) => {
+      const start = Math.max(0, Number(chapter.startSeconds) || 0);
+      const nextStart = Number(chapters[index + 1]?.startSeconds);
+      const reportedEnd = Number(chapter.endSeconds);
+      const end = Number.isFinite(nextStart) && nextStart > start
+        ? nextStart
+        : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : start);
+      const isCurrent = index === currentIndex;
+      const title = String(chapter.title);
+      const range = end > start ? `${time(start)} – ${time(end)}` : time(start);
+      return `<button type="button" class="desktop-browser-episode ${isCurrent ? "current" : ""}" data-desktop-browser-chapter data-desktop-target-id="${escapeHTML(source.pageId)}" data-desktop-chapter-start="${start}" data-desktop-chapter-label="${escapeHTML(title)}" aria-current="${isCurrent ? "true" : "false"}" aria-label="${isCurrent ? `当前章节 ${escapeHTML(title)}` : `跳到章节 ${escapeHTML(title)}`}，${time(start)}" ${isCurrent ? "disabled" : ""}><span><strong>${escapeHTML(title)}</strong><small>${range}</small></span><em>${isCurrent ? "当前" : "跳转"}</em></button>`;
+    }).join("");
+    const summary = current ? `${current.title} · ${currentIndex + 1}/${chapters.length}` : `${chapters.length} 章`;
+    const key = `chapter:${source.pageId}`;
+    return `<details class="desktop-browser-episodes desktop-browser-chapters" data-desktop-browser-episodes="${escapeHTML(key)}" ${state.episodePickerOpen.has(key) ? "open" : ""}><summary><span>章节</span><em>${escapeHTML(summary)}</em></summary><div class="desktop-browser-episode-list">${items}</div></details>`;
+  }
+
+  function desktopBrowserChapterIndex(chapters, position) {
+    let current = -1;
+    chapters.forEach((chapter, index) => {
+      const start = Number(chapter.startSeconds);
+      const next = Number(chapters[index + 1]?.startSeconds);
+      const reportedEnd = Number(chapter.endSeconds);
+      const end = Number.isFinite(next) && next > start ? next : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : Infinity);
+      if (position >= start && position < end) current = index;
+    });
+    return current;
   }
 
   function desktopBrowserMiniModel(source = {}) {
@@ -660,7 +695,7 @@
     const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
       return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
     }).join("");
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>${foregroundPlayer ? "浏览器助手精确控制" : "由当前前台窗口控制"}</span></div><div class="desktop-video-actions">${common}${thirtySecond}${bilibili}${destinations}</div>${desktopBrowserEpisodesHTML(foregroundPlayer?.source)}${desktopPlaybackSettingsHTML()}</article></section>`;
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>${foregroundPlayer ? "浏览器助手精确控制" : "由当前前台窗口控制"}</span></div><div class="desktop-video-actions">${common}${thirtySecond}${bilibili}${destinations}</div>${desktopBrowserEpisodesHTML(foregroundPlayer?.source)}${desktopBrowserChaptersHTML(foregroundPlayer?.source)}${desktopPlaybackSettingsHTML()}</article></section>`;
   }
 
   function mediaSessionsHTML() {
@@ -752,7 +787,7 @@
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", -1, position, duration, source.pageId)}>快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", 1, position, duration, source.pageId)}>快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${desktopBrowserCommandResultHTML(source)}${desktopBrowserEpisodesHTML(source)}${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", -1, position, duration, source.pageId)}>快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", 1, position, duration, source.pageId)}>快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${desktopBrowserCommandResultHTML(source)}${desktopBrowserEpisodesHTML(source)}${desktopBrowserChaptersHTML(source)}${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -1045,6 +1080,27 @@
         text: button.dataset.desktopEpisodeUrl || "",
       }) });
       toast(`正在切换到 ${button.dataset.desktopEpisodeLabel || "所选内容"}`);
+      await new Promise((resolve) => window.setTimeout(resolve, 1100));
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function selectDesktopBrowserChapter(button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({
+        type: "browser_chapter",
+        action: "seek",
+        targetId: button.dataset.desktopTargetId || "",
+        value: Number(button.dataset.desktopChapterStart) || 0,
+      }) });
+      toast(`正在跳到 ${button.dataset.desktopChapterLabel || "所选章节"}`);
       await new Promise((resolve) => window.setTimeout(resolve, 1100));
       await refresh({ quiet: true });
     } catch (error) {
@@ -1435,6 +1491,8 @@
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
     const episodeButton = event.target.closest("[data-desktop-browser-episode]");
     if (episodeButton) return selectDesktopBrowserEpisode(episodeButton);
+    const chapterButton = event.target.closest("[data-desktop-browser-chapter]");
+    if (chapterButton) return selectDesktopBrowserChapter(chapterButton);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
     if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId, Number(desktopActionButton.dataset.desktopValue) || 0, desktopActionButton);
     const applicationButton = event.target.closest("[data-desktop-application-action]");

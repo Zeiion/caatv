@@ -29,8 +29,11 @@
   const candidates = [];
   const episodeSeen = new Set();
   const episodes = [];
+  const chapterSeen = new Set();
+  const chapters = [];
   const maxCandidates = 32;
   const maxEpisodes = 48;
+  const maxChapters = 64;
   const mediaURLPattern = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|flac|m3u8|mpd)(\?|#|$)/i;
   let candidateSnapshotCount = 0;
   let pendingRuleApplication = null;
@@ -80,6 +83,25 @@
     }
   };
 
+  const addChapter = (cue) => {
+    try {
+      const start = finiteNonNegativeSeconds(cue?.startTime);
+      if (start === null) return;
+      const title = chapterCueTitle(cue);
+      const key = Math.round(start * 1000);
+      if (!title || chapterSeen.has(key) || chapters.length >= maxChapters) return;
+      const end = finiteNonNegativeSeconds(cue?.endTime);
+      chapterSeen.add(key);
+      chapters.push({
+        title,
+        startSeconds: start,
+        endSeconds: end !== null && end > start ? end : 0,
+      });
+    } catch {
+      // Ignore malformed page-provided timed cues.
+    }
+  };
+
   startHelperLoops();
   reportSource(true)
     .catch((error) => notify(`CAATV 上报失败，将继续重试：${error.message}`));
@@ -96,6 +118,7 @@
       player: getPlayerState(),
       candidates,
       episodes,
+      chapters,
       ...(reportedRuleApplication ? { ruleApplication: reportedRuleApplication } : {}),
       ...(reportedCommandResult ? { commandResult: reportedCommandResult } : {}),
     });
@@ -135,6 +158,8 @@
     candidates.splice(0, candidates.length);
     episodeSeen.clear();
     episodes.splice(0, episodes.length);
+    chapterSeen.clear();
+    chapters.splice(0, chapters.length);
 
     const mediaElements = Array.from(document.querySelectorAll("video,audio"));
     mediaElements.forEach((element) => {
@@ -145,6 +170,7 @@
         contentType: source.type,
       }));
     });
+    collectChapterCues(bestMediaElement());
 
     document.querySelectorAll("source[src]").forEach((element) => add(element.src, element));
     document.querySelectorAll("meta[property],meta[name],meta[itemprop]").forEach((element) => {
@@ -179,6 +205,7 @@
       if (right.index) return 1;
       return 0;
     });
+    chapters.sort((left, right) => left.startSeconds - right.startSeconds);
     collectPerformanceResources(includeHistoricalResources);
     candidateSnapshotCount += 1;
   }
@@ -386,6 +413,30 @@
     return Number.isFinite(number) && number > 0 ? number : 0;
   }
 
+  function finiteNonNegativeSeconds(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 && number <= 24 * 60 * 60 ? number : null;
+  }
+
+  function collectChapterCues(element) {
+    if (!element) return;
+    Array.from(element.textTracks || []).forEach((track) => {
+      if (cleanText(track?.kind).toLowerCase() !== "chapters") return;
+      let cues = [];
+      try { cues = Array.from(track.cues || []); } catch { return; }
+      cues.forEach(addChapter);
+    });
+  }
+
+  function chapterCueTitle(cue) {
+    try {
+      const fragment = typeof cue?.getCueAsHTML === "function" ? cue.getCueAsHTML() : null;
+      return cleanText(fragment?.textContent || cue?.text || cue?.id || "");
+    } catch {
+      return cleanText(cue?.text || cue?.id || "");
+    }
+  }
+
   function finiteVolume(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) {
@@ -441,6 +492,20 @@
       }
       await reportCommandResult(command, action, "applied", `正在切换到 ${cleanText(target.textContent || target.getAttribute("aria-label") || "所选内容")}`, element);
       target.click();
+      return;
+    }
+    if (action === "select_chapter") {
+      const target = finiteNonNegativeSeconds(command.value);
+      if (!element || target === null) {
+        await reportCommandResult(command, action, "failed", "章节已变化，请刷新后重试", element);
+        return;
+      }
+      try {
+        setElementTime(element, target);
+        await reportCommandResult(command, action, "applied", `已跳到 ${cleanText(command.label || "所选章节")}`, element);
+      } catch {
+        await reportCommandResult(command, action, "failed", "播放器拒绝章节跳转", element);
+      }
       return;
     }
     if (action === "prev_episode" || action === "next_episode") {

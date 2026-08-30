@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,6 +17,7 @@ import (
 const (
 	maxBrowserSourceCandidates = 12
 	maxBrowserSourceEpisodes   = 48
+	maxBrowserSourceChapters   = 64
 	browserSourceTTL           = 30 * time.Minute
 	browserSourceControlTTL    = 20 * time.Second
 	browserCommandTTL          = 2 * time.Minute
@@ -30,6 +32,7 @@ type BrowserSource struct {
 	Player                 *BrowserPlayerState     `json:"player,omitempty"`
 	Candidates             []BrowserMediaCandidate `json:"candidates,omitempty"`
 	Episodes               []BrowserEpisode        `json:"episodes,omitempty"`
+	Chapters               []BrowserChapter        `json:"chapters,omitempty"`
 	RuleApplication        *BrowserRuleApplication `json:"ruleApplication,omitempty"`
 	CommandResult          *BrowserCommandResult   `json:"commandResult,omitempty"`
 	PlaybackRuleOverridden bool                    `json:"playbackRuleOverridden,omitempty"`
@@ -94,6 +97,14 @@ type BrowserEpisode struct {
 	Current bool   `json:"current,omitempty"`
 }
 
+// BrowserChapter is a real timed cue exposed by the current media element's
+// chapters TextTrack. Titles and positions are never inferred from page copy.
+type BrowserChapter struct {
+	Title        string  `json:"title"`
+	StartSeconds float64 `json:"startSeconds"`
+	EndSeconds   float64 `json:"endSeconds,omitempty"`
+}
+
 type BrowserCommand struct {
 	Seq       int       `json:"seq"`
 	Action    string    `json:"action"`
@@ -102,6 +113,7 @@ type BrowserCommand struct {
 	PageID    string    `json:"pageId,omitempty"`
 	URL       string    `json:"url,omitempty"`
 	TargetURL string    `json:"targetUrl,omitempty"`
+	Label     string    `json:"label,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
@@ -217,6 +229,9 @@ func cloneBrowserSource(source BrowserSource) BrowserSource {
 	}
 	if len(source.Episodes) > 0 {
 		source.Episodes = append([]BrowserEpisode(nil), source.Episodes...)
+	}
+	if len(source.Chapters) > 0 {
+		source.Chapters = append([]BrowserChapter(nil), source.Chapters...)
 	}
 	if source.Player != nil {
 		player := *source.Player
@@ -382,6 +397,44 @@ func (a *App) queueBrowserEpisodeSelection(pageID, rawTargetURL string) error {
 		PageID:    source.PageID,
 		URL:       source.URL,
 		TargetURL: selected.URL,
+		UpdatedAt: time.Now(),
+	}
+	a.clearBrowserCommandResultLocked(source)
+	return nil
+}
+
+func (a *App) queueBrowserChapterSelection(pageID string, requestedStart float64) error {
+	pageID = sanitizeBrowserPageID(pageID)
+	if pageID == "" || math.IsNaN(requestedStart) || math.IsInf(requestedStart, 0) || requestedStart < 0 {
+		return errors.New("浏览器章节目标无效")
+	}
+	a.browserMu.Lock()
+	defer a.browserMu.Unlock()
+	source, found := a.browserSources[pageID]
+	if !found || source.PageID != pageID || source.Player == nil || time.Since(source.UpdatedAt) > browserSourceControlTTL {
+		return errors.New("浏览器助手页面已离线或目标不匹配")
+	}
+	var selected BrowserChapter
+	for _, chapter := range source.Chapters {
+		if math.Abs(chapter.StartSeconds-requestedStart) <= 0.05 {
+			selected = chapter
+			break
+		}
+	}
+	if selected.Title == "" {
+		return errors.New("章节已变化，请刷新后重试")
+	}
+	seq := a.browserCommand.Seq + 1
+	if seq <= 0 {
+		seq = 1
+	}
+	a.browserCommand = BrowserCommand{
+		Seq:       seq,
+		Action:    "select_chapter",
+		Value:     selected.StartSeconds,
+		PageID:    source.PageID,
+		URL:       source.URL,
+		Label:     selected.Title,
 		UpdatedAt: time.Now(),
 	}
 	a.clearBrowserCommandResultLocked(source)
@@ -573,6 +626,25 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 			break
 		}
 	}
+	seenChapters := make(map[int64]bool, len(input.Chapters))
+	for _, chapter := range input.Chapters {
+		clean, ok := sanitizeBrowserChapter(chapter, source.Player)
+		if !ok {
+			continue
+		}
+		key := int64(math.Round(clean.StartSeconds * 1000))
+		if seenChapters[key] {
+			continue
+		}
+		seenChapters[key] = true
+		source.Chapters = append(source.Chapters, clean)
+		if len(source.Chapters) >= maxBrowserSourceChapters {
+			break
+		}
+	}
+	sort.SliceStable(source.Chapters, func(i, j int) bool {
+		return source.Chapters[i].StartSeconds < source.Chapters[j].StartSeconds
+	})
 	return source, nil
 }
 
@@ -581,7 +653,7 @@ func sanitizeBrowserCommandResult(input *BrowserCommandResult) *BrowserCommandRe
 		return nil
 	}
 	action := strings.ToLower(trimBrowserSourceText(input.Action, 32))
-	if !isBrowserSourceCommandAction(action) {
+	if action != "select_chapter" && !isBrowserSourceCommandAction(action) {
 		return nil
 	}
 	status := strings.ToLower(trimBrowserSourceText(input.Status, 16))
@@ -662,6 +734,30 @@ func sanitizeBrowserEpisode(input BrowserEpisode, base string) (BrowserEpisode, 
 	}, true
 }
 
+func sanitizeBrowserChapter(input BrowserChapter, player *BrowserPlayerState) (BrowserChapter, bool) {
+	start := input.StartSeconds
+	if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 || start > 24*60*60 {
+		return BrowserChapter{}, false
+	}
+	title := trimBrowserSourceText(input.Title, 120)
+	if title == "" || player == nil || !player.Present {
+		return BrowserChapter{}, false
+	}
+	end := input.EndSeconds
+	if math.IsNaN(end) || math.IsInf(end, 0) || end <= start || end > 24*60*60 {
+		end = 0
+	}
+	if duration := player.DurationSeconds; duration > 0 {
+		if start > duration {
+			return BrowserChapter{}, false
+		}
+		if end > duration {
+			end = duration
+		}
+	}
+	return BrowserChapter{Title: title, StartSeconds: start, EndSeconds: end}, true
+}
+
 func sanitizeBrowserPlayerState(input *BrowserPlayerState, base string) *BrowserPlayerState {
 	if input == nil || !input.Present {
 		return nil
@@ -728,7 +824,7 @@ func clampBrowserPlaybackRate(value float64) float64 {
 }
 
 func clampBrowserSourceSeconds(value float64) float64 {
-	if value < 0 || value > 24*60*60 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 24*60*60 {
 		return 0
 	}
 	return value
@@ -764,7 +860,7 @@ func isBrowserSourceCommandAction(action string) bool {
 
 func normalizeBrowserCommandValue(action string, value float64) float64 {
 	switch action {
-	case "seek":
+	case "seek", "select_chapter":
 		return clampSeconds(value)
 	case "set_volume":
 		return clampUnit(value)

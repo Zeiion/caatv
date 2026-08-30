@@ -36,6 +36,7 @@
 - Bottom navigation has four destinations maximum, sits on the safe-area edge, and uses one consistent outline icon family.
 - Playing screen: source/status, title, progress, transport, then secondary actions. It must fit on a small phone without a decorative hero.
 - Native system media controls mirror only the selected source's real capabilities. Never expose a seek bar for live/unknown-duration content or a next/previous action without a real queue, episode list, or media-session capability.
+- Chapter navigation appears only when the current player exposes at least two real timed chapter cues. Keep it collapsed beside episode navigation, show title plus time range, mark the active chapter with text and `aria-current`, and never infer chapters from headings or descriptions.
 - Persistent now playing: when full playback controls are outside the current destination, show one compact bar above the bottom navigation. It contains one title, one source/status line, a thin progress indicator, and one play/pause control. Tapping the copy opens the existing full control surface; never create a second playback page.
 - Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area; watch-class layouts use their dedicated controls instead.
 - Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.

@@ -562,7 +562,7 @@
       play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
       seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
       seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", select_chapter: "已跳转章节", fullscreen: "已触发播放器全屏",
       speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
       captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
       set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
@@ -588,6 +588,42 @@
     return `<details class="browser-episodes" data-browser-episodes="${target}" ${state.episodePickerOpen.has(source.pageId) ? "open" : ""}><summary><span>${escapeHTML(heading)}</span><em>${escapeHTML(currentLabel)} · ${episodes.length} 项</em></summary><div class="browser-episode-list">${items}</div></details>`;
   }
 
+  function browserChapterPickerHTML(source = {}) {
+    const chapters = Array.isArray(source.chapters) ? source.chapters.filter((chapter) => chapter?.title && Number.isFinite(Number(chapter.startSeconds)) && Number(chapter.startSeconds) >= 0) : [];
+    if (!source.pageId || chapters.length < 2) return "";
+    const position = Math.max(0, Number(source.player?.positionSeconds) || 0);
+    const currentIndex = browserChapterIndex(chapters, position);
+    const current = currentIndex >= 0 ? chapters[currentIndex] : null;
+    const target = escapeHTML(source.pageId);
+    const items = chapters.map((chapter, index) => {
+      const start = Math.max(0, Number(chapter.startSeconds) || 0);
+      const nextStart = Number(chapters[index + 1]?.startSeconds);
+      const reportedEnd = Number(chapter.endSeconds);
+      const end = Number.isFinite(nextStart) && nextStart > start
+        ? nextStart
+        : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : start);
+      const isCurrent = index === currentIndex;
+      const title = String(chapter.title);
+      const range = end > start ? `${formatTime(start)} – ${formatTime(end)}` : formatTime(start);
+      return `<button type="button" class="browser-episode-item ${isCurrent ? "current" : ""}" data-action-type="browser_chapter" data-action="seek" data-target-id="${target}" data-value="${start}" data-success="正在跳到 ${escapeHTML(title)}" data-refresh="true" aria-current="${isCurrent ? "true" : "false"}" aria-label="${isCurrent ? `当前章节 ${escapeHTML(title)}` : `跳到章节 ${escapeHTML(title)}`}，${formatTime(start)}" ${isCurrent ? "disabled" : ""}><span><strong>${escapeHTML(title)}</strong><small>${range}</small></span><em>${isCurrent ? "当前" : "跳转"}</em></button>`;
+    }).join("");
+    const summary = current ? `${current.title} · ${currentIndex + 1}/${chapters.length}` : `${chapters.length} 章`;
+    const key = `chapter:${source.pageId}`;
+    return `<details class="browser-episodes browser-chapters" data-browser-episodes="${escapeHTML(key)}" ${state.episodePickerOpen.has(key) ? "open" : ""}><summary><span>章节</span><em>${escapeHTML(summary)}</em></summary><div class="browser-episode-list">${items}</div></details>`;
+  }
+
+  function browserChapterIndex(chapters, position) {
+    let current = -1;
+    chapters.forEach((chapter, index) => {
+      const start = Number(chapter.startSeconds);
+      const next = Number(chapters[index + 1]?.startSeconds);
+      const reportedEnd = Number(chapter.endSeconds);
+      const end = Number.isFinite(next) && next > start ? next : (Number.isFinite(reportedEnd) && reportedEnd > start ? reportedEnd : Infinity);
+      if (position >= start && position < end) current = index;
+    });
+    return current;
+  }
+
   function browserCommandResultHTML(source = {}) {
     const result = source.commandResult;
     const at = new Date(result?.updatedAt || 0).getTime();
@@ -598,7 +634,7 @@
       ? `未执行 · ${result.message || label}`
       : result.status === "fallback"
         ? `已发送网页快捷键 · ${result.message || label}`
-        : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${formatTime(position)}` : ""}`;
+        : `网页已确认 · ${label}${position > 0 && /seek|restart|chapter/.test(result.action) ? `，当前 ${formatTime(position)}` : ""}`;
     return `<p class="playback-command-result ${result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied"}" aria-label="最近网页执行结果">${escapeHTML(detail)}</p>`;
   }
 
@@ -1103,7 +1139,7 @@
       const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}>快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}>快进 10 秒</button>`;
       const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true">快进 30 秒</button>`;
       const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "下一集" : "下一项"}</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserChapterPickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};

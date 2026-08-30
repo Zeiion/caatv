@@ -46,6 +46,7 @@ includes("internal/app/app.go", [
   "browserRuleOverrides",
   '"/api/cast/queue/batch"',
 	'"/api/mobile/media"',
+	'case "browser_chapter":',
 ]);
 includes("internal/app/mobile_media.go", [
   "type MobileMediaState struct",
@@ -79,6 +80,10 @@ includes("internal/app/cast_browser_source.go", [
   "queueBrowserEpisodeSelection",
   'Action:    "select_episode"',
   "sanitizeBrowserEpisode",
+	"type BrowserChapter struct",
+	"queueBrowserChapterSelection",
+	'Action:    "select_chapter"',
+	"sanitizeBrowserChapter",
 ]);
 includes("internal/app/cast.go", [
   'AddedBy           string    `json:"addedBy,omitempty"`',
@@ -239,6 +244,10 @@ includes("ui/static/assets/remote-v2.js", [
   "function browserEpisodePickerHTML",
   'data-action-type="browser_episode"',
   "state.episodePickerOpen.has(source.pageId)",
+	"function browserChapterPickerHTML",
+	"function browserChapterIndex",
+	'data-action-type="browser_chapter"',
+	'`chapter:${source.pageId}`',
   'data-playback-rule-form',
   'autoFullscreen',
   "function sourceVolumeHTML",
@@ -402,9 +411,9 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=86',
-	'hold-seek.js?v=86',
-	'remote-v2.js?v=86',
+	'remote-v2.css?v=87',
+	'hold-seek.js?v=87',
+	'remote-v2.js?v=87',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -432,6 +441,10 @@ includes("ui/static/assets/desktop-v2.js", [
   "function desktopBrowserEpisodesHTML",
   "function selectDesktopBrowserEpisode",
   "data-desktop-browser-episode",
+	"function desktopBrowserChaptersHTML",
+	"function desktopBrowserChapterIndex",
+	"function selectDesktopBrowserChapter",
+	"data-desktop-browser-chapter",
   "state.data.browserSources",
   "function desktopPlaybackRuleEditorHTML",
   "function desktopPlaybackRuleSessionHTML",
@@ -538,6 +551,10 @@ includes("ui/static/assets/host.js", [
   "function createHostBrowserEpisodes",
   "function selectHostBrowserEpisode",
   'type: "browser_episode", action: "select"',
+	"function createHostBrowserChapters",
+	"function hostBrowserChapterIndex",
+	"function selectHostBrowserChapter",
+	'type: "browser_chapter", action: "seek"',
   "function commitHostHoldSeek",
   'button.dataset.holdSeekKind = "video"',
   'button.dataset.holdSeekKind = "media_session"',
@@ -624,9 +641,9 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=86',
-	'hold-seek.js?v=86',
-	'desktop-v2.js?v=86',
+	'desktop-v2.css?v=87',
+	'hold-seek.js?v=87',
+	'desktop-v2.js?v=87',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -646,9 +663,9 @@ includes("ui/static/host.html", [
   'id="hostCastRecoveryRetry"',
   'id="hostCastRecoverySkip"',
   'id="hostCastRecoveryCancel"',
-	'app.css?v=86',
-	'hold-seek.js?v=86',
-	'host.js?v=86',
+	'app.css?v=87',
+	'hold-seek.js?v=87',
+	'host.js?v=87',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -684,6 +701,12 @@ includes("ui/static/assets/cast-helper.js", [
   "const addEpisode",
   'action === "select_episode"',
   "sameEpisodeURL(candidate.href, targetURL)",
+	"const chapters = []",
+	"chapters,",
+	"const addChapter",
+	"function collectChapterCues",
+	'cleanText(track?.kind).toLowerCase() !== "chapters"',
+	'action === "select_chapter"',
   "function collectBilibiliPageCandidates",
   "function collectYouTubePlaylistCandidates",
   "commandResult: reportedCommandResult",
@@ -712,19 +735,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=86',
-	'cast.js?v=86',
+	'app.css?v=87',
+	'cast.js?v=87',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v86',
-	'remote-v2.css?v=86',
-	'hold-seek.js?v=86',
-	'remote-v2.js?v=86',
-	'app.css?v=86',
-	'host.js?v=86',
-	'desktop-v2.css?v=86',
-	'desktop-v2.js?v=86',
-	'cast.js?v=86',
+	'caatv-shell-v87',
+	'remote-v2.css?v=87',
+	'hold-seek.js?v=87',
+	'remote-v2.js?v=87',
+	'app.css?v=87',
+	'host.js?v=87',
+	'desktop-v2.css?v=87',
+	'desktop-v2.js?v=87',
+	'cast.js?v=87',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',
@@ -799,7 +822,7 @@ const browserEpisodeBehavior = spawnSync(
 if (browserEpisodeBehavior.status !== 0) {
   throw new Error(browserEpisodeBehavior.stderr || browserEpisodeBehavior.stdout || "browser episode interaction tests failed");
 }
-checks.push("cast-helper.js: episode extraction/current/exact selection behavior");
+checks.push("cast-helper.js: episode extraction and chapter cue/exact seek behavior");
 
 for (const check of checks) console.log("PASS", check);
 console.log(`Mobile contract verification passed (${checks.length} groups).`);
