@@ -2526,6 +2526,11 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		return a.runShortcut(ctx, req.Action)
 	case "video":
 		return a.performVideoAction(ctx, req.Action, req.TargetID, req.Value)
+	case "browser_episode":
+		if strings.ToLower(strings.TrimSpace(req.Action)) != "select" {
+			return errors.New("不支持的浏览器选集动作")
+		}
+		return a.queueBrowserEpisodeSelection(req.TargetID, req.Text)
 	case "media":
 		return a.executor.MediaCommand(ctx, req.Action)
 	case "playback_timer":

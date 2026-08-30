@@ -2591,3 +2591,50 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 与 Service Worker 均加载 v84；`hold-seek.js` 返回 200 且包含控件脱离 DOM 取消保护。 |
 
 交互时间、动作协议、真实指针事件、响应式数据、设计取舍和后续实验见 `exp/hold-seek-preview-2026-08-30.md`。
+
+## 2026-08-30 浏览器选集 / Bilibili 分 P、v85 / Desktop 0.1.15
+
+实现内容：
+
+- 浏览器助手把页面级选集与直连媒体候选分开上报，覆盖 Bilibili 分 P、YouTube 播放列表和已有支持站点的真实剧集链接；服务端清理后最多保留 48 项，并保证只有一个当前项。
+- Remote、Desktop、Host 只在同一标签报告至少两项时，于原当前播放卡中显示原生可折叠列表。当前项原生禁用并带 `aria-current`，没有新增页面或首屏常驻按钮。
+- 服务端只接受目标在线标签最近上报列表中的精确 URL；helper 再在当前 DOM 中匹配真实锚点并点击。Bilibili / YouTube 的页面链接可保留不同跟踪参数，DOM 已变化则返回失败，不执行未经验证的强制导航。
+- 多设备继续共同控制：Remote、Desktop、Host 依次选择 P3 / P4 / P1 时产生单调序号 1 / 2 / 3，全部只发给 `qa-episodes` 标签，没有租约、抢占或跨标签串台。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/test-browser-episodes.mjs
+node scripts/verify-mobile.mjs
+node --check ui/static/assets/remote-v2.js
+node --check ui/static/assets/desktop-v2.js
+node --check ui/static/assets/host.js
+node --check ui/static/assets/cast-helper.js
+go test -count=1 ./internal/app -run BrowserEpisode -v
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.15_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4545/sw.js
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| helper 行为 | 通过；Bilibili P1 / P2 / P3 提取、唯一当前项、候选分离、带不同跟踪参数的精确 DOM 点击和 `applied` 回执均通过。 |
+| Go 安全边界 | 通过；覆盖清理、去重、危险协议拒绝、精确上报项入队，以及未上报 URL / 当前项拒绝且命令序号不增长。 |
+| CSS / 前端契约 | Tailwind 自身 1.239s、完整命令 1.91s；35 组契约通过，Remote JS 138、Desktop JS 107、Host JS 63、helper 24；Remote、Desktop、Host、hold helper 和 cast helper 语法 / 行为检查均通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.397s、`internal/app` 2.901s、`internal/control` 0.337s、`internal/store` 0.344s。 |
+| Rust / release | Desktop 0.1.15 的 1 项 Rust 测试通过，最终测试编译 1.84s；release 编译 21.15s，完整 NSIS 构建 29.869s。 |
+| Remote 实页 | 390×844 内容宽 375px、844×390 内容宽 829px，均无横向溢出；选集项约 54.2px，横屏列表约 164px 高并可滚动；选择 P3 精确定向。 |
+| Desktop / Host 实页 | Desktop 1280×800 内容宽 1265px、Host 390×844 内容宽 375px，均无横向溢出；选集项约 52.2px / 59.6px；选择 P4 / P1 精确定向。三端展开状态刷新后保留且当前项唯一。 |
+| Tauri / NSIS | 0.1.15；8,303,880 bytes；SHA-256 `84D62F3C52D0768E19C8C096BB061C439A79F3C181EC281F9129349CB99E0207`；静默安装 exit 0，3.419s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.15，23,451,648 bytes；SHA-256 `465736AB9C33D1D14FC8F8B1F1E0BF2F06EB9D3A0D13D17B7280075945E8B787`；PID 230572，已启动。 |
+| 已安装服务 | PID 231060；14,448,128 bytes；SHA-256 `27515153A5C6AB5704C9C0F9809D68A230A27E3ED667CB4231AE810DDC260208`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 均加载 `?v=85`，Service Worker 为 `caatv-shell-v85`；helper 返回 200 且包含 `episodes` 与 `select_episode`。 |
+
+完整数据契约、安全边界、响应式尺寸和后续候选见 `exp/browser-episodes-2026-08-30.md`。

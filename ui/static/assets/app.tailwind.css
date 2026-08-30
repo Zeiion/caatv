@@ -1670,6 +1670,66 @@
     @apply border-t border-caa-line pt-1;
   }
 
+  .host-browser-episodes {
+    @apply border-t border-caa-line pt-1;
+  }
+
+  .host-browser-episodes > summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center gap-3 text-sm font-semibold text-caa-text;
+  }
+
+  .host-browser-episodes > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .host-browser-episodes > summary em {
+    @apply ml-auto min-w-0 truncate text-xs font-medium not-italic text-caa-muted;
+  }
+
+  .host-browser-episodes > summary::after {
+    content: "+";
+    @apply shrink-0 text-lg font-medium text-caa-muted;
+  }
+
+  .host-browser-episodes[open] > summary::after {
+    content: "−";
+  }
+
+  .host-browser-episode-list {
+    @apply grid max-h-[360px] grid-cols-1 gap-2 overflow-y-auto pb-1 sm:grid-cols-2;
+    overscroll-behavior: contain;
+  }
+
+  .host-browser-episode {
+    @apply flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg border border-caa-line bg-white/5 px-3 py-2 text-left text-caa-text;
+  }
+
+  .host-browser-episode > span {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .host-browser-episode strong,
+  .host-browser-episode small {
+    @apply truncate;
+  }
+
+  .host-browser-episode small,
+  .host-browser-episode em {
+    @apply text-xs not-italic text-caa-muted;
+  }
+
+  .host-browser-episode em {
+    @apply shrink-0 font-semibold;
+  }
+
+  .host-browser-episode.current:disabled {
+    @apply cursor-default border-caa-cool/35 bg-caa-cool/10 opacity-100;
+  }
+
+  .host-browser-episode.current em {
+    @apply text-caa-cool;
+  }
+
   .host-browser-player-settings summary {
     @apply flex min-h-11 cursor-pointer list-none items-center text-sm font-semibold text-caa-text;
   }

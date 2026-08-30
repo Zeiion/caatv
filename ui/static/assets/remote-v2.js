@@ -31,6 +31,7 @@
     mediaSessionId: "",
     browserSourcePageId: "",
     playbackSettingsOpen: false,
+    episodePickerOpen: new Set(),
     playbackTimerOpen: false,
     shakeLocate: localStorage.getItem(SHAKE_LOCATE_KEY) === "on",
     bootstrapSeq: 0,
@@ -558,11 +559,30 @@
       play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
       seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
       seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-      prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
       speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
       captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
       set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
     })[action] || "网页动作已执行";
+  }
+
+  function browserEpisodePickerHTML(source = {}) {
+    const episodes = Array.isArray(source.episodes) ? source.episodes.filter((episode) => episode?.url) : [];
+    if (!source.pageId || episodes.length < 2) return "";
+    const currentPosition = episodes.findIndex((episode) => episode.current);
+    const current = currentPosition >= 0 ? episodes[currentPosition] : null;
+    const type = String(episodes.find((episode) => episode.type)?.type || "选集");
+    const heading = /分\s*P/i.test(type) ? "分 P" : /播放列表/i.test(type) ? "播放列表" : "选集";
+    const currentLabel = current?.index ? `${heading === "分 P" ? "P" : "第 "}${current.index}${heading === "分 P" ? "" : " 项"}` : (currentPosition >= 0 ? `第 ${currentPosition + 1} 项` : "可选择");
+    const target = escapeHTML(source.pageId);
+    const items = episodes.map((episode, index) => {
+      const ordinal = episode.index || index + 1;
+      const prefix = heading === "分 P" ? `P${ordinal}` : `${ordinal}.`;
+      const title = String(episode.title || `${heading} ${ordinal}`);
+      const label = title.toLowerCase().startsWith(prefix.toLowerCase()) ? title : `${prefix} ${title}`;
+      return `<button type="button" class="browser-episode-item ${episode.current ? "current" : ""}" data-action-type="browser_episode" data-action="select" data-target-id="${target}" data-text="${escapeHTML(episode.url)}" data-success="正在切换到 ${escapeHTML(label)}" data-refresh="true" aria-current="${episode.current ? "true" : "false"}" aria-label="${episode.current ? `当前播放 ${escapeHTML(label)}` : `切换到 ${escapeHTML(label)}`}" ${episode.current ? "disabled" : ""}><span><strong>${escapeHTML(label)}</strong><small>${episode.current ? "当前播放" : escapeHTML(type)}</small></span><em>${episode.current ? "当前" : "播放"}</em></button>`;
+    }).join("");
+    return `<details class="browser-episodes" data-browser-episodes="${target}" ${state.episodePickerOpen.has(source.pageId) ? "open" : ""}><summary><span>${escapeHTML(heading)}</span><em>${escapeHTML(currentLabel)} · ${episodes.length} 项</em></summary><div class="browser-episode-list">${items}</div></details>`;
   }
 
   function browserCommandResultHTML(source = {}) {
@@ -1063,7 +1083,7 @@
       const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}>快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}>快进 10 秒</button>`;
       const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true">快进 30 秒</button>`;
       const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "下一集" : "下一项"}</button>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -2024,6 +2044,7 @@
       if (actionButton.dataset.action) payload.action = actionButton.dataset.action;
       if (actionButton.dataset.key) payload.key = actionButton.dataset.key;
       if (actionButton.dataset.targetId) payload.targetId = actionButton.dataset.targetId;
+      if (actionButton.dataset.text !== undefined) payload.text = actionButton.dataset.text;
       if (actionButton.dataset.value !== undefined) payload.value = Number(actionButton.dataset.value) || 0;
       const browserCommand = type === "video" && Boolean(payload.targetId);
       return performAction(payload, {
@@ -2180,6 +2201,11 @@
   document.addEventListener("toggle", (event) => {
     if (event.target.matches?.(".playback-settings")) {
       state.playbackSettingsOpen = event.target.open;
+    }
+    if (event.target.matches?.(".browser-episodes")) {
+      const pageID = event.target.dataset.browserEpisodes;
+      if (event.target.open) state.episodePickerOpen.add(pageID);
+      else state.episodePickerOpen.delete(pageID);
     }
   }, true);
 

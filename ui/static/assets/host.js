@@ -13,6 +13,7 @@ let hostQueueRevisionSeen = 0;
 let hostQueueNotice = null;
 let hostQueueNoticeTimer = 0;
 let hostCastRecoveryKey = "";
+const hostEpisodePickerOpen = new Set();
 const HOST_VIDEO_FILE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm", "ogv", "mkv"]);
 const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg"]);
 
@@ -2149,7 +2150,8 @@ function renderCastHelper(data) {
   }
   const latest = sources[0];
   const candidateCount = sources.reduce((total, source) => total + (source.candidates || []).length, 0);
-  hostUI.castHelperStatus.textContent = `${sources.length} 个网页 · ${formatTime(latest.updatedAt)} · ${candidateCount} 个候选 · 助手 ${helperStatus}`;
+  const episodeCount = sources.reduce((total, source) => total + (source.episodes || []).length, 0);
+  hostUI.castHelperStatus.textContent = `${sources.length} 个网页 · ${formatTime(latest.updatedAt)} · ${candidateCount} 个媒体候选${episodeCount ? ` · ${episodeCount} 个选集条目` : ""} · 助手 ${helperStatus}`;
   renderStack(hostUI.castSourceList, sources, (source) => {
     return createHostBrowserSourceItem(source, source.candidates || []);
   }, "暂无浏览器来源");
@@ -2199,6 +2201,8 @@ function createHostBrowserSourceItem(source, candidates) {
   item.appendChild(transport);
   const commandResult = createHostBrowserCommandResult(source);
   if (commandResult) item.appendChild(commandResult);
+  const episodePicker = createHostBrowserEpisodes(source);
+  if (episodePicker) item.appendChild(episodePicker);
 
   const rate = Math.max(.25, Math.min(4, Number(player.playbackRate) || 1));
   const meta = [`${Number(rate.toFixed(2))}×`, player.captionsAvailable ? `字幕${player.captionsEnabled ? "开" : "关"}` : "", player.qualityLabel || ""].filter(Boolean).join(" · ");
@@ -2236,6 +2240,57 @@ function createHostBrowserSourceItem(source, candidates) {
   details.appendChild(createHostPlaybackRuleForm(source));
   item.appendChild(details);
   return item;
+}
+
+function createHostBrowserEpisodes(source) {
+  const episodes = Array.isArray(source.episodes) ? source.episodes.filter((episode) => episode?.url) : [];
+  if (!source.pageId || episodes.length < 2) return null;
+  const type = String(episodes.find((episode) => episode.type)?.type || "选集");
+  const heading = /分\s*P/i.test(type) ? "分 P" : /播放列表/i.test(type) ? "播放列表" : "选集";
+  const currentPosition = episodes.findIndex((episode) => episode.current);
+  const current = currentPosition >= 0 ? episodes[currentPosition] : null;
+  const currentLabel = current?.index ? `${heading === "分 P" ? "P" : "第 "}${current.index}${heading === "分 P" ? "" : " 项"}` : (currentPosition >= 0 ? `第 ${currentPosition + 1} 项` : "可选择");
+  const details = document.createElement("details");
+  details.className = "host-browser-episodes";
+  details.open = hostEpisodePickerOpen.has(source.pageId);
+  details.addEventListener("toggle", () => {
+    if (details.open) hostEpisodePickerOpen.add(source.pageId);
+    else hostEpisodePickerOpen.delete(source.pageId);
+  });
+  const summary = document.createElement("summary");
+  const name = document.createElement("span");
+  name.textContent = heading;
+  const meta = document.createElement("em");
+  meta.textContent = `${currentLabel} · ${episodes.length} 项`;
+  summary.append(name, meta);
+  details.appendChild(summary);
+  const list = document.createElement("div");
+  list.className = "host-browser-episode-list";
+  episodes.forEach((episode, index) => {
+    const ordinal = episode.index || index + 1;
+    const prefix = heading === "分 P" ? `P${ordinal}` : `${ordinal}.`;
+    const title = String(episode.title || `${heading} ${ordinal}`);
+    const label = title.toLowerCase().startsWith(prefix.toLowerCase()) ? title : `${prefix} ${title}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `host-browser-episode${episode.current ? " current" : ""}`;
+    button.disabled = Boolean(episode.current);
+    button.setAttribute("aria-current", episode.current ? "true" : "false");
+    button.setAttribute("aria-label", episode.current ? `当前播放 ${label}` : `切换到 ${label}`);
+    const copy = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = label;
+    const small = document.createElement("small");
+    small.textContent = episode.current ? "当前播放" : type;
+    copy.append(strong, small);
+    const action = document.createElement("em");
+    action.textContent = episode.current ? "当前" : "播放";
+    button.append(copy, action);
+    if (!episode.current) button.addEventListener("click", () => selectHostBrowserEpisode(source, episode, label, button));
+    list.appendChild(button);
+  });
+  details.appendChild(list);
+  return details;
 }
 
 function createHostBrowserVolume(source) {
@@ -2496,7 +2551,7 @@ function createHostBrowserCommandResult(source = {}) {
     play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
     seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
     seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-    prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+    prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
     speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
     captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
     set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
@@ -2523,6 +2578,25 @@ async function controlHostBrowserPlayer(source, action, control, value = 0) {
       body: { type: "video", action, targetId: source.pageId, value },
     });
     hostUI.castHelperStatus.textContent = "已发送，等待网页确认";
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    hostUI.castHelperStatus.textContent = error.message;
+  } finally {
+    control.disabled = false;
+    control.removeAttribute("aria-busy");
+  }
+}
+
+async function selectHostBrowserEpisode(source, episode, label, control) {
+  control.disabled = true;
+  control.setAttribute("aria-busy", "true");
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: { type: "browser_episode", action: "select", targetId: source.pageId, text: episode.url },
+    });
+    hostUI.castHelperStatus.textContent = `正在切换到 ${label}`;
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     await refreshHostInfo({ force: true });
   } catch (error) {

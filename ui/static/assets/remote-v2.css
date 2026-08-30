@@ -169,6 +169,20 @@ button:active { opacity: .72; }
 .playback-settings summary::after { content: "+"; flex: 0 0 auto; color: var(--muted); font-size: 18px; font-weight: 500; }
 .playback-settings[open] summary::after { content: "−"; }
 .playback-settings summary em { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.browser-episodes { margin-top: 12px; border-top: 1px solid var(--border); }
+.browser-episodes > summary { min-height: 44px; display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; font-weight: 680; }
+.browser-episodes > summary::-webkit-details-marker { display: none; }
+.browser-episodes > summary::after { content: "+"; flex: 0 0 auto; color: var(--muted); font-size: 18px; font-weight: 500; }
+.browser-episodes[open] > summary::after { content: "−"; }
+.browser-episodes > summary em { min-width: 0; margin-left: auto; overflow: hidden; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.browser-episode-list { max-height: min(42vh, 330px); padding-bottom: 4px; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 8px; }
+.browser-episode-item { width: 100%; min-height: 54px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+.browser-episode-item > span { min-width: 0; display: grid; gap: 3px; }
+.browser-episode-item strong, .browser-episode-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-episode-item small, .browser-episode-item em { color: var(--muted); font-size: 11px; font-style: normal; }
+.browser-episode-item em { flex: 0 0 auto; font-weight: 700; }
+.browser-episode-item.current, .browser-episode-item.current:disabled { border-color: rgba(50,213,131,.34); background: rgba(50,213,131,.09); opacity: 1; cursor: default; }
+.browser-episode-item.current em { color: var(--primary-strong); }
 .playback-setting-actions { margin-top: 4px; padding-bottom: 2px; }
 .playback-rule-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .playback-rule-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }

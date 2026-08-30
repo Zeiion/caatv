@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "" };
+  const state = { data: null, view: "receive", wasCasting: false, online: true, timer: 0, renderKey: "", playbackSettingsOpen: false, episodePickerOpen: new Set(), playbackTimerOpen: false, refreshSeq: 0, queueRevisionReady: false, queueRevisionSeen: 0, queueNotice: null, queueNoticeTimer: 0, queueBatchSelected: new Set(), castRecoveryKey: "" };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -62,7 +62,7 @@
       play_pause: "播放状态已切换", pause: "已暂停", resume: "已播放", restart: "已从头播放",
       seek: "进度已更新", seek_back: "已快退 10 秒", seek_back_30: "已快退 30 秒",
       seek_forward: "已快进 10 秒", seek_forward_30: "已快进 30 秒",
-      prev_episode: "已触发上一项", next_episode: "已触发下一项", fullscreen: "已触发播放器全屏",
+      prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", fullscreen: "已触发播放器全屏",
       speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
       captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
       set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
@@ -75,6 +75,24 @@
         : `网页已确认 · ${label}${position > 0 && /seek|restart/.test(result.action) ? `，当前 ${time(position)}` : ""}`;
     const stateClass = result.status === "failed" ? "is-error" : result.status === "fallback" ? "is-fallback" : "is-applied";
     return `<p class="desktop-command-result ${stateClass}" aria-label="最近网页执行结果">${escapeHTML(detail)}</p>`;
+  }
+
+  function desktopBrowserEpisodesHTML(source = {}) {
+    const episodes = Array.isArray(source.episodes) ? source.episodes.filter((episode) => episode?.url) : [];
+    if (!source.pageId || episodes.length < 2) return "";
+    const currentPosition = episodes.findIndex((episode) => episode.current);
+    const current = currentPosition >= 0 ? episodes[currentPosition] : null;
+    const type = String(episodes.find((episode) => episode.type)?.type || "选集");
+    const heading = /分\s*P/i.test(type) ? "分 P" : /播放列表/i.test(type) ? "播放列表" : "选集";
+    const currentLabel = current?.index ? `${heading === "分 P" ? "P" : "第 "}${current.index}${heading === "分 P" ? "" : " 项"}` : (currentPosition >= 0 ? `第 ${currentPosition + 1} 项` : "可选择");
+    const items = episodes.map((episode, index) => {
+      const ordinal = episode.index || index + 1;
+      const prefix = heading === "分 P" ? `P${ordinal}` : `${ordinal}.`;
+      const title = String(episode.title || `${heading} ${ordinal}`);
+      const label = title.toLowerCase().startsWith(prefix.toLowerCase()) ? title : `${prefix} ${title}`;
+      return `<button type="button" class="desktop-browser-episode ${episode.current ? "current" : ""}" data-desktop-browser-episode data-desktop-target-id="${escapeHTML(source.pageId)}" data-desktop-episode-url="${escapeHTML(episode.url)}" data-desktop-episode-label="${escapeHTML(label)}" aria-current="${episode.current ? "true" : "false"}" aria-label="${episode.current ? `当前播放 ${escapeHTML(label)}` : `切换到 ${escapeHTML(label)}`}" ${episode.current ? "disabled" : ""}><span><strong>${escapeHTML(label)}</strong><small>${episode.current ? "当前播放" : escapeHTML(type)}</small></span><em>${episode.current ? "当前" : "播放"}</em></button>`;
+    }).join("");
+    return `<details class="desktop-browser-episodes" data-desktop-browser-episodes="${escapeHTML(source.pageId)}" ${state.episodePickerOpen.has(source.pageId) ? "open" : ""}><summary><span>${escapeHTML(heading)}</span><em>${escapeHTML(currentLabel)} · ${episodes.length} 项</em></summary><div class="desktop-browser-episode-list">${items}</div></details>`;
   }
 
   function desktopBrowserMiniModel(source = {}) {
@@ -642,7 +660,7 @@
     const destinations = (state.data?.displays || []).filter((display) => display.id !== currentDisplayID).map((display) => {
       return `<button class="primary-video-action" data-desktop-action-type="scene" data-desktop-action="present_display" data-desktop-target-id="${escapeHTML(display.id)}">投到 E${escapeHTML(display.index)} 全屏</button>`;
     }).join("");
-    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>${foregroundPlayer ? "浏览器助手精确控制" : "由当前前台窗口控制"}</span></div><div class="desktop-video-actions">${common}${thirtySecond}${bilibili}${destinations}</div>${desktopPlaybackSettingsHTML()}</article></section>`;
+    return `<section class="section"><div class="section-heading"><div><h2>当前播放</h2><p>${escapeHTML(video.site)} 前台视频</p></div></div><article class="desktop-video-card"><div class="desktop-video-copy"><strong>${escapeHTML(video.title)}</strong><span>${foregroundPlayer ? "浏览器助手精确控制" : "由当前前台窗口控制"}</span></div><div class="desktop-video-actions">${common}${thirtySecond}${bilibili}${destinations}</div>${desktopBrowserEpisodesHTML(foregroundPlayer?.source)}${desktopPlaybackSettingsHTML()}</article></section>`;
   }
 
   function mediaSessionsHTML() {
@@ -734,7 +752,7 @@
       const rule = playbackRuleForSource(source);
       const volume = desktopSourceVolumeHTML("browser", source.pageId, source.player?.volume, source.player?.muted, `${browserSourceSite(source)} 网页音量`);
       const sessionHint = source.playbackRuleOverridden && rule ? "本次手动" : desktopRecentAutomaticActionHint(source);
-      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", -1, position, duration, source.pageId)}>快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", 1, position, duration, source.pageId)}>快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${desktopBrowserCommandResultHTML(source)}${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
+      return `<article class="desktop-session-row browser-source-row ${playing ? "active" : ""}"><span class="desktop-session-app">${escapeHTML(browserSourceSite(source).slice(0, 1).toUpperCase())}</span><span class="desktop-session-copy"><strong>${escapeHTML(source.title || hostFromURL(source.url))}</strong><small>${escapeHTML(meta)}</small></span><span class="desktop-session-actions"><button data-desktop-action-type="video" data-desktop-action="video_prev_episode" data-desktop-target-id="${target}">上一项</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${Math.max(0, position - 30)}" data-desktop-target-id="${target}">快退 30s</button><button data-desktop-action-type="video" data-desktop-action="video_seek_back" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", -1, position, duration, source.pageId)}>快退 10s</button><button class="primary-video-action" data-desktop-action-type="video" data-desktop-action="space" data-desktop-target-id="${target}">${playing ? "暂停" : "播放"}</button><button data-desktop-action-type="video" data-desktop-action="video_seek_forward" data-desktop-target-id="${target}" ${desktopHoldSeekAttributes("video", 1, position, duration, source.pageId)}>快进 10s</button><button data-desktop-action-type="video" data-desktop-action="video_seek" data-desktop-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-desktop-target-id="${target}">快进 30s</button><button data-desktop-action-type="video" data-desktop-action="video_next_episode" data-desktop-target-id="${target}">下一项</button><button data-desktop-action-type="video" data-desktop-action="video_helper_fullscreen" data-desktop-target-id="${target}">播放器全屏</button></span>${desktopBrowserCommandResultHTML(source)}${desktopBrowserEpisodesHTML(source)}${volume}<details class="desktop-source-rule"><summary>本站默认${sessionHint ? ` · ${escapeHTML(sessionHint)}` : (rule ? " · 已启用" : "")}</summary>${desktopPlaybackRuleSessionHTML(source)}${desktopPlaybackAutomaticActionsHTML(source)}${desktopPlaybackRuleEditorHTML(source)}</details></article>`;
     }).join("")}</div></section>`;
   }
 
@@ -1013,6 +1031,27 @@
         control.disabled = false;
         control.removeAttribute("aria-busy");
       }
+    }
+  }
+
+  async function selectDesktopBrowserEpisode(button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await request("/api/host/action", { method: "POST", body: JSON.stringify({
+        type: "browser_episode",
+        action: "select",
+        targetId: button.dataset.desktopTargetId || "",
+        text: button.dataset.desktopEpisodeUrl || "",
+      }) });
+      toast(`正在切换到 ${button.dataset.desktopEpisodeLabel || "所选内容"}`);
+      await new Promise((resolve) => window.setTimeout(resolve, 1100));
+      await refresh({ quiet: true });
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
     }
   }
 
@@ -1394,6 +1433,8 @@
     if (viewButton) return setView(viewButton.dataset.view || viewButton.dataset.viewAction);
     const actionButton = event.target.closest("[data-host-action]");
     if (actionButton) return hostAction(actionButton.dataset.hostAction, actionButton.dataset.targetId);
+    const episodeButton = event.target.closest("[data-desktop-browser-episode]");
+    if (episodeButton) return selectDesktopBrowserEpisode(episodeButton);
     const desktopActionButton = event.target.closest("[data-desktop-action-type]");
     if (desktopActionButton) return desktopAction(desktopActionButton.dataset.desktopActionType, desktopActionButton.dataset.desktopAction, desktopActionButton.dataset.desktopTargetId, Number(desktopActionButton.dataset.desktopValue) || 0, desktopActionButton);
     const applicationButton = event.target.closest("[data-desktop-application-action]");
@@ -1556,6 +1597,11 @@
   document.addEventListener("toggle", (event) => {
     if (event.target.matches?.(".desktop-playback-settings")) {
       state.playbackSettingsOpen = event.target.open;
+    }
+    if (event.target.matches?.(".desktop-browser-episodes")) {
+      const pageID = event.target.dataset.desktopBrowserEpisodes;
+      if (event.target.open) state.episodePickerOpen.add(pageID);
+      else state.episodePickerOpen.delete(pageID);
     }
   }, true);
 

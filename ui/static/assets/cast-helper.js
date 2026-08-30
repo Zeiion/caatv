@@ -27,7 +27,10 @@
 
   const seen = new Set();
   const candidates = [];
+  const episodeSeen = new Set();
+  const episodes = [];
   const maxCandidates = 32;
+  const maxEpisodes = 48;
   const mediaURLPattern = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|flac|m3u8|mpd)(\?|#|$)/i;
   let candidateSnapshotCount = 0;
   let pendingRuleApplication = null;
@@ -57,6 +60,26 @@
     }
   };
 
+  const addEpisode = (rawURL, element, hint = {}) => {
+    try {
+      const raw = String(rawURL || "").trim();
+      if (!raw) return;
+      const absolute = new URL(raw, location.href).toString();
+      if (!/^https?:/i.test(absolute) || episodeSeen.has(absolute) || episodes.length >= maxEpisodes) return;
+      episodeSeen.add(absolute);
+      const index = Number(hint.index || 0);
+      episodes.push({
+        url: absolute,
+        title: cleanText(hint.title || element?.title || element?.getAttribute?.("aria-label") || element?.textContent || document.title),
+        type: cleanText(hint.type || "选集"),
+        index: Number.isInteger(index) && index > 0 ? index : 0,
+        current: Boolean(hint.current) || samePageURL(absolute, location.href),
+      });
+    } catch {
+      // Ignore malformed page-provided episode URLs.
+    }
+  };
+
   startHelperLoops();
   reportSource(true)
     .catch((error) => notify(`CAATV 上报失败，将继续重试：${error.message}`));
@@ -72,6 +95,7 @@
       source: "CAATV Helper",
       player: getPlayerState(),
       candidates,
+      episodes,
       ...(reportedRuleApplication ? { ruleApplication: reportedRuleApplication } : {}),
       ...(reportedCommandResult ? { commandResult: reportedCommandResult } : {}),
     });
@@ -109,6 +133,8 @@
     const includeHistoricalResources = candidateSnapshotCount === 0;
     seen.clear();
     candidates.splice(0, candidates.length);
+    episodeSeen.clear();
+    episodes.splice(0, episodes.length);
 
     const mediaElements = Array.from(document.querySelectorAll("video,audio"));
     mediaElements.forEach((element) => {
@@ -147,6 +173,12 @@
     collectJSONLD();
     collectInlineMediaURLs();
     collectSitePageCandidates();
+    episodes.sort((left, right) => {
+      if (left.index && right.index) return left.index - right.index;
+      if (left.index) return -1;
+      if (right.index) return 1;
+      return 0;
+    });
     collectPerformanceResources(includeHistoricalResources);
     candidateSnapshotCount += 1;
   }
@@ -398,6 +430,19 @@
     window.CAATVCastHelperCommandSeq = seq;
     const action = cleanText(command.action).toLowerCase();
     const element = bestMediaElement();
+    if (action === "select_episode") {
+      const targetURL = absoluteHTTPURL(command.targetUrl);
+      const target = targetURL
+        ? Array.from(document.querySelectorAll("a[href]")).find((candidate) => sameEpisodeURL(candidate.href, targetURL))
+        : null;
+      if (!target) {
+        await reportCommandResult(command, action, "failed", "选集已变化，请刷新后重试", element);
+        return;
+      }
+      await reportCommandResult(command, action, "applied", `正在切换到 ${cleanText(target.textContent || target.getAttribute("aria-label") || "所选内容")}`, element);
+      target.click();
+      return;
+    }
     if (action === "prev_episode" || action === "next_episode") {
       const status = triggerEpisodeNavigation(action === "next_episode" ? 1 : -1, element);
       await reportCommandResult(command, action, status, "", element);
@@ -601,6 +646,35 @@
       const b = new URL(String(right), location.href);
       a.hash = "";
       b.hash = "";
+      return a.toString() === b.toString();
+    } catch {
+      return false;
+    }
+  }
+
+  function sameEpisodeURL(left, right) {
+    try {
+      const a = new URL(String(left), location.href);
+      const b = new URL(String(right), location.href);
+      const aHost = a.hostname.toLowerCase();
+      const bHost = b.hostname.toLowerCase();
+      if (aHost.endsWith("bilibili.com") && bHost.endsWith("bilibili.com")) {
+        return bilibiliVideoID(a.toString()) === bilibiliVideoID(b.toString())
+          && Math.max(1, Number(a.searchParams.get("p") || 1) || 1) === Math.max(1, Number(b.searchParams.get("p") || 1) || 1);
+      }
+      if ((aHost === "youtu.be" || aHost.endsWith("youtube.com")) && (bHost === "youtu.be" || bHost.endsWith("youtube.com"))) {
+        const aVideo = youtubeVideoID(a);
+        const bVideo = youtubeVideoID(b);
+        const aList = a.searchParams.get("list") || "";
+        const bList = b.searchParams.get("list") || "";
+        return Boolean(aVideo) && aVideo === bVideo && (!aList || !bList || aList === bList);
+      }
+      const ignored = /^(utm_|spm|spm_id_from$|vd_source$|share_|bbid$|ts$|feature$|si$|pp$)/i;
+      for (const parsed of [a, b]) {
+        parsed.hash = "";
+        [...parsed.searchParams.keys()].forEach((key) => { if (ignored.test(key)) parsed.searchParams.delete(key); });
+        parsed.searchParams.sort();
+      }
       return a.toString() === b.toString();
     } catch {
       return false;
@@ -958,6 +1032,8 @@
     if (!currentID) {
       return;
     }
+    const currentURL = new URL(location.href);
+    const currentPage = Math.max(1, Number(currentURL.searchParams.get("p") || 1) || 1);
     const seenPages = new Set();
     document.querySelectorAll('a[href*="/video/"]').forEach((element) => {
       let parsed;
@@ -976,12 +1052,23 @@
       seenPages.add(page);
       ["spm_id_from", "vd_source", "share_source", "share_medium", "bbid", "ts"].forEach((key) => parsed.searchParams.delete(key));
       parsed.searchParams.set("p", String(page));
-      add(parsed.toString(), element, {
+      addEpisode(parsed.toString(), element, {
         title: bilibiliPageTitle(page, element),
         type: "Bilibili 分 P",
-        mode: "page",
+        index: page,
+        current: page === currentPage,
       });
     });
+    if (episodes.length && !episodes.some((episode) => episode.current)) {
+      ["spm_id_from", "vd_source", "share_source", "share_medium", "bbid", "ts"].forEach((key) => currentURL.searchParams.delete(key));
+      currentURL.searchParams.set("p", String(currentPage));
+      addEpisode(currentURL.toString(), null, {
+        title: `${cleanText(document.title) || "Bilibili"} · P${currentPage}`,
+        type: "Bilibili 分 P",
+        index: currentPage,
+        current: true,
+      });
+    }
   }
 
   function bilibiliVideoID(rawURL) {
@@ -1016,6 +1103,7 @@
 
   function collectYouTubePlaylistCandidates() {
     const seen = new Set();
+    const currentVideoID = youtubeVideoID(new URL(location.href));
     const scope = document.querySelector("ytd-playlist-panel-renderer, ytd-playlist-video-list-renderer, #playlist, #contents") || document;
     scope.querySelectorAll('a[href*="/watch"],a[href*="youtu.be/"]').forEach((element) => {
       let parsed;
@@ -1042,12 +1130,21 @@
       if (index) {
         watchURL.searchParams.set("index", String(index));
       }
-      add(watchURL.toString(), element, {
+      addEpisode(watchURL.toString(), element, {
         title: youtubePlaylistTitle(index, element),
         type: "YouTube 播放列表",
-        mode: "page",
+        index,
+        current: videoID === currentVideoID,
       });
     });
+    if (episodes.length && currentVideoID && !episodes.some((episode) => episode.current)) {
+      addEpisode(location.href, null, {
+        title: cleanText(document.title) || "YouTube 视频",
+        type: "YouTube 播放列表",
+        index: youtubePlaylistIndex(new URL(location.href), document.documentElement),
+        current: true,
+      });
+    }
   }
 
   function youtubeVideoID(parsed) {
@@ -1114,12 +1211,19 @@
         return;
       }
       seen.add(parsed.toString());
-      add(parsed.toString(), element, {
+      addEpisode(parsed.toString(), element, {
         title: title || document.title,
         type: "剧集链接",
-        mode: "page",
+        current: samePageURL(parsed.toString(), location.href),
       });
     });
+    if (episodes.length && !episodes.some((episode) => episode.current)) {
+      addEpisode(location.href, null, {
+        title: cleanText(document.title),
+        type: "剧集链接",
+        current: true,
+      });
+    }
   }
 
   function isGenericVideoHost(host) {

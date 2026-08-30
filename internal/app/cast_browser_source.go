@@ -15,6 +15,7 @@ import (
 
 const (
 	maxBrowserSourceCandidates = 12
+	maxBrowserSourceEpisodes   = 48
 	browserSourceTTL           = 30 * time.Minute
 	browserSourceControlTTL    = 20 * time.Second
 	browserCommandTTL          = 2 * time.Minute
@@ -28,6 +29,7 @@ type BrowserSource struct {
 	Source                 string                  `json:"source,omitempty"`
 	Player                 *BrowserPlayerState     `json:"player,omitempty"`
 	Candidates             []BrowserMediaCandidate `json:"candidates,omitempty"`
+	Episodes               []BrowserEpisode        `json:"episodes,omitempty"`
 	RuleApplication        *BrowserRuleApplication `json:"ruleApplication,omitempty"`
 	CommandResult          *BrowserCommandResult   `json:"commandResult,omitempty"`
 	PlaybackRuleOverridden bool                    `json:"playbackRuleOverridden,omitempty"`
@@ -80,6 +82,18 @@ type BrowserMediaCandidate struct {
 	Mode        string `json:"mode,omitempty"`
 }
 
+// BrowserEpisode is a page-level item discovered by the helper from a real
+// episode, multipart-video, or playlist control. It is intentionally separate
+// from direct media candidates so clients never mistake a video segment URL for
+// a user-selectable episode.
+type BrowserEpisode struct {
+	URL     string `json:"url"`
+	Title   string `json:"title,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Index   int    `json:"index,omitempty"`
+	Current bool   `json:"current,omitempty"`
+}
+
 type BrowserCommand struct {
 	Seq       int       `json:"seq"`
 	Action    string    `json:"action"`
@@ -87,6 +101,7 @@ type BrowserCommand struct {
 	CastID    string    `json:"castId,omitempty"`
 	PageID    string    `json:"pageId,omitempty"`
 	URL       string    `json:"url,omitempty"`
+	TargetURL string    `json:"targetUrl,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
@@ -199,6 +214,9 @@ func (a *App) currentBrowserSources() []BrowserSource {
 func cloneBrowserSource(source BrowserSource) BrowserSource {
 	if len(source.Candidates) > 0 {
 		source.Candidates = append([]BrowserMediaCandidate(nil), source.Candidates...)
+	}
+	if len(source.Episodes) > 0 {
+		source.Episodes = append([]BrowserEpisode(nil), source.Episodes...)
 	}
 	if source.Player != nil {
 		player := *source.Player
@@ -327,6 +345,47 @@ func (a *App) queueBrowserSourcePageCommand(action string, value float64, pageID
 	}
 	a.clearBrowserCommandResultLocked(source)
 	return true
+}
+
+func (a *App) queueBrowserEpisodeSelection(pageID, rawTargetURL string) error {
+	pageID = sanitizeBrowserPageID(pageID)
+	if pageID == "" {
+		return errors.New("浏览器选集目标无效")
+	}
+	a.browserMu.Lock()
+	defer a.browserMu.Unlock()
+	source, found := a.browserSources[pageID]
+	if !found || source.PageID != pageID || source.Player == nil || time.Since(source.UpdatedAt) > browserSourceControlTTL {
+		return errors.New("浏览器助手页面已离线或目标不匹配")
+	}
+	targetURL := resolveBrowserSourceURL(source.URL, rawTargetURL)
+	var selected BrowserEpisode
+	for _, episode := range source.Episodes {
+		if sameBrowserCastURL(episode.URL, targetURL) {
+			selected = episode
+			break
+		}
+	}
+	if selected.URL == "" {
+		return errors.New("选集已变化，请刷新后重试")
+	}
+	if selected.Current {
+		return errors.New("已经是当前选集")
+	}
+	seq := a.browserCommand.Seq + 1
+	if seq <= 0 {
+		seq = 1
+	}
+	a.browserCommand = BrowserCommand{
+		Seq:       seq,
+		Action:    "select_episode",
+		PageID:    source.PageID,
+		URL:       source.URL,
+		TargetURL: selected.URL,
+		UpdatedAt: time.Now(),
+	}
+	a.clearBrowserCommandResultLocked(source)
+	return nil
 }
 
 func (a *App) mergeBrowserCommandResultLocked(source BrowserSource) *BrowserCommandResult {
@@ -499,6 +558,21 @@ func sanitizeBrowserSource(input BrowserSource) (BrowserSource, error) {
 			break
 		}
 	}
+	currentSet := false
+	seenEpisodes := make(map[string]bool, len(input.Episodes))
+	for _, episode := range input.Episodes {
+		clean, ok := sanitizeBrowserEpisode(episode, source.URL)
+		if !ok || seenEpisodes[clean.URL] {
+			continue
+		}
+		seenEpisodes[clean.URL] = true
+		clean.Current = clean.Current && !currentSet
+		currentSet = currentSet || clean.Current
+		source.Episodes = append(source.Episodes, clean)
+		if len(source.Episodes) >= maxBrowserSourceEpisodes {
+			break
+		}
+	}
 	return source, nil
 }
 
@@ -563,6 +637,28 @@ func sanitizeBrowserMediaCandidate(input BrowserMediaCandidate, base string) (Br
 		Type:        trimBrowserSourceText(input.Type, 24),
 		ContentType: normalizeContentType(input.ContentType),
 		Mode:        mode,
+	}, true
+}
+
+func sanitizeBrowserEpisode(input BrowserEpisode, base string) (BrowserEpisode, bool) {
+	episodeURL := resolveBrowserSourceURL(base, input.URL)
+	if episodeURL == "" {
+		return BrowserEpisode{}, false
+	}
+	normalizedURL, _, err := normalizeCastURL(episodeURL)
+	if err != nil {
+		return BrowserEpisode{}, false
+	}
+	index := input.Index
+	if index < 1 || index > 10000 {
+		index = 0
+	}
+	return BrowserEpisode{
+		URL:     normalizedURL,
+		Title:   trimBrowserSourceText(input.Title, 120),
+		Type:    trimBrowserSourceText(input.Type, 32),
+		Index:   index,
+		Current: input.Current,
 	}, true
 }
 
@@ -659,7 +755,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_back_30", "seek_forward", "seek_forward_30", "prev_episode", "next_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_back_30", "seek_forward", "seek_forward_30", "prev_episode", "next_episode", "select_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
 		return true
 	default:
 		return false

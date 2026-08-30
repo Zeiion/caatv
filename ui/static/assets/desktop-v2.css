@@ -123,6 +123,20 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-playback-settings summary::after { content: "+"; color: var(--muted); font-size: 20px; font-weight: 500; }
 .desktop-playback-settings[open] summary::after { content: "−"; }
 .desktop-playback-settings summary em { margin-left: auto; color: var(--muted); font-size: 13px; font-style: normal; font-weight: 500; }
+.desktop-browser-episodes { grid-column: 1 / -1; border-top: 1px solid var(--border); }
+.desktop-browser-episodes > summary { min-height: 46px; display: flex; align-items: center; gap: 14px; cursor: pointer; list-style: none; font-weight: 700; }
+.desktop-browser-episodes > summary::-webkit-details-marker { display: none; }
+.desktop-browser-episodes > summary::after { content: "+"; flex: 0 0 auto; color: var(--muted); font-size: 20px; font-weight: 500; }
+.desktop-browser-episodes[open] > summary::after { content: "−"; }
+.desktop-browser-episodes > summary em { min-width: 0; margin-left: auto; overflow: hidden; color: var(--muted); font-size: 13px; font-style: normal; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-browser-episode-list { max-height: min(42vh, 360px); padding-bottom: 4px; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.desktop-browser-episode { min-width: 0; min-height: 48px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+.desktop-browser-episode > span { min-width: 0; display: grid; gap: 3px; }
+.desktop-browser-episode strong, .desktop-browser-episode small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-browser-episode small, .desktop-browser-episode em { color: var(--muted); font-size: 11px; font-style: normal; }
+.desktop-browser-episode em { flex: 0 0 auto; font-weight: 700; }
+.desktop-browser-episode.current, .desktop-browser-episode.current:disabled { border-color: rgba(50,213,131,.34); background: rgba(50,213,131,.09); opacity: 1; cursor: default; }
+.desktop-browser-episode.current em { color: var(--primary); }
 .desktop-playback-setting-actions { display: grid; grid-template-columns: repeat(6,minmax(96px,1fr)); gap: 8px; padding-bottom: 4px; }
 .desktop-playback-setting-actions button { min-height: 46px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--surface-2); font-weight: 700; }
 .desktop-playback-rule-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -377,6 +391,7 @@ button.card { border: 0; text-align: left; color: var(--text); }
   .desktop-cast-output { grid-template-columns: 1fr; }
   .desktop-task-actions { margin-left: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .desktop-native-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .desktop-browser-episode-list { grid-template-columns: minmax(0,1fr); }
   .playing-layout { grid-template-columns: minmax(0,1fr); }
   .now-card { min-height: 540px; padding: 22px; }
   .transport { gap: 6px; }
