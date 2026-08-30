@@ -1606,6 +1606,14 @@
     @apply border-caa-cool/35 bg-caa-cool/10 text-caa-cool;
   }
 
+  [data-hold-seek] {
+    @apply touch-manipulation select-none;
+  }
+
+  button[data-hold-seek][data-hold-seek-active="true"] {
+    @apply border-caa-cool/35 bg-caa-cool/10 text-caa-cool tabular-nums ring-1 ring-inset ring-caa-cool/30;
+  }
+
   .host-media-session-actions.has-group-action {
     @apply grid-cols-2 sm:grid-cols-5;
   }

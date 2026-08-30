@@ -60,6 +60,12 @@
     const secs = String(total % 60).padStart(2, "0");
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
   };
+  const holdSeekAttributes = (kind, direction, position, duration, targetId = "") => {
+    const label = direction < 0 ? "快退 10 秒" : "快进 10 秒";
+    const upper = Math.max(0, Number(duration) || 0);
+    if (!upper) return `aria-label="${label}"`;
+    return `data-hold-seek data-hold-seek-kind="${kind}" data-hold-seek-direction="${direction}" data-hold-seek-position="${Math.max(0, Number(position) || 0)}" data-hold-seek-duration="${upper}"${targetId ? ` data-hold-seek-target="${escapeHTML(targetId)}"` : ""} aria-label="${label}，长按预览"`;
+  };
   const vibrate = (pattern = 8) => {
     if (state.haptics && navigator.vibrate) navigator.vibrate(pattern);
   };
@@ -268,9 +274,9 @@
           ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
             <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
-            <button class="media-button" data-cast-control="seek_back" aria-label="后退">−10</button>
+            <button class="media-button" data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}>−10</button>
             <button class="media-button main" data-cast-control="${paused ? "resume" : "pause"}" aria-label="${recoveryBusy ? "正在恢复播放" : failed ? "播放失败，请先重试" : paused ? "播放" : "暂停"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${iconSVG(paused || failed ? "play" : "pause")}</button>
-            <button class="media-button" data-cast-control="seek_forward" aria-label="快进">+10</button>
+            <button class="media-button" data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}>+10</button>
             <button class="media-button" data-cast-control="queue_next" aria-label="下一条">${iconSVG("next")}</button>
           </div>
           <div class="native-player-actions" aria-label="电脑播放器选项">
@@ -1038,7 +1044,7 @@
       const failed = state.data?.cast?.status === "error" || recoveryBusy;
       const position = Number(state.data.cast.positionSeconds) || 0;
       const duration = Number(state.data.cast.durationSeconds) || 0;
-      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${recoveryBusy ? "正在恢复" : failed ? "等待处理" : paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back">快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward">快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-actions"><button data-cast-control="previous">上一集</button><button class="primary-action" data-cast-control="${paused ? "resume" : "pause"}" ${failed ? "disabled aria-busy=\"true\"" : ""}>${recoveryBusy ? "正在恢复" : failed ? "等待处理" : paused ? "播放" : "暂停"}</button><button data-cast-control="queue_next">下一集</button><button data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}>快退 10s</button><button data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}">快退 30s</button><button data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}>快进 10s</button><button data-cast-control="set_speed" data-cast-value="1">1×</button><button data-cast-control="set_speed" data-cast-value="1.5">1.5×</button><button data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}">快进 30s</button><button data-cast-control="volume_down">音量 −</button><button data-cast-control="fullscreen">播放器全屏</button><button data-cast-control="volume_up">音量 +</button></div></article>`;
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
@@ -1054,7 +1060,7 @@
       const target = escapeHTML(source.pageId || "");
       const position = Number(source.player?.positionSeconds) || 0;
       const duration = Number(source.player?.durationSeconds) || 0;
-      const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true">快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true">快进 10 秒</button>`;
+      const common = `<button data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}>快退 10 秒</button><button class="primary-action" data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true">${source.player?.status === "playing" ? "暂停" : "播放"}</button><button data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}>快进 10 秒</button>`;
       const extended = `<button data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true">快退 30 秒</button><button data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true">快进 30 秒</button>`;
       const episodes = `<button data-action-type="video" data-action="video_prev_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "上一集" : "上一项"}</button><button data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true">${site.bilibili ? "下一集" : "下一项"}</button>`;
       return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-actions">${common}${extended}${episodes}<button data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true">播放器全屏</button></div>${browserCommandResultHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
@@ -1071,7 +1077,7 @@
       const duration = Math.max(0, Number(session.durationSeconds) || 0);
       const back30 = Math.max(0, position - 30);
       const forward30 = duration ? Math.min(duration, position + 30) : position + 30;
-      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 30 秒</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 30 秒</button></div>${timeline}${volume}</article>`;
+      return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-actions"><button data-action-type="media_session" data-action="previous" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canPrevious ? "" : "disabled"}>上一项</button><button class="primary-action" data-action-type="media_session" data-action="play_pause" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${canToggle ? "" : "disabled"}>${playing ? "暂停" : "播放"}</button><button data-action-type="media_session" data-action="next" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${session.canNext ? "" : "disabled"}>下一项</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${back30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快退 30 秒</button><button data-action-type="media_session" data-action="seek_back" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", -1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}>快退 10 秒</button><button data-action-type="media_session" data-action="seek_forward" data-target-id="${escapeHTML(session.id)}" data-refresh="true" ${holdSeekAttributes("media_session", 1, position, duration, session.id || "")} ${hasTimeline ? "" : "disabled"}>快进 10 秒</button><button data-action-type="media_session" data-action="set_position" data-target-id="${escapeHTML(session.id)}" data-value="${forward30}" data-refresh="true" ${hasTimeline ? "" : "disabled"}>快进 30 秒</button></div>${timeline}${volume}</article>`;
     }
     if (kind === "browser") {
       return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
@@ -1307,8 +1313,10 @@
     try {
       await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action, value }) });
       await bootstrap({ quiet: true });
+      return true;
     } catch (error) {
       showToast(error.message);
+      return false;
     } finally {
       if (button) {
         button.disabled = false;
@@ -2202,6 +2210,29 @@
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
   $("#watchRefreshButton").addEventListener("click", () => bootstrap());
+  window.CAATVHoldSeek?.install({
+    formatSeconds: formatTime,
+    start: () => vibrate(12),
+    commit: async ({ kind, targetId, value, label }) => {
+      showToast(`正在跳到 ${label}`);
+      if (kind === "cast") {
+        const ok = await castControl("seek", value);
+        if (ok) showToast(`已跳到 ${label}`);
+        return;
+      }
+      const browser = kind === "video";
+      await performAction({
+        type: browser ? "video" : "media_session",
+        action: browser ? "video_seek" : "set_position",
+        targetId,
+        value,
+      }, {
+        success: browser ? "已发送，等待网页确认" : `已跳到 ${label}`,
+        refresh: true,
+      });
+    },
+    error: (error) => showToast(error?.message || "跳转失败，请重试"),
+  });
   setupWatchSwipe($("#watchSwipeHeader"));
   setupWatchSwipe($("#watchModeNav"));
   if (compactWatchViewport.addEventListener) compactWatchViewport.addEventListener("change", renderMiniPlayer);

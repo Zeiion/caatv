@@ -220,6 +220,9 @@ includes("ui/static/assets/remote-v2.js", [
   "data-playback-timer-end",
   "data-playback-timer-cancel",
   "function resumePoint",
+  "holdSeekAttributes",
+  "window.CAATVHoldSeek?.install",
+  'action: browser ? "video_seek" : "set_position"',
   "data-cast-position",
   "data-cast-start-time",
   "gestureMaxPointers === 2",
@@ -314,6 +317,8 @@ includes("ui/static/assets/remote-v2.css", [
   ".cast-recovery",
   ".two-actions",
   ".playback-command-result",
+  "[data-hold-seek]",
+  'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
   'id="watchRemote"',
@@ -326,8 +331,9 @@ includes("ui/static/index.html", [
   'id="queueEndCastButton"',
   'id="queueSyncStatus"',
   'id="castRecoveryStatus"',
-	'remote-v2.css?v=83',
-	'remote-v2.js?v=83',
+	'remote-v2.css?v=84',
+	'hold-seek.js?v=84',
+	'remote-v2.js?v=84',
 ]);
 includes("ui/static/assets/desktop-v2.js", [
   "function foregroundVideoInfo",
@@ -341,6 +347,8 @@ includes("ui/static/assets/desktop-v2.js", [
   "currentPlayback?.window",
   'data-desktop-action-type="video"',
   'data-desktop-action="video_seek_forward"',
+  "desktopHoldSeekAttributes",
+  "window.CAATVHoldSeek?.install",
   'data-desktop-action="video_player_fullscreen"',
   'data-desktop-action="video_helper_fullscreen"',
   'data-desktop-action="present_display"',
@@ -453,6 +461,9 @@ includes("ui/static/assets/host.js", [
   'controlHostMediaSession(session, "set_position"',
   "function createHostBrowserSourceItem",
   "function createHostBrowserCommandResult",
+  "function commitHostHoldSeek",
+  'button.dataset.holdSeekKind = "video"',
+  'button.dataset.holdSeekKind = "media_session"',
   'control.setAttribute("aria-busy", "true")',
   '"已发送，等待网页确认"',
   'body: { type: "video", action, targetId: source.pageId, value }',
@@ -524,6 +535,8 @@ includes("ui/static/assets/desktop-v2.css", [
 	".playback-mode-options",
   ".desktop-cast-recovery",
   ".desktop-command-result",
+  '[data-hold-seek]',
+  'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
   'id="desktopMiniPlayer"',
@@ -532,8 +545,9 @@ includes("ui/static/desktop.html", [
   'data-view="settings" aria-label="设置"',
   'id="desktopQueueSyncStatus"',
   'id="desktopCastRecoveryStatus"',
-	'desktop-v2.css?v=83',
-	'desktop-v2.js?v=83',
+	'desktop-v2.css?v=84',
+	'hold-seek.js?v=84',
+	'desktop-v2.js?v=84',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -553,6 +567,9 @@ includes("ui/static/host.html", [
   'id="hostCastRecoveryRetry"',
   'id="hostCastRecoverySkip"',
   'id="hostCastRecoveryCancel"',
+	'app.css?v=84',
+	'hold-seek.js?v=84',
+	'host.js?v=84',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
   ".host-media-session-actions .action-button",
@@ -567,6 +584,7 @@ includes("ui/static/assets/app.tailwind.css", [
 	".host-playback-mode",
   ".host-cast-recovery",
   ".host-browser-command-result",
+  "button[data-hold-seek]",
   "@apply min-h-11",
 ]);
 includes("ui/static/assets/cast-helper.js", [
@@ -588,24 +606,37 @@ includes("ui/static/assets/cast-helper.js", [
 	'case "seek_forward_30"',
 	"Number(detail.repeat)",
 ]);
+includes("ui/static/assets/hold-seek.js", [
+  "LONG_PRESS_DELAY_MS = 420",
+  "MOVE_TOLERANCE_PX = 14",
+  "INITIAL_OFFSET_SECONDS = 20",
+  "FAST_STEP_AFTER_TICKS = 5",
+  'const selector = options.selector || "[data-hold-seek]"',
+  'state.button.setAttribute("aria-label", `松手跳到 ${label}`)',
+  "suppressedClicks.set(state.button",
+  "event.stopImmediatePropagation()",
+  "Promise.resolve(options.commit(detail))",
+  'window.CAATVHoldSeek = { install }',
+]);
 includes("ui/static/assets/cast.js", [
   "const CAST_MEDIA_MAX_RETRY = 1",
   'case "reload"',
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-  'app.css?v=83',
-  'cast.js?v=83',
+	'app.css?v=84',
+	'cast.js?v=84',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v83',
-	'remote-v2.css?v=83',
-	'remote-v2.js?v=83',
-	'app.css?v=83',
-	'host.js?v=83',
-	'desktop-v2.css?v=83',
-	'desktop-v2.js?v=83',
-	'cast.js?v=83',
+	'caatv-shell-v84',
+	'remote-v2.css?v=84',
+	'hold-seek.js?v=84',
+	'remote-v2.js?v=84',
+	'app.css?v=84',
+	'host.js?v=84',
+	'desktop-v2.css?v=84',
+	'desktop-v2.js?v=84',
+	'cast.js?v=84',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',
@@ -641,6 +672,26 @@ if (hostSyntax.status !== 0) {
   throw new Error(hostSyntax.stderr || hostSyntax.stdout || "host.js syntax check failed");
 }
 checks.push("host.js: node --check");
+
+const holdSeekSyntax = spawnSync(
+  process.execPath,
+  ["--check", resolve(root, "ui/static/assets/hold-seek.js")],
+  { encoding: "utf8" },
+);
+if (holdSeekSyntax.status !== 0) {
+  throw new Error(holdSeekSyntax.stderr || holdSeekSyntax.stdout || "hold-seek.js syntax check failed");
+}
+checks.push("hold-seek.js: node --check");
+
+const holdSeekBehavior = spawnSync(
+  process.execPath,
+  [resolve(root, "scripts/test-hold-seek.mjs")],
+  { encoding: "utf8" },
+);
+if (holdSeekBehavior.status !== 0) {
+  throw new Error(holdSeekBehavior.stderr || holdSeekBehavior.stdout || "hold seek interaction tests failed");
+}
+checks.push("hold-seek.js: short/long/cancel/boundary behavior");
 
 for (const check of checks) console.log("PASS", check);
 console.log(`Mobile contract verification passed (${checks.length} groups).`);

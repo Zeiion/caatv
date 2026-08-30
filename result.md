@@ -2551,3 +2551,43 @@ Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
 | 正式运行态 | TCP 4545 / 46899 正常监听；Bonjour、DLNA / DIAL SSDP、Bilibili NVA、FCast v3、mpv 可用；Remote、Desktop 与 Service Worker 均加载 v83，验收页控制台 0 warning / error。 |
 
 状态语义、校验边界、交互取舍与完整验收数据见 `exp/browser-command-receipts-2026-08-30.md`。
+
+## 2026-08-30 长按连续进度预览、v84 / Desktop 0.1.14
+
+实现内容：
+
+- Remote、Desktop、Host 复用原 ±10 秒按钮提供长按预览：短按保持 ±10 秒，按住 420ms 后按钮原位显示目标时间，每 260ms 继续推进并在第 5 次后加速；没有新增首屏按钮或弹层。
+- 松手只发送一次绝对定位；Cast、浏览器助手、Windows 系统媒体分别映射到 `seek`、`video_seek`、`set_position`。移动超过 14px、页面隐藏、控件 disabled 或重渲染脱离 DOM 会取消。
+- 精确长按只在来源有有限 duration 时显示。直播和未知时长来源继续提供普通 ±10 秒；手机只在进入长按时振动一次，多设备仍采用共享控制的最后意图，不加抢占锁。
+
+可复现命令：
+
+```powershell
+cd C:\Users\Zeiion\Documents\Code\ai\caatv
+npm run build:css
+node scripts/test-hold-seek.mjs
+node scripts/verify-mobile.mjs
+go test -count=1 ./...
+cargo test --locked --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+git diff --check
+cd desktop\tauri-shell
+npm run tauri:build
+& '.\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.14_x64-setup.exe' /S
+Start-Process 'C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe'
+Invoke-RestMethod http://127.0.0.1:4545/api/bootstrap
+```
+
+| 检查 | 结果 |
+| --- | --- |
+| 长按行为测试 | 通过；覆盖短按透传、长按只提交一次、移动取消与 600 秒末端钳制。 |
+| CSS / 前端契约 | Tailwind 构建通过，0.969s；33 组契约通过，Remote JS 135、Remote CSS 47、Desktop JS 104、Desktop CSS 33、Host JS 60、Host HTML 19、共享长按模块 10；四份相关 JavaScript 语法通过。 |
+| Go 全量回归 | 通过；`cmd/caatv-server` 0.262s、`internal/app` 2.841s、`internal/control` 0.229s、`internal/store` 0.214s。 |
+| Rust / release | Desktop 0.1.14 的 1 项测试通过，测试编译 1.23s；release 编译 20.75s，完整 NSIS 构建 29.497s。 |
+| Remote 指针实测 | 120s / 600s 来源短按只产生 `seek_forward`；约 1.08s 长按只产生绝对 `seek=160`；加速长按中途显示 `2:20`，松手只产生 `seek=210`；横移 30px 后无新命令。 |
+| 响应式与辅助标签 | Remote 390×844 无横向溢出、长按按钮 54px；Desktop 1280×800 与 Host 390×844 无横向溢出、最低操作高度 44px；三端长按按钮均有明确辅助名称，控制台 0 warning / error。 |
+| Tauri / NSIS | 0.1.14；8,297,662 bytes；SHA-256 `159315B32AFA68BEEA544B8B553F421B48E2712431DC141DB20AC28EC487F357`；静默安装 exit 0，3.465s。 |
+| 已安装桌面壳 | FileVersion / ProductVersion 0.1.14，23,425,024 bytes；PID 223080，已启动。 |
+| 已安装服务 | PID 226000；14,421,504 bytes；SHA-256 `88CB5C1FF9BBD270FCB4BC6EC849F7D4E1350AD462044A7D300868E4E251EE79`，与打包输入一致。 |
+| 正式运行态 | TCP 4545 / 46899 正常监听；Remote、Desktop、Host 与 Service Worker 均加载 v84；`hold-seek.js` 返回 200 且包含控件脱离 DOM 取消保护。 |
+
+交互时间、动作协议、真实指针事件、响应式数据、设计取舍和后续实验见 `exp/hold-seek-preview-2026-08-30.md`。

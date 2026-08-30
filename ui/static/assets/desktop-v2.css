@@ -179,6 +179,8 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .desktop-session-actions button.primary-video-action { background: var(--text); color: var(--bg); }
 .desktop-session-actions button[aria-pressed="true"] { color: var(--primary); background: rgba(50,213,131,.14); box-shadow: inset 0 0 0 1px rgba(50,213,131,.28); }
 .desktop-session-actions button:disabled { opacity: .38; cursor: default; }
+[data-hold-seek] { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.desktop-session-actions button[data-hold-seek][data-hold-seek-active="true"], .desktop-video-actions button[data-hold-seek][data-hold-seek-active="true"], .transport button[data-hold-seek][data-hold-seek-active="true"] { color: var(--primary); background: rgba(50,213,131,.14); box-shadow: inset 0 0 0 1px rgba(50,213,131,.32); font-variant-numeric: tabular-nums; }
 .desktop-command-result { grid-column: 2 / -1; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: rgba(255,255,255,.025); color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .desktop-command-result.is-applied { border-color: rgba(50,213,131,.3); background: rgba(50,213,131,.07); color: var(--text); }
 .desktop-command-result.is-error { border-color: rgba(255,69,58,.34); background: rgba(255,69,58,.075); color: #ffd4d0; }

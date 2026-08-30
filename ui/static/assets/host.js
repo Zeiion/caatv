@@ -19,6 +19,14 @@ const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", 
 document.addEventListener("DOMContentLoaded", () => {
   cacheHostUI();
   bindHostEvents();
+  window.CAATVHoldSeek?.install({
+    formatSeconds: formatHostMediaTime,
+    commit: commitHostHoldSeek,
+    error: (error) => {
+      const message = error?.message || "跳转失败，请重试";
+      if (hostUI.mediaSessionStatus) hostUI.mediaSessionStatus.textContent = message;
+    },
+  });
   refreshHostInfo();
   refreshHostLogs();
   window.setInterval(refreshHostInfo, 4000);
@@ -1166,6 +1174,15 @@ function createHostMediaSessionItem(session, sessions = [], group = {}) {
     button.className = "action-button";
     button.textContent = label;
     button.disabled = !enabled;
+    if ((action === "seek_back" || action === "seek_forward") && seekable) {
+      button.dataset.holdSeek = "";
+      button.dataset.holdSeekKind = "media_session";
+      button.dataset.holdSeekDirection = action === "seek_back" ? "-1" : "1";
+      button.dataset.holdSeekPosition = String(position);
+      button.dataset.holdSeekDuration = String(duration);
+      button.dataset.holdSeekTarget = session.id;
+      button.setAttribute("aria-label", `${label.replace(/s$/, " 秒")}，长按预览`);
+    }
     button.addEventListener("click", () => controlHostMediaSession(session, action, button, value));
     actions.appendChild(button);
   });
@@ -2167,6 +2184,15 @@ function createHostBrowserSourceItem(source, candidates) {
     button.type = "button";
     button.className = action === "space" ? "action-button primary" : "action-button";
     button.textContent = label;
+    if ((action === "video_seek_back" || action === "video_seek_forward") && duration > 0) {
+      button.dataset.holdSeek = "";
+      button.dataset.holdSeekKind = "video";
+      button.dataset.holdSeekDirection = action === "video_seek_back" ? "-1" : "1";
+      button.dataset.holdSeekPosition = String(position);
+      button.dataset.holdSeekDuration = String(duration);
+      button.dataset.holdSeekTarget = source.pageId;
+      button.setAttribute("aria-label", `${label.replace(/s$/, " 秒")}，长按预览`);
+    }
     button.addEventListener("click", () => controlHostBrowserPlayer(source, action, button, value));
     transport.appendChild(button);
   });
@@ -2504,6 +2530,28 @@ async function controlHostBrowserPlayer(source, action, control, value = 0) {
   } finally {
     control.disabled = false;
     control.removeAttribute("aria-busy");
+  }
+}
+
+async function commitHostHoldSeek({ kind, targetId, value, label }) {
+  const browser = kind === "video";
+  const status = browser ? hostUI.castHelperStatus : hostUI.mediaSessionStatus;
+  if (status) status.textContent = `正在跳到 ${label}`;
+  try {
+    await hostRequest("/api/host/action", {
+      method: "POST",
+      body: {
+        type: browser ? "video" : "media_session",
+        action: browser ? "video_seek" : "set_position",
+        targetId,
+        value,
+      },
+    });
+    if (status) status.textContent = browser ? "已发送，等待网页确认" : `已跳到 ${label}`;
+    if (browser) await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    await refreshHostInfo({ force: true });
+  } catch (error) {
+    if (status) status.textContent = error.message;
   }
 }
 
