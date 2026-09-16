@@ -94,6 +94,7 @@ type App struct {
 	audioRoutingError      string
 	audioRoutingUpdated    time.Time
 	audioRoutingFetching   bool
+	audioRoutingRevision   uint64
 	applicationMu          sync.Mutex
 	runningApplications    []control.RunningApplicationInfo
 	applicationError       string
@@ -1568,6 +1569,7 @@ func (a *App) audioRoutingSnapshot(parent context.Context) (control.AudioRouting
 		return snapshot, errText
 	}
 	a.audioRoutingFetching = true
+	revision := a.audioRoutingRevision
 	a.audioRoutingMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
@@ -1579,6 +1581,12 @@ func (a *App) audioRoutingSnapshot(parent context.Context) (control.AudioRouting
 	}
 
 	a.audioRoutingMu.Lock()
+	if revision != a.audioRoutingRevision {
+		cached := cloneAudioRoutingSnapshot(a.audioRouting)
+		currentError := a.audioRoutingError
+		a.audioRoutingMu.Unlock()
+		return cached, currentError
+	}
 	if err == nil {
 		a.audioRouting = cloneAudioRoutingSnapshot(snapshot)
 		a.audioRoutingUpdated = time.Now()
@@ -1610,6 +1618,8 @@ func cloneAudioRoutingSnapshot(snapshot control.AudioRoutingSnapshot) control.Au
 func (a *App) invalidateAudioRouting() {
 	a.audioRoutingMu.Lock()
 	a.audioRoutingUpdated = time.Time{}
+	a.audioRoutingFetching = false
+	a.audioRoutingRevision++
 	a.audioRoutingMu.Unlock()
 }
 
@@ -2747,6 +2757,22 @@ func (a *App) performAction(ctx context.Context, req actionRequest) error {
 		}
 		a.invalidateAudioRouting()
 		a.invalidateMediaSessions()
+		return nil
+	case "audio_default":
+		executor, ok := a.executor.(control.AudioRoutingExecutor)
+		if !ok {
+			return errors.New("系统默认扬声器切换不可用")
+		}
+		deviceID := strings.TrimSpace(req.Text)
+		if deviceID == "" {
+			return errors.New("音频输出设备无效")
+		}
+		if err := executor.SetDefaultAudioDevice(ctx, deviceID); err != nil {
+			return err
+		}
+		a.invalidateAudioRouting()
+		a.invalidateMediaSessions()
+		_, _ = a.audioRoutingSnapshot(ctx)
 		return nil
 	case "application":
 		executor, ok := a.executor.(control.ApplicationManagerExecutor)
@@ -4600,6 +4626,10 @@ func actionSummary(req actionRequest) string {
 		return "媒体会话 " + req.TargetID + " " + req.Action
 	case "media_group":
 		return "多来源媒体 " + req.Action + " " + req.TargetID
+	case "audio_default":
+		return "切换系统默认扬声器"
+	case "audio_route":
+		return "应用声音去向 " + req.TargetID
 	case "cast":
 		return "投屏控制 " + req.Action
 	case "pointer":

@@ -6,19 +6,19 @@
   <meta name="theme-color" content="#0b0b0c">
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=105">
+  <link rel="icon" href="/assets/icon.svg?v=109" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=109">
 </head>
 <body>
   <div id="app" class="app">
     <section id="loadingScreen" class="loading-screen" aria-live="polite">
-      <div class="brand-mark" aria-hidden="true">C</div>
+      <img class="brand-mark" src="/assets/icon.svg?v=109" alt="">
       <p>正在寻找 CAATV 接收器…</p>
     </section>
 
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
-        <div class="brand-row"><div class="brand-mark">C</div><span>CAATV</span></div>
+        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=109" alt=""><span>CAATV</span></div>
         <h1>连接电脑</h1>
         <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
@@ -138,7 +138,7 @@
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=105" defer></script>
-	<script src="/assets/remote-v2.js?v=105" defer></script>
+	<script src="/assets/hold-seek.js?v=109" defer></script>
+	<script src="/assets/remote-v2.js?v=109" defer></script>
 </body>
 </html>

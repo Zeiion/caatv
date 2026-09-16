@@ -74,7 +74,15 @@ fn spawn_sidecar_impl() -> Result<Child, String> {
         .stderr(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    command.spawn().map_err(to_message)
+    command.spawn().map_err(sidecar_spawn_message)
+}
+
+fn sidecar_spawn_message(error: std::io::Error) -> String {
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(225) {
+        return "Windows 安全中心已阻止内置服务（检测代码 225）。请打开“Windows 安全中心 → 病毒和威胁防护 → 保护历史记录”查看 CAATV 检测详情；确认来源可信后再选择允许并点击“重启本机服务”。".to_string();
+    }
+    format!("无法启动内置服务：{error}")
 }
 
 fn resolve_sidecar_path() -> Result<std::path::PathBuf, String> {
@@ -173,6 +181,7 @@ fn main() {
             set_autostart_enabled,
             ensure_sidecar,
             service_ready,
+            sidecar_exit_reason,
             restart_sidecar,
             stop_sidecar,
             open_external_url,
@@ -287,6 +296,21 @@ fn ensure_sidecar() -> Result<u32, String> {
 #[tauri::command]
 fn service_ready() -> bool {
     local_service_ready()
+}
+
+#[tauri::command]
+fn sidecar_exit_reason() -> Result<Option<String>, String> {
+    let mut guard = managed_sidecar().lock().map_err(to_message)?;
+    let Some(child) = guard.as_mut() else {
+        return Ok(None);
+    };
+    match child.try_wait().map_err(to_message)? {
+        Some(status) => Ok(Some(format!(
+            "内置服务启动后立即退出（{}）。详细记录：%LOCALAPPDATA%\\com.zeiion.caatv.desktop\\sidecar\\.caatv\\logs\\caatv.log",
+            status
+        ))),
+        None => Ok(None),
+    }
 }
 
 #[tauri::command]
@@ -480,5 +504,14 @@ mod tests {
             Some("caatv-server.exe")
         );
         assert!(!path.to_string_lossy().contains("caatv-server-update-"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn defender_block_has_actionable_message() {
+        let message = sidecar_spawn_message(std::io::Error::from_raw_os_error(225));
+        assert!(message.contains("Windows 安全中心"));
+        assert!(message.contains("保护历史记录"));
+        assert!(message.contains("检测代码 225"));
     }
 }

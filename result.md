@@ -3259,3 +3259,41 @@ npm run tauri:build
 - 真实设置并取消“17 分钟后停止播放”，角标与迷你播放条同步显示，取消后未停止当前内容；电脑电源状态没有发生变化。
 - Desktop 0.1.29 NSIS 构建、静默覆盖安装与启动成功；安装包 9,257,265 bytes，SHA-256 `00CD1E1341F97F1F8A679A8B315E2CE261492B3FF77DFDB694956F25D757EADE`，正式服务返回 static v105。
 - 设计、命令、指标与能力边界详见 `exp/progressive-playback-timer-2026-08-31.md`。
+
+## 2026-09-08 小猫主题图标与桌面服务启动诊断（static v106 / Desktop 0.1.30）
+
+- Web、PWA、Desktop UI、托盘和安装包图标已统一改为黑绿小猫主题；PNG 为 256×256 RGBA，ICO 包含 16–256 七档尺寸。
+- “服务启动中”超时的直接原因是 Windows Defender 阻止 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe` 启动并返回系统错误 225；保护历史记录对应 `Trojan:Win32/Bearfoos.A!ml` / `.B!ml` 检测。
+- 桌面壳不再用 `Promise.allSettled` 吞掉启动错误。错误 225 或 sidecar 提前退出会立即显示具体原因、保护历史记录入口或日志路径，并停止后台重复拉起；手动“重启本机服务”仍保留。
+- Desktop 契约 17/17、Mobile / Web 契约 50 组、JavaScript 语法、Rust 2/2、Go `internal/app` 与 `internal/control` 定向测试通过。Go 全量 / vet 两次在本机长时间无新增输出后终止，本轮没有 Go 源码改动。
+- Desktop 0.1.30 release / NSIS 构建通过；安装包 9,248,059 bytes，SHA-256 `778CDC25595E5667B6B87C4A73F453DC5C9AE93ECAE8DDD93935F037085B3F18`。Defender 对 release 目录完成自定义扫描，未生成新的检测记录。
+- 静默覆盖安装成功，安装文件版本 0.1.30。首次自动启动调用被执行环境审批拒绝；随后安装态桌面壳与 sidecar 成功运行，4545 / 46899 正常监听，`/api/desktop-shell` 与 `/remote` 返回 200，正式页面引用 static v106 和新版小猫图标。最近 10 分钟无新增 Defender 检测记录。
+- 完整原因、命令、指标与边界见 `exp/cat-icon-service-startup-diagnostics-2026-09-08.md`。
+
+## 2026-09-08 CAATV Desktop 启动恢复
+
+- 恢复结果：已从 `C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe` 成功启动安装版 `0.1.29`；桌面壳和内置 sidecar 均保持运行，原生主窗口可见且可以交互。
+- 根因：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中原本应存在的 `CAATV Desktop` 项缺失。安装目录、开始菜单快捷方式、公共桌面快捷方式和用户状态文件均完好，因此没有重装或清除数据。
+- 修复：重新写入当前用户开机启动值 `"C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe"`；`StartupApproved` 中没有禁用 CAATV 的记录。
+- 健康检查：TCP 4545 与 46899 均由 CAATV sidecar 监听，`http://127.0.0.1:4545/api/desktop-shell` 返回 HTTP 200；窗口显示“服务运行中”“本机接收已就绪”和“DLNA 与 FCast 后台可用”。
+- 数据检查：保留 12 台配对设备、13 条播放历史、1 条队列内容和现有设置。约 255 MB 的历史日志不是本次故障根因，本轮为避免破坏诊断资料没有清理。
+- 边界：没有通过注销或重启电脑做破坏当前会话的最终登录测试；但已分别验证启动项值、目标文件、同一路径手动启动和服务健康，开机启动链路已经恢复。
+- 完整复现命令与证据见 `exp/caatv-startup-recovery-2026-09-08.md`。
+## 2026-09-08 小猫图标暖色重绘（static v107 / Desktop 0.1.31）
+
+- 根据实机反馈移除绿色猫本体，改成深色底、暖白猫脸、橘色耳朵与鼻子、深棕五官；重做眼睛高光、额头色块和胡须。
+- Web / PWA / Desktop UI、PNG 与七档 ICO 已同步。安装态 exe 的 16px 关联图标仍可清晰辨认猫脸。
+- Desktop 契约 17/17、Web / Mobile 契约 50 组、Rust 2/2 通过。
+- Desktop 0.1.31 release / NSIS 构建并静默覆盖安装成功；安装包 9,247,134 bytes，SHA-256 `1EA49BA001F4F06F430464568F39C3C7C00A2075BC28C860E0E16F0825EC9523`；Defender 自定义扫描后最近 10 分钟无新增检测。
+- 安装态 Desktop 与 sidecar 正常运行，4545 / 46899 正常监听，API 与 Remote 返回 200，正式页面引用 static v107 和新版暖色小猫图标。
+- 完整命令、哈希和验证数据见 `exp/cat-icon-warm-redesign-2026-09-08.md`。
+
+## 2026-09-16 系统默认扬声器与高级工具简化（static v109 / Desktop 0.1.32）
+
+- Remote“更多”、Desktop“设置”和 Host“电脑声音”新增系统默认扬声器选择器，更新 Windows 控制台、多媒体、通信三个输出角色；按应用声音去向保留并收进折叠区。Remote 低频管理项改由高级工具访问，Host 高级项默认隐藏并按扩展控制、文件与网络、诊断记录分组。
+- 实机设备为扬声器 JBL Go 3 与耳机 UGREEN CM379 USB Audio。直接 PowerShell/C# helper 切换并恢复耗时 598 ms；Go 真实设备集成测试 1.75 s 通过；最终二进制 HTTP 切换确认 1,372 ms，安装版 HTTP 切换确认 1,272 ms。各次测试结束均恢复原 JBL Go 3 默认输出，三种角色一致。
+- 首次 HTTP 回归曾发现动作成功后旧的缓存枚举覆盖新状态；加入音频快照修订号和动作后即时刷新，最终二进制及安装态再次测试均通过。新增并发回归代码，但本机 Go 测试可执行文件在链接阶段多次无输出挂起，不能声称修复后全量 Go 测试通过；生产 `go build` 成功。
+- Web / Mobile 契约 50 组、Desktop 契约 17/17、Rust 2/2 通过；Host、Desktop、配对后的 Remote 三端实页已检查选择器与高级分组。`npm run build:css` 通过。
+- Desktop 0.1.32 NSIS 9,253,890 bytes，SHA-256 `C492275D5BC9F83D69D38D1F10CFEC74766B6AFCE2C30155E4510EF6B1388E1E`；静默覆盖安装退出码 0，耗时 3.45 s。安装态 4545 / 46899 监听，`/remote`、`/desktop`、`/host` 返回 200 并引用 static v109。
+- 安装 sidecar SHA-256 `90FB1C90A34127BA0341017776D3A9378C73F37DEE49B3AF87FF7946DA3EB83F` 与构建产物一致；正式 4545 静态资源包含三端全局扬声器与高级分类实现。安装态结束时 JBL Go 3 的三个默认角色均已恢复且音频错误为空。
+- 可复现命令、HTTP / PowerShell 恢复脚本、时间和故障定位见 `exp/system-default-audio-and-advanced-simplification-2026-09-16.md`。

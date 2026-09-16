@@ -102,6 +102,7 @@ type AudioDeviceInfo struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	MPVDevice      string `json:"mpvDevice,omitempty"`
+	Console        bool   `json:"console,omitempty"`
 	Default        bool   `json:"default,omitempty"`
 	Communications bool   `json:"communications,omitempty"`
 }
@@ -128,11 +129,13 @@ type AudioRoutingSnapshot struct {
 	Status       string                 `json:"status"`
 }
 
-// AudioRoutingExecutor is optional because per-application output routing is a
-// Windows capability. RouteAudioApplication accepts an empty device ID to
-// restore the application's system-default output.
+// AudioRoutingExecutor is optional because Windows output routing is a
+// platform capability. SetDefaultAudioDevice updates the system-wide render
+// endpoint; RouteAudioApplication accepts an empty device ID to restore the
+// application's system-default output.
 type AudioRoutingExecutor interface {
 	AudioRouting(ctx context.Context) (AudioRoutingSnapshot, error)
+	SetDefaultAudioDevice(ctx context.Context, deviceID string) error
 	RouteAudioApplication(ctx context.Context, processID uint32, deviceID string) error
 }
 

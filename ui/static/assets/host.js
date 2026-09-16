@@ -24,6 +24,7 @@ const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", 
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheHostUI();
+  setupHostAdvancedTools();
   setupHostPanelDisclosures();
   setupHostPowerConfirmation();
   bindHostEvents();
@@ -41,6 +42,9 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function cacheHostUI() {
+  hostUI.advancedToggle = document.getElementById("hostAdvancedToggle");
+  hostUI.advancedFilters = document.getElementById("hostAdvancedFilters");
+  hostUI.grid = document.querySelector(".host-grid");
   hostUI.refreshPairCodeButton = document.getElementById("refreshPairCodeButton");
   hostUI.pairCodeValue = document.getElementById("pairCodeValue");
   hostUI.pairUrlValue = document.getElementById("pairUrlValue");
@@ -86,6 +90,7 @@ function cacheHostUI() {
   hostUI.audioRoutingPanel = document.getElementById("hostAudioRoutingPanel");
   hostUI.audioRoutingStatus = document.getElementById("hostAudioRoutingStatus");
   hostUI.audioRoutingList = document.getElementById("hostAudioRoutingList");
+  hostUI.defaultAudioDevice = document.getElementById("hostDefaultAudioDevice");
   hostUI.applicationPanel = document.getElementById("hostApplicationPanel");
   hostUI.applicationStatus = document.getElementById("hostApplicationStatus");
   hostUI.applicationList = document.getElementById("hostApplicationList");
@@ -142,6 +147,33 @@ function cacheHostUI() {
   hostUI.logStatus = document.getElementById("hostLogStatus");
   hostUI.logRefreshButton = document.getElementById("hostLogRefreshButton");
   hostUI.logList = document.getElementById("hostLogList");
+}
+
+function setupHostAdvancedTools() {
+  if (!hostUI.grid || !hostUI.advancedToggle) return;
+  const requested = new URLSearchParams(window.location.search).get("advanced") === "1";
+  setHostAdvancedToolsVisible(requested);
+  hostUI.advancedFilters?.querySelectorAll("[data-host-advanced-group]").forEach((button) => {
+    button.addEventListener("click", () => setHostAdvancedGroup(button.dataset.hostAdvancedGroup));
+  });
+  hostUI.advancedToggle.addEventListener("click", () => {
+    setHostAdvancedToolsVisible(!hostUI.grid.classList.contains("show-advanced"));
+  });
+}
+
+function setHostAdvancedToolsVisible(visible) {
+  hostUI.grid.classList.toggle("show-advanced", visible);
+  if (hostUI.advancedFilters) hostUI.advancedFilters.hidden = !visible;
+  hostUI.advancedToggle.setAttribute("aria-pressed", String(visible));
+  hostUI.advancedToggle.textContent = visible ? "隐藏高级工具" : "显示高级工具";
+}
+
+function setHostAdvancedGroup(group) {
+  if (!["control", "files", "diagnostics"].includes(group)) return;
+  hostUI.grid.dataset.advancedGroup = group;
+  hostUI.advancedFilters?.querySelectorAll("[data-host-advanced-group]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.hostAdvancedGroup === group));
+  });
 }
 
 function setupHostPanelDisclosures() {
@@ -370,6 +402,23 @@ function bindHostEvents() {
   hostUI.mediaPauseAllButton?.addEventListener("click", () => controlHostMediaGroup("pause_all", "", hostUI.mediaPauseAllButton));
   hostUI.mediaResumeButton?.addEventListener("click", () => controlHostMediaGroup("resume_paused", "", hostUI.mediaResumeButton));
   hostUI.mediaAudioRestoreButton?.addEventListener("click", () => controlHostMediaGroup("restore_ducked", "", hostUI.mediaAudioRestoreButton));
+  hostUI.defaultAudioDevice?.addEventListener("change", async () => {
+    const previous = hostUI.defaultAudioDevice.dataset.currentDeviceId || "";
+    hostUI.defaultAudioDevice.disabled = true;
+    try {
+      await hostRequest("/api/host/action", {
+        method: "POST",
+        body: { type: "audio_default", text: hostUI.defaultAudioDevice.value },
+      });
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      await refreshHostInfo({ force: true });
+    } catch (error) {
+      hostUI.audioRoutingStatus.textContent = error.message;
+      hostUI.defaultAudioDevice.value = previous;
+    } finally {
+      hostUI.defaultAudioDevice.disabled = false;
+    }
+  });
 }
 
 async function refreshHostInfo(options = {}) {
@@ -1657,8 +1706,26 @@ function renderHostAudioRouting(routing, errorMessage) {
   if (!hostUI.audioRoutingPanel || !hostUI.audioRoutingList) return;
   const devices = routing.devices || [];
   const applications = routing.applications || [];
-  hostUI.audioRoutingPanel.hidden = devices.length <= 1 && !errorMessage;
+  hostUI.audioRoutingPanel.hidden = devices.length === 0 && !errorMessage;
   hostUI.audioRoutingStatus.textContent = errorMessage || routing.status || `${devices.length} 个输出设备`;
+  if (hostUI.defaultAudioDevice) {
+    const current = devices.find((device) => device.default) || devices[0];
+    if (document.activeElement !== hostUI.defaultAudioDevice) {
+      const key = JSON.stringify(devices.map((device) => [device.id, device.name, device.default]));
+      if (hostUI.defaultAudioDevice.dataset.renderKey !== key) {
+        hostUI.defaultAudioDevice.replaceChildren(...devices.map((device) => {
+          const option = document.createElement("option");
+          option.value = device.id;
+          option.textContent = `${device.name || "音频输出"}${device.default ? "（当前）" : ""}`;
+          return option;
+        }));
+        hostUI.defaultAudioDevice.dataset.renderKey = key;
+      }
+      hostUI.defaultAudioDevice.value = current?.id || "";
+      hostUI.defaultAudioDevice.dataset.currentDeviceId = current?.id || "";
+    }
+    hostUI.defaultAudioDevice.disabled = devices.length === 0;
+  }
   if (!applications.length) {
     renderStack(hostUI.audioRoutingList, [], () => null, "打开一个正在播放声音的应用后，可在这里选择它的扬声器");
     return;

@@ -466,6 +466,10 @@
     return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${desktopAudioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
   }
 
+  function desktopDefaultAudioOptionsHTML(selected = "") {
+    return desktopAudioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（当前）" : ""}</option>`).join("");
+  }
+
   function desktopCastAudioSelectorHTML(cast = {}) {
     const devices = desktopAudioDevices();
     const media = String(cast.mode || "").toLowerCase() === "media";
@@ -1256,11 +1260,20 @@
     return `
       <div class="settings-grid">
         ${desktopPowerSettingsHTML()}
+        ${desktopDefaultAudioSettingsHTML()}
         <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.ssdpAvailable ? "已就绪" : "不可用"} · FCast ${compat.fcastAvailable ? `已就绪，端口 ${compat.fcastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
         <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
-        <article class="settings-card"><h3>高级管理</h3><p>启动器、宏、显示器、文件、日志和协议诊断仍在 Host Console 中，避免干扰日常投屏。</p><a href="/host">打开 Host Console</a></article>
+        <article class="settings-card"><h3>高级工具</h3><p>启动器、文件、日志和诊断集中放在一个可展开页面。</p><a href="/host?advanced=1">打开高级工具</a></article>
         <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
       </div>`;
+  }
+
+  function desktopDefaultAudioSettingsHTML() {
+    const devices = desktopAudioDevices();
+    const current = devices.find((device) => device.default) || devices[0];
+    const error = state.data?.audioRoutingError || "";
+    const options = devices.length ? desktopDefaultAudioOptionsHTML(current?.id || "") : '<option value="">没有可用扬声器</option>';
+    return `<article class="settings-card desktop-default-audio-card"><h3>系统默认扬声器</h3><p>${escapeHTML(error || "切换 Windows 全局声音去向，所有跟随系统默认的应用都会一起改变。")}</p><label class="desktop-default-audio"><span>当前输出</span><select data-desktop-default-audio-device data-current-device-id="${escapeHTML(current?.id || "")}" ${devices.length ? "" : "disabled"}>${options}</select></label></article>`;
   }
 
   function desktopScheduledPowerStatus(schedule = state.data?.scheduledShutdown || {}) {
@@ -1937,6 +1950,23 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const defaultAudio = event.target.closest?.("[data-desktop-default-audio-device]");
+    if (defaultAudio) {
+      const previous = defaultAudio.dataset.currentDeviceId || "";
+      defaultAudio.disabled = true;
+      try {
+        await request("/api/host/action", { method: "POST", body: JSON.stringify({ type: "audio_default", text: defaultAudio.value }) });
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        await refresh({ quiet: true });
+        toast("系统默认扬声器已切换");
+      } catch (error) {
+        defaultAudio.value = previous;
+        toast(error.message);
+      } finally {
+        defaultAudio.disabled = false;
+      }
+      return;
+    }
     const queueBatchSelect = event.target.closest?.("[data-desktop-queue-batch-select]");
     if (queueBatchSelect) {
       if (queueBatchSelect.checked) state.queueBatchSelected.add(queueBatchSelect.value);

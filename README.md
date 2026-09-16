@@ -352,6 +352,7 @@ Host Console 和 Desktop 大屏页的“真机自检”会集中检查服务 API
 
 - 作为 Windows 用户唯一入口启动 `caatv-desktop-shell.exe`
 - 从 Tauri exe 内嵌字节释放 Go sidecar 到稳定路径 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\caatv-server.exe`；更新时先写 hash 临时文件再原子替换，兼顾更新安全与防火墙规则稳定性
+- 如果桌面端显示“Windows 安全中心已阻止内置服务（检测代码 225）”，请先在“Windows 安全中心 → 病毒和威胁防护 → 保护历史记录”核对检测名称、时间与文件路径。桌面端会保留具体错误并停止自动重试；只有在确认安装包来源可信后才允许该项目，然后手动点击“重启本机服务”。无需关闭实时保护或添加目录排除项。
 - 只替换仓库 `src-tauri\binaries` 不会自动刷新已经构建好的桌面壳；改动 sidecar 后仍需要重新 `cargo build --release` 并重启桌面壳
 - 用 `CREATE_NO_WINDOW` 和 Windows GUI sidecar 构建参数避免黑色 cmd 弹窗
 - 传入 `--parent-pid`，让 Go sidecar 在桌面壳退出后自行关闭

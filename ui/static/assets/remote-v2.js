@@ -954,6 +954,10 @@
     return `<option value="" ${selected ? "" : "selected"}>跟随系统默认</option>${audioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（默认）" : ""}</option>`).join("")}`;
   }
 
+  function defaultAudioDeviceOptionsHTML(selected = "") {
+    return audioDevices().map((device) => `<option value="${escapeHTML(device.id)}" ${device.id === selected ? "selected" : ""}>${escapeHTML(device.name || "音频输出")}${device.default ? "（当前）" : ""}</option>`).join("");
+  }
+
   function castAudioSelectorHTML(cast = {}) {
     const devices = audioDevices();
     const media = String(cast.mode || "").toLowerCase() === "media";
@@ -1017,7 +1021,7 @@
     const content = applications.length
       ? `<div class="task-list">${applications.map(runningApplicationHTML).join("")}</div>`
       : `<div class="empty-state compact">${escapeHTML(error || "当前没有可管理的窗口应用")}</div>`;
-    return `<section class="more-group"><details class="task-manager"><summary><span><strong>应用管理</strong><small>关闭无响应或暂时不用的电脑应用</small></span><em>${escapeHTML(summary)}</em></summary>${content}<p class="task-warning">优先使用“关闭”；强制结束可能丢失未保存内容。</p></details></section>`;
+    return `<section class="more-group"><details class="task-manager application-manager"><summary><span><strong>应用管理</strong><small>关闭无响应或暂时不用的电脑应用</small></span><em>${escapeHTML(summary)}</em></summary>${content}<p class="task-warning">优先使用“关闭”；强制结束可能丢失未保存内容。</p></details></section>`;
   }
 
   function scheduledPowerStatus(schedule = state.data?.scheduledShutdown || {}) {
@@ -1030,7 +1034,7 @@
 
   function powerManagerHTML() {
     const schedule = state.data?.scheduledShutdown || {};
-    return `<section class="more-group power-manager"><div class="more-group-head"><h2>电脑与电源</h2><span>${escapeHTML(scheduledPowerStatus(schedule))}</span></div><div class="power-screen-actions"><button type="button" class="power-wake" data-system-power="display_on"><strong>打开屏幕</strong><small>关屏后从这里恢复</small></button><button type="button" data-system-power="display_off"><strong>关闭屏幕</strong><small>按住确认</small></button><button type="button" data-system-power="lock"><strong>锁定电脑</strong><small>保留运行状态</small></button><button type="button" data-system-power="sleep"><strong>睡眠</strong><small>按住确认</small></button></div><form class="power-schedule" data-power-schedule><label><span>自定义时间</span><span class="power-minute-field"><input type="number" min="1" max="720" step="1" value="30" inputmode="numeric" data-power-minutes><em>分钟</em></span></label><div><button type="submit" data-power-schedule-action="shutdown">定时关机</button><button type="submit" data-power-schedule-action="restart">定时重启</button></div></form><div class="power-danger-actions"><button type="button" data-system-power="restart">立即重启</button><button type="button" data-system-power="shutdown">立即关机</button>${schedule.active ? '<button type="button" data-system-power="shutdown_cancel">取消定时</button>' : ""}</div><p class="task-warning">关机、重启、睡眠与关屏需要持续按住 1.2 秒，避免误触。</p></section>`;
+    return `<section class="more-group power-manager"><div class="more-group-head"><h2>电脑与电源</h2><span>${escapeHTML(scheduledPowerStatus(schedule))}</span></div><div class="power-screen-actions"><button type="button" class="power-wake" data-system-power="display_on"><strong>打开屏幕</strong><small>关屏后从这里恢复</small></button><button type="button" data-system-power="display_off"><strong>关闭屏幕</strong><small>按住确认</small></button><button type="button" data-system-power="lock"><strong>锁定电脑</strong><small>保留运行状态</small></button><button type="button" data-system-power="sleep"><strong>睡眠</strong><small>按住确认</small></button></div><details class="task-manager power-extra"><summary><span><strong>定时与关机</strong><small>设置倒计时或立即重启、关机</small></span></summary><form class="power-schedule" data-power-schedule><label><span>自定义时间</span><span class="power-minute-field"><input type="number" min="1" max="720" step="1" value="30" inputmode="numeric" data-power-minutes><em>分钟</em></span></label><div><button type="submit" data-power-schedule-action="shutdown">定时关机</button><button type="submit" data-power-schedule-action="restart">定时重启</button></div></form><div class="power-danger-actions"><button type="button" data-system-power="restart">立即重启</button><button type="button" data-system-power="shutdown">立即关机</button>${schedule.active ? '<button type="button" data-system-power="shutdown_cancel">取消定时</button>' : ""}</div><p class="task-warning">关机、重启、睡眠与关屏需要持续按住 1.2 秒，避免误触。</p></details></section>`;
   }
 
   async function controlSystemPower(button) {
@@ -1672,9 +1676,6 @@
   }
 
   function renderMore() {
-    const launchers = state.data?.launchers || [];
-    const profiles = state.data?.tvProfiles || [];
-    const macros = state.data?.macros || [];
     const audioRouting = state.data?.audioRouting || {};
     const devices = audioDevices();
     const audioApplications = audioRouting.applications || [];
@@ -1682,17 +1683,13 @@
     const currentAudioDevice = devices.find((device) => device.default) || devices[0];
     const audioRoutingHint = audioRoutingError
       || (devices.length < 2
-        ? (currentAudioDevice
-          ? `当前只检测到“${currentAudioDevice.name || "系统默认扬声器"}”。连接并启用第二个扬声器后，可在这里分别设置 Chrome、PlayBridge、Steam 等应用。`
-          : "暂未检测到可用扬声器。连接并启用音频输出设备后，可在这里按应用选择声音去向。")
-        : "播放声音后，可在这里让不同应用使用不同扬声器。");
+        ? (currentAudioDevice ? "连接第二个输出设备后，可为单个应用指定不同扬声器。" : "暂未检测到可用音频输出设备。")
+        : "只在需要时展开，为单个应用覆盖系统默认设置。");
     const audioRoutingContent = devices.length > 1 && audioApplications.length
       ? `<div class="audio-route-list">${audioApplications.map(audioApplicationHTML).join("")}</div>`
       : `<div class="empty-state compact audio-route-empty">${escapeHTML(audioRoutingHint)}</div>`;
-    const audioRoutingStatus = audioRoutingError
-      ? "检测失败"
-      : (devices.length > 1 ? (audioRouting.status || "按应用选择声音去向") : `${devices.length} 个输出设备 · 需要至少 2 个`);
-    const audioRoutingSection = `<section class="more-group" data-audio-routing-section><div class="more-group-head"><h2>应用声音</h2><span>${escapeHTML(audioRoutingStatus)}</span></div>${audioRoutingContent}</section>`;
+    const defaultOptions = devices.length ? defaultAudioDeviceOptionsHTML(currentAudioDevice?.id || "") : '<option value="">没有可用扬声器</option>';
+    const audioRoutingSection = `<section class="more-group" data-audio-routing-section><div class="more-group-head"><h2>电脑声音</h2><span>系统范围</span></div><label class="system-audio-output"><span><strong>系统默认扬声器</strong><small>影响所有跟随系统默认的应用</small></span><select data-default-audio-device data-current-device-id="${escapeHTML(currentAudioDevice?.id || "")}" ${devices.length ? "" : "disabled"}>${defaultOptions}</select></label><details class="task-manager audio-device-manager"><summary><span><strong>按应用单独设置</strong><small>${escapeHTML(audioRoutingHint)}</small></span><em>${audioApplications.length} 个活动应用</em></summary>${audioRoutingContent}</details></section>`;
     const watchSetting = watchModeSettingState();
     const showAndroidDownload = typeof window.CAATVNative?.openDevicePicker !== "function";
     const root = $("#moreContent");
@@ -1703,9 +1700,6 @@
       state.data?.runningApplications || [],
       state.data?.applicationError || "",
       state.data?.scheduledShutdown || {},
-      profiles,
-      launchers,
-      macros,
       state.watchEnabled,
       compactWatchViewport.matches,
       state.haptics,
@@ -1713,8 +1707,12 @@
       showAndroidDownload,
     ]);
     if (renderKey === state.moreRenderKey && root.childElementCount) return;
-    const currentManager = $(".task-manager", root);
+    const currentManager = $(".application-manager", root);
     if (currentManager) state.applicationManagerOpen = currentManager.open;
+    const currentAudioManager = $(".audio-device-manager", root);
+    if (currentAudioManager) state.audioDeviceManagerOpen = currentAudioManager.open;
+    const currentPowerExtra = $(".power-extra", root);
+    if (currentPowerExtra) state.powerExtraOpen = currentPowerExtra.open;
     const activeApplicationButton = document.activeElement?.closest?.("[data-application-action]");
     const focusState = activeApplicationButton ? {
       processId: activeApplicationButton.dataset.processId || "",
@@ -1725,20 +1723,21 @@
       ${audioRoutingSection}
       ${powerManagerHTML()}
       ${applicationManagerHTML()}
-      ${profiles.length ? `<section class="more-group"><h2>电视模式</h2><div class="launcher-grid">${profiles.map((item) => `<button data-action-type="tv" data-target-id="${escapeHTML(item.id)}">▶<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
-      ${launchers.length ? `<section class="more-group"><h2>打开应用</h2><div class="launcher-grid">${launchers.slice(0, 12).map((item) => `<button data-action-type="launcher" data-target-id="${escapeHTML(item.id)}">↗<br>${escapeHTML(item.name)}</button>`).join("")}</div></section>` : ""}
-      ${macros.length ? `<section class="more-group"><h2>自动化</h2><div class="settings-list">${macros.slice(0, 8).map((item) => `<button class="setting-row" data-action-type="macro" data-target-id="${escapeHTML(item.id)}"><span><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.description || "执行一组动作")}</small></span><em>运行</em></button>`).join("")}</div></section>` : ""}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
         <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>${watchSetting.description}</small></span><em>${watchSetting.status}</em></button>
         <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.1 测试版</small></span><em>下载</em></a>` : ""}
         <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
-        <a class="setting-row" href="/host"><span><strong>高级管理</strong><small>设备、显示器、文件与诊断</small></span><em>打开</em></a>
+        <a class="setting-row" href="/host?advanced=1"><span><strong>高级工具</strong><small>启动器、文件和诊断等低频功能</small></span><em>打开</em></a>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
       </div></section>`;
-    const nextManager = $(".task-manager", root);
+    const nextManager = $(".application-manager", root);
     if (nextManager) nextManager.open = state.applicationManagerOpen;
+    const nextAudioManager = $(".audio-device-manager", root);
+    if (nextAudioManager) nextAudioManager.open = Boolean(state.audioDeviceManagerOpen);
+    const nextPowerExtra = $(".power-extra", root);
+    if (nextPowerExtra) nextPowerExtra.open = Boolean(state.powerExtraOpen);
     if (focusState) {
       const target = $$('[data-application-action]', root).find((button) => button.dataset.processId === focusState.processId && button.dataset.applicationAction === focusState.action);
       target?.focus({ preventScroll: true });
@@ -2704,6 +2703,24 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const defaultAudio = event.target.closest?.("[data-default-audio-device]");
+    if (defaultAudio) {
+      const previous = defaultAudio.dataset.currentDeviceId || "";
+      defaultAudio.disabled = true;
+      try {
+        const ok = await performAction({ type: "audio_default", text: defaultAudio.value });
+        if (!ok) {
+          defaultAudio.value = previous;
+        } else {
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+          await bootstrap({ quiet: true });
+          showToast("系统默认扬声器已切换");
+        }
+      } finally {
+        defaultAudio.disabled = false;
+      }
+      return;
+    }
     const queueBatchSelect = event.target.closest?.("[data-queue-batch-select]");
     if (queueBatchSelect) {
       if (queueBatchSelect.checked) state.queueBatchSelected.add(queueBatchSelect.value);

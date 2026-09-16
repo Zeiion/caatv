@@ -33,6 +33,7 @@ let toastTimer = 0;
 let snapshot = null;
 let runtimePlatform = "unknown";
 let autostartEnabled = false;
+let serviceFault = "";
 
 document.addEventListener("DOMContentLoaded", () => {
   bindInteractions();
@@ -66,7 +67,8 @@ function bindInteractions() {
 }
 
 async function bootstrap() {
-  await Promise.allSettled([hydrateAutostart(), ensureLocalService()]);
+  await hydrateAutostart().catch(() => {});
+  await ensureLocalService();
   await waitForService();
   startPolling();
 }
@@ -81,8 +83,10 @@ async function ensureLocalService() {
     serviceManaged = true;
   } catch (error) {
     if (!(await isServiceReady())) {
+      serviceFault = readableError(error);
       throw error;
     }
+    serviceFault = "";
     serviceManaged = false;
     servicePID = "外部";
   }
@@ -94,9 +98,15 @@ async function waitForService() {
     if (await isServiceReady()) {
       healthMisses = 0;
       serviceReady = true;
+      serviceFault = "";
       renderServiceState("ready", "本机接收已就绪");
       await fetchSnapshot();
       return;
+    }
+    const exitReason = await getSidecarExitReason();
+    if (exitReason) {
+      serviceFault = exitReason;
+      throw new Error(exitReason);
     }
     await delay(500);
   }
@@ -113,6 +123,11 @@ async function refreshStatus() {
   polling = true;
   try {
     if (!(await isServiceReady())) {
+      if (serviceFault) {
+        serviceReady = false;
+        renderServiceState("error", serviceFault);
+        return;
+      }
       healthMisses += 1;
       if (healthMisses < 2) {
         renderServiceState("starting", "正在确认服务状态");
@@ -125,6 +140,7 @@ async function refreshStatus() {
     }
     healthMisses = 0;
     serviceReady = true;
+    serviceFault = "";
     renderServiceState("ready", "本机接收已就绪");
     await fetchSnapshot();
   } catch (error) {
@@ -171,7 +187,8 @@ async function recoverService() {
     serviceManaged = true;
     await waitForService();
   } catch (error) {
-    renderServiceState("error", readableError(error));
+    serviceFault = readableError(error);
+    renderServiceState("error", serviceFault);
   }
 }
 
@@ -181,6 +198,7 @@ async function restartService() {
   button.setAttribute("aria-busy", "true");
   button.textContent = "正在重启…";
   serviceReady = false;
+  serviceFault = "";
   restartTotal += 1;
   renderServiceState("recovering", "正在重启本机服务");
   try {
@@ -191,8 +209,9 @@ async function restartService() {
     await waitForService();
     flash("本机服务已重启");
   } catch (error) {
-    renderServiceState("error", readableError(error));
-    flash(readableError(error));
+    serviceFault = readableError(error);
+    renderServiceState("error", serviceFault);
+    flash(serviceFault);
   } finally {
     button.disabled = false;
     button.removeAttribute("aria-busy");
@@ -202,7 +221,8 @@ async function restartService() {
 
 function handleBootstrapError(error) {
   serviceReady = false;
-  renderServiceState("error", readableError(error));
+  serviceFault = readableError(error);
+  renderServiceState("error", serviceFault);
   startPolling();
 }
 
@@ -447,6 +467,11 @@ async function isServiceReady() {
   }
 }
 
+async function getSidecarExitReason() {
+  if (!invoke) return "";
+  try { return String((await invoke("sidecar_exit_reason")) || ""); } catch { return ""; }
+}
+
 function buildDiagnostics() {
   const receiver = snapshot?.receiver || {};
   const cast = snapshot?.cast || {};
@@ -459,6 +484,7 @@ function buildDiagnostics() {
     `服务管理=${serviceManaged ? "desktop" : "external-or-unknown"}`,
     `PID=${servicePID}`,
     `重启次数=${restartTotal}`,
+    `启动错误=${serviceFault || "-"}`,
     `设备=${snapshot?.deviceName || "-"}`,
     `本机地址=${snapshot?.primaryURL || localServiceURL}`,
     `已配对设备=${snapshot?.pairedDevices?.length || 0}`,

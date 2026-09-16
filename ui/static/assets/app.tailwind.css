@@ -3071,6 +3071,25 @@
     scroll-margin-top: 88px;
   }
 
+  .host-grid:not(.show-advanced) > [data-host-advanced],
+  .host-grid.show-advanced[data-advanced-group="control"] > [data-host-advanced]:not([data-host-advanced="control"]),
+  .host-grid.show-advanced[data-advanced-group="files"] > [data-host-advanced]:not([data-host-advanced="files"]),
+  .host-grid.show-advanced[data-advanced-group="diagnostics"] > [data-host-advanced]:not([data-host-advanced="diagnostics"]) {
+    display: none;
+  }
+
+  .host-advanced-filters:not([hidden]) {
+    @apply mt-3 flex flex-wrap gap-2;
+  }
+
+  .host-advanced-filters button {
+    @apply min-h-11 cursor-pointer rounded-full border border-caa-line bg-white/[0.035] px-4 text-sm font-semibold text-caa-muted transition hover:border-caa-accent/30 hover:text-caa-text;
+  }
+
+  .host-advanced-filters button[aria-pressed="true"] {
+    @apply border-caa-accent/35 bg-caa-accent/10 text-caa-cool;
+  }
+
   .host-grid > .host-panel.is-collapsed {
     @apply min-h-0;
   }
@@ -4658,6 +4677,46 @@
 
   .host-audio-route-item {
     @apply grid gap-3;
+  }
+
+  .host-default-audio-control {
+    @apply mb-3 grid grid-cols-1 items-center gap-4 rounded-xl border border-caa-accent/30 bg-caa-accent/10 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(240px,44%)];
+  }
+
+  .host-default-audio-control > span {
+    @apply grid gap-1;
+  }
+
+  .host-default-audio-control small {
+    @apply text-xs text-caa-muted;
+  }
+
+  .host-default-audio-control select {
+    @apply min-h-11 w-full rounded-lg border border-caa-line bg-caa-strong px-3 text-caa-text outline-none transition focus:border-caa-accent/60;
+  }
+
+  .host-audio-applications {
+    @apply overflow-hidden rounded-xl border border-caa-line;
+  }
+
+  .host-audio-applications > summary {
+    @apply min-h-12 cursor-pointer px-4 py-3 font-semibold text-caa-muted;
+  }
+
+  .host-audio-applications > .stack-list {
+    @apply border-t border-caa-line p-3;
+  }
+
+  .host-file-batch {
+    @apply mt-3 rounded-xl border border-caa-line;
+  }
+
+  .host-file-batch > summary {
+    @apply min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-caa-muted;
+  }
+
+  .host-file-batch > .display-head-actions {
+    @apply border-t border-caa-line p-3;
   }
 
   .host-audio-route-control {

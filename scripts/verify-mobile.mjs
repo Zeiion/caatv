@@ -65,6 +65,8 @@ includes("internal/app/app.go", [
 	'case "browser_chapter":',
 	'"/api/playback/rules/automatic-action"',
 	'case "sleep", "restart", "shutdown", "display_off":',
+	'case "audio_default":',
+	"SetDefaultAudioDevice",
 ]);
 includes("internal/app/playback_audio_focus.go", [
 	"type browserAudioFocusRuntime struct",
@@ -348,8 +350,12 @@ includes("ui/static/assets/remote-v2.js", [
   'action: mediaSession ? "set_volume" : "video_set_volume"',
 	"const enabled = media && mpvAvailable && devices.length > 1",
   "data-audio-routing-section",
-  "需要至少 2 个",
-  "连接并启用第二个扬声器后",
+  "系统默认扬声器",
+  "影响所有跟随系统默认的应用",
+  "function defaultAudioDeviceOptionsHTML",
+  "data-default-audio-device",
+  'type: "audio_default"',
+  'href="/host?advanced=1"',
   'data-current-device-id=',
   'type: "audio_route"',
   'action: "set_audio_device"',
@@ -361,6 +367,7 @@ includes("ui/static/assets/remote-v2.js", [
   'type: "application"',
   "window.confirm(message)",
   "function powerManagerHTML",
+  "power-extra",
   "function controlSystemPower",
   "function scheduleSystemPower",
   "function confirmPowerAction",
@@ -503,6 +510,8 @@ if (remoteSource.includes('localStorage.getItem(WATCH_ENABLED_KEY) !== "off"')) 
 }
 checks.push("remote-v2.js: missing watch preference defaults to off");
 includes("ui/static/assets/remote-v2.css", [
+	".system-audio-output",
+	".audio-device-manager",
 	".pair-download",
 	".app-download-button",
   "--bg: #0b0b0c",
@@ -566,6 +575,7 @@ includes("ui/static/assets/remote-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
+	'<img class="brand-mark" src="/assets/icon.svg?v=109" alt="">',
 	'id="pairAndroidDownload"',
 	'href="/downloads/caatv-android.apk"',
 	'download="CAATV-Mobile-0.2.1-debug.apk"',
@@ -581,9 +591,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=105',
-	'hold-seek.js?v=105',
-	'remote-v2.js?v=105',
+	'remote-v2.css?v=109',
+	'hold-seek.js?v=109',
+	'remote-v2.js?v=109',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -593,6 +603,10 @@ includes("scripts/stage-mobile-download.ps1", [
 	"Get-FileHash -Algorithm SHA256",
 ]);
 includes("ui/static/assets/desktop-v2.js", [
+	"function desktopDefaultAudioSettingsHTML",
+	"data-desktop-default-audio-device",
+	'type: "audio_default"',
+	' href="/host?advanced=1"',
 	"function desktopCastQualitySelectorHTML",
 	"function desktopCastAudioSelectorHTML",
 	"data-desktop-cast-quality",
@@ -744,6 +758,10 @@ if (/\.(?:SSDPAvailable|FCastAvailable|FCastPort)\b/.test(desktopWebSource)) {
 }
 checks.push("desktop-v2.js: compatibility JSON field casing");
 includes("ui/static/assets/host.js", [
+	"function setupHostAdvancedTools",
+	"function setHostAdvancedToolsVisible",
+	"function setHostAdvancedGroup",
+	'body: { type: "audio_default"',
   "function presentHostForegroundOnDisplay",
   'type: "scene", action: "present_display", targetId',
   'present.textContent = "移屏播放"',
@@ -793,7 +811,7 @@ includes("ui/static/assets/host.js", [
   "function renderHostAudioRouting",
   "function createHostAudioRoutingItem",
   'type: "audio_route"',
-  "devices.length <= 1",
+  "devices.length === 0",
   "function renderHostApplications",
   "function controlHostApplication",
   "hostApplicationRenderKey",
@@ -829,6 +847,8 @@ includes("ui/static/assets/host.js", [
   'body: { action }',
 ]);
 includes("ui/static/assets/desktop-v2.css", [
+	".desktop-default-audio-card",
+	".desktop-default-audio select",
   "--bg: #0b0b0c",
   "--primary: #32d583",
   ".desktop-video-card",
@@ -875,6 +895,7 @@ includes("ui/static/assets/desktop-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
+	'<img src="/assets/icon.svg?v=109" alt="">',
   'class="icon-library"',
   'aria-current="page"',
   'id="desktopMiniPlayer"',
@@ -885,12 +906,17 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=105',
-	'hold-seek.js?v=105',
-	'desktop-v2.js?v=105',
+	'desktop-v2.css?v=109',
+	'hold-seek.js?v=109',
+	'desktop-v2.js?v=109',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
+	'id="hostAdvancedToggle"',
+	'id="hostAdvancedFilters"',
+	'data-host-advanced-group="control"',
+	"data-host-advanced",
+	'id="hostDefaultAudioDevice"',
   'id="hostMediaGroupActions"',
   'id="hostMediaPauseAllButton"',
   'id="hostMediaResumeButton"',
@@ -913,11 +939,15 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=105',
-	'hold-seek.js?v=105',
-	'host.js?v=105',
+	'app.css?v=109',
+	'hold-seek.js?v=109',
+	'host.js?v=109',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
+	'.host-grid:not(.show-advanced) > [data-host-advanced]',
+	'.host-advanced-filters button[aria-pressed="true"]',
+	".host-default-audio-control",
+	".host-audio-applications",
   ".host-media-session-actions .action-button",
   ".display-head-actions.host-media-group-actions .action-button",
   '.action-button[aria-pressed="true"]',
@@ -993,19 +1023,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=105',
-	'cast.js?v=105',
+	'app.css?v=109',
+	'cast.js?v=109',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v105',
-	'remote-v2.css?v=105',
-	'hold-seek.js?v=105',
-	'remote-v2.js?v=105',
-	'app.css?v=105',
-	'host.js?v=105',
-	'desktop-v2.css?v=105',
-	'desktop-v2.js?v=105',
-	'cast.js?v=105',
+	'caatv-shell-v109',
+	'remote-v2.css?v=109',
+	'hold-seek.js?v=109',
+	'remote-v2.js?v=109',
+	'app.css?v=109',
+	'host.js?v=109',
+	'desktop-v2.css?v=109',
+	'desktop-v2.js?v=109',
+	'cast.js?v=109',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

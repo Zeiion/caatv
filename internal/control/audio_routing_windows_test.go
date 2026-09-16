@@ -73,3 +73,49 @@ func TestAudioRoutingLiveEnumeration(t *testing.T) {
 		}
 	}
 }
+
+func TestSetDefaultAudioDeviceLiveAndRestore(t *testing.T) {
+	if os.Getenv("CAATV_AUDIO_DEFAULT_ROUTE_INTEGRATION") != "1" {
+		t.Skip("set CAATV_AUDIO_DEFAULT_ROUTE_INTEGRATION=1 to switch and restore the local default endpoint")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+
+	executor := &WindowsExecutor{}
+	before, err := executor.AudioRouting(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Devices) < 2 {
+		t.Skip("at least two active render endpoints are required")
+	}
+	original := before.Devices[0]
+	if !original.Default {
+		t.Fatalf("first endpoint is not the multimedia default: %#v", original)
+	}
+	if !original.Console || !original.Communications {
+		t.Skip("this Go test only restores hosts where all three roles share the same original endpoint; use exp/test_system_default_audio.ps1 for split defaults")
+	}
+	target := before.Devices[1]
+	defer func() {
+		restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer restoreCancel()
+		if restoreErr := executor.SetDefaultAudioDevice(restoreCtx, original.ID); restoreErr != nil {
+			t.Errorf("restore original default endpoint %q: %v", original.Name, restoreErr)
+		}
+	}()
+
+	if err := executor.SetDefaultAudioDevice(ctx, target.ID); err != nil {
+		t.Fatalf("set default endpoint %q: %v", target.Name, err)
+	}
+	after, err := executor.AudioRouting(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(after.Devices, func(device AudioDeviceInfo) bool {
+		return device.ID == target.ID && device.Console && device.Default && device.Communications
+	}) {
+		t.Fatalf("target endpoint was not selected for all three default roles: %#v", after.Devices)
+	}
+	t.Logf("switched system default from %q to %q and scheduled restore", original.Name, target.Name)
+}

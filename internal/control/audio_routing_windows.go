@@ -48,6 +48,25 @@ namespace CAATV.AudioRouting {
   [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
   class MMDeviceEnumeratorComObject { }
 
+  [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+  class PolicyConfigClient { }
+
+  [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPolicyConfig {
+    [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr format);
+    [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int defaultFormat, IntPtr format);
+    [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId);
+    [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr endpointFormat, IntPtr mixFormat);
+    [PreserveSig] int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int defaultPeriod, IntPtr defaultValue, IntPtr minimumValue);
+    [PreserveSig] int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr period);
+    [PreserveSig] int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr mode);
+    [PreserveSig] int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr mode);
+    [PreserveSig] int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr key, IntPtr value);
+    [PreserveSig] int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr key, IntPtr value);
+    [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string deviceId, ERole role);
+    [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int visible);
+  }
+
   [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   interface IMMDeviceEnumerator {
     [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, int stateMask, [MarshalAs(UnmanagedType.Interface)] out IMMDeviceCollection devices);
@@ -142,6 +161,7 @@ namespace CAATV.AudioRouting {
     public string Id { get; set; }
     public string Name { get; set; }
     public string MpvDevice { get; set; }
+    public bool Console { get; set; }
     public bool Default { get; set; }
     public bool Communications { get; set; }
   }
@@ -317,6 +337,7 @@ namespace CAATV.AudioRouting {
 
     public static AudioRoutingData List() {
       var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+      var consoleId = DefaultId(enumerator, ERole.Console);
       var defaultId = DefaultId(enumerator, ERole.Multimedia);
       var communicationsId = DefaultId(enumerator, ERole.Communications);
       var devices = new List<AudioDeviceData>();
@@ -325,7 +346,7 @@ namespace CAATV.AudioRouting {
         var id = DeviceId(device);
         var name = DeviceName(device);
         devices.Add(new AudioDeviceData {
-          Id = id, Name = name, MpvDevice = MpvDevice(id), Default = id == defaultId,
+          Id = id, Name = name, MpvDevice = MpvDevice(id), Console = id == consoleId, Default = id == defaultId,
           Communications = id == communicationsId
         });
         applications.AddRange(Applications(device, id, name));
@@ -348,6 +369,35 @@ namespace CAATV.AudioRouting {
     static string PackedRenderDeviceId(string endpointId) {
       if (String.IsNullOrWhiteSpace(endpointId)) return null;
       return @"\\?\SWD#MMDEVAPI#" + endpointId.Trim() + "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+    }
+
+    public static void SetDefault(string endpointId) {
+      if (String.IsNullOrWhiteSpace(endpointId)) throw new ArgumentException("audio device ID is required");
+      var trimmed = endpointId.Trim();
+      var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+      if (!Devices(enumerator).Any(device => DeviceId(device) == trimmed)) throw new ArgumentException("active audio output device not found");
+      var original = new[] { DefaultId(enumerator, ERole.Console), DefaultId(enumerator, ERole.Multimedia), DefaultId(enumerator, ERole.Communications) };
+      var policy = (IPolicyConfig)(new PolicyConfigClient());
+      try {
+        for (var roleValue = 0; roleValue <= 2; roleValue++)
+          Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(trimmed, (ERole)roleValue));
+      } catch {
+        for (var roleValue = 0; roleValue <= 2; roleValue++) {
+          if (!String.IsNullOrWhiteSpace(original[roleValue]))
+            policy.SetDefaultEndpoint(original[roleValue], (ERole)roleValue);
+        }
+        throw;
+      } finally { Marshal.FinalReleaseComObject(policy); }
+    }
+
+    public static void SetDefaultForRole(string endpointId, int roleValue) {
+      if (roleValue < 0 || roleValue > 2 || String.IsNullOrWhiteSpace(endpointId)) throw new ArgumentException("valid endpoint and role are required");
+      var trimmed = endpointId.Trim();
+      var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+      if (!Devices(enumerator).Any(device => DeviceId(device) == trimmed)) throw new ArgumentException("active audio output device not found");
+      var policy = (IPolicyConfig)(new PolicyConfigClient());
+      try { Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(trimmed, (ERole)roleValue)); }
+      finally { Marshal.FinalReleaseComObject(policy); }
     }
 
     public static void Route(uint processId, string endpointId) {
@@ -396,6 +446,12 @@ $deviceId = [string]$env:CAATV_AUDIO_DEVICE_ID
 Write-Output "ok"
 `
 
+const setDefaultAudioDevicePowerShell = audioRoutingPowerShellPrelude + `
+$deviceId = [string]$env:CAATV_AUDIO_DEVICE_ID
+[CAATV.AudioRouting.AudioRouter]::SetDefault($deviceId)
+Write-Output "ok"
+`
+
 func (w *WindowsExecutor) AudioRouting(ctx context.Context) (AudioRoutingSnapshot, error) {
 	output, err := runAudioRoutingPowerShell(ctx, listAudioRoutingPowerShell, nil)
 	if err != nil {
@@ -421,6 +477,17 @@ func (w *WindowsExecutor) RouteAudioApplication(ctx context.Context, processID u
 	_, err := runAudioRoutingPowerShell(ctx, routeAudioApplicationPowerShell, map[string]string{
 		"CAATV_AUDIO_PROCESS_ID": strconv.FormatUint(uint64(processID), 10),
 		"CAATV_AUDIO_DEVICE_ID":  strings.TrimSpace(deviceID),
+	})
+	return err
+}
+
+func (w *WindowsExecutor) SetDefaultAudioDevice(ctx context.Context, deviceID string) error {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return errors.New("audio device ID is required")
+	}
+	_, err := runAudioRoutingPowerShell(ctx, setDefaultAudioDevicePowerShell, map[string]string{
+		"CAATV_AUDIO_DEVICE_ID": deviceID,
 	})
 	return err
 }

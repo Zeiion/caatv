@@ -24,7 +24,7 @@ button { cursor: pointer; }
 .desktop-app { min-height: 100vh; display: grid; grid-template-columns: 252px minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; height: 100vh; padding: 30px 20px 24px; background: var(--sidebar); display: flex; flex-direction: column; }
 .brand { display: flex; align-items: center; gap: 12px; margin: 0 10px 52px; color: var(--text); text-decoration: none; font-size: 20px; letter-spacing: -.02em; }
-.brand > span { width: 39px; height: 39px; display: grid; place-items: center; border-radius: 13px; color: var(--primary-ink); background: var(--primary); font-weight: 850; }
+.brand > img { width: 39px; height: 39px; display: block; border-radius: 13px; }
 .sidebar nav { display: grid; gap: 7px; }
 .sidebar nav button { position: relative; min-height: 54px; padding: 0 14px; border: 0; border-radius: 17px; background: transparent; color: var(--muted); display: flex; align-items: center; gap: 13px; text-align: left; font-weight: 680; }
 .sidebar nav button:hover { background: rgba(255,255,255,.035); color: var(--text); }
@@ -409,6 +409,9 @@ button.card { border: 0; text-align: left; color: var(--text); }
 .settings-card p { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .settings-card a, .settings-card button { margin-top: auto; align-self: flex-start; color: var(--primary); background: none; border: 0; text-decoration: none; font-weight: 750; }
 .settings-card-wide { grid-column: 1 / -1; }
+.desktop-default-audio-card { min-height: 170px; border-color: rgba(245,158,11,.34); background: linear-gradient(135deg,rgba(245,158,11,.09),var(--surface)); }
+.desktop-default-audio { margin-top: auto; display: grid; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.desktop-default-audio select { min-height: 46px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); }
 .desktop-power-card { min-height: 0; gap: 15px; }
 .desktop-power-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .desktop-power-head p { margin: 0; }
