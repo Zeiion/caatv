@@ -1,0 +1,33 @@
+/* Shared tool surfaces use the remote's charcoal / green visual language. */
+:root { color-scheme: dark; --tool-bg: #0b0b0c; --tool-surface: #1c1c1e; --tool-raised: #242426; --tool-border: rgba(255,255,255,.09); --tool-text: #f5f5f7; --tool-muted: #b4b4bb; --tool-accent: #32d583; }
+.host-body { background: var(--tool-bg); color: var(--tool-text); font-family: "Segoe UI Variable", system-ui, sans-serif; }
+.host-body .ambient { display: none; }
+.host-shell { max-width: 1120px; padding: max(20px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom)); }
+.host-body .host-panel, .host-body .host-block { background: var(--tool-surface); border: 1px solid var(--tool-border); border-radius: 18px; box-shadow: none; min-width: 0; }
+.host-body .subline, .host-body .inline-note, .host-body .field > span { color: var(--tool-muted); line-height: 1.6; }
+.host-body .action-button, .host-body .primary-button, .host-body .host-panel-toggle { min-height: 44px; border-radius: 10px; white-space: normal; }
+.host-body .action-button { background: var(--tool-raised); border-color: var(--tool-border); color: var(--tool-text); }
+.host-body .primary-button { background: var(--tool-accent); color: #07150f; }
+.host-body input, .host-body select, .host-body textarea { min-width: 0; max-width: 100%; background: #151517; border-color: var(--tool-border); border-radius: 10px; }
+.host-body .action-danger { color: #ff8179; }
+.host-body :is(button,a,input,textarea,select):focus-visible { outline: 2px solid var(--tool-accent); outline-offset: 3px; }
+.tools-back { display: inline-flex; align-items: center; min-height: 48px; margin-bottom: 16px; color: var(--tool-muted); text-decoration: none; font-weight: 600; }
+.host-tool-hidden { display: none !important; }
+.tool-page .host-shell { max-width: 820px; }
+.tool-page .shell-topbar, .tool-page .host-hero, .tool-page .host-section-nav { display: none; }
+.tool-page .host-grid { display: block; margin: 0; }
+.tool-page .host-panel-toggle { display: none; }
+.tool-page .host-panel { padding: 24px; }
+.tool-page .panel-header h3 { font-size: 22px; letter-spacing: -.025em; }
+.host-body .stack-list > * { min-width: 0; overflow-wrap: anywhere; }
+.host-body .panel-header, .host-body .display-head-actions { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .host-shell { padding-inline: 16px; }
+  .tool-page .host-panel { padding: 18px; }
+  .host-body .host-grid, .host-body .wake-form-grid { grid-template-columns: minmax(0,1fr); }
+  .host-body .file-filter-row { flex-wrap: wrap; }
+  .host-body .file-filter-row > * { min-width: 0; max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .host-body *, .host-body *::before, .host-body *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

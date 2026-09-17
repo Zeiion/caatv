@@ -17,7 +17,7 @@
     token: localStorage.getItem(TOKEN_KEY) || "",
     tab: initialParams.get("panel") === "cast" || initialParams.get("cast") || initialParams.get("url")
       ? "cast"
-      : (localStorage.getItem(TAB_KEY) || "home"),
+      : (["home", "remote", "more"].includes(initialParams.get("panel")) ? initialParams.get("panel") : (localStorage.getItem(TAB_KEY) || "home")),
     mode: localStorage.getItem(MODE_KEY) || "context",
     watchMode: localStorage.getItem(WATCH_MODE_KEY) || "mouse",
     watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) === "on",
@@ -47,6 +47,10 @@
     moreRenderKey: "",
     applicationManagerOpen: false,
     applicationActionPending: false,
+    keyboardDraft: "",
+    keyboardDraftRevision: 0,
+    keyboardSending: false,
+    keyboardFeedback: "",
   };
   let powerConfirmResolve = null;
   let powerConfirmTimer = 0;
@@ -234,7 +238,7 @@
         return;
       }
       observeQueueRevision(data.castQueue);
-      const risingCast = Boolean(data.cast?.active) && !state.wasCasting;
+      const risingCast = Boolean(state.data) && Boolean(data.cast?.active) && !state.wasCasting;
       state.wasCasting = Boolean(data.cast?.active);
       state.data = data;
       observeCastRecovery(data.cast);
@@ -318,10 +322,11 @@
 
   function setTab(tab, options = {}) {
     if (!["home", "remote", "cast", "more"].includes(tab)) tab = "home";
+    if (state.tab !== tab) cancelTouchpads();
     state.tab = tab;
     localStorage.setItem(TAB_KEY, tab);
     $$(".tab-panel").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.tab !== tab));
-    $$("[data-tab-target]", $("#bottomNav")).forEach((button) => button.classList.toggle("active", button.dataset.tabTarget === tab));
+    $$("[data-tab-target]", $("#bottomNav")).forEach((button) => { button.classList.toggle("active", button.dataset.tabTarget === tab); button.setAttribute("aria-current", button.dataset.tabTarget === tab ? "page" : "false"); });
     if (options.scroll !== false) scrollTo({ top: 0, behavior: "smooth" });
     if (options.render !== false) {
       renderCurrentTab();
@@ -333,12 +338,8 @@
     updateConnection();
     setTab(state.tab, { scroll: false, render: false });
     renderHome();
-    // Replacing the touchpad node while a pointer gesture is active cancels
-    // browser pointer capture. Status polling therefore leaves this one
-    // interaction surface mounted until the user changes mode or tab.
-    if (!(state.tab === "remote" && state.mode === "touchpad" && $("#touchpad"))) {
-      renderRemote();
-    }
+    // Each mode preserves its interaction surface while status keeps updating.
+    renderRemote();
     renderWatch({ preserveStage: state.watchMode === "mouse" && Boolean($("#watchTouchpad")) });
     renderCast();
     renderMore();
@@ -513,6 +514,7 @@
   function iconSVG(name) {
     const paths = {
       play: '<path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/>',
+      'play-pause': '<path d="M4 5v14l9-7z" fill="currentColor" stroke="none"/><path d="M16 6v12M20 6v12"/>',
       pause: '<path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor" stroke="none"/>',
       previous: '<path d="M7 6v12M17 6l-8 6 8 6z"/>',
       next: '<path d="M17 6v12M7 6l8 6-8 6z"/>',
@@ -535,16 +537,31 @@
   }
 
   function renderRemote() {
+    if (state.mode !== "touchpad") touchpadCleanups.get($("#touchpad"))?.();
     const context = contextKind();
     $("#remoteContextLabel").textContent = context.label;
-    $$("[data-mode]", $("#remoteModeTabs")).forEach((button) => button.classList.toggle("active", button.dataset.mode === state.mode));
+    $$("[data-mode]", $("#remoteModeTabs")).forEach((button) => { button.classList.toggle("active", button.dataset.mode === state.mode); button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode)); });
+    const fullscreenHTML = fullscreenControlsHTML(context);
+    if (state.fullscreenRenderKey !== fullscreenHTML) {
+      $("#remoteFullscreenControls").innerHTML = fullscreenHTML;
+      state.fullscreenRenderKey = fullscreenHTML;
+    }
     const stage = $("#remoteStage");
-    if (state.mode === "dpad") stage.innerHTML = dpadHTML();
+    if (state.mode === "dpad") {
+      if (!$(".dpad-wrap", stage)) stage.innerHTML = dpadHTML();
+    }
     else if (state.mode === "touchpad") {
+      if ($("#touchpad", stage)) return;
       stage.innerHTML = `<div id="touchpad" class="touchpad"><div class="touchpad-hint">单指移动 · 轻点单击 · 双指滚动 · 长按拖动</div></div>`;
       setupTouchpad($("#touchpad"));
-    } else if (state.mode === "keyboard") stage.innerHTML = keyboardHTML();
-    else stage.innerHTML = `${contextHTML(context)}${commonControlsHTML(context.kind)}`;
+    } else if (state.mode === "keyboard") {
+      if (!$("#keyboardText", stage)) stage.innerHTML = keyboardHTML();
+    }
+    else {
+      // Keep an in-progress seek, volume adjustment or settings edit intact.
+      if (stage.contains(document.activeElement) && document.activeElement.matches("input, select, textarea")) return;
+      stage.innerHTML = `${contextBodyHTML(context)}${commonControlsHTML(context.kind)}`;
+    }
   }
 
   function renderPlaybackSelectionSurfaces() {
@@ -579,6 +596,7 @@
 
   function setWatchMode(mode) {
     if (!WATCH_MODES.includes(mode)) mode = "mouse";
+    if (state.watchMode !== mode) cancelTouchpads();
     state.watchMode = mode;
     localStorage.setItem(WATCH_MODE_KEY, mode);
     renderWatch();
@@ -615,15 +633,15 @@
     }
     const playing = state.data?.cast?.active && state.data.cast.status !== "paused";
     const transport = state.data?.cast?.active
-      ? `<button data-cast-control="previous">上一项</button><button class="watch-primary-action" data-cast-control="${playing ? "pause" : "resume"}">${playing ? "暂停" : "播放"}</button><button data-cast-control="queue_next">下一项</button>`
-      : `<button data-action-type="media" data-action="previous">上一项</button><button class="watch-primary-action" data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="next">下一项</button>`;
-    stage.innerHTML = `<div class="watch-other-grid">${transport}<button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button><button class="watch-exit-mode" type="button" data-watch-mode-disable>返回完整界面</button></div>`;
+      ? `${playbackTransportControlHTML("previous", "上一项", 'data-cast-control="previous"')}${playbackTransportControlHTML(playing ? "pause" : "play", playing ? "暂停" : "播放", `data-cast-control="${playing ? "pause" : "resume"}"`, true)}${playbackTransportControlHTML("next", "下一项", 'data-cast-control="queue_next"')}`
+      : `${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}`;
+    stage.innerHTML = `<div class="watch-other-grid">${transport}${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}<button class="watch-exit-mode" type="button" data-watch-mode-disable>返回完整界面</button></div>`;
   }
 
   function setupWatchSwipe(element) {
     let start = null;
     element.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("#watchRefreshButton")) return;
+      if (event.target.closest("button")) return;
       start = { id: event.pointerId, x: event.clientX, y: event.clientY };
       element.setPointerCapture?.(event.pointerId);
     });
@@ -1370,7 +1388,31 @@
     setTab("remote");
   }
 
+  function fullscreenControlsHTML(context) {
+    const kind = context.kind;
+    const playerAttrs = kind === "player" ? 'data-cast-control="fullscreen"'
+      : kind === "browser_player" ? `data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${escapeHTML(context.browserSource?.pageId || "")}" data-refresh="true"`
+      : kind === "video" ? 'data-action-type="video" data-action="video_player_fullscreen"'
+      : 'disabled';
+    const foreground = state.data?.foregroundWindow || {};
+    const foregroundIsBrowser = /chrome|edge|firefox|browser/i.test(foreground.processName || foreground.process || "");
+    const sourceTitle = String(context.browserSource?.title || "").toLowerCase();
+    const foregroundTitle = String(foreground.title || "").toLowerCase();
+    const selectedPageIsForeground = sourceTitle && foregroundTitle && (foregroundTitle.includes(sourceTitle) || sourceTitle.includes(foregroundTitle));
+    const windowAvailable = foregroundIsBrowser && (kind === "video" || kind === "browser" || (kind === "browser_player" && selectedPageIsForeground));
+    const hint = kind === "media_session" ? "系统媒体未提供全屏控制；切换到网页来源或电脑播放器后可用。"
+      : kind === "desktop" ? "打开电脑播放器或浏览器后，即可使用对应的全屏控制。"
+      : kind === "browser_player" ? (windowAvailable ? "播放器全屏控制已选网页；窗口全屏控制电脑前台浏览器。" : "控制已选网页播放器；窗口全屏需先将该网页切到电脑前台。")
+      : kind === "player" ? "控制电脑上的投屏播放器。"
+      : "播放器全屏仅放大视频；窗口全屏控制电脑前台浏览器。";
+    return `<section class="fullscreen-controls" aria-label="全屏控制"><div class="fullscreen-actions">${iconLabelControlHTML("fullscreen", "播放器全屏", playerAttrs)}${iconLabelControlHTML("fullscreen", "窗口全屏", windowAvailable ? 'data-action-type="shortcut" data-action="browser_fullscreen"' : 'disabled')}${kind === "video" && context.video?.bilibili ? iconLabelControlHTML("fullscreen", "网页全屏", 'data-action-type="video" data-action="video_web_fullscreen"') : ""}</div><p>${hint}</p></section>`;
+  }
+
   function contextHTML(context) {
+    return `${fullscreenControlsHTML(context)}${contextBodyHTML(context)}`;
+  }
+
+  function contextBodyHTML(context) {
     const kind = context.kind;
     if (kind === "player") {
       const paused = state.data?.cast?.status === "paused";
@@ -1380,7 +1422,7 @@
       const duration = Number(state.data.cast.durationSeconds) || 0;
       const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}"`)}${seekControlHTML(-1, 10, `data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}`)}${seekControlHTML(1, 10, `data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}`)}${seekControlHTML(1, 30, `data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}"`)}</div>`;
       const transport = `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一集", 'data-cast-control="previous"')}${playbackTransportControlHTML(paused || failed ? "play" : "pause", recoveryBusy ? "正在恢复播放" : failed ? "等待处理" : paused ? "播放" : "暂停", `data-cast-control="${paused ? "resume" : "pause"}" ${failed ? 'disabled aria-busy="true"' : ""}`, true)}${playbackTransportControlHTML("next", "下一集", 'data-cast-control="queue_next"')}</div>`;
-      const secondary = `<div class="icon-action-grid">${iconLabelControlHTML("speed", "1×", 'data-cast-control="set_speed" data-cast-value="1"')}${iconLabelControlHTML("speed", "1.5×", 'data-cast-control="set_speed" data-cast-value="1.5"')}${iconLabelControlHTML("fullscreen", "全屏", 'data-cast-control="fullscreen"')}${iconLabelControlHTML("volume-down", "音量减", 'data-cast-control="volume_down"')}${iconLabelControlHTML("volume-up", "音量加", 'data-cast-control="volume_up"')}</div>`;
+      const secondary = `<div class="icon-action-grid">${iconLabelControlHTML("speed", "1×", 'data-cast-control="set_speed" data-cast-value="1"')}${iconLabelControlHTML("speed", "1.5×", 'data-cast-control="set_speed" data-cast-value="1.5"')}${iconLabelControlHTML("volume-down", "音量减", 'data-cast-control="volume_down"')}${iconLabelControlHTML("volume-up", "音量加", 'data-cast-control="volume_up"')}</div>`;
       return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-control-stack">${transport}${seekControls}${secondary}</div></article>`;
     }
     if (kind === "video") {
@@ -1390,8 +1432,8 @@
         ? `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一集", 'data-action-type="video" data-action="video_prev_episode"')}${play}${playbackTransportControlHTML("next", "下一集", 'data-action-type="video" data-action="video_next_episode"')}</div>`
         : `<div class="playback-transport-row single" aria-label="播放控制">${play}</div>`;
       const secondary = video.bilibili
-        ? `${iconLabelControlHTML("captions", "弹幕", 'data-action-type="video" data-action="video_danmaku_toggle"')}${iconLabelControlHTML("fullscreen", "网页全屏", 'data-action-type="video" data-action="video_web_fullscreen"')}${iconLabelControlHTML("fullscreen", "播放器全屏", 'data-action-type="video" data-action="video_player_fullscreen"')}`
-        : `${iconLabelControlHTML("volume-off", "静音", 'data-action-type="media" data-action="mute"')}${iconLabelControlHTML("fullscreen", "播放器全屏", 'data-action-type="video" data-action="video_player_fullscreen"')}${iconLabelControlHTML("fullscreen", "窗口全屏", 'data-action-type="video" data-action="browser_fullscreen"')}`;
+        ? `${iconLabelControlHTML("captions", "弹幕", 'data-action-type="video" data-action="video_danmaku_toggle"')}`
+        : `${iconLabelControlHTML("volume-off", "静音", 'data-action-type="media" data-action="mute"')}`;
       const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, 'data-action-type="video" data-action="video_seek_back_30"')}${seekControlHTML(-1, 10, 'data-action-type="video" data-action="video_seek_back"')}${seekControlHTML(1, 10, 'data-action-type="video" data-action="video_seek_forward"')}${seekControlHTML(1, 30, 'data-action-type="video" data-action="video_seek_forward_30"')}</div>`;
       return `<article class="context-card current-video-card"><h2>${escapeHTML(video.title)}</h2><p>${escapeHTML(video.site)} · 当前播放</p><div class="context-control-stack">${primary}${seekControls}<div class="icon-action-grid">${secondary}</div></div>${browserPlaybackSettingsHTML()}</article>`;
     }
@@ -1405,7 +1447,7 @@
       const next = playbackTransportControlHTML("next", site.bilibili ? "下一集" : "下一项", `data-action-type="video" data-action="video_next_episode" data-target-id="${target}" data-refresh="true"`);
       const play = playbackTransportControlHTML(source.player?.status === "playing" ? "pause" : "play", source.player?.status === "playing" ? "暂停" : "播放", `data-action-type="video" data-action="space" data-target-id="${target}" data-refresh="true"`, true);
       const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-action-type="video" data-action="video_seek" data-value="${Math.max(0, position - 30)}" data-target-id="${target}" data-refresh="true"`)}${seekControlHTML(-1, 10, `data-action-type="video" data-action="video_seek_back" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", -1, position, duration, source.pageId || "")}`)}${seekControlHTML(1, 10, `data-action-type="video" data-action="video_seek_forward" data-target-id="${target}" data-refresh="true" ${holdSeekAttributes("video", 1, position, duration, source.pageId || "")}`)}${seekControlHTML(1, 30, `data-action-type="video" data-action="video_seek" data-value="${duration ? Math.min(duration, position + 30) : position + 30}" data-target-id="${target}" data-refresh="true"`)}</div>`;
-      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-control-stack"><div class="playback-transport-row" aria-label="播放控制">${previous}${play}${next}</div>${seekControls}<div class="icon-action-grid single">${iconLabelControlHTML("fullscreen", "播放器全屏", `data-action-type="video" data-action="video_helper_fullscreen" data-target-id="${target}" data-refresh="true"`)}</div></div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserChapterPickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
+      return `<article class="context-card current-video-card"><h2>${escapeHTML(source.title || "网页播放器")}</h2><p>${escapeHTML(site.label)} · 已连接网页</p><div class="context-control-stack"><div class="playback-transport-row" aria-label="播放控制">${previous}${play}${next}</div>${seekControls}</div>${browserCommandResultHTML(source)}${browserEpisodePickerHTML(source)}${browserChapterPickerHTML(source)}${browserPlaybackSettingsHTML(source)}</article>`;
     }
     if (kind === "media_session") {
       const session = context.session || selectedMediaSession() || {};
@@ -1424,26 +1466,13 @@
       return `<article class="context-card media-session-card"><h2>${escapeHTML(session.title || "系统媒体")}</h2><p>${escapeHTML(meta)}</p><div class="context-control-stack">${transport}${seekControls}</div>${timeline}${volume}${mediaSessionAudioRouteHTML(session)}</article>`;
     }
     if (kind === "browser") {
-      return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button><button data-action-type="shortcut" data-action="browser_fullscreen">全屏</button></div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data?.foregroundWindow?.title || "浏览器")}</h2><p>浏览器</p><div class="context-actions"><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button class="primary-action" data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button></div></article>`;
     }
-    return `<article class="context-card"><h2>控制电脑</h2><p>桌面</p><div class="context-actions"><button data-action-type="shortcut" data-action="alt_tab">切换窗口</button><button class="primary-action" data-action-type="shortcut" data-action="desktop">显示桌面</button><button data-action-type="key" data-key="escape">返回</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="play_pause">播放</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></article>`;
+    return `<article class="context-card"><h2>控制电脑</h2><p>桌面</p><div class="context-actions"><button data-action-type="shortcut" data-action="alt_tab">切换窗口</button><button class="primary-action" data-action-type="shortcut" data-action="desktop">显示桌面</button><button data-action-type="key" data-key="escape">返回</button></div></article>`;
   }
 
   function commonControlsHTML(kind) {
-    const displays = state.data?.displays || [];
-    const currentDisplayID = kind === "video"
-      ? (state.data?.currentPlayback?.window?.displayId || state.data?.foregroundWindow?.displayId || "")
-      : (state.data?.foregroundWindow?.displayId || "");
-    const moveTargets = displays.filter((display) => display.id !== currentDisplayID);
     const queue = state.data?.castQueue?.items || [];
-    const displayButtons = kind === "browser_player" ? "" : moveTargets.map((display) => {
-      const label = display.alias || display.name || `显示器 ${display.index}`;
-      if (kind === "video") {
-        return `<button class="primary-control" data-action-type="scene" data-action="present_display" data-target-id="${escapeHTML(display.id)}" data-success="已在 E${escapeHTML(display.index)} 全屏播放" data-refresh="true">投到 E${escapeHTML(display.index)}<small>${escapeHTML(label)} · 全屏</small></button>`;
-      }
-      return `<button data-action-type="system" data-action="window_move_display_${escapeHTML(display.id)}" data-success="已移到 ${escapeHTML(label)}">移到 E${escapeHTML(display.index)}<small>${escapeHTML(label)}</small></button>`;
-    }).join("");
-    const screenSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>屏幕</h3><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div></section>`;
     const sessions = state.data?.mediaSessions || [];
     const selectedPlaybackContext = explicitPlaybackContext() || contextKind();
     const activeSession = selectedPlaybackContext.kind === "media_session" ? selectedPlaybackContext.session : null;
@@ -1453,9 +1482,9 @@
     const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}" aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
     const browserSection = kind === "video" || kind === "browser_player" ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button></div></section>` : "";
     const mediaTitle = kind === "player" || kind === "video" || kind === "media_session" ? "其他媒体" : "媒体播放";
-    const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>浏览器与应用</span></div><div class="control-grid media-control-grid"><button data-action-type="media" data-action="previous">上一项</button><button class="primary-control" data-action-type="media" data-action="play_pause">播放 / 暂停</button><button data-action-type="media" data-action="next">下一项</button><button data-action-type="media" data-action="volume_down">音量 −</button><button data-action-type="media" data-action="mute">静音</button><button data-action-type="media" data-action="volume_up">音量 +</button></div></section>`;
+    const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>浏览器与应用</span></div><div class="playback-transport-row" aria-label="通用媒体播放控制">${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}</div><div class="media-volume-icons" aria-label="系统音量">${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}</div></section>`;
     const queueSection = queue.length ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放列表</h3><span>${queue.length} 条待播</span></div><div class="remote-queue">${queue.slice(0, 6).map((item, index) => `<article><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span>${queueActionsHTML(item, index, queue.length)}</article>`).join("")}</div></section>` : "";
-    return `<div class="common-controls">${browserSourceSection}${sessionSection}${screenSection}${browserSection}${mediaSection}${queueSection}</div>`;
+    return `<div class="common-controls">${browserSourceSection}${sessionSection}${browserSection}${mediaSection}${queueSection}</div>`;
   }
 
   function dpadHTML() {
@@ -1463,7 +1492,45 @@
   }
 
   function keyboardHTML() {
-    return `<div class="keyboard-card"><label>输入到电脑<textarea id="keyboardText" placeholder="在这里输入，然后发送到电脑"></textarea></label><button id="sendTextButton" class="primary wide" type="button">发送文字</button><div class="key-grid"><button data-action-type="key" data-key="escape">Esc</button><button data-action-type="key" data-key="tab">Tab</button><button data-action-type="key" data-key="enter">Enter</button><button data-action-type="key" data-key="backspace">⌫</button><button data-action-type="key" data-key="left">←</button><button data-action-type="key" data-key="up">↑</button><button data-action-type="key" data-key="down">↓</button><button data-action-type="key" data-key="right">→</button></div></div>`;
+    return `<div class="keyboard-card"><label>输入到电脑<textarea id="keyboardText" placeholder="在这里输入，然后发送到电脑" aria-describedby="keyboardHelp keyboardFeedback">${escapeHTML(state.keyboardDraft)}</textarea></label><p id="keyboardHelp" class="field-help">保留换行与空格 · Ctrl / ⌘ + Enter 发送</p><button id="sendTextButton" class="primary wide" type="button" ${state.keyboardSending ? 'disabled aria-busy="true"' : ""}>${state.keyboardSending ? "正在发送…" : "发送文字"}</button><p id="keyboardFeedback" class="keyboard-feedback" role="status">${escapeHTML(state.keyboardFeedback)}</p><div class="key-grid"><button data-action-type="key" data-key="escape">Esc</button><button data-action-type="key" data-key="tab">Tab</button><button data-action-type="key" data-key="enter">Enter</button><button data-action-type="key" data-key="backspace" aria-label="退格">⌫</button><button data-action-type="key" data-key="left" aria-label="向左">←</button><button data-action-type="key" data-key="up" aria-label="向上">↑</button><button data-action-type="key" data-key="down" aria-label="向下">↓</button><button data-action-type="key" data-key="right" aria-label="向右">→</button></div></div>`;
+  }
+
+  function updateKeyboardFeedback() {
+    const button = $("#sendTextButton");
+    if (button) {
+      button.disabled = state.keyboardSending;
+      button.setAttribute("aria-busy", String(state.keyboardSending));
+      button.textContent = state.keyboardSending ? "正在发送…" : "发送文字";
+    }
+    if ($("#keyboardFeedback")) $("#keyboardFeedback").textContent = state.keyboardFeedback;
+  }
+
+  async function sendKeyboardText() {
+    if (state.keyboardSending) return;
+    const text = state.keyboardDraft;
+    if (!text.trim()) {
+      state.keyboardFeedback = "请输入要发送的文字";
+      updateKeyboardFeedback();
+      $("#keyboardText")?.focus();
+      return;
+    }
+    const revision = state.keyboardDraftRevision;
+    state.keyboardSending = true;
+    state.keyboardFeedback = "";
+    updateKeyboardFeedback();
+    try {
+      const ok = await performAction({ type: "text", text });
+      if (ok && state.keyboardDraftRevision === revision) {
+        state.keyboardDraft = "";
+        if ($("#keyboardText")) $("#keyboardText").value = "";
+      }
+      state.keyboardFeedback = ok
+        ? (state.keyboardDraftRevision === revision ? "文字已发送到电脑" : "已发送，正在编辑的新文字已保留")
+        : "发送失败，文字已保留，请重试";
+    } finally {
+      state.keyboardSending = false;
+      updateKeyboardFeedback();
+    }
   }
 
   function renderCast() {
@@ -1675,6 +1742,34 @@
     return duration >= 60 && resume >= 30 && duration - resume > 30 && resume / duration < .95 ? Math.floor(resume) : 0;
   }
 
+  function displaySettingsHTML() {
+    const kind = contextKind().kind;
+    const displays = state.data?.displays || [];
+    const currentDisplayID = kind === "video"
+      ? (state.data?.currentPlayback?.window?.displayId || state.data?.foregroundWindow?.displayId || "")
+      : (state.data?.foregroundWindow?.displayId || "");
+    const moveTargets = displays.filter((display) => display.id !== currentDisplayID);
+    const displayButtons = kind === "browser_player" ? "" : moveTargets.map((display) => {
+      const label = display.alias || display.name || `显示器 ${display.index}`;
+      if (kind === "video") {
+        return `<button class="primary-control" data-action-type="scene" data-action="present_display" data-target-id="${escapeHTML(display.id)}" data-success="已在 E${escapeHTML(display.index)} 全屏播放" data-refresh="true">投到 E${escapeHTML(display.index)}<small>${escapeHTML(label)} · 全屏</small></button>`;
+      }
+      return `<button data-action-type="system" data-action="window_move_display_${escapeHTML(display.id)}" data-success="已移到 ${escapeHTML(label)}">移到 E${escapeHTML(display.index)}<small>${escapeHTML(label)}</small></button>`;
+    }).join("");
+    const screenSection = `<section class="more-group display-settings"><div class="remote-group-head"><h2>屏幕与显示</h2><span>${displays.length > 1 ? `${displays.length} 个显示器` : "投影模式"}</span></div>${displayButtons ? `<div class="control-grid move-grid">${displayButtons}</div>` : ""}<div class="control-grid projection-grid"><button data-action-type="system" data-action="display_mode_extend" data-success="已切换为扩展模式" data-refresh="true">扩展</button><button data-action-type="system" data-action="display_mode_clone" data-success="已切换为复制模式" data-refresh="true">复制</button><button data-action-type="system" data-action="display_mode_internal" data-success="已切换为仅电脑屏幕" data-refresh="true">仅电脑</button><button data-action-type="system" data-action="display_mode_external" data-success="已切换为仅外接屏幕" data-refresh="true">仅外接</button></div><a class="setting-row" href="/host?tool=displays"><span><strong>显示器详情</strong><small>预览画面、识别屏幕与亮度设置</small></span><em>打开</em></a></section>`;
+    return screenSection;
+  }
+
+  function moreToolsHTML() {
+    const groups = [["文件与连接", [["files", "文件传输", "查看、下载与管理电脑上的文件"], ["browser", "投屏助手", "连接网页播放器与播放来源"], ["wake", "局域网唤醒", "唤醒已配置的电脑"], ["discovery", "局域网设备", "发现同一网络内的接收器"], ["devices", "配对设备", "查看和管理已连接设备"]]],
+      ["维护与记录", [["diagnostics", "连接诊断与配置", "检查连接、备份与导入配置"], ["events", "最近事件", "查看操作记录与队列变化"], ["logs", "运行日志", "在接收器电脑上查看详细日志"]]]];
+    const shortcuts = [["launchers", "launcher", "启动器"], ["tvProfiles", "tv", "电视模式"], ["macros", "macro", "自定义宏"]].map(([key, type, title]) => {
+      const items = state.data?.[key] || [];
+      return items.length ? `<section class="more-group"><h2>${title}</h2><div class="quick-grid">${items.map((item) => actionTile(item.name || item.label || title, type === "tv" ? "启动并全屏" : "点击运行", "play", type, item.id)).join("")}</div></section>` : `<section class="more-group"><h2>${title}</h2><div class="empty-state compact">尚未配置${title}</div></section>`;
+    }).join("");
+    return shortcuts + groups.map(([title, tools]) => `<section class="more-group"><h2>${title}</h2><div class="settings-list">${tools.map(([id, label, hint]) => `<a class="setting-row" href="/host?tool=${id}"><span><strong>${label}</strong><small>${hint}</small></span><span class="setting-chevron">${iconSVG("chevron-right")}</span></a>`).join("")}</div></section>`).join("");
+  }
+
   function renderMore() {
     const audioRouting = state.data?.audioRouting || {};
     const devices = audioDevices();
@@ -1694,8 +1789,17 @@
     const showAndroidDownload = typeof window.CAATVNative?.openDevicePicker !== "function";
     const root = $("#moreContent");
     if (!root || state.applicationActionPending) return;
+    // Preserve an open selector or unfinished timer input during background refresh.
+    if (root.contains(document.activeElement) && document.activeElement.matches("input, select, textarea")) return;
     const renderKey = JSON.stringify([
       audioRouting,
+      state.data?.displays || [],
+      state.data?.launchers || [],
+      state.data?.tvProfiles || [],
+      state.data?.macros || [],
+      state.data?.foregroundWindow?.displayId || "",
+      state.data?.currentPlayback?.window?.displayId || "",
+      contextKind().kind,
       state.data?.audioRoutingError || "",
       state.data?.runningApplications || [],
       state.data?.applicationError || "",
@@ -1711,6 +1815,7 @@
     if (currentManager) state.applicationManagerOpen = currentManager.open;
     const currentAudioManager = $(".audio-device-manager", root);
     if (currentAudioManager) state.audioDeviceManagerOpen = currentAudioManager.open;
+    const currentPowerMinutes = $("[data-power-minutes]", root)?.value;
     const currentPowerExtra = $(".power-extra", root);
     if (currentPowerExtra) state.powerExtraOpen = currentPowerExtra.open;
     const activeApplicationButton = document.activeElement?.closest?.("[data-application-action]");
@@ -1720,22 +1825,24 @@
     } : null;
     state.moreRenderKey = renderKey;
     root.innerHTML = `
+      ${displaySettingsHTML()}
       ${audioRoutingSection}
       ${powerManagerHTML()}
       ${applicationManagerHTML()}
+      ${moreToolsHTML()}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
         <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>${watchSetting.description}</small></span><em>${watchSetting.status}</em></button>
-        <button id="hapticToggle" class="setting-row"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
+        <button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.1 测试版</small></span><em>下载</em></a>` : ""}
         <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
-        <a class="setting-row" href="/host?advanced=1"><span><strong>高级工具</strong><small>启动器、文件和诊断等低频功能</small></span><em>打开</em></a>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
       </div></section>`;
     const nextManager = $(".application-manager", root);
     if (nextManager) nextManager.open = state.applicationManagerOpen;
     const nextAudioManager = $(".audio-device-manager", root);
     if (nextAudioManager) nextAudioManager.open = Boolean(state.audioDeviceManagerOpen);
+    if (currentPowerMinutes !== undefined && $("[data-power-minutes]", root)) $("[data-power-minutes]", root).value = currentPowerMinutes;
     const nextPowerExtra = $(".power-extra", root);
     if (nextPowerExtra) nextPowerExtra.open = Boolean(state.powerExtraOpen);
     if (focusState) {
@@ -2260,12 +2367,13 @@
   }
 
   function connectWS() {
-    if (!state.token || state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) return;
+    if ((!state.token && !state.data?.paired) || state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) return;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${location.host}/ws?token=${encodeURIComponent(state.token)}`);
+    const ws = new WebSocket(`${protocol}//${location.host}/ws${state.token ? `?token=${encodeURIComponent(state.token)}` : ""}`);
     state.ws = ws;
     ws.addEventListener("open", () => { state.online = true; updateConnection(); });
     ws.addEventListener("close", () => {
+      cancelTouchpads();
       if (state.ws === ws) state.ws = null;
       setTimeout(connectWS, 1800);
     });
@@ -2285,7 +2393,18 @@
     if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(message));
   }
 
+  const touchpadCleanups = new Map();
+  function cancelTouchpads() {
+    for (const [element, cancel] of touchpadCleanups) {
+      cancel();
+      if (!element.isConnected) touchpadCleanups.delete(element);
+    }
+  }
+
   function setupTouchpad(element) {
+    for (const [oldElement, cancel] of touchpadCleanups) {
+      if (!oldElement.isConnected) { cancel(); touchpadCleanups.delete(oldElement); }
+    }
     let pointers = new Map();
     let lastCenter = null;
     let startPoint = null;
@@ -2297,6 +2416,21 @@
     let gestureMaxPointers = 0;
     let gestureStartedAt = 0;
     const sensitivity = 1.55;
+    const cancelGesture = () => {
+      clearTimeout(downTimer);
+      clearTimeout(singleTapTimer);
+      if (dragging) wsSend({ type: "pointer.up", button: "left" });
+      dragging = false;
+      const captured = [...pointers.keys()];
+      pointers.clear();
+      lastCenter = startPoint = null;
+      moved = false;
+      gestureMaxPointers = lastTapAt = 0;
+      for (const id of captured) {
+        if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
+      }
+    };
+    touchpadCleanups.set(element, cancelGesture);
 
     element.addEventListener("pointerdown", (event) => {
       element.setPointerCapture(event.pointerId);
@@ -2307,6 +2441,10 @@
         gestureStartedAt = performance.now();
         gestureMaxPointers = 1;
       } else {
+        if (dragging) {
+          wsSend({ type: "pointer.up", button: "left" });
+          dragging = false;
+        }
         gestureMaxPointers = Math.max(gestureMaxPointers, pointers.size);
         clearTimeout(downTimer);
       }
@@ -2375,9 +2513,13 @@
       if (pointers.size === 0) gestureMaxPointers = 0;
     };
     element.addEventListener("pointerup", end);
-    element.addEventListener("pointercancel", end);
+    element.addEventListener("pointercancel", cancelGesture);
+    element.addEventListener("lostpointercapture", (event) => {
+      if (pointers.has(event.pointerId)) cancelGesture();
+    });
     element.addEventListener("contextmenu", (event) => {
       event.preventDefault();
+      cancelGesture();
       wsSend({ type: "pointer.click", button: "right" });
     });
   }
@@ -2645,6 +2787,13 @@
     if (actionButton) {
       const type = actionButton.dataset.actionType;
       const payload = { type };
+      if (type === "macro") {
+        const macro = (state.data?.macros || []).find((item) => item.id === actionButton.dataset.targetId);
+        if (macro?.confirm) {
+          if (!window.confirm(`运行“${macro.name}”？\n${macro.description || "此组合操作需要确认。"}`)) return;
+          payload.confirm = true;
+        }
+      }
       if (actionButton.dataset.action) payload.action = actionButton.dataset.action;
       if (actionButton.dataset.key) payload.key = actionButton.dataset.key;
       if (actionButton.dataset.targetId) payload.targetId = actionButton.dataset.targetId;
@@ -2657,12 +2806,7 @@
         refresh: actionButton.dataset.refresh === "true" || browserCommand,
       });
     }
-    if (event.target.closest("#sendTextButton")) {
-      const text = $("#keyboardText")?.value.trim();
-      if (!text) return showToast("请输入要发送的文字");
-      performAction({ type: "text", text });
-      $("#keyboardText").value = "";
-    }
+    if (event.target.closest("#sendTextButton")) return sendKeyboardText();
     if (event.target.closest("#hapticToggle")) {
       state.haptics = !state.haptics;
       localStorage.setItem(HAPTIC_KEY, state.haptics ? "on" : "off");
@@ -2672,14 +2816,31 @@
     const shakeLocateButton = event.target.closest("#shakeLocateToggle");
     if (shakeLocateButton) return toggleShakeLocate(shakeLocateButton);
     if (event.target.closest("#forgetButton")) {
+      cancelTouchpads();
       localStorage.removeItem(TOKEN_KEY);
+      document.cookie = "caatv_token=; Max-Age=0; Path=/; SameSite=Lax";
+      state.data = null;
       state.token = "";
       state.ws?.close();
       bootstrap();
     }
   });
 
+  document.addEventListener("keydown", (event) => {
+    if (event.target.id === "keyboardText" && event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing && !event.repeat) {
+      event.preventDefault();
+      sendKeyboardText();
+    }
+  });
+
   document.addEventListener("input", (event) => {
+    if (event.target.id === "keyboardText") {
+      state.keyboardDraft = event.target.value;
+      state.keyboardDraftRevision++;
+      state.keyboardFeedback = "";
+      updateKeyboardFeedback();
+      return;
+    }
     if (event.target.matches?.("#playbackTimerCustomMinutes")) {
       state.playbackTimerCustomMinutes = event.target.value;
       return;
@@ -2940,8 +3101,11 @@
     openNativePicker.call(window.CAATVNative);
   });
 
+  window.addEventListener("blur", cancelTouchpads);
+  window.addEventListener("pagehide", cancelTouchpads);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
+      cancelTouchpads();
       stopNativeMotionSensor();
       return;
     }

@@ -6,19 +6,19 @@
   <meta name="theme-color" content="#0b0b0c">
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/assets/icon.svg?v=109" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=109">
+  <link rel="icon" href="/assets/icon.svg?v=113" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=113">
 </head>
 <body>
   <div id="app" class="app">
     <section id="loadingScreen" class="loading-screen" aria-live="polite">
-      <img class="brand-mark" src="/assets/icon.svg?v=109" alt="">
+      <img class="brand-mark" src="/assets/icon.svg?v=113" alt="">
       <p>正在寻找 CAATV 接收器…</p>
     </section>
 
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
-        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=109" alt=""><span>CAATV</span></div>
+        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=113" alt=""><span>CAATV</span></div>
         <h1>连接电脑</h1>
         <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
@@ -81,12 +81,13 @@
             <h1>遥控</h1>
             <span id="remoteContextLabel" class="soft-badge">智能场景</span>
           </div>
-          <div id="remoteModeTabs" class="mode-tabs" role="tablist">
+          <div id="remoteModeTabs" class="mode-tabs" role="group" aria-label="遥控方式">
             <button class="active" data-mode="context" type="button">智能</button>
             <button data-mode="dpad" type="button">方向键</button>
             <button data-mode="touchpad" type="button">触控板</button>
             <button data-mode="keyboard" type="button">键盘</button>
           </div>
+          <div id="remoteFullscreenControls"></div>
           <div id="remoteStage" class="remote-stage"></div>
         </section>
 
@@ -138,7 +139,7 @@
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=109" defer></script>
-	<script src="/assets/remote-v2.js?v=109" defer></script>
+	<script src="/assets/hold-seek.js?v=113" defer></script>
+	<script src="/assets/remote-v2.js?v=113" defer></script>
 </body>
 </html>

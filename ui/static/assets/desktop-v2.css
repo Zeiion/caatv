@@ -522,3 +522,6 @@ button.card { border: 0; text-align: left; color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.desktop-tool-links { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 16px; }
+.desktop-tool-links a { display: flex; align-items: center; min-height: 48px; padding: 12px; border: 1px solid var(--border,rgba(255,255,255,.09)); border-radius: 10px; text-decoration: none; }

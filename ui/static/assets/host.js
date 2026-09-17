@@ -24,7 +24,7 @@ const HOST_AUDIO_FILE_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "flac", 
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheHostUI();
-  setupHostAdvancedTools();
+  setupHostTools();
   setupHostPanelDisclosures();
   setupHostPowerConfirmation();
   bindHostEvents();
@@ -42,8 +42,6 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function cacheHostUI() {
-  hostUI.advancedToggle = document.getElementById("hostAdvancedToggle");
-  hostUI.advancedFilters = document.getElementById("hostAdvancedFilters");
   hostUI.grid = document.querySelector(".host-grid");
   hostUI.refreshPairCodeButton = document.getElementById("refreshPairCodeButton");
   hostUI.pairCodeValue = document.getElementById("pairCodeValue");
@@ -149,31 +147,25 @@ function cacheHostUI() {
   hostUI.logList = document.getElementById("hostLogList");
 }
 
-function setupHostAdvancedTools() {
-  if (!hostUI.grid || !hostUI.advancedToggle) return;
-  const requested = new URLSearchParams(window.location.search).get("advanced") === "1";
-  setHostAdvancedToolsVisible(requested);
-  hostUI.advancedFilters?.querySelectorAll("[data-host-advanced-group]").forEach((button) => {
-    button.addEventListener("click", () => setHostAdvancedGroup(button.dataset.hostAdvancedGroup));
-  });
-  hostUI.advancedToggle.addEventListener("click", () => {
-    setHostAdvancedToolsVisible(!hostUI.grid.classList.contains("show-advanced"));
-  });
-}
-
-function setHostAdvancedToolsVisible(visible) {
-  hostUI.grid.classList.toggle("show-advanced", visible);
-  if (hostUI.advancedFilters) hostUI.advancedFilters.hidden = !visible;
-  hostUI.advancedToggle.setAttribute("aria-pressed", String(visible));
-  hostUI.advancedToggle.textContent = visible ? "隐藏高级工具" : "显示高级工具";
-}
-
-function setHostAdvancedGroup(group) {
-  if (!["control", "files", "diagnostics"].includes(group)) return;
-  hostUI.grid.dataset.advancedGroup = group;
-  hostUI.advancedFilters?.querySelectorAll("[data-host-advanced-group]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.hostAdvancedGroup === group));
-  });
+function setupHostTools() {
+  const tool = new URLSearchParams(window.location.search).get("tool");
+  const panels = [...document.querySelectorAll(".host-grid > .host-panel")];
+  const selected = panels.find((panel) => panel.dataset.tool === tool);
+  if (new URLSearchParams(window.location.search).get("from") === "desktop") {
+    const back = document.querySelector(".tools-back");
+    back.href = "/desktop";
+    back.textContent = "‹ 返回桌面";
+  }
+  if (!selected) return;
+  document.body.classList.add("tool-page");
+  const feedback = document.getElementById("hostMetaValue");
+  feedback.setAttribute("role", "status");
+  feedback.classList.add("tool-feedback");
+  document.querySelector(".host-grid").before(feedback);
+  panels.forEach((panel) => panel.classList.toggle("host-tool-hidden", panel !== selected));
+  selected.setAttribute("data-host-panel-open", "");
+  selected.querySelector("h3")?.setAttribute("aria-level", "1");
+  document.title = `${selected.querySelector("h3")?.textContent || "工具"} · CAATV`;
 }
 
 function setupHostPanelDisclosures() {
@@ -193,7 +185,7 @@ function setupHostPanelDisclosures() {
     toggle.type = "button";
     toggle.setAttribute("aria-label", "展开或收起此分区");
     header.append(toggle);
-    const initialOpen = Object.hasOwn(savedState, panel.id)
+    const initialOpen = document.body.classList.contains("tool-page") ? true : Object.hasOwn(savedState, panel.id)
       ? Boolean(savedState[panel.id])
       : panel.hasAttribute("data-host-panel-open");
     setHostPanelExpanded(panel, toggle, initialOpen);
@@ -429,10 +421,14 @@ async function refreshHostInfo(options = {}) {
   try {
     const data = await hostRequest("/api/host");
     if (sequence !== hostRefreshSequence) return;
+    document.getElementById("toolLoadError").hidden = true;
     renderHostInfo(data);
   } catch (error) {
     if (sequence !== hostRefreshSequence) return;
     hostUI.hostMetaValue.textContent = error.message;
+    const feedback = document.getElementById("toolLoadError");
+    feedback.textContent = `加载失败：${error.message}。请检查电脑连接后刷新。`;
+    feedback.hidden = false;
   }
 }
 
@@ -444,7 +440,11 @@ function renderHostInfo(data) {
   hostUI.pairUrlValue.textContent = data.pairURL;
   hostUI.qrImage.src = `${data.qrCodeURL}?pair=${encodeURIComponent(data.pairCode)}&ts=${Date.now()}`;
   hostUI.activeControllerValue.textContent = data.activeController || "暂无在线设备";
-  hostUI.hostMetaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform} · ${data.trustedLAN ? "可信局域网" : "验证码模式"}`;
+  if (!document.body.classList.contains("tool-page")) {
+    hostUI.hostMetaValue.textContent = `${data.deviceName} · ${data.executor} · ${data.platform} · ${data.trustedLAN ? "可信局域网" : "验证码模式"}`;
+  } else if (!hostUI.hostMetaValue.textContent) {
+    hostUI.hostMetaValue.textContent = `已连接 · ${data.deviceName}`;
+  }
   hostUI.trustedLanToggle.checked = Boolean(data.trustedLAN);
   hostUI.trustedLanNote.textContent = data.trustedLAN ? "开启后局域网设备免配对码连接" : "关闭后新设备需要输入配对码";
   hostUI.refreshPairCodeButton.disabled = Boolean(data.trustedLAN);
@@ -3414,6 +3414,20 @@ function renderHostFiles(files) {
     download.target = "_blank";
     download.rel = "noreferrer";
     download.textContent = "下载";
+    download.addEventListener("click", async (event) => {
+      event.preventDefault();
+      if (download.getAttribute("aria-busy") === "true") return;
+      download.setAttribute("aria-busy", "true");
+      try {
+        const response = await fetch(download.href, { headers: hostAuthHeaders() });
+        if (!response.ok) throw new Error(await hostResponseErrorMessage(response, "下载失败，请检查连接"));
+        saveHostBlobDownload(await response.blob(), file.name || "下载文件");
+      } catch (error) {
+        hostUI.hostMetaValue.textContent = error.message;
+      } finally {
+        download.removeAttribute("aria-busy");
+      }
+    });
     actions.appendChild(download);
     const copyLink = document.createElement("button");
     copyLink.type = "button";
@@ -4249,6 +4263,7 @@ async function downloadSelectedHostFiles() {
     const response = await fetch("/api/files/download-batch", {
       method: "POST",
       headers: {
+        ...hostAuthHeaders(),
         Accept: "application/zip",
         "Content-Type": "application/json",
       },
@@ -4363,7 +4378,7 @@ async function clearHostFiles() {
   }
 }
 
-function refreshHostPreview() {
+async function refreshHostPreview() {
   if (!hostUI.previewImage || !hostUI.previewStatus) {
     return;
   }
@@ -4382,7 +4397,15 @@ function refreshHostPreview() {
   hostUI.previewImage.onerror = () => {
     hostUI.previewStatus.textContent = "预览失败";
   };
-  hostUI.previewImage.src = `${url.pathname}${url.search}`;
+  try {
+    const response = await fetch(`${url.pathname}${url.search}`, { headers: hostAuthHeaders() });
+    if (!response.ok) throw new Error("预览失败，请检查连接与配对状态");
+    const oldURL = hostUI.previewImage.src;
+    hostUI.previewImage.src = URL.createObjectURL(await response.blob());
+    if (oldURL.startsWith("blob:")) URL.revokeObjectURL(oldURL);
+  } catch (error) {
+    hostUI.previewStatus.textContent = error.message;
+  }
 }
 
 function renderHostWake(targets, adapters, deviceName) {
@@ -4622,8 +4645,14 @@ function formatFileSize(size) {
   return `${value} B`;
 }
 
+function hostAuthHeaders() {
+  const token = localStorage.getItem("caatv.token");
+  return token ? { "X-CAATV-Token": token } : {};
+}
+
 async function hostRequest(path, { method = "GET", body } = {}) {
-  const headers = { Accept: "application/json", "X-CAATV-Client": "host" };
+  const headers = { Accept: "application/json", "X-CAATV-Client": "host", ...hostAuthHeaders() };
+  if (path === "/api/host/action" && document.body.classList.contains("tool-page") && new URLSearchParams(location.search).get("from") !== "desktop") path = "/api/action";
   let payload;
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -4639,7 +4668,7 @@ async function hostRequest(path, { method = "GET", body } = {}) {
   const contentType = response.headers.get("content-type") || "";
   const data = contentType.includes("application/json") ? await response.json() : {};
   if (!response.ok) {
-    throw new Error(data.error || "请求失败");
+    throw new Error(data.error || (response.status === 403 ? "此操作仅能在接收器电脑上执行" : response.status === 401 ? "连接已过期，请返回更多并重新配对" : "请求失败"));
   }
   return data;
 }

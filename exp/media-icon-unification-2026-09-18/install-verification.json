@@ -1,0 +1,9 @@
+{
+  "Http": 200,
+  "Static113": true,
+  "Icons": true,
+  "WatchGuard": true,
+  "SidecarEqual": true,
+  "InstallerBytes": 9258314,
+  "InstallerSHA256": "87429F4BDF29E42EA2601A52CEFD235C9E6DD2BBAF81067E97A5A3ECFFE7F07F"
+}

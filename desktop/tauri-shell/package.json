@@ -1,7 +1,7 @@
 {
   "name": "caatv-tauri-shell",
   "private": true,
-	"version": "0.1.32",
+	"version": "0.1.35",
   "type": "module",
   "scripts": {
     "prepare:sidecar": "node ./scripts/prepare-sidecar.mjs",

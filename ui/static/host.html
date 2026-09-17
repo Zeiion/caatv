@@ -5,18 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080b0a">
   <title>CAATV Host Console</title>
-  <link rel="icon" href="/assets/icon.svg?v=109" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=109">
+  <link rel="icon" href="/assets/icon.svg?v=113" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/app.css?v=113">
+  <link rel="stylesheet" href="/assets/tools.css?v=113">
 </head>
 <body class="host-body">
   <div class="ambient ambient-a"></div>
   <div class="ambient ambient-b"></div>
   <main class="app-shell host-shell">
+    <a class="tools-back" href="/remote?panel=more">‹ 返回更多</a>
+    <p id="toolLoadError" role="alert" hidden></p>
     <header class="shell-topbar">
       <div>
-        <p class="eyebrow">CAATV / Host Console</p>
-        <h1>桌面端配对与状态面板</h1>
-        <p class="subline">把这个页面放在大屏上，手机扫码后进入遥控页。</p>
+        <p class="eyebrow">CAATV</p>
+        <h1>电脑控制中心</h1>
+        <p class="subline">连接设备，管理电脑与播放体验。</p>
       </div>
       <div class="topbar-side">
         <nav class="route-nav" aria-label="Web 端路由">
@@ -60,17 +63,11 @@
       <button type="button" data-host-panel-jump="hostDevicesPanel">连接设备</button>
       <button type="button" data-host-panel-jump="hostPowerPanel">电脑与电源</button>
       <button type="button" data-host-panel-jump="hostDisplayPanel">显示与唤醒</button>
-      <button id="hostAdvancedToggle" type="button" aria-pressed="false">显示高级工具</button>
+      <button type="button" data-host-panel-jump="hostFilesPanel">文件传输</button><button type="button" data-host-panel-jump="hostDiagnosticsPanel">连接诊断</button>
     </nav>
 
-    <nav id="hostAdvancedFilters" class="host-advanced-filters" aria-label="高级工具分类" hidden>
-      <button type="button" data-host-advanced-group="control" aria-pressed="true">扩展控制</button>
-      <button type="button" data-host-advanced-group="files" aria-pressed="false">文件与网络</button>
-      <button type="button" data-host-advanced-group="diagnostics" aria-pressed="false">诊断记录</button>
-    </nav>
-
-    <section class="host-grid" data-advanced-group="control">
-      <section id="hostDiagnosticsPanel" class="host-panel host-diagnostics-panel" data-host-advanced="diagnostics">
+<section class="host-grid">
+      <section id="hostDiagnosticsPanel" data-tool="diagnostics" class="host-panel host-diagnostics-panel">
         <div class="panel-header">
           <div>
             <h3>真机自检</h3>
@@ -101,7 +98,7 @@
         <div id="hostDiagnosticsList" class="diagnostics-list"></div>
       </section>
 
-      <section id="hostDevicesPanel" class="host-panel" data-host-panel-open>
+      <section id="hostDevicesPanel" data-tool="devices" class="host-panel" data-host-panel-open>
         <div class="panel-header">
           <h3>已配对设备</h3>
           <p class="subline">多个已配对设备可同时在线控制，不会互相抢占。</p>
@@ -109,7 +106,7 @@
         <div id="pairedDeviceList" class="stack-list"></div>
       </section>
 
-      <section id="hostPowerPanel" class="host-panel host-power-panel" data-host-panel-open>
+      <section id="hostPowerPanel" data-tool="power" class="host-panel host-power-panel" data-host-panel-open>
         <div class="panel-header">
           <div><h3>电脑与电源</h3><p id="hostPowerStatus" class="subline">未设置定时任务</p></div>
         </div>
@@ -130,23 +127,23 @@
         <p class="host-power-note">关屏后仍可从手机或这里选择“打开屏幕”；关机、重启、睡眠与关屏均需按住确认。</p>
       </section>
 
-      <section class="host-panel" data-host-advanced="control">
+      <section id="hostLaunchersPanel" class="host-panel" data-tool="launchers">
         <div class="panel-header">
           <h3>启动器</h3>
-          <p class="subline">默认带几个 URL 示例，可直接改 `.caatv/state.json`。</p>
+          <p class="subline">打开常用的网站与应用。</p>
         </div>
         <div id="launcherList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="control">
+      <section id="hostTVPanel" class="host-panel" data-tool="tv">
         <div class="panel-header">
-          <h3>TV Mode</h3>
-          <p class="subline">简化为“启动器 + F11”。</p>
+          <h3>电视模式</h3>
+          <p class="subline">打开常用内容并进入全屏。</p>
         </div>
         <div id="tvProfileList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="control">
+      <section id="hostMacrosPanel" class="host-panel" data-tool="macros">
         <div class="panel-header">
           <h3>自定义宏</h3>
           <p class="subline">手机端保存的组合按钮会同步到这里。</p>
@@ -154,7 +151,7 @@
         <div id="macroList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="files">
+      <section id="hostFilesPanel" class="host-panel" data-tool="files">
         <div class="panel-header">
           <div>
             <h3>文件传输</h3>
@@ -211,7 +208,7 @@
         <div id="hostFileList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="files">
+      <section id="hostBrowserPanel" class="host-panel" data-tool="browser">
         <div class="panel-header">
           <h3>投屏助手</h3>
           <p id="hostCastHelperStatus" class="subline">浏览器来源未上报</p>
@@ -256,7 +253,7 @@
         </details>
       </section>
 
-      <section id="hostApplicationPanel" class="host-panel" data-host-advanced="control">
+      <section id="hostApplicationPanel" data-tool="applications" class="host-panel">
         <div class="panel-header">
           <div>
             <h3>应用管理</h3>
@@ -267,7 +264,7 @@
         <p class="inline-note">优先正常关闭；强制结束可能丢失未保存内容。系统关键进程与 CAATV 自身不可结束。</p>
       </section>
 
-      <section id="hostDisplayPanel" class="host-panel" data-host-panel-open>
+      <section id="hostDisplayPanel" data-tool="displays" class="host-panel" data-host-panel-open>
         <div class="panel-header">
           <div>
             <h3>显示器</h3>
@@ -294,7 +291,7 @@
         </div>
       </section>
 
-      <section class="host-panel" data-host-advanced="control">
+      <section id="hostWakePanel" class="host-panel" data-tool="wake">
         <div class="panel-header">
           <h3>局域网唤醒</h3>
           <p class="subline">保存 MAC 地址并发送 Wake-on-LAN Magic Packet。</p>
@@ -322,7 +319,7 @@
         <div id="hostWakeAdapterList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="files">
+      <section id="hostDiscoveryPanel" class="host-panel" data-tool="discovery">
         <div class="panel-header">
           <h3>局域网发现</h3>
           <p class="subline">Bonjour 广播与已发现的 CAATV 主机。</p>
@@ -330,7 +327,7 @@
         <div id="hostDiscoveryList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel" data-host-advanced="diagnostics">
+      <section id="hostEventsPanel" class="host-panel" data-tool="events">
         <div class="panel-header">
           <h3>最近事件</h3>
           <p class="subline">便于确认配对、连接和动作是否送达。</p>
@@ -362,7 +359,7 @@
         <div id="eventList" class="stack-list"></div>
       </section>
 
-      <section class="host-panel host-log-panel" data-host-advanced="diagnostics">
+      <section id="hostLogsPanel" data-tool="logs" class="host-panel host-log-panel">
         <div class="panel-header">
           <div>
             <h3>运行日志</h3>
@@ -381,7 +378,7 @@
 	  </div>
 	</dialog>
   </main>
-	<script defer src="/assets/hold-seek.js?v=109"></script>
-	<script defer src="/assets/host.js?v=109"></script>
+	<script defer src="/assets/hold-seek.js?v=113"></script>
+	<script defer src="/assets/host.js?v=113"></script>
 </body>
 </html>

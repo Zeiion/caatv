@@ -3297,3 +3297,40 @@ npm run tauri:build
 - Desktop 0.1.32 NSIS 9,253,890 bytes，SHA-256 `C492275D5BC9F83D69D38D1F10CFEC74766B6AFCE2C30155E4510EF6B1388E1E`；静默覆盖安装退出码 0，耗时 3.45 s。安装态 4545 / 46899 监听，`/remote`、`/desktop`、`/host` 返回 200 并引用 static v109。
 - 安装 sidecar SHA-256 `90FB1C90A34127BA0341017776D3A9378C73F37DEE49B3AF87FF7946DA3EB83F` 与构建产物一致；正式 4545 静态资源包含三端全局扬声器与高级分类实现。安装态结束时 JBL Go 3 的三个默认角色均已恢复且音频错误为空。
 - 可复现命令、HTTP / PowerShell 恢复脚本、时间和故障定位见 `exp/system-default-audio-and-advanced-simplification-2026-09-16.md`。
+
+## 2026-09-17 UI 入口重组、全屏稳定性与功能 Review（static v110）
+
+- 高级能力按用途移入“更多”；屏幕扩展等投影设置移入更多；统一工具详情风格与返回入口。
+- 固定全屏入口与来源路由，修复初次加载抢走导航、轮询清空键盘草稿/触控板重建、定时输入被刷新、工具页漏带配对凭据与反馈不可见。
+- `npm run build:css` 成功（Tailwind 1.1s）；`node scripts/verify-mobile.mjs` 50 组通过（约 2.3s）；`node scripts/verify-desktop-shell.mjs` 17/17 通过（约 0.5s）。
+- `node scripts/test-ui-review.mjs`：16 组浏览器回归通过，25.47s；375×812、812×375、768×1024、1440×900、减少动画及 200% 根字号检查通过，无 JS pageerror。
+- 实际预览 `http://127.0.0.1:4562`：5 个页面/资源 HTTP 200；独立数据目录新配对→更多→文件工具验收通过（约 3.9s）。
+- `go build -o .tmp/caatv-ui-review.exe ./cmd/caatv-server` 本机进程无输出挂起，约两分钟后停止；未产出新安装包，未更新正式 4545。最新 UI 通过既有 `.tmp/caatv-final.exe --assets-dir ui` 运行。
+- 初次测试入口数量预期写错，已按最终设计修正并重跑通过。未把合成状态验证当成真实电源/显示器/DLNA/移动真机端到端结果。
+- 详细范围、复现命令与生成关系见 `exp/ui-review-2026-09-17/README.md`；截图与 JSON 同目录。
+
+## 2026-09-17 Cast 鼠标状态修复与安装更新（0.1.33 / static v111）
+
+- 修复触控板取消、捕获丢失、页面切换、后台和断线遗留手势；服务端断线释放本连接尚未抬起的鼠标键，Cookie 配对恢复可建立鼠标 WebSocket。
+- `node scripts/test-touchpad-lifecycle.mjs` 5/5；界面浏览器 16 组；移动契约 50 组；桌面契约 17/17 全通过。
+- `go build -x -ldflags='-linkmode=internal' -o .tmp/cast-pointer-regression.test.exe ./exp/cast-pointer-regression` 与程序运行通过：真实 App/HTTP/WS + Noop 输入，活跃 Cast 停止后移动/心跳正常，拖动断线释放成功，76ms。
+- Go 单元测试包两次编译挂起未计通过；独立集成和正式 Go sidecar 编译运行成功。CGO_ENABLED=0、GOTOOLCHAIN=local，不改变系统安全设置。
+- NSIS 0.1.33 构建成功，Rust release 35.49s；静默覆盖安装退出 0，3.67s；正式安装已重启，4545 返回 v111 和修复代码。
+- 安装态 Cookie WebSocket、零位移鼠标命令、pong 成功；安装 sidecar 与构建 SHA-256 相同。安装包 9,257,844 bytes，SHA-256 `0257806B2204EF1BBCE6D7FD388438FD98C8F61C0AFF80970AE42B3F3DCA0643`。
+- 旧预览 4562 已停止。完整命令、覆盖边界和哈希见 `exp/cast-pointer-regression/README.md`，脚本源码同目录；未对用户鼠标执行实体点击/拖动。
+
+## 2026-09-18 交互细节复查与安装更新（0.1.34 / static v112）
+
+- 文字发送保留原文、失败保留草稿、请求中防重发、成功不覆盖新输入；跨遥控模式保留会话草稿，增加 Ctrl/⌘+Enter 与状态反馈。
+- 后台刷新更新全屏但保持触控板和方向键节点；编辑进度/音量/设置时保留控件；避免默认遥控模式轮询取消手表手势。断开同步清除 Cookie/token，阻止意外重新连接。
+- 浏览器交互回归 20/20，27.47s；触控板生命周期 5/5；移动/前端契约 50 组；桌面契约 17/17；git diff --check 通过。
+- 首次 npm sidecar 构建挂起，停止后显式 CGO_ENABLED=0、GOTOOLCHAIN=local、go build -x internal linker 构建 6.46s 通过，再打包成功。Rust release 35.88s。
+- 静默覆盖安装 0.1.34，ExitCode 0，3.63s；已重启，正式 4545 HTTP 200 / v112 / 新交互代码均验证。安装 sidecar 哈希与构建文件一致。
+- 安装态键盘页面截图已检查，示例草稿未实际发送。完整命令、截图生成关系、结果 JSON 和哈希见 `exp/interaction-review-2026-09-18/README.md`。
+## 2026-09-18 播放按钮图标统一（0.1.35 / static v113）
+
+- 修复通用媒体与手表模式仍显示文字播放按钮的问题，播放/暂停、上一项/下一项、音量统一 SVG，保留读屏名称；已知状态显示对应图标，未知状态显示组合图标。
+- 浏览器回归发现并修复手表导航按钮被滑动 pointer capture 截获的问题。
+- 浏览器 21/21，29.697s；触控板 5/5；移动契约 50 组；桌面契约 17/17；diff 检查通过。
+- Go 构建停滞后，以 GOMAXPROCS=4 等参数重建成功 1.56s；Rust release 19.80s。0.1.35 静默覆盖安装成功，退出 0，3.61s。
+- 正式服务 HTTP 200 / v113 / 修复代码通过，安装 sidecar 与构建哈希一致。复现命令、截图生成关系、结果和安装校验见 exp/media-icon-unification-2026-09-18/README.md。

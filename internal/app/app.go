@@ -3720,11 +3720,18 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	pingTicker := time.NewTicker(30 * time.Second)
+	heldButtons := make(map[string]bool)
 	disconnectReason := "连接结束"
 	defer func() {
 		close(done)
 		pingTicker.Stop()
 		_ = conn.Close()
+		// A lost phone connection must not leave a desktop drag pressed.
+		for button := range heldButtons {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.executor.ButtonUp(ctx, button)
+			cancel()
+		}
 		a.releaseControl(device.Token)
 		a.logEvent("控制设备断开：%s（%s）", device.Label, disconnectReason)
 	}()
@@ -3787,6 +3794,10 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 				disconnectReason = "写入错误消息失败：" + writeErr.Error()
 				break
 			}
+		} else if msg.Type == "pointer.down" {
+			heldButtons[msg.Button] = true
+		} else if msg.Type == "pointer.up" || msg.Type == "pointer.click" || msg.Type == "pointer.double_click" {
+			delete(heldButtons, msg.Button)
 		}
 	}
 }

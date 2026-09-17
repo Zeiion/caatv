@@ -1263,7 +1263,7 @@
         ${desktopDefaultAudioSettingsHTML()}
         <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.ssdpAvailable ? "已就绪" : "不可用"} · FCast ${compat.fcastAvailable ? `已就绪，端口 ${compat.fcastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
         <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
-        <article class="settings-card"><h3>高级工具</h3><p>启动器、文件、日志和诊断集中放在一个可展开页面。</p><a href="/host?advanced=1">打开高级工具</a></article>
+        <article class="settings-card"><h3>工具与维护</h3><p>管理常用操作、文件和连接。</p><div class="desktop-tool-links"><a href="/host?tool=launchers&from=desktop">启动器</a><a href="/host?tool=tv&from=desktop">电视模式</a><a href="/host?tool=macros&from=desktop">自定义宏</a><a href="/host?tool=files&from=desktop">文件传输</a><a href="/host?tool=browser&from=desktop">投屏助手</a><a href="/host?tool=displays&from=desktop">屏幕与显示</a><a href="/host?tool=wake&from=desktop">局域网唤醒</a><a href="/host?tool=discovery&from=desktop">局域网设备</a><a href="/host?tool=devices&from=desktop">配对设备</a><a href="/host?tool=diagnostics&from=desktop">连接诊断与配置</a><a href="/host?tool=events&from=desktop">最近事件</a><a href="/host?tool=logs&from=desktop">运行日志</a></div></article>
         <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
       </div>`;
   }

@@ -680,3 +680,39 @@ button:active { opacity: .72; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+/* Stable controls and unified More hierarchy (v110). */
+.fullscreen-controls { margin: 0 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.fullscreen-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.fullscreen-actions:has(> :nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.fullscreen-actions button { min-height: 48px; }
+.fullscreen-controls p { margin: 10px 4px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.display-settings { padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+.display-settings .setting-row { padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--border); }
+.display-settings .remote-group-head { margin-bottom: 14px; }
+.display-settings .remote-group-head h2 { margin: 0; }
+.display-settings .move-grid { margin-bottom: 10px; }
+#moreContent .more-group { margin-bottom: 24px; }
+#moreContent > .more-group > h2 { color: var(--muted); margin-bottom: 10px; font-size: 13px; font-weight: 650; letter-spacing: .025em; }
+.setting-row { padding-block: 14px; min-height: 72px; color: var(--text); text-decoration: none; cursor: pointer; }
+.setting-row > span:first-child { min-width: 0; }
+.setting-row strong { font-size: 14px; line-height: 1.4; }
+.setting-row small { font-size: 12px; line-height: 1.5; }
+.setting-row em { flex-shrink: 0; }
+.setting-chevron { color: var(--faint); flex: 0 0 20px; }
+.setting-chevron svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.setting-row:focus-visible { position: relative; z-index: 1; }
+@media (hover: hover) {
+  .setting-row:hover { background: rgba(255,255,255,.035); }
+  .action-tile:hover, .fullscreen-actions button:not(:disabled):hover { background: var(--surface-3); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+.keyboard-card > .field-help { margin: 0; font-size: 12px; line-height: 1.6; }
+.keyboard-feedback { min-height: 1.5em; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+.media-volume-icons { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); justify-items: center; gap: 12px; margin-top: 16px; }
+.watch-other-grid .playback-transport-button { width: 100%; height: auto; }
+.watch-other-grid .playback-transport-button.main { background: var(--text); color: var(--bg); }

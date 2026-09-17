@@ -3071,25 +3071,6 @@
     scroll-margin-top: 88px;
   }
 
-  .host-grid:not(.show-advanced) > [data-host-advanced],
-  .host-grid.show-advanced[data-advanced-group="control"] > [data-host-advanced]:not([data-host-advanced="control"]),
-  .host-grid.show-advanced[data-advanced-group="files"] > [data-host-advanced]:not([data-host-advanced="files"]),
-  .host-grid.show-advanced[data-advanced-group="diagnostics"] > [data-host-advanced]:not([data-host-advanced="diagnostics"]) {
-    display: none;
-  }
-
-  .host-advanced-filters:not([hidden]) {
-    @apply mt-3 flex flex-wrap gap-2;
-  }
-
-  .host-advanced-filters button {
-    @apply min-h-11 cursor-pointer rounded-full border border-caa-line bg-white/[0.035] px-4 text-sm font-semibold text-caa-muted transition hover:border-caa-accent/30 hover:text-caa-text;
-  }
-
-  .host-advanced-filters button[aria-pressed="true"] {
-    @apply border-caa-accent/35 bg-caa-accent/10 text-caa-cool;
-  }
-
   .host-grid > .host-panel.is-collapsed {
     @apply min-h-0;
   }
