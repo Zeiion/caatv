@@ -15,3 +15,8 @@ mobile/android/.gradle/
 mobile/android/local.properties
 mobile/ios/CAATVMobile.xcodeproj/
 mobile/ios/DerivedData/
+
+artifacts/
+playwright-report/
+test-results/
+.DS_Store

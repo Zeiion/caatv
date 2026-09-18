@@ -162,9 +162,10 @@ type ConfigImportSummary struct {
 }
 
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	data State
+	mu        sync.RWMutex
+	path      string
+	data      State
+	committed []byte
 }
 
 const (
@@ -181,7 +182,7 @@ const (
 
 func New(path string) (*Store, error) {
 	s := &Store{path: path}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 
@@ -224,7 +225,11 @@ func (s *Store) load() error {
 	}
 
 	normalizeState(&s.data)
-	return nil
+	s.committed, err = json.Marshal(s.data)
+	if err != nil {
+		return fmt.Errorf("snapshot state: %w", err)
+	}
+	return os.Chmod(s.path, 0o600)
 }
 
 func (s *Store) PairDevice(label string) (PairedDevice, error) {
@@ -1005,7 +1010,9 @@ func (s *Store) Macros() []Macro {
 	defer s.mu.RUnlock()
 
 	out := make([]Macro, len(s.data.Macros))
-	copy(out, s.data.Macros)
+	for i, macro := range s.data.Macros {
+		out[i] = cloneMacro(macro)
+	}
 	slices.SortFunc(out, func(a, b Macro) int {
 		if !a.LastUsedAt.Equal(b.LastUsedAt) {
 			if a.LastUsedAt.After(b.LastUsedAt) {
@@ -1041,7 +1048,7 @@ func (s *Store) FindMacro(id string) (Macro, bool) {
 
 	for _, macro := range s.data.Macros {
 		if macro.ID == id {
-			return macro, true
+			return cloneMacro(macro), true
 		}
 	}
 	return Macro{}, false
@@ -1060,11 +1067,11 @@ func (s *Store) UpsertMacro(macro Macro) (Macro, error) {
 			if s.data.Macros[idx].Builtin {
 				macro.Builtin = true
 			}
-			s.data.Macros[idx] = macro
+			s.data.Macros[idx] = cloneMacro(macro)
 			return macro, s.persistLocked()
 		}
 	}
-	s.data.Macros = append([]Macro{macro}, s.data.Macros...)
+	s.data.Macros = append([]Macro{cloneMacro(macro)}, s.data.Macros...)
 	return macro, s.persistLocked()
 }
 
@@ -1371,13 +1378,13 @@ func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 			if macro.LastUsedAt.IsZero() {
 				macro.LastUsedAt = s.data.Macros[idx].LastUsedAt
 			}
-			s.data.Macros[idx] = macro
+			s.data.Macros[idx] = cloneMacro(macro)
 			replaced = true
 			summary.Macros++
 			break
 		}
 		if !replaced {
-			s.data.Macros = append([]Macro{macro}, s.data.Macros...)
+			s.data.Macros = append([]Macro{cloneMacro(macro)}, s.data.Macros...)
 			summary.Macros++
 		}
 	}
@@ -1531,19 +1538,6 @@ func (s *Store) ImportConfig(input State) (ConfigImportSummary, error) {
 
 	normalizeState(&s.data)
 	return summary, s.persistLocked()
-}
-
-func (s *Store) persistLocked() error {
-	bytes, err := json.MarshalIndent(s.data, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, bytes, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
 }
 
 func (s *Store) nextLauncherOrderLocked() int {

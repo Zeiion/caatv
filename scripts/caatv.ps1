@@ -403,7 +403,14 @@ function Build-Release {
     $env:CGO_ENABLED = $OldCgo
   }
 
-  Copy-Item -LiteralPath (Join-Path $RepoRoot "README.md") -Destination (Join-Path $ReleaseDir "README.md") -Force
+  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CHANGELOG.md", "caatv_requirements_for_codex.md", "todo-list.md")) {
+    Copy-Item -LiteralPath (Join-Path $RepoRoot $Document) -Destination $ReleaseDir -Force
+  }
+  foreach ($Directory in @("docs", "licenses")) {
+    Copy-Item -LiteralPath (Join-Path $RepoRoot $Directory) -Destination $ReleaseDir -Recurse -Force
+  }
+  New-Item -ItemType Directory -Path (Join-Path $ReleaseDir "mobile") -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $RepoRoot "mobile\README.md") -Destination (Join-Path $ReleaseDir "mobile\README.md") -Force
   Copy-Item -LiteralPath (Join-Path $RepoRoot "scripts\caatv.ps1") -Destination (Join-Path $ReleaseDir "caatv.ps1") -Force
   if (Test-Path -LiteralPath $ZipPath) {
     Remove-Item -LiteralPath $ZipPath -Force

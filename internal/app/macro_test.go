@@ -540,12 +540,13 @@ func newMacroTestApp(t *testing.T, executor control.Executor) *App {
 		t.Fatalf("store: %v", err)
 	}
 	application, err := New(Options{
-		Addr:       "127.0.0.1:4545",
-		DeviceName: "CAATV Macro Test",
-		Store:      stateStore,
-		Executor:   executor,
-		Logger:     log.New(io.Discard, "", 0),
-		Assets:     ui.Files,
+		DisableNetworkServices: true,
+		Addr:                   "127.0.0.1:4545",
+		DeviceName:             "CAATV Macro Test",
+		Store:                  stateStore,
+		Executor:               executor,
+		Logger:                 log.New(io.Discard, "", 0),
+		Assets:                 ui.Files,
 	})
 	if err != nil {
 		t.Fatalf("app: %v", err)

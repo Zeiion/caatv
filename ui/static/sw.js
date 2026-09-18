@@ -1,4 +1,4 @@
-const CACHE_NAME = "caatv-shell-v113";
+const CACHE_NAME = "caatv-shell-v114";
 const STATIC_ASSETS = [
   "/",
   "/remote",
@@ -6,16 +6,16 @@ const STATIC_ASSETS = [
   "/desktop",
   "/cast",
   "/manifest.webmanifest",
-	"/assets/remote-v2.css?v=113",
-	"/assets/hold-seek.js?v=113",
-	"/assets/remote-v2.js?v=113",
-	"/assets/app.css?v=113",
-	"/assets/host.js?v=113",
-	"/assets/desktop-v2.css?v=113",
-	"/assets/desktop-v2.js?v=113",
-	"/assets/cast.js?v=113",
-  "/assets/tools.css?v=113",
-  "/assets/icon.svg?v=113"
+	"/assets/remote-v2.css?v=114",
+	"/assets/hold-seek.js?v=114",
+	"/assets/remote-v2.js?v=114",
+	"/assets/app.css?v=114",
+	"/assets/host.js?v=114",
+	"/assets/desktop-v2.css?v=114",
+	"/assets/desktop-v2.js?v=114",
+	"/assets/cast.js?v=114",
+  "/assets/tools.css?v=114",
+  "/assets/icon.svg?v=114"
 ];
 
 self.addEventListener("install", (event) => {

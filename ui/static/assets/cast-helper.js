@@ -1,5 +1,6 @@
 (function () {
   const script = document.currentScript;
+  const helperToken = String(window.CAATVCastHelperToken || "");
   const params = new URL(script?.src || location.href).searchParams;
   const endpointCandidates = buildEndpointCandidates(
     params.get("endpoint"),
@@ -125,7 +126,7 @@
     const response = await requestWithEndpointFallback((target) => fetch(target, {
       method: "POST",
       mode: "cors",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-CAATV-Browser-Token": helperToken },
       body,
     }));
     const data = await response.json().catch(() => ({}));
@@ -215,7 +216,7 @@
       const response = await requestWithEndpointFallback((target) => {
         const requestURL = new URL(target, location.href);
         requestURL.searchParams.set("since", String(lastCommandSeq));
-        return fetch(requestURL.toString(), { method: "GET", mode: "cors" });
+        return fetch(requestURL.toString(), { method: "GET", mode: "cors", headers: { "X-CAATV-Browser-Token": helperToken } });
       });
       const data = await response.json();
       if (data?.browserCommand) {

@@ -5,8 +5,6 @@
   const LABEL_KEY = "caatv.deviceLabel";
   const TAB_KEY = "caatv.v2.tab";
   const MODE_KEY = "caatv.v2.remoteMode";
-  const WATCH_MODE_KEY = "caatv.v2.watchMode";
-  const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled";
   const HAPTIC_KEY = "caatv.v2.haptics";
   const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
   const SHAKE_LOCATE_KEY = "caatv.v2.shakeLocate";
@@ -19,9 +17,6 @@
       ? "cast"
       : (["home", "remote", "more"].includes(initialParams.get("panel")) ? initialParams.get("panel") : (localStorage.getItem(TAB_KEY) || "home")),
     mode: localStorage.getItem(MODE_KEY) || "context",
-    watchMode: localStorage.getItem(WATCH_MODE_KEY) || "mouse",
-    watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) === "on",
-    watchSwipeAt: 0,
     online: true,
     wasCasting: false,
     ws: null,
@@ -54,8 +49,6 @@
   };
   let powerConfirmResolve = null;
   let powerConfirmTimer = 0;
-  document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
-  const compactWatchViewport = window.matchMedia("(max-width: 451px) and (max-height: 500px)");
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -317,7 +310,6 @@
     if (!dot) return;
     dot.classList.toggle("offline", !state.online);
     $("#receiverName").textContent = state.data?.deviceName || "CAATV";
-    $("#watchConnectionDot")?.classList.toggle("offline", !state.online);
   }
 
   function setTab(tab, options = {}) {
@@ -340,7 +332,6 @@
     renderHome();
     // Each mode preserves its interaction surface while status keeps updating.
     renderRemote();
-    renderWatch({ preserveStage: state.watchMode === "mouse" && Boolean($("#watchTouchpad")) });
     renderCast();
     renderMore();
     renderMiniPlayer();
@@ -570,98 +561,6 @@
     renderMiniPlayer();
     renderPlaybackTimerControl();
     syncNativeMediaSession();
-  }
-
-  const WATCH_MODES = ["mouse", "controller", "other"];
-
-  function watchModeSettingState() {
-    const availableHere = compactWatchViewport.matches;
-    return {
-      description: availableHere ? "当前小屏可使用基础遥控" : "仅在 451×500 以下的小屏生效",
-      status: state.watchEnabled ? (availableHere ? "使用中" : "已开启") : "已关闭",
-    };
-  }
-
-  function setWatchEnabled(enabled) {
-    state.watchEnabled = Boolean(enabled);
-    localStorage.setItem(WATCH_ENABLED_KEY, state.watchEnabled ? "on" : "off");
-    document.documentElement.classList.toggle("watch-mode-disabled", !state.watchEnabled);
-    renderWatch();
-    renderMore();
-    renderMiniPlayer();
-    showToast(state.watchEnabled
-      ? (compactWatchViewport.matches ? "已切换到圆表基础遥控" : "圆表模式已开启，将在小屏设备生效")
-      : "圆表模式已关闭");
-  }
-
-  function setWatchMode(mode) {
-    if (!WATCH_MODES.includes(mode)) mode = "mouse";
-    if (state.watchMode !== mode) cancelTouchpads();
-    state.watchMode = mode;
-    localStorage.setItem(WATCH_MODE_KEY, mode);
-    renderWatch();
-  }
-
-  function shiftWatchMode(direction) {
-    const current = Math.max(0, WATCH_MODES.indexOf(state.watchMode));
-    const next = Math.max(0, Math.min(WATCH_MODES.length - 1, current + direction));
-    if (next === current) return;
-    setWatchMode(WATCH_MODES[next]);
-    vibrate();
-  }
-
-  function renderWatch({ preserveStage = false } = {}) {
-    if (!WATCH_MODES.includes(state.watchMode)) state.watchMode = "mouse";
-    const title = ({ mouse: "鼠标", controller: "控制器", other: "其他" })[state.watchMode] || "鼠标";
-    $("#watchModeTitle").textContent = title;
-    $("#watchConnectionDot")?.classList.toggle("offline", !state.online);
-    $$('[data-watch-mode]', $("#watchModeNav")).forEach((button) => {
-      const active = button.dataset.watchMode === state.watchMode;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-current", active ? "page" : "false");
-    });
-    if (preserveStage) return;
-    const stage = $("#watchStage");
-    if (state.watchMode === "mouse") {
-      stage.innerHTML = `<div id="watchTouchpad" class="touchpad watch-touchpad" aria-label="鼠标触控板"><div class="watch-touchpad-mark" aria-hidden="true"></div><div class="touchpad-hint">滑动移动 · 轻点单击</div></div>`;
-      setupTouchpad($("#watchTouchpad"));
-      return;
-    }
-    if (state.watchMode === "controller") {
-      stage.innerHTML = `<div class="watch-controller"><div class="watch-dpad" aria-label="方向控制器"><button class="watch-dpad-up" aria-label="向上" data-action-type="key" data-key="up">${iconSVG("chevron-up")}</button><button class="watch-dpad-left" aria-label="向左" data-action-type="key" data-key="left">${iconSVG("chevron-left")}</button><button class="watch-dpad-ok" aria-label="确定" data-action-type="key" data-key="enter">OK</button><button class="watch-dpad-right" aria-label="向右" data-action-type="key" data-key="right">${iconSVG("chevron-right")}</button><button class="watch-dpad-down" aria-label="向下" data-action-type="key" data-key="down">${iconSVG("chevron-down")}</button></div><div class="watch-secondary-actions"><button data-action-type="key" data-key="escape">返回</button><button data-action-type="shortcut" data-action="desktop">桌面</button></div></div>`;
-      return;
-    }
-    const playing = state.data?.cast?.active && state.data.cast.status !== "paused";
-    const transport = state.data?.cast?.active
-      ? `${playbackTransportControlHTML("previous", "上一项", 'data-cast-control="previous"')}${playbackTransportControlHTML(playing ? "pause" : "play", playing ? "暂停" : "播放", `data-cast-control="${playing ? "pause" : "resume"}"`, true)}${playbackTransportControlHTML("next", "下一项", 'data-cast-control="queue_next"')}`
-      : `${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}`;
-    stage.innerHTML = `<div class="watch-other-grid">${transport}${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}<button class="watch-exit-mode" type="button" data-watch-mode-disable>返回完整界面</button></div>`;
-  }
-
-  function setupWatchSwipe(element) {
-    let start = null;
-    element.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("button")) return;
-      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      element.setPointerCapture?.(event.pointerId);
-    });
-    element.addEventListener("pointermove", (event) => {
-      if (!start || start.id !== event.pointerId) return;
-      const dx = event.clientX - start.x;
-      const dy = event.clientY - start.y;
-      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) event.preventDefault();
-    });
-    const finish = (event) => {
-      if (!start || start.id !== event.pointerId) return;
-      const dx = event.clientX - start.x;
-      const dy = event.clientY - start.y;
-      start = null;
-      if (Math.abs(dx) < 38 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-      state.watchSwipeAt = performance.now();
-      shiftWatchMode(dx < 0 ? 1 : -1);
-    };
-    element.addEventListener("pointerup", finish);
-    element.addEventListener("pointercancel", () => { start = null; });
   }
 
   function foregroundVideoContext() {
@@ -1266,8 +1165,7 @@
     const fullControlVisible = model?.kind === "cast"
       ? state.tab === "home" || (state.tab === "remote" && state.mode === "context")
       : state.tab === "home" || (state.tab === "remote" && state.mode === "context");
-    const compactWatchActive = state.watchEnabled && compactWatchViewport.matches;
-    const shouldShow = Boolean(model) && !fullControlVisible && !compactWatchActive;
+    const shouldShow = Boolean(model) && !fullControlVisible;
     root.classList.toggle("hidden", !shouldShow);
     shell.classList.toggle("has-mini-player", shouldShow);
     if (!shouldShow) {
@@ -1785,7 +1683,6 @@
       : `<div class="empty-state compact audio-route-empty">${escapeHTML(audioRoutingHint)}</div>`;
     const defaultOptions = devices.length ? defaultAudioDeviceOptionsHTML(currentAudioDevice?.id || "") : '<option value="">没有可用扬声器</option>';
     const audioRoutingSection = `<section class="more-group" data-audio-routing-section><div class="more-group-head"><h2>电脑声音</h2><span>系统范围</span></div><label class="system-audio-output"><span><strong>系统默认扬声器</strong><small>影响所有跟随系统默认的应用</small></span><select data-default-audio-device data-current-device-id="${escapeHTML(currentAudioDevice?.id || "")}" ${devices.length ? "" : "disabled"}>${defaultOptions}</select></label><details class="task-manager audio-device-manager"><summary><span><strong>按应用单独设置</strong><small>${escapeHTML(audioRoutingHint)}</small></span><em>${audioApplications.length} 个活动应用</em></summary>${audioRoutingContent}</details></section>`;
-    const watchSetting = watchModeSettingState();
     const showAndroidDownload = typeof window.CAATVNative?.openDevicePicker !== "function";
     const root = $("#moreContent");
     if (!root || state.applicationActionPending) return;
@@ -1804,8 +1701,6 @@
       state.data?.runningApplications || [],
       state.data?.applicationError || "",
       state.data?.scheduledShutdown || {},
-      state.watchEnabled,
-      compactWatchViewport.matches,
       state.haptics,
       state.shakeLocate,
       showAndroidDownload,
@@ -1831,7 +1726,6 @@
       ${applicationManagerHTML()}
       ${moreToolsHTML()}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
-        <button id="watchModeToggle" class="setting-row" type="button" aria-pressed="${state.watchEnabled ? "true" : "false"}"><span><strong>圆表模式</strong><small>${watchSetting.description}</small></span><em>${watchSetting.status}</em></button>
         <button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.1 测试版</small></span><em>下载</em></a>` : ""}
@@ -2700,21 +2594,6 @@
     }
     const miniPlayerButton = event.target.closest("[data-mini-player-open]");
     if (miniPlayerButton) return openMiniPlayer(miniPlayerButton.dataset.miniPlayerOpen, miniPlayerButton.dataset.miniTargetId || "");
-    const watchDisableButton = event.target.closest("[data-watch-mode-disable]");
-    if (watchDisableButton) {
-      setWatchEnabled(false);
-      return setTab("more", { scroll: false });
-    }
-    if (event.target.closest("#watchModeToggle")) {
-      vibrate();
-      return setWatchEnabled(!state.watchEnabled);
-    }
-    const watchModeButton = event.target.closest("[data-watch-mode]");
-    if (watchModeButton) {
-      if (performance.now() - state.watchSwipeAt < 260) return;
-      vibrate();
-      return setWatchMode(watchModeButton.dataset.watchMode);
-    }
     const tabButton = event.target.closest("[data-tab-target]");
     if (tabButton) return setTab(tabButton.dataset.tabTarget);
     const modeButton = event.target.closest("[data-mode]");
@@ -3060,7 +2939,6 @@
   $("#queueEndCastButton").addEventListener("click", () => addQueue(castPayload(), "end"));
   $("#uploadCastButton").addEventListener("click", uploadAndCastFiles);
   $("#refreshButton").addEventListener("click", () => bootstrap());
-  $("#watchRefreshButton").addEventListener("click", () => bootstrap());
   setupPowerConfirmation();
   window.CAATVHoldSeek?.install({
     formatSeconds: formatTime,
@@ -3085,14 +2963,6 @@
     },
     error: (error) => showToast(error?.message || "跳转失败，请重试"),
   });
-  setupWatchSwipe($("#watchSwipeHeader"));
-  setupWatchSwipe($("#watchModeNav"));
-  const handleCompactWatchViewportChange = () => {
-    renderMore();
-    renderMiniPlayer();
-  };
-  if (compactWatchViewport.addEventListener) compactWatchViewport.addEventListener("change", handleCompactWatchViewportChange);
-  else compactWatchViewport.addListener?.(handleCompactWatchViewportChange);
   $("#receiverButton").addEventListener("click", (event) => {
     const openNativePicker = window.CAATVNative?.openDevicePicker;
     if (typeof openNativePicker !== "function") return;

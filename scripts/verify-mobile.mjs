@@ -1,3 +1,4 @@
+import { readGoPackage } from "./source-contracts.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -11,8 +12,7 @@ function file(path) {
   return readFileSync(absolute, "utf8");
 }
 
-function includes(path, patterns) {
-  const content = file(path);
+function includes(path, patterns, content = file(path)) {
   for (const pattern of patterns) {
     if (!content.includes(pattern)) {
       throw new Error(`${path} is missing ${JSON.stringify(pattern)}`);
@@ -39,7 +39,7 @@ includes("internal/control/windows.go", [
   "Windows and display drivers both observe user-style input",
   "procMouseEvent.Call(uintptr(mouseEventMove), 1",
 ]);
-includes("internal/app/app.go", [
+includes("internal/app", [
 	'"/downloads/caatv-android.apk"',
 	"application/vnd.android.package-archive",
 	"androidAppFilename",
@@ -67,7 +67,7 @@ includes("internal/app/app.go", [
 	'case "sleep", "restart", "shutdown", "display_off":',
 	'case "audio_default":',
 	"SetDefaultAudioDevice",
-]);
+], readGoPackage(resolve(root, "internal/app")));
 includes("internal/app/playback_audio_focus.go", [
 	"type browserAudioFocusRuntime struct",
 	"observeBrowserRuleAudioFocus",
@@ -375,21 +375,6 @@ includes("ui/static/assets/remote-v2.js", [
   'button.addEventListener("lostpointercapture", cancelPowerConfirmationHold)',
   'data-system-power="display_on"',
   '`${action}_schedule_${minutes * 60}`',
-  'const WATCH_MODES = ["mouse", "controller", "other"]',
-  "function setupWatchSwipe",
-  'id="watchTouchpad"',
-  'class="watch-dpad"',
-  'class="watch-other-grid"',
-  'const WATCH_ENABLED_KEY = "caatv.v2.watchEnabled"',
-  'watchEnabled: localStorage.getItem(WATCH_ENABLED_KEY) === "on"',
-  "function watchModeSettingState",
-  "仅在 451×500 以下的小屏生效",
-  "handleCompactWatchViewportChange",
-  "function setWatchEnabled",
-  'id="watchModeToggle"',
-  "localStorage.setItem(WATCH_ENABLED_KEY",
-  "watch-mode-disabled",
-  "data-watch-mode-disable",
   "function miniPlaybackModel",
 	"function castQualitySelectorHTML",
 	"function castAudioSelectorHTML",
@@ -505,10 +490,6 @@ if (
   throw new Error("remote-v2.js mini player must resolve the shared playback context before Cast fallback");
 }
 checks.push("remote-v2.js: top card and compact playback surfaces share source priority");
-if (remoteSource.includes('localStorage.getItem(WATCH_ENABLED_KEY) !== "off"')) {
-  throw new Error("remote-v2.js must not enable watch mode when the preference is missing");
-}
-checks.push("remote-v2.js: missing watch preference defaults to off");
 includes("ui/static/assets/remote-v2.css", [
 	".system-audio-output",
 	".audio-device-manager",
@@ -532,12 +513,6 @@ includes("ui/static/assets/remote-v2.css", [
   ".power-schedule",
   ".hold-confirm-dialog",
   ".hold-confirm-button",
-  ".watch-remote",
-  "@media (max-width: 451px) and (max-height: 500px)",
-  ".watch-mode-nav button",
-  ".watch-exit-mode",
-  "html.watch-mode-disabled .watch-remote",
-  "html:not(.watch-mode-disabled) .watch-header",
   "min-width: 44px",
   ".media-group-actions",
   ".playback-automation",
@@ -575,14 +550,10 @@ includes("ui/static/assets/remote-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
-	'<img class="brand-mark" src="/assets/icon.svg?v=113" alt="">',
+	'<img class="brand-mark" src="/assets/icon.svg?v=114" alt="">',
 	'id="pairAndroidDownload"',
 	'href="/downloads/caatv-android.apk"',
 	'download="CAATV-Mobile-0.2.1-debug.apk"',
-  'id="watchRemote"',
-  'data-watch-mode="mouse"',
-  'data-watch-mode="controller"',
-  'data-watch-mode="other"',
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
@@ -591,9 +562,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=113',
-	'hold-seek.js?v=113',
-	'remote-v2.js?v=113',
+	'remote-v2.css?v=114',
+	'hold-seek.js?v=114',
+	'remote-v2.js?v=114',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -895,7 +866,7 @@ includes("ui/static/assets/desktop-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
-	'<img src="/assets/icon.svg?v=113" alt="">',
+	'<img src="/assets/icon.svg?v=114" alt="">',
   'class="icon-library"',
   'aria-current="page"',
   'id="desktopMiniPlayer"',
@@ -906,9 +877,9 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=113',
-	'hold-seek.js?v=113',
-	'desktop-v2.js?v=113',
+	'desktop-v2.css?v=114',
+	'hold-seek.js?v=114',
+	'desktop-v2.js?v=114',
   'content="#0b0b0c"',
 ]);
 includes("ui/static/host.html", [
@@ -939,9 +910,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=113',
-	'hold-seek.js?v=113',
-	'host.js?v=113',
+	'app.css?v=114',
+	'hold-seek.js?v=114',
+	'host.js?v=114',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
 	".host-default-audio-control",
@@ -1021,19 +992,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=113',
-	'cast.js?v=113',
+	'app.css?v=114',
+	'cast.js?v=114',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v113',
-	'remote-v2.css?v=113',
-	'hold-seek.js?v=113',
-	'remote-v2.js?v=113',
-	'app.css?v=113',
-	'host.js?v=113',
-	'desktop-v2.css?v=113',
-	'desktop-v2.js?v=113',
-	'cast.js?v=113',
+	'caatv-shell-v114',
+	'remote-v2.css?v=114',
+	'hold-seek.js?v=114',
+	'remote-v2.js?v=114',
+	'app.css?v=114',
+	'host.js?v=114',
+	'desktop-v2.css?v=114',
+	'desktop-v2.js?v=114',
+	'cast.js?v=114',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#0b0b0c"',

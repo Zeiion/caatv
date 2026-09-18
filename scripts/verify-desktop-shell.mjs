@@ -1,3 +1,5 @@
+import { readGoPackage } from "./source-contracts.mjs";
+import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 
@@ -6,7 +8,7 @@ const files = {
   html: await readFile(new URL("desktop/tauri-shell/ui/index.html", root), "utf8"),
   css: await readFile(new URL("desktop/tauri-shell/ui/app.css", root), "utf8"),
   js: await readFile(new URL("desktop/tauri-shell/ui/app.js", root), "utf8"),
-  api: await readFile(new URL("internal/app/app.go", root), "utf8"),
+  api: readGoPackage(fileURLToPath(new URL("internal/app", root))),
   rust: await readFile(new URL("desktop/tauri-shell/src-tauri/src/main.rs", root), "utf8"),
 };
 

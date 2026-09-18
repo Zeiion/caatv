@@ -1,16 +1,10 @@
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
-import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
 import assert from 'node:assert/strict';
-const require = createRequire(import.meta.url);
-let playwright;
-try { playwright=require(process.env.CAATV_PLAYWRIGHT || 'playwright'); }
-catch { playwright=require(resolve(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')); }
-const { chromium } = playwright;
+import { chromium } from 'playwright';
 const root = resolve(import.meta.dirname, '..');
-const out = resolve(root, process.env.CAATV_UI_REVIEW_OUTPUT || 'exp/ui-review-2026-09-17');
+const out = resolve(root, process.env.CAATV_UI_REVIEW_OUTPUT || 'artifacts/ui-review');
 await mkdir(out, {recursive:true});
 const base = { paired:true, deviceName:'客厅电脑', deviceLabel:'我的手机', trustedLAN:true, pairCode:'123456', pairURL:'http://localhost/remote', qrCodeURL:'/assets/icon.svg', urls:[], platform:'windows', executor:'Windows', cast:{active:false}, castQueue:{items:[]}, displays:[{id:'screen-1',index:1,name:'主显示器',primary:true,width:1920,height:1080},{id:'screen-2',index:2,name:'客厅电视',width:3840,height:2160}], foregroundWindow:{title:'桌面',processName:'explorer',displayId:'screen-1'}, audioRouting:{devices:[{id:'speaker',name:'电脑扬声器',default:true}],applications:[]}, launchers:[{id:'demo',name:'常用网站',kind:'url',target:'https://example.com'}], tvProfiles:[{id:'tv-demo',name:'客厅影音'}], macros:[{id:'macro-demo',name:'观影准备',description:'切换播放环境',steps:[]}], files:[], pairedDevices:[], events:[], runningApplications:[], browserSources:[], mediaSessions:[] };
 let data = structuredClone(base), actions=[];
@@ -114,7 +108,7 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('#remoteFullscreenControls button:disabled').length===2);
   assert.equal(await page.locator('#touchpad').getAttribute('data-identity'),'same-pad');
  });
- await check('Fallback and watch media controls always use named SVG icons',async()=>{
+ await check('Fallback media controls use named SVG icons and small screens retain full navigation',async()=>{
   data=structuredClone(base);await open('/remote?panel=remote');await page.locator('[data-mode="context"]').click();
   const controls=page.locator('#remoteStage [data-action-type="media"]');
   assert.equal(await controls.count(),6);
@@ -122,11 +116,12 @@ try {
   await page.screenshot({path:resolve(out,'fallback-icons-375.png'),fullPage:true});
   await page.evaluate(()=>localStorage.setItem('caatv.v2.watchEnabled','on'));
   await page.setViewportSize({width:360,height:360});await open('/remote');
-  await page.locator('[data-watch-mode="other"]').click();
-  assert.equal(await page.locator('.watch-other-grid button:not(.watch-exit-mode)').count(),6);
-  for(const button of await page.locator('.watch-other-grid button:not(.watch-exit-mode)').all()) {assert.equal(await button.locator('svg').count(),1);assert.equal((await button.innerText()).trim(),'');assert.ok(await button.getAttribute('aria-label'));}
-  await noOverflow();await page.screenshot({path:resolve(out,'watch-icons-360.png')});
-  await page.locator('[data-watch-mode-disable]').click();await page.setViewportSize({width:375,height:812});
+  assert.equal(await page.locator('#watchRemote').count(),0);
+  await page.locator('#bottomNav').waitFor({state:'visible'});
+  await page.locator('#bottomNav [data-tab-target="more"]').click();
+  assert.equal(await page.locator('#watchModeToggle').count(),0);
+  await noOverflow();await page.screenshot({path:resolve(out,'small-screen-360.png'),fullPage:true});
+  await page.setViewportSize({width:375,height:812});
  });
  await check('Cast fullscreen targets the cast API; entering More preserves navigation',async()=>{
   data={...structuredClone(base),cast:{active:true,title:'测试影片',status:'playing',positionSeconds:30,durationSeconds:300}};

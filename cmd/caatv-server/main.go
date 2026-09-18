@@ -24,12 +24,13 @@ import (
 
 func main() {
 	var (
-		addr      = flag.String("addr", ":4545", "listen address")
-		dataDir   = flag.String("data-dir", ".caatv", "directory for state")
-		name      = flag.String("name", "", "device display name")
-		assetsDir = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
-		parentPID = flag.Int("parent-pid", 0, "optional parent process id; exit when it exits")
-		shutdown  = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
+		disableNetwork = flag.Bool("disable-network-services", false, "disable SSDP, mDNS and FCast listeners")
+		addr           = flag.String("addr", ":4545", "listen address")
+		dataDir        = flag.String("data-dir", ".caatv", "directory for state")
+		name           = flag.String("name", "", "device display name")
+		assetsDir      = flag.String("assets-dir", "", "optional filesystem asset root containing static/")
+		parentPID      = flag.Int("parent-pid", 0, "optional parent process id; exit when it exits")
+		shutdown       = flag.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout")
 	)
 	flag.Parse()
 
@@ -58,12 +59,13 @@ func main() {
 	}
 
 	application, err := app.New(app.Options{
-		Addr:       *addr,
-		DeviceName: deviceName,
-		Store:      stateStore,
-		Executor:   control.NewDefaultExecutor(logger),
-		Logger:     logger,
-		Assets:     assets,
+		DisableNetworkServices: *disableNetwork,
+		Addr:                   *addr,
+		DeviceName:             deviceName,
+		Store:                  stateStore,
+		Executor:               control.NewDefaultExecutor(logger),
+		Logger:                 logger,
+		Assets:                 assets,
 	})
 	if err != nil {
 		fatalf(logger, "init app: %v", err)

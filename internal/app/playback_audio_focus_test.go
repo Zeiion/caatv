@@ -79,9 +79,11 @@ func TestBrowserAudioFocusNeverStealsManualFocus(t *testing.T) {
 	application.browserMu.Lock()
 	application.browserSources[source.PageID] = source
 	application.browserMu.Unlock()
-	if _, err := application.store.UpsertPlaybackRule(rule); err != nil {
+	savedRule, err := application.store.UpsertPlaybackRule(rule)
+	if err != nil {
 		t.Fatalf("store playback rule: %v", err)
 	}
+	rule = savedRule
 	if err := application.performMediaGroupAction(context.Background(), actionRequest{Action: "duck_others", TargetID: "Spotify"}); err != nil {
 		t.Fatalf("manual audio focus: %v", err)
 	}

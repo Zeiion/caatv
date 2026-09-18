@@ -69,7 +69,6 @@ button:active { opacity: .72; }
 .app-download-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .remote-shell { min-height: 100dvh; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
-.watch-remote { display: none; }
 .receiver-bar {
   position: sticky; z-index: 20; top: 0; display: flex; align-items: center; justify-content: space-between;
   padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
@@ -610,73 +609,6 @@ button:active { opacity: .72; }
   .dpad { width: min(calc(100vw - 72px), 210px); }
 }
 
-@media (max-width: 451px) and (max-height: 500px) {
-  .remote-shell { min-height: 0; height: 100dvh; padding: 0; overflow: hidden; overscroll-behavior: none; }
-  .remote-shell > .receiver-bar, .remote-shell > .page, .remote-shell > .bottom-nav { display: none; }
-  html:not(.watch-mode-disabled) .remote-shell > .mini-player { display: none !important; }
-  html:not(.watch-mode-disabled) .playback-timer-popover { display: none !important; }
-  .watch-remote {
-    height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) 48px; overflow: hidden;
-    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-    background: var(--bg);
-  }
-  .watch-header { min-height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(8px, 5vw, 22px); touch-action: pan-y; }
-  .watch-title { min-width: 0; display: flex; align-items: center; gap: 9px; }
-  .watch-title strong { overflow: hidden; font-size: clamp(16px, 5vw, 20px); letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
-  .watch-icon-button { width: 44px; height: 44px; display: grid; place-items: center; flex: none; border: 0; border-radius: 50%; background: transparent; }
-  .watch-icon-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-  .watch-stage { min-height: 0; display: grid; place-items: stretch; padding: 0 clamp(6px, 4vw, 18px); overflow: hidden; }
-  .watch-touchpad { width: 100%; height: 100%; min-height: 0; border-radius: clamp(18px, 8vw, 34px); }
-  .watch-touchpad .touchpad-hint { bottom: clamp(15px, 5vh, 24px); padding-inline: 18px; font-size: clamp(10px, 3.3vw, 12px); }
-  .watch-touchpad-mark { display: none; }
-  .watch-controller { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) 44px; gap: 5px; place-items: center; }
-  .watch-dpad {
-    position: relative; width: min(51vmin, 210px); aspect-ratio: 1; align-self: center; border: 1px solid rgba(255,255,255,.11);
-    border-radius: 50%; background: var(--surface-2); box-shadow: inset 0 1px rgba(255,255,255,.05), inset 0 -8px 18px rgba(0,0,0,.13);
-  }
-  .watch-dpad button { position: absolute; min-width: 52px; min-height: 52px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--muted); }
-  .watch-dpad button svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-  .watch-dpad-up, .watch-dpad-down { left: 28%; width: 44%; height: 34%; }
-  .watch-dpad-left, .watch-dpad-right { top: 28%; width: 34%; height: 44%; }
-  .watch-dpad-up { top: 0; border-radius: 999px 999px 20px 20px; }
-  .watch-dpad-down { bottom: 0; border-radius: 20px 20px 999px 999px; }
-  .watch-dpad-left { left: 0; border-radius: 999px 20px 20px 999px; }
-  .watch-dpad-right { right: 0; border-radius: 20px 999px 999px 20px; }
-  .watch-dpad .watch-dpad-ok { left: 33%; top: 33%; width: 34%; height: 34%; border-radius: 50%; background: var(--primary); color: var(--primary-ink); font-size: 13px; font-weight: 800; }
-  .watch-dpad button:active { background: rgba(255,255,255,.06); opacity: 1; }
-  .watch-dpad .watch-dpad-ok:active { background: var(--primary-strong); }
-  .watch-secondary-actions { width: min(100%, 230px); display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .watch-secondary-actions button { min-height: 44px; border: 0; border-radius: 12px; background: var(--surface-2); font-size: 12px; font-weight: 700; }
-  .watch-other-grid { min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center; gap: clamp(7px, 2.5vw, 11px); padding-block: 6px; }
-  .watch-other-grid button { min-width: 44px; min-height: clamp(58px, 19vh, 76px); padding: 7px 4px; border: 0; border-radius: clamp(13px, 4vw, 19px); background: var(--surface-2); font-size: clamp(11px, 3.3vw, 13px); font-weight: 700; }
-  .watch-other-grid .watch-primary-action { background: var(--text); color: var(--bg); }
-  .watch-other-grid .watch-exit-mode { grid-column: 1 / -1; min-height: 44px; background: transparent; color: var(--muted); }
-  .watch-mode-nav { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 2px; touch-action: pan-y; }
-  .watch-mode-nav button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; }
-  .watch-mode-nav button span { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); transition: width .18s ease, background .18s ease; }
-  .watch-mode-nav button.active span { width: 18px; border-radius: 999px; background: var(--primary); }
-  .toast { bottom: calc(50px + env(safe-area-inset-bottom)); max-width: calc(100vw - 40px); }
-
-  html:not(.watch-mode-disabled) .watch-header { padding-inline: 12vw; }
-  html:not(.watch-mode-disabled) .watch-stage { padding-inline: 8vw; }
-  html:not(.watch-mode-disabled) .watch-mode-nav { padding-bottom: 2vh; }
-
-  html.watch-mode-disabled .remote-shell { min-height: 100dvh; height: auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); overflow: visible; overscroll-behavior: auto; }
-  html.watch-mode-disabled .remote-shell.has-mini-player { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
-  html.watch-mode-disabled .remote-shell > .receiver-bar { display: flex; }
-  html.watch-mode-disabled .remote-shell > .page { display: block; }
-  html.watch-mode-disabled .remote-shell > .bottom-nav { display: grid; }
-  html.watch-mode-disabled .watch-remote { display: none; }
-  html.watch-mode-disabled .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
-  html.watch-mode-disabled .remote-shell.has-mini-player + .toast { bottom: calc(148px + env(safe-area-inset-bottom)); }
-}
-
-@media (shape: round) and (max-width: 451px) and (max-height: 500px) {
-  .watch-header { padding-inline: 12vw; }
-  .watch-stage { padding-inline: 8vw; }
-  .watch-mode-nav { padding-bottom: 2vh; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
@@ -714,5 +646,3 @@ button:active { opacity: .72; }
 .keyboard-feedback { min-height: 1.5em; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 
 .media-volume-icons { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); justify-items: center; gap: 12px; margin-top: 16px; }
-.watch-other-grid .playback-transport-button { width: 100%; height: auto; }
-.watch-other-grid .playback-transport-button.main { background: var(--text); color: var(--bg); }

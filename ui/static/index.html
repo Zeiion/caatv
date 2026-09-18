@@ -6,19 +6,19 @@
   <meta name="theme-color" content="#0b0b0c">
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/assets/icon.svg?v=113" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=113">
+  <link rel="icon" href="/assets/icon.svg?v=114" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=114">
 </head>
 <body>
   <div id="app" class="app">
     <section id="loadingScreen" class="loading-screen" aria-live="polite">
-      <img class="brand-mark" src="/assets/icon.svg?v=113" alt="">
+      <img class="brand-mark" src="/assets/icon.svg?v=114" alt="">
       <p>正在寻找 CAATV 接收器…</p>
     </section>
 
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
-        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=113" alt=""><span>CAATV</span></div>
+        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=114" alt=""><span>CAATV</span></div>
         <h1>连接电脑</h1>
         <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
@@ -42,20 +42,7 @@
     </main>
 
     <section id="remoteScreen" class="remote-shell hidden">
-      <section id="watchRemote" class="watch-remote" aria-label="手表遥控器">
-        <header id="watchSwipeHeader" class="watch-header">
-          <span class="watch-title"><span id="watchConnectionDot" class="status-dot"></span><strong id="watchModeTitle">鼠标</strong></span>
-          <button id="watchRefreshButton" class="watch-icon-button" type="button" aria-label="刷新状态">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg>
-          </button>
-        </header>
-        <main id="watchStage" class="watch-stage"></main>
-        <nav id="watchModeNav" class="watch-mode-nav" aria-label="手表功能；可左右滑动切换">
-          <button class="active" type="button" data-watch-mode="mouse" aria-label="鼠标"><span></span></button>
-          <button type="button" data-watch-mode="controller" aria-label="控制器"><span></span></button>
-          <button type="button" data-watch-mode="other" aria-label="其他"><span></span></button>
-        </nav>
-      </section>
+
 
       <header class="receiver-bar">
         <button id="receiverButton" class="receiver-chip" type="button" data-tab-target="more">
@@ -139,7 +126,7 @@
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=113" defer></script>
-	<script src="/assets/remote-v2.js?v=113" defer></script>
+	<script src="/assets/hold-seek.js?v=114" defer></script>
+	<script src="/assets/remote-v2.js?v=114" defer></script>
 </body>
 </html>

@@ -2118,7 +2118,8 @@ func TestCastQueuePlaybackModesAdvanceAndPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	application, err := New(Options{
-		Addr: "127.0.0.1:4545", DeviceName: "CAATV Modes", Store: stateStore,
+		DisableNetworkServices: true,
+		Addr:                   "127.0.0.1:4545", DeviceName: "CAATV Modes", Store: stateStore,
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
 	})
 	if err != nil {
@@ -2178,7 +2179,8 @@ func TestCastQueuePersistsAndRestoresAcrossAppRestart(t *testing.T) {
 			t.Fatalf("store: %v", err)
 		}
 		application, err := New(Options{
-			Addr: "127.0.0.1:4545", DeviceName: deviceName, Store: stateStore,
+			DisableNetworkServices: true,
+			Addr:                   "127.0.0.1:4545", DeviceName: deviceName, Store: stateStore,
 			Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
 		})
 		if err != nil {
@@ -2252,7 +2254,8 @@ func TestCastQueueRestoreDropsMissingLocalMediaAndPersistsCleanup(t *testing.T) 
 		t.Fatal(err)
 	}
 	application, err := New(Options{
-		Addr: "127.0.0.1:4545", DeviceName: "CAATV Queue Cleanup", Store: stateStore,
+		DisableNetworkServices: true,
+		Addr:                   "127.0.0.1:4545", DeviceName: "CAATV Queue Cleanup", Store: stateStore,
 		Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), Logger: log.New(io.Discard, "", 0), Assets: ui.Files,
 	})
 	if err != nil {
@@ -3541,12 +3544,13 @@ func newCastTestAppWithExecutor(t *testing.T, executor control.Executor) *App {
 		t.Fatalf("store: %v", err)
 	}
 	application, err := New(Options{
-		Addr:       "127.0.0.1:4545",
-		DeviceName: "CAATV Test",
-		Store:      stateStore,
-		Executor:   executor,
-		Logger:     log.New(io.Discard, "", 0),
-		Assets:     ui.Files,
+		DisableNetworkServices: true,
+		Addr:                   "127.0.0.1:4545",
+		DeviceName:             "CAATV Test",
+		Store:                  stateStore,
+		Executor:               executor,
+		Logger:                 log.New(io.Discard, "", 0),
+		Assets:                 ui.Files,
 	})
 	if err != nil {
 		t.Fatalf("app: %v", err)

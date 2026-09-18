@@ -14,7 +14,7 @@ func TestDesktopShellReturnsCompactLocalStatusWithRestrictedCORS(t *testing.T) {
 	}
 	application.logEvent("desktop shell ready")
 
-	req := httptest.NewRequest(http.MethodGet, "/api/desktop-shell", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4545/api/desktop-shell", nil)
 	req.RemoteAddr = "127.0.0.1:43120"
 	req.Header.Set("Origin", "http://tauri.localhost")
 	rec := httptest.NewRecorder()
@@ -43,7 +43,7 @@ func TestDesktopShellReturnsCompactLocalStatusWithRestrictedCORS(t *testing.T) {
 		t.Fatalf("unexpected events: %+v", response.Events)
 	}
 
-	untrusted := httptest.NewRequest(http.MethodGet, "/api/desktop-shell", nil)
+	untrusted := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4545/api/desktop-shell", nil)
 	untrusted.RemoteAddr = "127.0.0.1:43121"
 	untrusted.Header.Set("Origin", "https://example.com")
 	untrustedRec := httptest.NewRecorder()
@@ -52,7 +52,7 @@ func TestDesktopShellReturnsCompactLocalStatusWithRestrictedCORS(t *testing.T) {
 		t.Fatalf("untrusted origin must not receive cors access: %q", got)
 	}
 
-	remote := httptest.NewRequest(http.MethodGet, "/api/desktop-shell", nil)
+	remote := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4545/api/desktop-shell", nil)
 	remote.RemoteAddr = "203.0.113.12:43122"
 	remoteRec := httptest.NewRecorder()
 	application.Routes().ServeHTTP(remoteRec, remote)

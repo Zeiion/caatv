@@ -1,0 +1,62 @@
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:race
+      - run: npm run build:css
+      - run: git diff --exit-code -- ui/static/assets/app.css
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - run: go build -o artifacts/caatv ./cmd/caatv-server
+      - run: node scripts/smoke-server.mjs artifacts/caatv
+      - run: go build ./cmd/caatv-server
+        env:
+          GOOS: windows
+          GOARCH: amd64
+      - run: go test -exec=true ./internal/control
+        env:
+          GOOS: windows
+          GOARCH: amd64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-results
+          path: artifacts/ui-review
+          if-no-files-found: ignore
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:css
+      - run: npm ci --prefix desktop/tauri-shell
+      - run: npm run prepare:sidecar --prefix desktop/tauri-shell
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml

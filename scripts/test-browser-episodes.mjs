@@ -76,6 +76,7 @@ function createFixture({ command = null } = {}) {
   const posts = [];
   let commandDelivered = false;
   const fetch = async (_url, options = {}) => {
+    assert.equal(options.headers?.["X-CAATV-Browser-Token"], "fixture-helper-token", "helper must authenticate reports and polling");
     if ((options.method || "GET") === "GET") {
       const browserCommand = !commandDelivered ? command : null;
       commandDelivered = true;
@@ -87,6 +88,7 @@ function createFixture({ command = null } = {}) {
   const browserWindow = {
     location,
     CAATVCastHelperSilent: true,
+    CAATVCastHelperToken: "fixture-helper-token",
     CAATVCastHelperNoCommandBridge: !command,
     sessionStorage: {
       getItem: (key) => storage.get(key) || null,

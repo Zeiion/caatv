@@ -4,6 +4,8 @@ import (
 	"caatv/internal/control"
 	"context"
 	"github.com/gorilla/websocket"
+	"io"
+	"log"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -29,9 +31,8 @@ func (e *pointerLifecycleExecutor) MovePointer(_ context.Context, dx, dy float64
 }
 
 func TestCastStopKeepsPointerConnectionAndDisconnectReleasesDrag(t *testing.T) {
-	app := newCastTestApp(t)
-	exec := &pointerLifecycleExecutor{Executor: app.executor, events: make(chan string, 8)}
-	app.executor = exec
+	exec := &pointerLifecycleExecutor{Executor: control.NewNoopExecutor(log.New(io.Discard, "", 0)), events: make(chan string, 8)}
+	app := newCastTestAppWithExecutor(t, exec)
 	server := httptest.NewServer(app.Routes())
 	defer server.Close()
 	device, err := app.store.PairDevice("Mouse test")

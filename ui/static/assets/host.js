@@ -2548,7 +2548,7 @@ function renderCastHelper(data) {
   const baseURL = baseURLs[0] || normalizeHostBaseURL(window.location.origin);
   const targets = baseURLs.map(castHelperTargetFromBaseURL).filter(Boolean);
   const helperStatus = castHelperBaseStatus(baseURL, Math.max(0, targets.length - 1));
-  hostCastSnippet = buildCastHelperLoader(targets);
+  hostCastSnippet = buildCastHelperLoader(targets, data.browserHelperToken || "");
   hostCastBookmarklet = `javascript:${encodeURIComponent(`(()=>{${hostCastSnippet}})();`)}`;
   hostUI.castBookmarkletLink.href = hostCastBookmarklet;
 
@@ -3248,10 +3248,11 @@ function castHelperTargetFromBaseURL(baseURL) {
   };
 }
 
-function buildCastHelperLoader(targets) {
+function buildCastHelperLoader(targets, token = "") {
   const helperTargets = (targets || []).filter((target) => target?.helperURL && target?.endpoint);
   return [
     `const targets=${JSON.stringify(helperTargets)};`,
+    `window.CAATVCastHelperToken=${JSON.stringify(token)};`,
     `let index=0;`,
     `function load(){`,
     `const target=targets[index++];`,

@@ -126,7 +126,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		if !a.allowCastRead(r) {
+		if !a.validBrowserHelperToken(r) && !a.allowCastRead(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未配对"})
 			return
 		}
@@ -136,7 +136,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 			"browserCommand": a.currentBrowserCommandSince(r.URL.Query().Get("since")),
 		})
 	case http.MethodPost:
-		if !isLocalNetworkRequest(r) && !a.allowCastRead(r) {
+		if !a.validBrowserHelperToken(r) && !isHostLocalRequest(r) && !a.allowCastRead(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未配对"})
 			return
 		}
@@ -187,7 +187,7 @@ func (a *App) handleCastBrowserSource(w http.ResponseWriter, r *http.Request) {
 func writeBrowserSourceCORS(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CAATV-Token")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CAATV-Token, X-CAATV-Browser-Token")
 	w.Header().Set("Access-Control-Max-Age", "600")
 }
 

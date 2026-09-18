@@ -3,20 +3,29 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" dev",
-    "build": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" build",
-    "package:start": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" package-start",
-    "status": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" status",
-    "logs": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" logs",
-    "stop": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" stop",
-    "tauri:dev": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-dev",
-    "tauri:build": "node -e \"const {spawn}=require('node:child_process'); const a=process.argv.slice(1).filter(x=>x!=='--'); const w=process.platform==='win32'; const p=spawn(w?'powershell':'bash', w?['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/caatv.ps1',...a]:['scripts/caatv.sh',...a], {stdio:'inherit'}); p.on('exit', c=>process.exit(c ?? 0));\" tauri-build",
+    "dev": "node scripts/caatv.mjs dev",
+    "build": "node scripts/caatv.mjs build",
+    "package:start": "node scripts/caatv.mjs package-start",
+    "status": "node scripts/caatv.mjs status",
+    "logs": "node scripts/caatv.mjs logs",
+    "stop": "node scripts/caatv.mjs stop",
+    "tauri:dev": "node scripts/caatv.mjs tauri-dev",
+    "tauri:build": "node scripts/caatv.mjs tauri-build",
     "desktop-shell:verify": "node ./scripts/verify-desktop-shell.mjs",
     "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
     "watch:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --watch",
-    "mobile:verify": "node ./scripts/verify-mobile.mjs"
+    "mobile:verify": "node ./scripts/verify-mobile.mjs",
+    "test": "node scripts/check.mjs",
+    "test:race": "go test -race ./...",
+    "test:ui": "node scripts/test-ui-review.mjs",
+    "test:touchpad": "node scripts/test-touchpad-lifecycle.mjs",
+    "check:assets": "node scripts/check-assets.mjs"
   },
   "devDependencies": {
+    "playwright": "1.63.0",
     "tailwindcss": "3.4.17"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
