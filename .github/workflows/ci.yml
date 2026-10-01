@@ -20,7 +20,7 @@ jobs:
       - run: npm test
       - run: npm run test:race
       - run: npm run build:css
-      - run: git diff --exit-code -- ui/static/assets/app.css
+      - run: git diff --exit-code -- ui/static/assets/app.css desktop/tauri-shell/ui/design-system.css
       - run: npx playwright install --with-deps chromium
       - run: npm run test:ui
       - run: go build -o artifacts/caatv ./cmd/caatv-server

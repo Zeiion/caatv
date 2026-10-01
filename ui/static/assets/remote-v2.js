@@ -198,7 +198,6 @@
     $("#remoteScreen").classList.add("hidden");
     $("#pairScreen").classList.remove("hidden");
     $("#pairReceiverName").textContent = data.deviceName || "附近的电脑";
-    $("#pairAndroidDownload")?.classList.toggle("hidden", typeof window.CAATVNative?.openDevicePicker === "function");
     const params = new URLSearchParams(location.search);
     const code = params.get("code") || data.pairCode || "";
     if (code) $("#pairCodeInput").value = code;
@@ -361,9 +360,9 @@
 	  const audioSelector = castAudioSelectorHTML(cast);
 	  const qualitySelector = castQualitySelectorHTML(cast);
       root.innerHTML = `
-        <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(cast.backend || cast.mode || "接收中")}</span></div>
+        <div class="section-heading"><h1>正在播放</h1><span class="soft-badge">${escapeHTML(statusLabel(cast.status))}</span></div>
         <article class="hero now-playing">
-          <div class="source-line"><span class="live-dot"></span>电脑播放器 · ${escapeHTML(cast.backend || cast.mode || "CAATV")}</div>
+          <div class="source-line"><span class="live-dot"></span>投屏播放</div>
           <h2 class="now-title">${escapeHTML(cast.title || "未命名内容")}</h2>
 		  <p class="now-meta">${escapeHTML([cast.source || shortURL(cast.url), cast.qualityLabel || "", cast.receiverDisplayName || "电脑主显示器", statusLabel(cast.status)].filter(Boolean).join(" · "))}</p>
           ${castRecoveryHTML(cast, queue)}
@@ -390,10 +389,9 @@
         </article>
         <section class="home-section">
           <div class="section-row"><h2>播放控制</h2><button data-tab-target="remote">完整遥控</button></div>
-          <div class="quick-grid">
+          <div class="quick-grid playback-quick-grid">
             ${actionTile("音量 −", "降低电脑音量", "volume-down", "cast", "volume_down")}
             ${actionTile("音量 +", "提高电脑音量", "volume-up", "cast", "volume_up")}
-            ${actionTile("播放器全屏", "控制电脑投屏窗口", "fullscreen", "cast", "fullscreen")}
             ${actionTile("停止", "结束本次播放", "stop", "cast", "stop")}
           </div>
         </section>
@@ -410,12 +408,12 @@
         actionTile(item.name, "全屏启动", "play", "tv", item.id)
       ).join("");
       root.innerHTML = `
-        <div class="section-heading"><h1>${escapeHTML(state.data?.deviceLabel || "遥控器")}</h1><span class="soft-badge">已连接</span></div>
+        <div class="section-heading"><div><p class="page-kicker">CAATV</p><h1>让大屏听你的</h1></div></div>
         <article class="hero idle">
-          <div><h2>电脑已就绪</h2><p>选择投屏，或直接控制电脑。</p></div>
+          <div class="idle-device"><span class="idle-device-icon" aria-hidden="true">${iconSVG("fullscreen")}</span><span><p class="overline">已连接</p><h2>${escapeHTML(state.data?.deviceName || "电脑已就绪")}</h2><p>打开遥控，开始今晚的放松时间。</p></span></div>
           <div class="hero-actions">
-            <button class="primary" data-tab-target="cast">投到电脑</button>
-            <button class="secondary" data-tab-target="remote">打开遥控</button>
+            <button class="primary" data-tab-target="remote">打开遥控</button>
+            <button class="secondary" data-tab-target="cast">投到电脑</button>
           </div>
         </article>
         ${launcherTiles ? `<section class="home-section"><div class="section-row"><h2>电视模式</h2><button data-tab-target="more">查看全部</button></div><div class="quick-grid">${launcherTiles}</div></section>` : ""}
@@ -934,6 +932,7 @@
   function applicationManagerHTML() {
     const applications = state.data?.runningApplications || [];
     const error = state.data?.applicationError || "";
+    if (!applications.length && !error) return "";
     const summary = error || `${applications.length} 个窗口应用`;
     const content = applications.length
       ? `<div class="task-list">${applications.map(runningApplicationHTML).join("")}</div>`
@@ -1379,8 +1378,9 @@
     const activeBrowserSource = selectedPlaybackContext.kind === "browser_player" ? selectedPlaybackContext.browserSource : null;
     const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}" aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
     const browserSection = kind === "video" || kind === "browser_player" ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button></div></section>` : "";
-    const mediaTitle = kind === "player" || kind === "video" || kind === "media_session" ? "其他媒体" : "媒体播放";
-    const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>浏览器与应用</span></div><div class="playback-transport-row" aria-label="通用媒体播放控制">${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}</div><div class="media-volume-icons" aria-label="系统音量">${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}</div></section>`;
+    const hasTargetedPlayback = ["player", "video", "browser_player", "media_session"].includes(kind);
+    const mediaTitle = hasTargetedPlayback ? "电脑音量" : "媒体播放";
+    const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>系统范围</span></div>${hasTargetedPlayback ? "" : `<div class="playback-transport-row" aria-label="通用媒体播放控制">${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}</div>`}<div class="media-volume-icons" aria-label="系统音量">${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}</div></section>`;
     const queueSection = queue.length ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放列表</h3><span>${queue.length} 条待播</span></div><div class="remote-queue">${queue.slice(0, 6).map((item, index) => `<article><span class="list-index">${String(index + 1).padStart(2, "0")}</span><span class="list-copy"><strong>${escapeHTML(item.title || shortURL(item.url))}</strong><small>${escapeHTML(item.source || shortURL(item.url))}</small></span>${queueActionsHTML(item, index, queue.length)}</article>`).join("")}</div></section>` : "";
     return `<div class="common-controls">${browserSourceSection}${sessionSection}${browserSection}${mediaSection}${queueSection}</div>`;
   }
@@ -1496,7 +1496,7 @@
       const attrs = `data-cast-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}"`;
       return `<article class="replay-card"><button class="replay-card-main" type="button" ${attrs} aria-label="${resume ? `继续播放 ${title}` : `再次播放 ${title}`}"><span class="replay-art tone-${replayCardTone(item)}" aria-hidden="true">${iconSVG("play")}</span><span class="replay-copy"><strong>${title}</strong><small>${escapeHTML(libraryMeta(item, kind))}</small></span></button><button class="replay-card-more" type="button" data-library-item-menu="${id}" data-library-item-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="libraryItemDialog" aria-label="管理 ${title}">更多</button></article>`;
     }).join("");
-    return `<section class="collection quick-replay"><div class="section-row"><span><h2>快速重播</h2><small>收藏与最近播放已去重</small></span><button type="button" data-tab-target="cast">全部</button></div><div class="replay-grid">${cards}</div></section>`;
+    return `<section class="collection quick-replay"><div class="section-row"><span><h2>快速重播</h2><small>从喜欢的内容继续</small></span><button type="button" data-tab-target="cast">全部</button></div><div class="replay-grid">${cards}</div></section>`;
   }
 
   function collectionHTML(title, items, kind) {
@@ -1658,14 +1658,18 @@
     return screenSection;
   }
 
+  function settingsDisclosure(id, title, hint, content) {
+    return `<details class="settings-disclosure" data-settings-section="${id}"><summary><span><strong>${title}</strong><small>${hint}</small></span><span class="disclosure-arrow" aria-hidden="true">${iconSVG("chevron-right")}</span></summary><div class="settings-disclosure-body">${content}</div></details>`;
+  }
+
   function moreToolsHTML() {
-    const groups = [["文件与连接", [["files", "文件传输", "查看、下载与管理电脑上的文件"], ["browser", "投屏助手", "连接网页播放器与播放来源"], ["wake", "局域网唤醒", "唤醒已配置的电脑"], ["discovery", "局域网设备", "发现同一网络内的接收器"], ["devices", "配对设备", "查看和管理已连接设备"]]],
-      ["维护与记录", [["diagnostics", "连接诊断与配置", "检查连接、备份与导入配置"], ["events", "最近事件", "查看操作记录与队列变化"], ["logs", "运行日志", "在接收器电脑上查看详细日志"]]]];
-    const shortcuts = [["launchers", "launcher", "启动器"], ["tvProfiles", "tv", "电视模式"], ["macros", "macro", "自定义宏"]].map(([key, type, title]) => {
-      const items = state.data?.[key] || [];
-      return items.length ? `<section class="more-group"><h2>${title}</h2><div class="quick-grid">${items.map((item) => actionTile(item.name || item.label || title, type === "tv" ? "启动并全屏" : "点击运行", "play", type, item.id)).join("")}</div></section>` : `<section class="more-group"><h2>${title}</h2><div class="empty-state compact">尚未配置${title}</div></section>`;
-    }).join("");
-    return shortcuts + groups.map(([title, tools]) => `<section class="more-group"><h2>${title}</h2><div class="settings-list">${tools.map(([id, label, hint]) => `<a class="setting-row" href="/host?tool=${id}"><span><strong>${label}</strong><small>${hint}</small></span><span class="setting-chevron">${iconSVG("chevron-right")}</span></a>`).join("")}</div></section>`).join("");
+    const toolRows = (tools) => `<div class="settings-list">${tools.map(([id, label, hint]) => `<a class="setting-row" href="/host?tool=${id}"><span><strong>${label}</strong><small>${hint}</small></span><span class="setting-chevron">${iconSVG("chevron-right")}</span></a>`).join("")}</div>`;
+    const shortcuts = [["launchers", "launcher"], ["tvProfiles", "tv"], ["macros", "macro"]].flatMap(([key, type]) =>
+      (state.data?.[key] || []).map((item) => actionTile(item.name || item.label || "常用操作", type === "tv" ? "启动并全屏" : type === "macro" ? "组合操作" : "打开", "play", type, item.id))
+    ).join("");
+    return `${shortcuts ? `<section class="more-group"><h2>常用操作</h2><div class="quick-grid">${shortcuts}</div></section>` : ""}
+      <section class="more-group"><h2>文件与连接</h2>${toolRows([["files", "文件传输", "查看与管理上传文件"], ["browser", "网页播放器", "连接浏览器里的视频"], ["devices", "配对设备", "管理有权控制电脑的手机"]])}</section>
+      ${settingsDisclosure("maintenance", "工具与维护", "快捷操作、网络发现与排障", toolRows([["launchers", "启动器", "查看常用网站与应用"], ["tv", "电视模式", "查看影音启动配置"], ["macros", "自定义宏", "查看组合操作"], ["wake", "局域网唤醒", "唤醒已配置的电脑"], ["discovery", "局域网设备", "查找其他接收器"], ["diagnostics", "连接诊断与配置", "检查连接、备份与导入"], ["events", "最近事件", "查看操作与播放记录"]]))}`;
   }
 
   function renderMore() {
@@ -1718,20 +1722,19 @@
       processId: activeApplicationButton.dataset.processId || "",
       action: activeApplicationButton.dataset.applicationAction || "",
     } : null;
+    const openSections = new Set($$("[data-settings-section][open]", root).map((section) => section.dataset.settingsSection));
     state.moreRenderKey = renderKey;
     root.innerHTML = `
-      ${displaySettingsHTML()}
-      ${audioRoutingSection}
-      ${powerManagerHTML()}
-      ${applicationManagerHTML()}
+      ${settingsDisclosure("screen-audio", "屏幕与声音", "显示器、投影模式与扬声器", displaySettingsHTML() + audioRoutingSection)}
+      ${settingsDisclosure("computer", "电脑与电源", "屏幕开关、定时关机与应用管理", powerManagerHTML() + applicationManagerHTML())}
       ${moreToolsHTML()}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
         <button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.1 测试版</small></span><em>下载</em></a>` : ""}
-        <button class="setting-row" data-action-type="media" data-action="mute"><span><strong>电脑静音</strong><small>快速切换系统声音</small></span><em>切换</em></button>
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
       </div></section>`;
+    $$("[data-settings-section]", root).forEach((section) => { section.open = openSections.has(section.dataset.settingsSection); });
     const nextManager = $(".application-manager", root);
     if (nextManager) nextManager.open = state.applicationManagerOpen;
     const nextAudioManager = $(".audio-device-manager", root);

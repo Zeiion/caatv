@@ -4,8 +4,8 @@
   "start_url": "/remote",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0b0b0c",
-  "theme_color": "#0b0b0c",
+  "background_color": "#f7f5ef",
+  "theme_color": "#f7f5ef",
   "description": "Cast to and control your computer from a phone.",
   "share_target": {
     "action": "/remote",

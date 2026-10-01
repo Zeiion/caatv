@@ -3391,6 +3391,10 @@ async function removeDevice(device) {
 }
 
 function renderHostFiles(files) {
+  const empty = files.length === 0;
+  document.getElementById("hostFilesEmpty").hidden = !empty;
+  document.getElementById("hostFileTools").hidden = empty;
+  hostUI.fileList.hidden = empty;
   pruneHostSelectedFileIDs(files);
   if (hostUI.fileClearButton) {
     hostUI.fileClearButton.disabled = !files.length;

@@ -403,7 +403,7 @@ function Build-Release {
     $env:CGO_ENABLED = $OldCgo
   }
 
-  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CHANGELOG.md", "caatv_requirements_for_codex.md", "todo-list.md")) {
+  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md")) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot $Document) -Destination $ReleaseDir -Force
   }
   foreach ($Directory in @("docs", "licenses")) {

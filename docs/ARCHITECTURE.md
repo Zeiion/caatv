@@ -45,3 +45,9 @@ Tauri 负责桌面生命周期，不复制遥控业务逻辑。构建时按 Carg
 ## 测试边界
 
 Go 行为测试覆盖协议、状态与动作编排；竞态检测验证并发访问。Node 契约检查补充页面结构和原生桥接约定，浏览器测试覆盖真实 DOM、草稿、指针生命周期与响应式布局。契约检查不能证明 Windows 硬件、移动系统权限或第三方发送端兼容性，发布时仍需实机验收。
+
+## 界面设计资源
+
+`ui/static/assets/design-system.css` 定义跨页面的语义令牌；遥控和 Web 桌面样式引用它，Host 的 Tailwind 色表映射到同一变量。`scripts/sync-design.mjs` 将其复制到 Tauri 可打包的前端目录，资源检查核对二者一致。
+
+`app.tailwind.css` 仅维护 Host 与 Cast 使用的组件，已移除旧遥控页的无引用样式。交互依然采用原生 JavaScript，不引入前端框架运行时。界面职责和清理依据见 [设计审查](DESIGN_REVIEW.md)。

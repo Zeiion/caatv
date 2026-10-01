@@ -18,8 +18,10 @@ const server=createServer(async(req,res)=>{
    res.end(JSON.stringify(['/api/bootstrap','/api/host'].includes(url.pathname)?data:{}));return;
   }
   let name=({'/':'index.html','/remote':'index.html','/host':'host.html','/desktop':'desktop.html','/cast':'cast.html'})[url.pathname] || url.pathname.slice(1);
-  const file=resolve(root,'ui/static',name);
-  if(!file.startsWith(resolve(root,'ui/static'))) {res.writeHead(403);res.end();return;}
+  const baseDir=url.pathname.startsWith('/shell/') ? resolve(root,'desktop/tauri-shell/ui') : resolve(root,'ui/static');
+  if(url.pathname.startsWith('/shell/')) name=url.pathname.slice('/shell/'.length)||'index.html';
+  const file=resolve(baseDir,name);
+  if(!file.startsWith(baseDir+'/')) {res.writeHead(403);res.end();return;}
   res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'})[extname(file)] || 'application/octet-stream');
   res.end(await readFile(file));
  } catch(e) {res.writeHead(404);res.end();}
@@ -35,14 +37,16 @@ async function check(name,fn){await fn();results.push({name,result:'PASS'});cons
 async function open(path){await page.goto(origin+path);await page.waitForLoadState('networkidle');}
 async function noOverflow(){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');}
 try {
- await check('More: projection modes, 9 named tools and direct shortcuts',async()=>{
-  await open('/remote?panel=more');await page.locator('#moreContent .display-settings').waitFor();
+ await check('More: progressive settings retain projection modes and meaningful tools',async()=>{
+  await open('/remote?panel=more');await page.locator('[data-settings-section="screen-audio"] > summary').click();await page.locator('#moreContent .display-settings').waitFor();
   assert.equal(await page.locator('#moreContent [data-action="display_mode_extend"]').count(),1);
-  assert.equal(await page.locator('#moreContent a[href^="/host?tool="]').count(),9);
+  assert.equal(await page.locator('#moreContent a[href^="/host?tool="]').count(),11);
+  assert.equal(await page.locator('#moreContent a[href="/host?tool=logs"]').count(),0);
   assert.equal(await page.getByText('高级工具',{exact:true}).count(),0);
   await noOverflow();await page.screenshot({path:resolve(out,'more-375.png'),fullPage:true});
  });
  await check('Background refresh preserves unfinished timer input',async()=>{
+  await page.locator('[data-settings-section="computer"] > summary').click();
   await page.locator('.power-extra summary').click();
   const input=page.locator('[data-power-minutes]');await input.fill('47');
   data={...data,scheduledShutdown:{active:true,action:'shutdown',at:new Date(Date.now()+1800000).toISOString()}};
@@ -125,7 +129,7 @@ try {
  });
  await check('Cast fullscreen targets the cast API; entering More preserves navigation',async()=>{
   data={...structuredClone(base),cast:{active:true,title:'测试影片',status:'playing',positionSeconds:30,durationSeconds:300}};
-  await open('/remote?panel=more');await page.locator('#moreContent .display-settings').waitFor();
+  await open('/remote?panel=more');await page.locator('[data-settings-section="screen-audio"] > summary').click();await page.locator('#moreContent .display-settings').waitFor();
   await page.locator('#bottomNav [data-tab-target="remote"]').click();
   await page.locator('#remoteFullscreenControls [data-cast-control="fullscreen"]').click();
   await page.waitForTimeout(100);assert.ok(actions.some(a=>a.path==='/api/cast/control'&&a.body.action==='fullscreen'));
@@ -140,6 +144,8 @@ try {
   await open('/remote?panel=remote');await page.locator('[data-mode="context"]').click();
   await page.locator('#remoteFullscreenControls [data-action="video_helper_fullscreen"]').click();await page.waitForTimeout(100);
   assert.ok(actions.some(a=>a.body.action==='video_helper_fullscreen'&&a.body.targetId==='page-test'));
+  assert.equal(await page.locator('[aria-label="通用媒体播放控制"]').count(),0);
+  assert.equal(await page.locator('[aria-label="系统音量"] button').count(),3);
   await page.screenshot({path:resolve(out,'remote-375.png'),fullPage:true});
  });
  await check('Explicit web source survives refresh while a cast is active',async()=>{
@@ -200,6 +206,90 @@ try {
   assert.equal((await context.cookies()).some(c=>c.name==='caatv_token'),false);
   assert.equal(await page.evaluate(()=>localStorage.getItem('caatv.token')),null);
   await page.unroute('**/api/bootstrap');
+ });
+ await check('Light design: home, pairing and cast keep primary tasks visible',async()=>{
+  data=structuredClone(base);await page.setViewportSize({width:375,height:812});
+  await open('/remote?panel=home');await page.locator('.hero.idle').waitFor();await noOverflow();
+  assert.equal(await page.locator('.hero .primary').innerText(),'打开遥控');
+  await page.screenshot({path:resolve(out,'home-375.png'),fullPage:true});
+  await page.locator('#bottomNav [data-tab-target="cast"]').click();
+  assert.equal(await page.locator('#castTitle').isVisible(),false);
+  await page.locator('#castUrl').fill('https://example.com/movie.mp4');
+  await page.locator('.cast-options > summary').click();await page.locator('#castTitle').fill('周末电影');
+  await page.locator('#castForm button[type="submit"]').click();await page.waitForTimeout(150);
+  assert.ok(actions.some(a=>a.path==='/api/cast/start' && a.body.title==='周末电影'));
+  await page.screenshot({path:resolve(out,'cast-form-375.png'),fullPage:true});
+  data={...structuredClone(base),paired:false,trustedLAN:false};await open('/remote');
+  await page.locator('#pairScreen:visible').waitFor();
+  assert.equal(await page.locator('#pairScreen a[download]').count(),0);
+  await noOverflow();await page.screenshot({path:resolve(out,'pair-375.png'),fullPage:true});
+ });
+ await check('Settings disclosures survive changed snapshots and empty shortcuts add no panels',async()=>{
+  data={...structuredClone(base),launchers:[],tvProfiles:[],macros:[]};await open('/remote?panel=more');
+  assert.equal(await page.locator('[data-settings-section][open]').count(),0);
+  assert.equal(await page.locator('#moreContent .empty-state').filter({hasText:'尚未配置'}).count(),0);
+  await page.screenshot({path:resolve(out,'more-compact-375.png'),fullPage:true});
+  await page.locator('[data-settings-section="screen-audio"] > summary').click();
+  await page.locator('[data-settings-section="maintenance"] > summary').click();
+  data={...data,launchers:[{id:'new',name:'新的启动器',kind:'url',target:'https://example.com'}]};
+  await page.locator('#refreshButton').click();await page.getByText('新的启动器',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-settings-section][open]').count(),2);
+  await page.locator('[data-action="display_mode_extend"]').click();await page.waitForTimeout(100);
+  assert.ok(actions.some(a=>a.body.action==='display_mode_extend'));
+ });
+ await check('File empty state switches to working filters when a file arrives',async()=>{
+  data=structuredClone(base);await open('/host?tool=files');
+  assert.equal(await page.locator('#hostFilesEmpty').isVisible(),true);
+  assert.equal(await page.locator('#hostFileTools').isVisible(),false);
+  assert.equal(await page.locator('#hostFilesEmpty a').getAttribute('href'),'/remote?panel=cast');
+  data.files=[{id:'file-1',name:'周末电影.mp4',size:123456,relativePath:'周末电影.mp4',uploadedAt:new Date().toISOString(),contentType:'video/mp4'}];
+  await open('/host?tool=files');await page.locator('[data-file-id="file-1"]').waitFor();
+  assert.equal(await page.locator('#hostFilesEmpty').isVisible(),false);
+  await page.locator('#hostFileSearchInput').fill('不存在');
+  assert.match(await page.locator('#hostFileList').innerText(),/没有匹配文件/);
+  assert.equal(await page.locator('#hostFileTools').isVisible(),true);
+  await page.locator('#hostFileSearchInput').fill('电影');await page.locator('[data-file-id="file-1"]').waitFor();
+  await noOverflow();await page.screenshot({path:resolve(out,'files-populated-375.png'),fullPage:true});
+ });
+ await check('All served surfaces use readable light tokens at phone and desktop widths',async()=>{
+  data=structuredClone(base);
+  for(const [width,height] of [[375,812],[1440,900]]){
+   await page.setViewportSize({width,height});
+   for(const [name,path] of [['home','/remote?panel=home'],['host','/host'],['receiver','/desktop'],['cast-idle','/cast']]){
+    await open(path);await noOverflow();
+    const contrast=await page.evaluate(()=>{
+     const css=getComputedStyle(document.body),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+     function luminance(color){ctx.fillStyle=color;ctx.fillRect(0,0,1,1);const rgb=[...ctx.getImageData(0,0,1,1).data].slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;}
+     const bg=luminance(css.backgroundColor),fg=luminance(css.color);
+     return {scheme:css.colorScheme,bg,ratio:(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)};
+    });
+    assert.equal(contrast.scheme,'light');assert.ok(contrast.bg>.8,`${path}: not a light background`);assert.ok(contrast.ratio>=4.5,`${path}: body contrast ${contrast.ratio}`);
+    await page.screenshot({path:resolve(out,`${name}-${width}.png`),fullPage:true});
+   }
+   await open('/desktop');
+   for(const view of ['library','devices','settings']){
+    await page.locator(`#desktopNav [data-view="${view}"]`).click();await noOverflow();
+    await page.screenshot({path:resolve(out,`desktop-${view}-${width}.png`),fullPage:true});
+   }
+  }
+  await page.setViewportSize({width:375,height:812});
+ });
+ await check('Desktop shell shares the light theme and all three views remain usable',async()=>{
+  const shell=await context.newPage();shell.on('pageerror',e=>errors.push(e.message));
+  await shell.addInitScript(()=>{window.__TAURI__={core:{invoke:async(command)=>({get_runtime_platform:'windows',get_autostart_enabled:false,ensure_sidecar:1234,service_ready:true,sidecar_exit_reason:''})[command]}};});
+  await shell.route('http://127.0.0.1:4545/api/desktop-shell',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...base,primaryURL:'http://192.0.2.1:4545',qrCodeURL:origin+'/assets/icon.svg'})}));
+  for(const [width,height] of [[1100,800],[600,800]]){
+   await shell.setViewportSize({width,height});await shell.goto(origin+'/shell/');
+   await shell.locator('#heroDevice').filter({hasText:'客厅电脑'}).waitFor();
+   for(const view of ['overview','receiver','settings']){
+    await shell.locator(`.primary-nav [data-view="${view}"]`).click();
+    assert.equal(await shell.locator(`[data-view-panel="${view}"]`).isVisible(),true);
+    assert.equal(await shell.evaluate(()=>getComputedStyle(document.body).colorScheme),'light');
+    assert.ok(await shell.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await shell.screenshot({path:resolve(out,`shell-${view}-${width}.png`),fullPage:true});
+   }
+  }
+  await shell.close();
  });
  assert.deepEqual(errors,[]);
  results.push({name:'No browser JavaScript errors',result:'PASS'});

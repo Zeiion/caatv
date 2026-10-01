@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#080b0a">
+  <meta name="theme-color" content="#f7f5ef">
   <title>CAATV Host Console</title>
-  <link rel="icon" href="/assets/icon.svg?v=114" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=114">
-  <link rel="stylesheet" href="/assets/tools.css?v=114">
+  <link rel="stylesheet" href="/assets/design-system.css?v=115">
+  <link rel="icon" href="/assets/icon.svg?v=115" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/app.css?v=115">
+  <link rel="stylesheet" href="/assets/tools.css?v=115">
 </head>
 <body class="host-body">
-  <div class="ambient ambient-a"></div>
-  <div class="ambient ambient-b"></div>
-  <main class="app-shell host-shell">
+  <a class="skip-link" href="#hostMain">跳到主要内容</a>
+  <main id="hostMain" class="app-shell host-shell" tabindex="-1">
     <a class="tools-back" href="/remote?panel=more">‹ 返回更多</a>
     <p id="toolLoadError" role="alert" hidden></p>
     <header class="shell-topbar">
@@ -22,11 +22,10 @@
         <p class="subline">连接设备，管理电脑与播放体验。</p>
       </div>
       <div class="topbar-side">
-        <nav class="route-nav" aria-label="Web 端路由">
+        <nav class="route-nav" aria-label="页面导航">
           <a href="/remote">遥控</a>
-          <a href="/host" aria-current="page">Host</a>
           <a href="/desktop">桌面</a>
-          <a href="/cast">投屏</a>
+          <a href="/cast">播放画面</a>
         </nav>
         <button id="refreshPairCodeButton" class="primary-button" type="button">刷新配对码</button>
       </div>
@@ -34,7 +33,7 @@
 
     <section class="host-hero">
       <div class="host-block">
-        <p class="section-label">Pair Code</p>
+        <p class="section-label">配对码</p>
         <div id="pairCodeValue" class="code-display">------</div>
         <a id="pairUrlValue" class="ghost-link" href="#" target="_blank" rel="noreferrer">-</a>
       </div>
@@ -70,17 +69,17 @@
       <section id="hostDiagnosticsPanel" data-tool="diagnostics" class="host-panel host-diagnostics-panel">
         <div class="panel-header">
           <div>
-            <h3>真机自检</h3>
+            <h3>连接诊断</h3>
             <p id="hostDiagnosticsStatus" class="subline">就绪</p>
           </div>
           <button id="hostDiagnosticsRunButton" class="action-button" type="button">运行自检</button>
         </div>
         <div class="cast-helper-actions">
           <button id="hostDiagnosticsCopyReportButton" class="action-button" type="button">复制报告</button>
-          <button id="hostDiagnosticsCopyCompatibilityButton" class="action-button" type="button">复制兼容</button>
+          <button id="hostDiagnosticsCopyCompatibilityButton" class="action-button" type="button">兼容信息</button>
           <button id="hostConfigCopyBackupButton" class="action-button" type="button">复制配置</button>
-          <button id="hostDiagnosticsCopyValidationButton" class="action-button" type="button">验收</button>
-          <button id="hostDiagnosticsAnnounceButton" class="action-button" type="button">重发发现</button>
+          <button id="hostDiagnosticsCopyValidationButton" class="action-button" type="button">检查清单</button>
+          <button id="hostDiagnosticsAnnounceButton" class="action-button" type="button">重新广播</button>
           <a class="action-button cast-helper-bookmarklet" href="/cast">打开投屏页</a>
         </div>
         <details class="host-config-transfer">
@@ -106,7 +105,7 @@
         <div id="pairedDeviceList" class="stack-list"></div>
       </section>
 
-      <section id="hostPowerPanel" data-tool="power" class="host-panel host-power-panel" data-host-panel-open>
+      <section id="hostPowerPanel" data-tool="power" class="host-panel host-power-panel">
         <div class="panel-header">
           <div><h3>电脑与电源</h3><p id="hostPowerStatus" class="subline">未设置定时任务</p></div>
         </div>
@@ -158,6 +157,8 @@
             <p class="subline">查看手机上传到电脑的文件，可重命名、下载或删除。</p>
           </div>
         </div>
+        <div id="hostFilesEmpty" class="files-empty" hidden><span class="empty-file-icon" aria-hidden="true">↑</span><h4>还没有上传文件</h4><p>从手机发送音视频后，就可以在这里播放、下载和整理。</p><a class="primary-button" href="/remote?panel=cast">去上传音视频</a></div>
+        <div id="hostFileTools">
         <details class="host-file-batch">
           <summary>批量操作</summary>
           <div class="display-head-actions">
@@ -205,6 +206,7 @@
         </div>
         <div id="hostFileFolderTrail" class="file-folder-trail" aria-label="当前目录"></div>
         <div id="hostFileFolderBrowser" class="file-folder-browser" aria-label="目录浏览"></div>
+        </div>
         <div id="hostFileList" class="stack-list"></div>
       </section>
 
@@ -236,7 +238,7 @@
         <div id="hostMediaSessionList" class="stack-list"></div>
       </section>
 
-      <section id="hostAudioRoutingPanel" class="host-panel" data-host-panel-open hidden>
+      <section id="hostAudioRoutingPanel" class="host-panel" hidden>
         <div class="panel-header">
           <div>
             <h3>电脑声音</h3>
@@ -264,7 +266,7 @@
         <p class="inline-note">优先正常关闭；强制结束可能丢失未保存内容。系统关键进程与 CAATV 自身不可结束。</p>
       </section>
 
-      <section id="hostDisplayPanel" data-tool="displays" class="host-panel" data-host-panel-open>
+      <section id="hostDisplayPanel" data-tool="displays" class="host-panel">
         <div class="panel-header">
           <div>
             <h3>显示器</h3>
@@ -378,7 +380,7 @@
 	  </div>
 	</dialog>
   </main>
-	<script defer src="/assets/hold-seek.js?v=114"></script>
-	<script defer src="/assets/host.js?v=114"></script>
+	<script defer src="/assets/hold-seek.js?v=115"></script>
+	<script defer src="/assets/host.js?v=115"></script>
 </body>
 </html>

@@ -428,7 +428,7 @@ build_release() {
   rm -rf "$dist_dir"
   mkdir -p "$dist_dir"
   (cd "$REPO_ROOT" && go build -trimpath -ldflags="-s -w" -o "$bin_path" ./cmd/caatv-server)
-  cp "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CHANGELOG.md" "$dist_dir/"
+  cp "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CHANGELOG.md" "$REPO_ROOT/PRODUCT.md" "$REPO_ROOT/DESIGN.md" "$dist_dir/"
   cp -R "$REPO_ROOT/docs" "$REPO_ROOT/licenses" "$dist_dir/"
   cp "$REPO_ROOT/caatv_requirements_for_codex.md" "$REPO_ROOT/todo-list.md" "$dist_dir/"
   mkdir -p "$dist_dir/mobile"

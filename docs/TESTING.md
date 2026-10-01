@@ -40,3 +40,9 @@ node scripts/smoke-server.mjs dist/caatv-darwin-arm64/caatv
 ## 实机验收
 
 发布前在 Windows 检查配对/解绑、双手机控制、触控拖动、直链和本地文件投屏、mpv/HTML5 降级、音频来源切换、显示器识别与移屏、睡眠恢复、托盘退出和安装升级。Android / iOS 检查发现、手工地址、锁屏媒体操作和后台恢复。记录系统版本、发送端版本、设备型号及未通过项，不把未执行项标为通过。
+
+## 界面升级回归
+
+浏览器用例还覆盖浅色正文对比度、可折叠设置的刷新保持、无文件到有文件的状态转换、投屏选项表单和原生桌面壳视图。桌面壳测试模拟 Tauri IPC，不操作真实系统。
+
+本机已有 Chrome 时可用 `CAATV_CHROME` 指定可执行文件，并用 `CAATV_UI_REVIEW_OUTPUT` 指定截图目录；默认仍使用 Playwright 安装的 Chromium，CI 无需本机路径。执行 `npm run build:css` 后应同时检查 `app.css` 与 Tauri 的 `design-system.css`。

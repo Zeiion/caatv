@@ -34,7 +34,7 @@ try {
  })()]);
  const host = await (await request("/api/host")).json();
  assert.ok(host.pairCode && host.browserHelperToken);
- for(const path of ["/remote","/host","/desktop","/cast","/assets/remote-v2.js","/assets/host.js","/sw.js"]){
+ for(const path of ["/remote","/host","/desktop","/cast","/assets/remote-v2.js","/assets/host.js","/assets/design-system.css","/assets/remote-v2.css","/assets/desktop-v2.css","/assets/app.css","/sw.js"]){
   const response=await request(path);assert.equal(response.status,200,path);
   assert.ok((await response.text()).length>0,path);
  }

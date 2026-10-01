@@ -9,7 +9,7 @@
   }
 
   body {
-    @apply bg-caa-bg text-caa-text font-body select-none;
+    @apply bg-caa-bg text-caa-text font-body;
   }
 
   button,
@@ -33,51 +33,22 @@
   a:focus-visible,
   input:focus-visible,
   select:focus-visible,
-  textarea:focus-visible,
-  .ok-button:focus-visible {
+  textarea:focus-visible {
     @apply outline outline-2 outline-offset-2;
     outline-color: oklch(77% 0.13 185 / 0.7);
   }
 }
 
 @layer components {
-  .ambient {
-    @apply hidden;
-  }
 
   .app-shell {
     @apply relative z-[1] mx-auto w-[calc(100%_-_32px)] max-w-[1440px] py-6;
   }
 
-  body.is-remote-active .remote-shell {
-    @apply w-[calc(100%_-_14px)] max-w-[1440px] pt-2 pb-6;
-  }
-
-  body.is-remote-active .remote-shell > .shell-topbar {
-    @apply hidden;
-  }
-
-  body.command-drawer-open,
-  body.mobile-tab-sheet-open {
-    @apply overflow-hidden;
-  }
-
-  body.access-large-text {
-    @apply text-[17px];
-  }
-
-  body.access-high-contrast {
-    background: oklch(12% 0.012 240);
-    color: oklch(96% 0.012 96);
-  }
-
   .shell-topbar,
-  .status-strip,
   .panel-header,
   .topbar-side,
-  .status-strip-side,
-  .host-hero,
-  .launch-columns {
+  .host-hero {
     @apply flex items-start justify-between gap-4;
   }
 
@@ -109,9 +80,7 @@
   }
 
   .subline,
-  .inline-note,
-  .touchpad-copy span,
-  .touchpad-copy strong {
+  .inline-note {
     @apply text-caa-muted;
   }
 
@@ -128,15 +97,15 @@
   }
 
   .ghost-link {
-    @apply inline-flex min-h-11 items-center rounded-full border border-caa-line px-3.5 text-inherit no-underline transition hover:border-caa-lineStrong hover:bg-white/5;
+    @apply inline-flex min-h-11 items-center rounded-full border border-caa-line px-3.5 text-inherit no-underline transition hover:border-caa-lineStrong hover:bg-caa-text/5;
   }
 
   .route-nav {
-    @apply inline-flex flex-wrap items-center gap-1 rounded-lg border border-caa-line bg-white/[0.035] p-1;
+    @apply inline-flex flex-wrap items-center gap-1 rounded-lg border border-caa-line bg-caa-text/[0.035] p-1;
   }
 
   .route-nav a {
-    @apply inline-flex min-h-9 items-center rounded-md px-3 text-sm text-caa-muted no-underline transition hover:bg-white/[0.055] hover:text-caa-text;
+    @apply inline-flex min-h-9 items-center rounded-md px-3 text-sm text-caa-muted no-underline transition hover:bg-caa-text/[0.055] hover:text-caa-text;
   }
 
   .route-nav a[aria-current="page"] {
@@ -149,47 +118,16 @@
     @apply cursor-not-allowed opacity-50;
   }
 
-  .pair-stage,
-  .status-strip,
-  .mode-panel,
-  .mini-panel,
   .panel,
-  .sleep-card,
   .host-panel,
   .host-block {
     @apply rounded-lg border border-caa-line bg-caa-strong shadow-panel backdrop-blur-xl;
   }
 
-  .pair-stage {
-    @apply grid grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)] gap-6 p-7;
-  }
-
-  .pair-poster {
-    @apply grid min-h-[280px] content-start gap-3.5;
-  }
-
-  .poster-points {
-    @apply flex flex-wrap gap-2.5;
-  }
-
-  .pair-form,
   .field,
-  .remote-screen,
-  .remote-rail,
-  .center-stage,
-  .panel-stack,
-  .settings-stack,
   .stack-list,
-  .mini-panel-head,
-  .scheduler-card,
-  .sleep-card,
-  .smart-panel,
   .link-list {
     @apply grid;
-  }
-
-  .pair-form {
-    @apply gap-3.5;
   }
 
   .field {
@@ -203,7 +141,7 @@
   .field input,
   .field select,
   .field textarea {
-    @apply w-full rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5 text-caa-text outline-none transition focus:border-caa-accent/60 focus:bg-caa-accent/10;
+    @apply w-full rounded-lg border border-caa-line bg-caa-text/[0.04] px-4 py-3.5 text-caa-text outline-none transition focus:border-caa-accent/60 focus:bg-caa-accent/10;
   }
 
   .field textarea {
@@ -211,32 +149,16 @@
   }
 
   .primary-button,
-  .action-button,
-  .tab-button,
-  .mode-switch-button,
-  .remote-key-button,
-  .dpad-button,
-  .dock-button,
-  .rail-scene-button,
-  .routine-button,
-  .thumb-flow-button,
-  .sleep-preset-button {
+  .action-button {
     @apply cursor-pointer rounded-lg border-none text-caa-text transition hover:-translate-y-px;
   }
 
   .primary-button {
-    @apply min-h-[52px] bg-gradient-to-br from-caa-accent to-caa-cool px-[18px] font-bold text-[#07150f];
+    @apply min-h-[52px] bg-caa-accent px-[18px] font-bold text-[var(--primary-ink)];
   }
 
   .action-button.is-feedback,
-  .primary-button.is-feedback,
-  .dock-button.is-feedback,
-  .rail-scene-button.is-feedback,
-  .routine-button.is-feedback,
-  .thumb-flow-button.is-feedback,
-  .sleep-preset-button.is-feedback,
-  .remote-key-button.is-feedback,
-  .dpad-button.is-feedback {
+  .primary-button.is-feedback {
     @apply animate-feedback border-caa-cool/40 bg-caa-cool/10;
   }
 
@@ -248,438 +170,23 @@
     @apply text-caa-danger;
   }
 
-  .remote-screen {
-    @apply gap-2 pb-[86px] animate-rise;
-  }
-
-  .rotate-note {
-    @apply rounded-lg border border-caa-accent/25 bg-caa-accent/10 px-3 py-2.5 text-[0.88rem] text-[#ffd9b0];
-  }
-
-  body.is-landscape .rotate-note,
-  body.is-remote-active .rotate-note {
-    @apply hidden;
-  }
-
-  .status-strip {
-    @apply p-3;
-  }
-
-  .control-header {
-    @apply sticky top-1.5 z-10 grid grid-cols-[minmax(0,1fr)_auto] items-center rounded-lg bg-[#090d12]/95 shadow-none;
-  }
-
-  .control-header .status-strip-side {
-    @apply items-center;
-  }
-
   .status-title {
     @apply mt-0.5 text-[1.2rem];
   }
 
-  .host-status {
-    @apply flex min-w-0 items-center;
-  }
-
-  .host-status > div {
-    @apply min-w-0;
-  }
-
-  .host-glyph {
-    @apply mr-2.5 grid h-[42px] w-[42px] flex-none place-items-center rounded-lg border border-caa-lineStrong bg-white/[0.04] text-caa-cool;
-  }
-
-  .mode-switch {
-    @apply inline-grid grid-cols-3 gap-2 rounded-full border border-caa-line bg-white/[0.03] p-1.5;
-  }
-
-  .mode-switch-button {
-    @apply min-h-[38px] min-w-20 rounded-full border border-transparent bg-transparent px-3;
-  }
-
-  .mode-switch-button.is-active {
-    @apply border-caa-accent/30 bg-caa-accent/20;
-  }
-
-  .banner {
-    @apply flex flex-wrap items-center justify-between gap-3 rounded-lg border border-caa-danger/30 bg-caa-danger/10 px-4 py-3.5 text-[#ffd4d0];
-  }
-
-  .takeover-request-button {
-    @apply min-h-10 rounded-full border border-caa-danger/40 bg-caa-danger/10 px-3.5 text-[#fff0ee];
-  }
-
-  .scene-suggestion {
-    @apply mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-2.5;
-  }
-
-  .scene-suggestion-main {
-    @apply flex min-w-0 items-center gap-2.5;
-  }
-
-  .scene-suggestion-main > div {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .scene-suggestion-main strong,
-  .scene-suggestion-main span {
-    @apply overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .scene-suggestion-main strong {
-    @apply text-[0.92rem] text-caa-text;
-  }
-
-  .scene-suggestion-main span {
-    @apply text-[0.78rem] text-caa-muted;
-  }
-
-  .quick-command-button {
-    @apply fixed right-3 bottom-[calc(env(safe-area-inset-bottom)+4.45rem)] z-[21] inline-flex min-h-11 items-center gap-2 rounded-full border border-caa-cool/40 bg-[rgba(12,17,24,0.98)] px-3.5 text-[0.86rem] font-bold text-caa-text shadow-panel transition hover:-translate-y-px hover:border-caa-cool/70;
-  }
-
-  .quick-command-button span {
-    @apply grid h-6 w-6 place-items-center rounded-full bg-caa-cool/15 text-caa-cool;
-  }
-
-  .mobile-entry-panel,
-  .mobile-control-deck,
-  .tab-more-button {
-    @apply hidden;
-  }
-
-  .mobile-control-deck {
-    @apply rounded-lg border border-caa-line bg-[rgba(13,18,24,0.94)] p-2.5;
-  }
-
-  .mobile-control-deck-head {
-    @apply mb-2 flex items-center justify-between gap-3 px-1;
-  }
-
-  .mobile-control-deck-head strong {
-    @apply text-[0.88rem] text-caa-text;
-  }
-
-  .mobile-control-deck-head span {
-    @apply text-[0.72rem] text-caa-muted;
-  }
-
-  .mobile-control-deck-grid {
-    @apply grid grid-cols-4 gap-1.5;
-  }
-
-  .mobile-control-button {
-    @apply grid min-h-[54px] cursor-pointer content-center justify-items-center gap-0.5 rounded-lg border border-caa-line bg-white/[0.04] px-1.5 py-1.5 text-caa-text transition active:scale-[0.97] active:bg-white/[0.1];
-  }
-
-  .mobile-control-button span {
-    @apply text-[1rem] leading-none text-caa-cool;
-  }
-
-  .mobile-control-button strong {
-    @apply text-[0.72rem] leading-none;
-  }
-
-  .mobile-control-button.is-primary {
-    @apply border-caa-accent/45 bg-caa-accent/15;
-  }
-
-  .mobile-control-button.is-danger {
-    @apply border-caa-danger/35 bg-caa-danger/10;
-  }
-
-  .mobile-entry-head {
-    @apply flex items-center justify-between gap-2 px-1;
-  }
-
-  .mobile-entry-head span {
-    @apply text-[0.78rem] font-bold uppercase tracking-normal text-caa-muted;
-  }
-
-  .mobile-entry-grid,
-  .mobile-tab-grid,
-  .mobile-route-grid {
-    @apply grid gap-2;
-  }
-
-  .mobile-entry-button,
-  .mobile-tab-entry,
-  .mobile-route-grid a {
-    @apply min-w-0 rounded-lg border border-caa-line bg-white/[0.04] text-caa-text transition hover:-translate-y-px hover:border-caa-lineStrong;
-  }
-
-  .mobile-entry-button {
-    @apply grid min-h-[58px] grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 gap-y-0.5 px-2.5 py-2 text-left;
-  }
-
-  .mobile-entry-button strong,
-  .mobile-entry-button small,
-  .mobile-tab-entry strong,
-  .mobile-tab-entry small {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .mobile-entry-button strong,
-  .mobile-tab-entry strong {
-    @apply text-[0.86rem];
-  }
-
-  .mobile-entry-button small,
-  .mobile-tab-entry small {
-    @apply text-[0.72rem] text-caa-muted;
-  }
-
-  .mobile-entry-icon {
-    @apply row-span-2 grid h-8 w-8 place-items-center rounded-lg border border-caa-line bg-white/[0.045] text-[0.76rem] font-bold text-caa-cool;
-  }
-
-  .mobile-entry-button.is-active,
-  .mobile-entry-button.action-strong,
-  .mobile-tab-entry.is-active {
-    @apply border-caa-cool/40 bg-caa-cool/10;
-  }
-
-  .mobile-tab-sheet {
-    @apply fixed inset-0 z-40 grid items-end;
-  }
-
-  .mobile-tab-backdrop {
-    @apply absolute inset-0 bg-black/55 backdrop-blur-sm;
-  }
-
-  .mobile-tab-card {
-    @apply relative z-[1] grid w-full gap-3 rounded-t-lg border border-caa-lineStrong bg-[rgba(12,17,24,0.98)] p-3.5 pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-panel;
-    max-height: min(86svh, 620px);
-    overflow: auto;
-  }
-
-  .mobile-tab-card-head {
-    @apply flex items-center justify-between gap-3;
-  }
-
-  .mobile-tab-entry {
-    @apply grid min-h-[56px] grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 p-2.5 text-left;
-  }
-
-  .mobile-tab-entry-body {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .mobile-route-grid {
-    @apply grid-cols-3;
-  }
-
-  .mobile-route-grid a {
-    @apply inline-flex min-h-10 items-center justify-center px-3 text-sm font-bold no-underline;
-  }
-
-  .primary-command-bar {
-    @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 mx-auto max-w-[760px];
-  }
-
-  .command-drawer {
-    @apply order-3 grid p-0 pt-2 pb-[calc(env(safe-area-inset-bottom)+6.2rem)];
-  }
-
-  .command-drawer-backdrop {
-    @apply hidden;
-  }
-
-  .command-sheet {
-    @apply relative z-[1] mx-auto grid w-full max-w-[960px] grid-rows-[auto_auto_auto_minmax(0,1fr)] gap-3 rounded-lg border border-caa-lineStrong bg-[rgba(12,17,24,0.98)] p-3.5 shadow-panel;
-  }
-
-  .command-sheet-head {
-    @apply flex items-start justify-between gap-3;
-  }
-
-  .command-sheet-actions {
-    @apply flex flex-wrap justify-end gap-2;
-  }
-
-  .command-search {
-    @apply grid gap-2;
-  }
-
-  .command-search-field {
-    @apply flex min-h-12 items-center gap-2 rounded-lg border border-caa-line bg-white/[0.045] px-3 transition focus-within:border-caa-accent/60 focus-within:bg-caa-accent/10;
-  }
-
-  .command-search-field span {
-    @apply grid h-7 w-7 flex-none place-items-center rounded-full bg-caa-cool/10 text-caa-cool;
-  }
-
-  .command-search-field input {
-    @apply min-w-0 flex-1 bg-transparent py-3 text-[1rem] text-caa-text outline-none;
-  }
-
-  .command-search-recent-head {
-    @apply flex items-center justify-between gap-2 px-1;
-  }
-
-  .command-search-recent-head span {
-    @apply text-[0.78rem] font-bold text-caa-muted;
-  }
-
-  .command-search-recent-head .smart-cycle-button {
-    @apply min-h-8 px-2.5 text-[0.76rem];
-  }
-
-  .command-search-results {
-    @apply grid max-h-[42svh] gap-1.5 overflow-auto rounded-lg border border-caa-line bg-[rgba(6,9,13,0.64)] p-2;
-  }
-
-  .command-result-button {
-    @apply grid min-h-[58px] grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-caa-line bg-white/[0.035] p-2.5 text-left text-caa-text transition hover:-translate-y-px hover:border-caa-lineStrong;
-  }
-
-  .command-result-button.is-primary {
-    @apply border-caa-accent/35 bg-caa-accent/15;
-  }
-
-  .command-result-icon {
-    @apply grid h-[34px] w-[34px] place-items-center rounded-lg border border-caa-line bg-white/[0.04] text-[0.82rem] font-bold text-caa-cool;
-  }
-
-  .command-result-main {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .command-result-main strong,
-  .command-result-main span,
-  .command-result-kind {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .command-result-main strong {
-    @apply text-[0.95rem];
-  }
-
-  .command-result-main span,
-  .command-result-kind {
-    @apply text-[0.76rem] text-caa-muted;
-  }
-
-  .command-search-empty {
-    @apply rounded-lg border border-dashed border-caa-line p-3 text-center text-[0.9rem] text-caa-muted;
-  }
-
-  .sub-category-bar {
-    @apply grid grid-cols-3 gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-2;
-  }
-
-  .sub-category-button {
-    @apply grid min-h-[54px] cursor-pointer content-center gap-0.5 rounded-lg border border-caa-line bg-white/[0.035] px-3 py-2 text-left text-caa-text transition hover:-translate-y-px hover:border-caa-lineStrong;
-  }
-
-  .sub-category-button span {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-bold;
-  }
-
-  .sub-category-button small {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.74rem] text-caa-muted;
-  }
-
-  .sub-category-button.is-active {
-    @apply border-caa-accent/35 bg-caa-accent/15;
-  }
-
-  .command-stack {
-    @apply min-h-0 overflow-visible overscroll-contain pr-0;
-  }
-
-  .command-stack .panel {
-    @apply border-0 bg-transparent p-0 shadow-none backdrop-blur-none;
-  }
-
-  .remote-cockpit {
-    @apply order-2 grid grid-cols-1 items-start gap-2.5;
-  }
-
-  .remote-cockpit > .center-stage {
-    @apply order-first mx-auto w-full max-w-[760px];
-  }
-
-  .remote-cockpit > .remote-rail:first-of-type {
-    @apply order-1;
-  }
-
-  .remote-cockpit > .remote-rail:last-of-type {
-    @apply order-2;
-  }
-
-  .remote-rail {
-    @apply hidden;
-  }
-
-  .remote-rail,
-  .center-stage,
-  .panel-stack,
-  .settings-stack,
   .stack-list {
     @apply gap-4;
   }
 
-  .mini-panel,
   .panel {
     @apply p-3.5;
   }
 
-  .mini-panel-head {
-    @apply mb-3.5 gap-1;
+  .action-button {
+    @apply min-h-[54px] border border-caa-line bg-caa-text/[0.04] px-3 py-2.5;
   }
 
-  .scene-grid,
-  .action-grid,
-  .launch-grid,
-  .compact-grid,
-  .quick-card-grid,
-  .thumb-flow-grid,
-  .smart-action-grid,
-  .routine-grid {
-    @apply grid gap-2;
-  }
-
-  .scene-grid,
-  .action-grid,
-  .compact-grid {
-    @apply grid-cols-2;
-  }
-
-  .quick-card-grid {
-    @apply grid-cols-1;
-  }
-
-  .smart-action-grid,
-  .routine-grid {
-    @apply grid-cols-3;
-  }
-
-  .thumb-flow-grid {
-    @apply grid-cols-6;
-  }
-
-  .compact-grid .action-button,
-  .scene-grid .rail-scene-button {
-    @apply min-h-[58px];
-  }
-
-  .action-button,
-  .tab-button,
-  .remote-key-button,
-  .dpad-button,
-  .dock-button,
-  .rail-scene-button,
-  .routine-button,
-  .thumb-flow-button {
-    @apply min-h-[54px] border border-caa-line bg-white/[0.04] px-3 py-2.5;
-  }
-
-  .action-button,
-  .dock-button,
-  .rail-scene-button,
-  .routine-button,
-  .thumb-flow-button {
+  .action-button {
     @apply grid min-w-0 content-center items-center gap-x-2 gap-y-1 text-left;
   }
 
@@ -687,851 +194,24 @@
     @apply grid-cols-1;
   }
 
-  .action-button.has-icon,
-  .rail-scene-button,
-  .routine-button,
-  .thumb-flow-button {
-    @apply grid-cols-[auto_minmax(0,1fr)];
-  }
-
-  .action-icon,
-  .scene-icon,
-  .tab-icon {
-    @apply grid place-items-center rounded-full border border-caa-line bg-white/[0.045] text-caa-cool;
-  }
-
-  .action-icon {
-    @apply row-span-2 h-[30px] w-[30px] text-[0.86rem] font-bold;
-  }
-
-  .scene-icon {
-    @apply row-span-2 h-7 w-7 text-[0.82rem];
-  }
-
-  .action-title {
-    @apply min-w-0 break-words;
-  }
-
-  .action-button small,
-  .dock-button small,
-  .rail-scene-button small,
-  .routine-button small,
-  .thumb-flow-button small {
+  .action-button small {
     @apply min-w-0 text-[0.76rem] text-caa-muted;
   }
 
-  .action-button.action-strong,
-  .dock-button.action-strong,
-  .routine-button.action-strong,
-  .thumb-flow-button.action-strong {
+  .action-button.action-strong {
     @apply border-caa-accent/30 bg-caa-accent/20;
   }
 
   .action-button.action-danger {
-    @apply border-caa-danger/30 bg-caa-danger/10 text-[#ffd8d4];
+    @apply border-caa-danger/30 bg-caa-danger/10 text-caa-danger;
   }
 
   .action-wide {
     @apply col-span-2;
   }
 
-  .mode-panel {
-    @apply overflow-hidden p-4;
-  }
-
-  .thumb-flow-panel {
-    @apply rounded-lg border border-caa-accent/25 bg-[rgba(16,22,28,0.92)] p-3.5 shadow-none;
-  }
-
-  .thumb-flow-button {
-    @apply min-h-[68px];
-  }
-
-  .mode-header,
-  .mode-values,
-  .touch-actions,
-  .remote-key-row,
-  .tab-bar,
-  .launch-columns,
-  .smart-panel-head {
-    @apply flex gap-3;
-  }
-
-  .mode-header,
-  .smart-panel-head {
-    @apply items-start justify-between;
-  }
-
-  .mode-values,
-  .touch-actions {
-    @apply flex-wrap;
-  }
-
-  .mini-pill {
-    @apply inline-flex min-h-[34px] items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
-  }
-
-  #controllerState {
-    @apply max-w-[min(42vw,320px)] justify-center overflow-hidden text-ellipsis whitespace-nowrap leading-none;
-  }
-
   .status-pill {
     @apply inline-flex min-h-[36px] items-center rounded-full border border-caa-line px-3 text-sm;
-  }
-
-  .status-pending {
-    @apply border-caa-accent/25 bg-caa-accent/10 text-[#ffd9b0];
-  }
-
-  .status-ok {
-    @apply border-caa-ok/25 bg-caa-ok/10 text-[#c9ffe9];
-  }
-
-  .status-danger {
-    @apply border-caa-danger/30 bg-caa-danger/10 text-[#ffd4d0];
-  }
-
-  .pair-assist {
-    @apply rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-3 text-sm text-[#c9ffe9];
-  }
-
-  .touchpad {
-    @apply relative mt-3 mb-0 min-h-[clamp(240px,34svh,360px)] overflow-hidden rounded-lg border border-caa-lineStrong bg-[rgba(16,22,28,0.92)] [touch-action:none];
-    background:
-      linear-gradient(180deg, rgba(229, 239, 242, 0.085), rgba(95, 116, 125, 0.035)),
-      rgba(16, 22, 28, 0.96);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      inset 0 -62px 0 rgba(7, 11, 15, 0.28),
-      0 18px 52px rgba(0, 0, 0, 0.24);
-  }
-
-  .touchpad::before,
-  .touchpad::after {
-    content: "";
-    position: absolute;
-    z-index: 1;
-    pointer-events: none;
-  }
-
-  .touchpad::before {
-    left: 0;
-    right: 0;
-    bottom: 62px;
-    height: 1px;
-    background: rgba(223, 233, 240, 0.16);
-  }
-
-  .touchpad::after {
-    left: 50%;
-    bottom: 0;
-    width: 1px;
-    height: 62px;
-    background: rgba(223, 233, 240, 0.12);
-  }
-
-  .touchpad.is-touching {
-    @apply border-caa-cool/40 shadow-[inset_0_0_0_1px_rgba(121,229,198,0.14),0_20px_60px_rgba(0,0,0,0.28)];
-  }
-
-  .touchpad.is-scrolling {
-    @apply border-caa-accent/40;
-  }
-
-  .touchpad.is-swiping {
-    @apply border-caa-cool/50 bg-caa-cool/10;
-  }
-
-  .touchpad.is-dragging {
-    @apply border-caa-ok/40 bg-caa-ok/10;
-  }
-
-  .touchpad.is-tap-feedback {
-    @apply border-caa-cool/50 bg-caa-cool/10;
-  }
-
-  .touchpad-mesh {
-    @apply absolute inset-0 opacity-40;
-    background:
-      linear-gradient(rgba(223, 233, 240, 0.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(223, 233, 240, 0.035) 1px, transparent 1px);
-    background-size: 28px 28px;
-  }
-
-  .touchpad-edge {
-    @apply absolute z-[2] hidden min-h-9 place-items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-[0.8rem] text-[#d8fff0] backdrop-blur-md;
-  }
-
-  body.has-edge-gestures .touchpad-edge {
-    @apply grid;
-  }
-
-  .touchpad-edge-left {
-    @apply left-3 top-1/2 -translate-y-1/2;
-  }
-
-  .touchpad-edge-right {
-    @apply right-3 top-1/2 -translate-y-1/2;
-  }
-
-  .touchpad-edge-top {
-    @apply left-1/2 top-3 -translate-x-1/2;
-  }
-
-  .touchpad-edge-bottom {
-    @apply bottom-3 left-1/2 -translate-x-1/2;
-  }
-
-  .touchpad-cursor {
-    @apply absolute z-[3] h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-caa-cool/70 bg-caa-cool/20;
-  }
-
-  .touchpad.is-tap-feedback .touchpad-cursor {
-    @apply h-8 w-8 animate-feedback border-caa-cool bg-caa-cool/25 shadow-[0_0_0_12px_rgba(121,229,198,0.08)];
-  }
-
-  .gesture-hint {
-    @apply absolute left-3 top-3 z-[3] max-w-[calc(100%_-_24px)] rounded-full border border-caa-line bg-black/25 px-3 py-1.5 text-xs text-caa-muted backdrop-blur-md;
-  }
-
-  .touchpad-copy {
-    @apply absolute left-3.5 right-3.5 top-[4.25rem] z-[2] grid justify-items-center gap-1.5 text-center;
-  }
-
-  .touchpad-copy strong {
-    @apply text-[1.08rem] text-caa-text;
-  }
-
-  .trackpad-click-row {
-    @apply mt-2 grid grid-cols-4 gap-2;
-  }
-
-  .trackpad-click-row .action-button {
-    @apply min-h-[48px] justify-items-center text-center;
-  }
-
-  .air-mouse-pad {
-    --air-x: 0px;
-    --air-y: 0px;
-    @apply relative mt-3 min-h-[clamp(220px,31svh,340px)] overflow-hidden rounded-lg border border-caa-lineStrong bg-[rgba(16,22,28,0.92)] [touch-action:none];
-    background:
-      radial-gradient(circle at 50% 50%, rgba(121, 229, 198, 0.16), transparent 34%),
-      linear-gradient(180deg, rgba(229, 239, 242, 0.08), rgba(95, 116, 125, 0.035)),
-      rgba(16, 22, 28, 0.96);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      0 18px 52px rgba(0, 0, 0, 0.24);
-  }
-
-  .air-mouse-pad.is-active {
-    @apply border-caa-cool/50 bg-caa-cool/10;
-  }
-
-  .air-mouse-reticle {
-    @apply absolute left-1/2 top-1/2 z-[2] h-20 w-20 rounded-full border border-caa-cool/50 bg-caa-cool/10;
-    transform: translate(calc(-50% + var(--air-x)), calc(-50% + var(--air-y)));
-    transition: transform 80ms linear, border-color 160ms ease, background-color 160ms ease;
-  }
-
-  .air-mouse-reticle::before,
-  .air-mouse-reticle::after {
-    content: "";
-    position: absolute;
-    background: rgba(121, 229, 198, 0.55);
-  }
-
-  .air-mouse-reticle::before {
-    left: 50%;
-    top: 16px;
-    bottom: 16px;
-    width: 1px;
-  }
-
-  .air-mouse-reticle::after {
-    left: 16px;
-    right: 16px;
-    top: 50%;
-    height: 1px;
-  }
-
-  .air-mouse-copy {
-    @apply absolute inset-x-4 bottom-4 z-[3] grid justify-items-center gap-1.5 text-center;
-  }
-
-  .air-mouse-copy strong {
-    @apply text-[1.08rem] text-caa-text;
-  }
-
-  .air-mouse-copy span {
-    @apply text-sm text-caa-muted;
-  }
-
-  .air-mouse-actions {
-    @apply mt-2 grid grid-cols-3 gap-2;
-  }
-
-  .air-mouse-actions .action-button {
-    @apply min-h-[48px] justify-items-center text-center;
-  }
-
-  .touch-actions .action-button {
-    @apply flex-1 basis-40;
-  }
-
-  .scheduler-card {
-    @apply mb-4 gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .text-composer {
-    @apply mb-4 grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .cast-start-actions {
-    @apply grid grid-cols-3 gap-2;
-  }
-
-  .cast-start-actions .primary-button,
-  .cast-start-actions .action-button {
-    @apply min-h-[48px] justify-center text-center;
-  }
-
-  .cast-start-display-panel {
-    @apply grid gap-2 pt-1;
-  }
-
-  .cast-target-head {
-    @apply flex items-center justify-between gap-3;
-  }
-
-  .cast-queue-card {
-    @apply mb-4 grid gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .cast-queue-list {
-    @apply grid gap-2;
-  }
-
-  .cast-queue-head-actions {
-    @apply flex shrink-0 items-center gap-2;
-  }
-
-  .cast-queue-head-actions .action-button {
-    @apply min-h-10 px-3 py-2 text-xs;
-  }
-
-  .cast-queue-item {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-2.5;
-  }
-
-  .cast-queue-main {
-    @apply grid min-w-0 gap-1;
-  }
-
-  .cast-queue-main strong {
-    @apply overflow-hidden text-ellipsis whitespace-nowrap text-[0.95rem];
-  }
-
-  .cast-queue-main span {
-    @apply overflow-hidden text-ellipsis whitespace-nowrap text-[0.82rem] leading-snug text-caa-muted;
-  }
-
-  .cast-queue-actions {
-    @apply grid grid-cols-4 gap-2;
-  }
-
-  .cast-queue-actions .action-button {
-    @apply min-h-[42px] justify-center text-center;
-  }
-
-  .cast-queue-reorder-button {
-    @apply px-2 text-base font-bold;
-  }
-
-  .cast-queue-display-picker {
-    @apply col-span-full grid gap-2 rounded-lg border border-caa-line bg-black/10 p-2;
-  }
-
-  .cast-queue-display-picker > span {
-    @apply text-[0.76rem] font-semibold uppercase text-caa-muted;
-  }
-
-  .cast-queue-display-choices {
-    @apply grid grid-cols-3 gap-2;
-  }
-
-  .cast-queue-display-button {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap px-2 text-[0.78rem];
-  }
-
-  .clipboard-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .clipboard-actions .primary-button,
-  .clipboard-actions .action-button {
-    @apply min-h-[46px] justify-center text-center;
-  }
-
-  .snippet-panel {
-    @apply mb-4 grid gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .snippet-head {
-    @apply flex items-start justify-between gap-3;
-  }
-
-  .snippet-list {
-    @apply grid gap-2;
-  }
-
-  .snippet-empty {
-    @apply rounded-lg border border-dashed border-caa-lineStrong px-3 py-2.5 text-sm text-caa-muted;
-  }
-
-  .snippet-item {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-2.5;
-  }
-
-  .snippet-body {
-    @apply grid cursor-pointer gap-1 rounded-md px-1.5 py-1 text-left text-caa-text;
-  }
-
-  .snippet-body strong {
-    @apply overflow-hidden text-ellipsis whitespace-nowrap text-[0.95rem];
-  }
-
-  .snippet-body span {
-    @apply line-clamp-2 text-[0.82rem] leading-snug text-caa-muted;
-  }
-
-  .snippet-actions {
-    @apply grid grid-cols-3 gap-2;
-  }
-
-  .snippet-actions .action-button {
-    @apply min-h-[40px] justify-center text-center text-[0.86rem];
-  }
-
-  .scheduler-row {
-    @apply grid grid-cols-[minmax(112px,0.7fr)_minmax(128px,1fr)_minmax(128px,1fr)_minmax(120px,0.9fr)] items-end gap-3;
-  }
-
-  .scheduler-field {
-    @apply m-0;
-  }
-
-  .sleep-card {
-    @apply gap-3 bg-[rgba(16,22,28,0.92)] p-3.5 shadow-none;
-  }
-
-  .sleep-status-row {
-    @apply flex items-start justify-between gap-3;
-  }
-
-  .sleep-status-row .inline-note {
-    @apply max-w-[58%] text-right leading-snug;
-  }
-
-  .sleep-preset-grid {
-    @apply grid grid-cols-[repeat(auto-fit,minmax(72px,1fr))] gap-2;
-  }
-
-  .sleep-preset-item {
-    @apply grid min-w-0 grid-cols-[minmax(0,1fr)_24px] overflow-hidden rounded-lg border border-caa-accent/25 bg-white/[0.045];
-  }
-
-  .sleep-preset-button {
-    @apply grid min-h-[62px] content-center justify-items-center rounded-none bg-transparent px-1.5 py-2 text-center;
-  }
-
-  .sleep-preset-button strong {
-    @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap font-display text-[1.08rem];
-  }
-
-  .sleep-preset-button span {
-    @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[0.74rem] text-caa-muted;
-  }
-
-  .sleep-preset-remove {
-    @apply grid min-h-full place-items-center border-l border-caa-line bg-white/[0.025] text-caa-muted;
-  }
-
-  .sleep-preset-editor {
-    @apply grid grid-cols-[minmax(92px,1.1fr)_72px_minmax(96px,1fr)_minmax(92px,0.8fr)_64px_64px] items-end gap-2;
-  }
-
-  .sleep-preset-editor .field {
-    @apply gap-1.5;
-  }
-
-  .sleep-preset-editor .field span,
-  .sleep-preset-keep-volume span {
-    @apply text-[0.72rem];
-  }
-
-  .sleep-preset-editor .field input,
-  .sleep-preset-editor .field select {
-    @apply min-h-10 px-2.5 py-2 text-sm;
-  }
-
-  .sleep-preset-editor .smart-cycle-button,
-  .sleep-preset-keep-volume {
-    @apply min-h-10 rounded-lg px-2.5 text-sm;
-  }
-
-  .remote-key-row {
-    @apply mt-3 grid grid-cols-3 gap-2;
-  }
-
-  .remote-key-button {
-    @apply min-h-[52px];
-  }
-
-  .dpad-shell {
-    @apply mx-auto mt-3.5 mb-2 grid aspect-square w-full max-w-[330px] grid-cols-[minmax(54px,1fr)_minmax(112px,1.8fr)_minmax(54px,1fr)] grid-rows-[minmax(54px,1fr)_minmax(112px,1.8fr)_minmax(54px,1fr)] items-center justify-center;
-  }
-
-  .dpad-up {
-    @apply col-start-2 row-start-1;
-  }
-
-  .dpad-left {
-    @apply col-start-1 row-start-2;
-  }
-
-  .dpad-right {
-    @apply col-start-3 row-start-2;
-  }
-
-  .dpad-down {
-    @apply col-start-2 row-start-3;
-  }
-
-  .dpad-button {
-    @apply h-full min-h-0 w-full self-stretch justify-self-stretch rounded-lg bg-white/[0.06] text-[1.24rem];
-  }
-
-  .dpad-button.is-pressed,
-  .remote-key-button.is-pressed {
-    @apply border-caa-accent/30 bg-caa-accent/15;
-  }
-
-  .ok-button {
-    @apply col-start-2 row-start-2 mx-auto grid h-full w-full select-none place-items-center gap-2 rounded-full border border-caa-accent/25 bg-caa-accent/15 p-5 text-center [touch-action:none];
-  }
-
-  .ok-button strong {
-    @apply font-display text-[1.8rem];
-  }
-
-  .ok-button span {
-    @apply text-[0.92rem] leading-snug text-caa-muted;
-  }
-
-  .ok-button.is-holding {
-    @apply border-caa-cool/50 shadow-[0_0_0_12px_rgba(121,229,198,0.08)];
-  }
-
-  .ok-button.is-confirming {
-    @apply border-caa-accent/50 shadow-[0_0_0_12px_rgba(255,155,84,0.08)];
-  }
-
-  .mode-help {
-    @apply mt-2.5 text-caa-muted leading-relaxed;
-  }
-
-  .remote-hint {
-    @apply mt-3 rounded-lg border border-caa-cool/20 bg-caa-cool/10 px-3.5 py-3 text-[0.92rem] leading-snug text-[#c9ffe9];
-  }
-
-  .center-actions-panel {
-    @apply rounded-lg border border-caa-line bg-[rgba(16,22,28,0.84)] p-3.5 shadow-none;
-  }
-
-  .simple-remote-panel {
-    @apply order-1 grid gap-4 rounded-lg border border-caa-accent/30 bg-[rgba(18,24,28,0.96)] p-4;
-  }
-
-  .simple-remote-head {
-    @apply flex items-start justify-between gap-3;
-  }
-
-  .simple-remote-grid {
-    @apply grid grid-cols-2 gap-2.5;
-  }
-
-  .simple-remote-button {
-    @apply grid min-h-[94px] cursor-pointer content-center justify-items-center gap-1 rounded-lg border border-caa-lineStrong bg-white/[0.055] px-3 py-3 text-center text-caa-text transition hover:-translate-y-px hover:border-caa-accent/45;
-  }
-
-  .simple-remote-button strong {
-    @apply text-[1.22rem] leading-tight;
-  }
-
-  .simple-remote-button small {
-    @apply text-[0.82rem] text-caa-muted;
-  }
-
-  .simple-remote-primary {
-    @apply border-caa-accent/50 bg-caa-accent/20;
-  }
-
-  body.is-simple-remote .thumb-flow-panel,
-  body.is-simple-remote .mode-panel,
-  body.is-simple-remote .sleep-card,
-  body.is-simple-remote .media-remote-panel,
-  body.is-simple-remote .smart-panel {
-    @apply hidden;
-  }
-
-  .media-remote-panel {
-    @apply border-caa-accent/25 bg-[rgba(18,24,28,0.95)];
-  }
-
-  .quick-strip .compact-grid {
-    @apply grid-cols-3;
-  }
-
-  .quick-strip .action-button {
-    @apply min-h-[64px];
-  }
-
-  .media-remote-panel .action-button.has-icon {
-    @apply grid-cols-1 justify-items-center text-center;
-  }
-
-  .media-remote-panel .action-icon {
-    @apply row-span-1 h-8 w-8 text-[0.82rem];
-  }
-
-  .media-remote-panel .action-hero {
-    @apply border-caa-accent/50 bg-caa-accent/20;
-  }
-
-  .media-remote-panel .action-hero .action-icon {
-    @apply h-10 w-10 bg-caa-accent text-[#17120d];
-  }
-
-  .media-remote-panel {
-    @apply order-2;
-  }
-
-  #modePanelButton,
-  #modePanelTouch,
-  #modePanelAir {
-    @apply order-1;
-  }
-
-  .thumb-flow-panel {
-    @apply order-3;
-  }
-
-  .sleep-card {
-    @apply order-4;
-  }
-
-  .smart-panel {
-    @apply order-5;
-  }
-
-  .smart-panel {
-    @apply gap-3 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-3.5;
-  }
-
-  .smart-cycle-button {
-    @apply min-h-9 cursor-pointer rounded-full border border-caa-lineStrong bg-white/[0.04] px-3 text-caa-text;
-  }
-
-  .thumb-flow-settings,
-  .primary-action-settings {
-    @apply grid gap-2.5;
-  }
-
-  .local-profile-save {
-    @apply grid grid-cols-[minmax(0,1fr)_132px] items-end gap-3;
-  }
-
-  .local-profile-transfer {
-    @apply rounded-lg border border-caa-line bg-white/[0.025] p-3;
-  }
-
-  .local-profile-transfer summary {
-    @apply cursor-pointer text-sm font-semibold text-caa-text;
-  }
-
-  .local-profile-transfer[open] summary {
-    @apply mb-3;
-  }
-
-  .local-profile-transfer-grid,
-  .local-profile-import-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .local-profile-import-field {
-    @apply mt-3;
-  }
-
-  .local-profile-list {
-    @apply grid gap-2.5;
-  }
-
-  .local-profile-item {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
-  }
-
-  .local-profile-item.is-active {
-    @apply border-caa-cool/45 bg-caa-cool/10;
-  }
-
-  .local-profile-body {
-    @apply grid min-w-0 gap-1;
-  }
-
-  .local-profile-title {
-    @apply flex min-w-0 items-center gap-2;
-  }
-
-  .local-profile-title strong {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .local-profile-actions {
-    @apply grid grid-cols-3 gap-2;
-  }
-
-  .voice-control-panel {
-    @apply grid gap-3;
-  }
-
-  .voice-status-card {
-    @apply grid min-h-[84px] content-center gap-1 rounded-lg border border-caa-cool/20 bg-caa-cool/10 px-4 py-3;
-  }
-
-  .voice-status-card span {
-    @apply text-[0.78rem] uppercase tracking-[0.08em] text-caa-muted;
-  }
-
-  .voice-status-card strong {
-    @apply break-words text-[1.08rem] font-semibold text-caa-text;
-  }
-
-  .voice-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .voice-actions .primary-button,
-  .voice-actions .action-button {
-    @apply min-h-11 justify-center px-3 py-2.5 text-center;
-  }
-
-  .voice-command-grid {
-    @apply grid grid-cols-2 gap-2 sm:grid-cols-3;
-  }
-
-  .voice-command-grid span {
-    @apply rounded-lg border border-caa-line bg-white/[0.035] px-3 py-2 text-center text-[0.88rem] text-caa-muted;
-  }
-
-  body.access-large-text .action-button,
-  body.access-large-text .primary-button,
-  body.access-large-text .remote-key-button,
-  body.access-large-text .tab-button,
-  body.access-large-text .mode-switch-button,
-  body.access-large-text .sleep-preset-button {
-    @apply min-h-[58px] text-[1rem];
-  }
-
-  body.access-large-text .inline-note,
-  body.access-large-text .subline,
-  body.access-large-text .mode-help,
-  body.access-large-text .remote-hint {
-    @apply text-[1.02rem];
-  }
-
-  body.access-large-text .ok-button strong {
-    @apply text-[2.05rem];
-  }
-
-  body.access-large-text .simple-remote-button {
-    @apply min-h-[108px];
-  }
-
-  body.access-large-text .simple-remote-button strong {
-    @apply text-[1.36rem];
-  }
-
-  body.access-high-contrast .panel,
-  body.access-high-contrast .mini-panel,
-  body.access-high-contrast .mode-panel,
-  body.access-high-contrast .setting-card,
-  body.access-high-contrast .center-actions-panel,
-  body.access-high-contrast .simple-remote-panel,
-  body.access-high-contrast .smart-panel,
-  body.access-high-contrast .sleep-card {
-    @apply border-caa-lineStrong bg-[rgba(8,12,16,0.96)];
-  }
-
-  body.access-high-contrast .inline-note,
-  body.access-high-contrast .subline,
-  body.access-high-contrast .mode-help,
-  body.access-high-contrast .remote-hint,
-  body.access-high-contrast .simple-remote-button small {
-    color: oklch(88% 0.03 100);
-  }
-
-  body.access-high-contrast .action-button,
-  body.access-high-contrast .primary-button,
-  body.access-high-contrast .remote-key-button,
-  body.access-high-contrast .tab-button,
-  body.access-high-contrast .mode-switch-button,
-  body.access-high-contrast .simple-remote-button {
-    @apply border-caa-lineStrong bg-white/[0.08];
-  }
-
-  body.access-high-contrast .action-strong,
-  body.access-high-contrast .primary-button,
-  body.access-high-contrast .tab-button.is-active,
-  body.access-high-contrast .mode-switch-button.is-active,
-  body.access-high-contrast .simple-remote-primary {
-    @apply border-caa-accent/70 bg-caa-accent/25;
-  }
-
-  .thumb-flow-setting-row,
-  .primary-action-setting-row {
-    @apply grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-2.5;
-  }
-
-  .thumb-flow-setting-row span,
-  .primary-action-setting-row span {
-    @apply text-[0.86rem] text-caa-muted;
-  }
-
-  .thumb-flow-setting-row select,
-  .primary-action-setting-row select {
-    @apply min-h-[42px] w-full rounded-lg border border-caa-line bg-[rgba(13,18,24,0.92)] px-3 text-[0.92rem] text-caa-text outline-none;
-  }
-
-  .smart-panel .action-button,
-  .routine-button {
-    @apply min-h-[72px];
-  }
-
-  .tab-bar {
-    @apply sticky bottom-2 z-10 flex flex-wrap gap-1.5 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.92)] p-2 backdrop-blur-xl;
-  }
-
-  .tab-button {
-    @apply grid min-h-[54px] flex-1 basis-[76px] justify-items-center gap-1 px-2 py-1.5 text-[0.82rem];
-  }
-
-  .tab-button.is-active,
-  .rail-scene-button.is-active {
-    @apply border-caa-cool/40 bg-caa-cool/10;
-  }
-
-  .tab-icon {
-    @apply h-6 w-6 text-[0.78rem];
   }
 
   .panel {
@@ -1542,29 +222,11 @@
     @apply grid;
   }
 
-  .launch-columns > div {
-    @apply min-w-0 w-full;
+  .stack-item {
+    @apply grid gap-2.5 rounded-lg border border-caa-line bg-caa-text/[0.04] px-4 py-3.5;
   }
 
-  .launch-columns {
-    @apply grid grid-cols-1 gap-4;
-  }
-
-  .launch-grid {
-    @apply grid-cols-1;
-  }
-
-  .launch-card,
-  .quick-card,
-  .stack-item,
-  .setting-card {
-    @apply grid gap-2.5 rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5;
-  }
-
-  .launch-card strong,
-  .quick-card strong,
-  .stack-item strong,
-  .setting-card strong {
+  .stack-item strong {
     @apply font-display;
   }
 
@@ -1574,11 +236,11 @@
   }
 
   .device-status-pill {
-    @apply inline-flex min-h-7 w-fit items-center justify-center rounded-full border border-caa-lineStrong bg-white/[0.05] px-2.5 text-[0.78rem] font-semibold leading-none text-caa-cool;
+    @apply inline-flex min-h-7 w-fit items-center justify-center rounded-full border border-caa-lineStrong bg-caa-text/[0.05] px-2.5 text-[0.78rem] font-semibold leading-none text-caa-cool;
   }
 
   .device-status-pill.is-active {
-    @apply border-caa-cool/35 bg-caa-cool/15 text-[#c9ffe9];
+    @apply border-caa-cool/35 bg-caa-cool/15 text-caa-accent;
   }
 
   .device-actions {
@@ -1701,7 +363,7 @@
   }
 
   .host-browser-episode {
-    @apply flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg border border-caa-line bg-white/5 px-3 py-2 text-left text-caa-text;
+    @apply flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg border border-caa-line bg-caa-text/5 px-3 py-2 text-left text-caa-text;
   }
 
   .host-browser-episode > span {
@@ -1755,7 +417,7 @@
   }
 
   .host-browser-command-result {
-    @apply mt-3 rounded-lg border border-caa-line bg-white/[0.025] px-3 py-2 text-sm leading-relaxed text-caa-muted [overflow-wrap:anywhere];
+    @apply mt-3 rounded-lg border border-caa-line bg-caa-text/[0.025] px-3 py-2 text-sm leading-relaxed text-caa-muted [overflow-wrap:anywhere];
   }
 
   .host-browser-command-result.is-applied {
@@ -1763,7 +425,7 @@
   }
 
   .host-browser-command-result.is-error {
-    @apply border-caa-danger/35 bg-caa-danger/10 text-[#ffd4d0];
+    @apply border-caa-danger/35 bg-caa-danger/10 text-caa-danger;
   }
 
   .host-playback-rule-form {
@@ -1791,7 +453,7 @@
   }
 
   .host-playback-automation {
-    @apply mt-3 rounded-xl border border-caa-line bg-white/[0.025] p-3;
+    @apply mt-3 rounded-xl border border-caa-line bg-caa-text/[0.025] p-3;
   }
 
   .host-playback-automation-head {
@@ -1839,11 +501,11 @@
   }
 
   .host-queue-change {
-    @apply mb-3 flex min-h-14 items-center justify-between gap-3 rounded-lg border border-[rgba(50,213,131,0.25)] bg-[rgba(50,213,131,0.075)] p-2 pl-3;
+    @apply mb-3 flex min-h-14 items-center justify-between gap-3 rounded-lg border border-[oklch(var(--caa-accent)/0.25)] bg-[oklch(var(--caa-accent)/0.075)] p-2 pl-3;
   }
 
   .host-queue-change.is-external {
-    @apply border-[rgba(50,213,131,0.48)] bg-[rgba(50,213,131,0.12)];
+    @apply border-[oklch(var(--caa-accent)/0.48)] bg-[oklch(var(--caa-accent)/0.12)];
   }
 
   .host-queue-change > span {
@@ -1859,7 +521,7 @@
   }
 
   .host-queue-change > .action-button {
-    @apply min-h-11 shrink-0 border-[rgba(50,213,131,0.3)] bg-[rgba(50,213,131,0.15)] text-[#32d583];
+    @apply min-h-11 shrink-0 border-[oklch(var(--caa-accent)/0.3)] bg-[oklch(var(--caa-accent)/0.15)] text-caa-accent;
   }
 
   .host-queue-preview {
@@ -1875,19 +537,19 @@
   }
 
   .host-cast-recovery {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.025] p-3;
+    @apply grid gap-2 rounded-lg border border-caa-line bg-caa-text/[0.025] p-3;
   }
 
   .host-cast-recovery.is-progress {
-    @apply border-[rgba(50,213,131,0.34)] bg-[rgba(50,213,131,0.075)];
+    @apply border-[oklch(var(--caa-accent)/0.34)] bg-[oklch(var(--caa-accent)/0.075)];
   }
 
   .host-cast-recovery.is-error {
-    @apply border-[rgba(255,69,58,0.38)] bg-[rgba(255,69,58,0.075)];
+    @apply border-[oklch(var(--caa-danger)/0.38)] bg-[oklch(var(--caa-danger)/0.075)];
   }
 
   .host-cast-recovery.is-ok {
-    @apply border-[rgba(50,213,131,0.4)] bg-[rgba(50,213,131,0.1)];
+    @apply border-[oklch(var(--caa-accent)/0.4)] bg-[oklch(var(--caa-accent)/0.1)];
   }
 
   .host-cast-recovery > span {
@@ -1917,11 +579,11 @@
   }
 
   .host-cast-recovery button {
-    @apply min-h-11 flex-1 rounded-lg border border-caa-line bg-white/[0.04] px-3 text-xs font-semibold;
+    @apply min-h-11 flex-1 rounded-lg border border-caa-line bg-caa-text/[0.04] px-3 text-xs font-semibold;
   }
 
   .host-cast-recovery button:first-child {
-    @apply border-transparent bg-[#32d583] text-[#07150f];
+    @apply border-transparent bg-[var(--primary)] text-[var(--primary-ink)];
   }
 
 	.host-playback-mode {
@@ -1929,15 +591,15 @@
 	}
 
 	.host-playback-mode button {
-	  @apply min-h-11 rounded-lg border border-caa-line bg-white/[0.04] px-2 text-xs font-semibold text-caa-text;
+	  @apply min-h-11 rounded-lg border border-caa-line bg-caa-text/[0.04] px-2 text-xs font-semibold text-caa-text;
 	}
 
 	.host-playback-mode button[aria-pressed="true"] {
-	  @apply border-[rgba(50,213,131,0.55)] bg-[rgba(50,213,131,0.13)] text-[#32d583];
+	  @apply border-[oklch(var(--caa-accent)/0.55)] bg-[oklch(var(--caa-accent)/0.13)] text-caa-accent;
 	}
 
 	.host-queue-shuffle {
-	  @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-[rgba(50,213,131,0.32)] bg-[rgba(50,213,131,0.07)] px-3 text-left text-caa-text;
+	  @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-[oklch(var(--caa-accent)/0.32)] bg-[oklch(var(--caa-accent)/0.07)] px-3 text-left text-caa-text;
 	}
 
 	.host-queue-shuffle > span {
@@ -1953,7 +615,7 @@
 	}
 
 	.host-queue-shuffle em {
-	  @apply flex-none text-xs font-bold not-italic text-[#32d583];
+	  @apply flex-none text-xs font-bold not-italic text-caa-accent;
 	}
 
   .host-queue-preview ol {
@@ -1961,7 +623,7 @@
   }
 
   .host-queue-preview li {
-    @apply grid min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-2 rounded-md bg-white/[0.035] px-2.5 py-2;
+    @apply grid min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-2 rounded-md bg-caa-text/[0.035] px-2.5 py-2;
   }
 
   .host-queue-preview li > span:first-child {
@@ -2002,11 +664,11 @@
   }
 
   .host-playback-rule-fields select {
-    @apply min-h-11 w-full rounded-xl border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+    @apply min-h-11 w-full rounded-xl border border-caa-line bg-caa-text/[0.04] px-3 text-sm text-caa-text;
   }
 
   .host-playback-rule-toggle {
-    @apply flex min-h-11 items-center gap-2 rounded-xl border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text;
+    @apply flex min-h-11 items-center gap-2 rounded-xl border border-caa-line bg-caa-text/[0.04] px-3 text-sm text-caa-text;
   }
 
   .host-playback-rule-toggle input {
@@ -2021,201 +683,6 @@
     @apply min-h-11;
   }
 
-  .launch-tile {
-    @apply min-h-[104px] cursor-pointer content-between gap-3 overflow-hidden p-3.5 text-left transition hover:-translate-y-px hover:border-caa-lineStrong;
-  }
-
-  .launch-tile.is-tv {
-    @apply border-caa-accent/25 bg-caa-accent/10;
-  }
-
-  .launch-card-head {
-    @apply flex min-w-0 items-start gap-2.5;
-  }
-
-  .launch-card-badge {
-    @apply inline-flex min-h-7 min-w-10 shrink-0 items-center justify-center rounded-full border border-caa-lineStrong bg-white/[0.05] px-2 text-[0.72rem] font-semibold text-caa-cool;
-  }
-
-  .launch-card-title {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .launch-card-title strong {
-    @apply truncate text-[1rem] leading-tight;
-  }
-
-  .launch-card-title small {
-    @apply text-[0.78rem] text-caa-muted;
-  }
-
-  .launch-card-target {
-    @apply min-h-[2.35rem] overflow-hidden text-[0.88rem] leading-snug text-caa-muted;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  .launch-card-foot {
-    @apply flex min-w-0 items-end justify-between gap-2;
-  }
-
-  .launch-card-last {
-    @apply min-w-0 truncate text-[0.78rem] text-caa-muted;
-  }
-
-  .launch-card-action {
-    @apply inline-flex min-h-8 shrink-0 items-center rounded-full border border-caa-lineStrong bg-white/[0.04] px-3 text-[0.84rem] text-caa-text;
-  }
-
-  .setting-card {
-    @apply gap-3.5;
-  }
-
-  .host-switch-card {
-    @apply col-span-full grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .host-list {
-    @apply grid grid-cols-1 gap-3;
-  }
-
-  .host-card {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-3.5;
-  }
-
-  .host-card.is-current {
-    @apply border-caa-accent/35 bg-caa-accent/10;
-  }
-
-  .host-card-head {
-    @apply flex min-w-0 items-start gap-3;
-  }
-
-  .host-card-badge {
-    @apply grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-caa-lineStrong bg-white/[0.055] font-display text-[1.08rem] font-bold text-caa-text;
-  }
-
-  .host-card-title {
-    @apply grid min-w-0 flex-1 gap-1;
-  }
-
-  .host-card-title strong,
-  .host-card-title small {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .host-card-title small,
-  .host-card-meta {
-    @apply text-sm text-caa-muted;
-  }
-
-  .host-card-meta {
-    @apply flex flex-wrap gap-x-3 gap-y-1;
-  }
-
-  .host-card-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .host-switch-button,
-  .host-forget-button,
-  .host-current-pill {
-    @apply min-h-11 justify-center px-3 py-2.5 text-center text-sm;
-  }
-
-  .host-current-pill {
-    @apply inline-flex items-center rounded-lg border border-caa-accent/30 bg-caa-accent/15 text-caa-text;
-  }
-
-  .display-manager-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-cool/20 bg-caa-cool/10 px-4 py-3.5;
-  }
-
-  .wake-manager-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] px-4 py-3.5;
-  }
-
-  .file-transfer-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .launcher-recent-card,
-  .launcher-editor-card,
-  .launcher-manage-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .launcher-recent-card {
-    @apply border-caa-cool/20 bg-caa-cool/10;
-  }
-
-  .launcher-admin-details {
-    @apply grid gap-3.5;
-  }
-
-  .launcher-admin-summary {
-    @apply flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg border border-caa-line bg-white/[0.035] px-4 py-3.5 transition hover:border-caa-lineStrong hover:bg-white/[0.055];
-  }
-
-  .launcher-admin-summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .launcher-admin-summary > span:first-child {
-    @apply grid min-w-0 gap-1;
-  }
-
-  .launcher-admin-summary .section-label {
-    @apply mb-0;
-  }
-
-  .launcher-admin-summary strong {
-    @apply min-w-0 text-[1rem] leading-tight;
-  }
-
-  .launcher-admin-summary::after {
-    content: "+";
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    flex: 0 0 auto;
-    border: 1px solid rgba(223, 233, 240, 0.16);
-    border-radius: 999px;
-    color: oklch(77% 0.13 185);
-    background: rgba(255, 255, 255, 0.045);
-    font-weight: 700;
-  }
-
-  .launcher-admin-details[open] .launcher-admin-summary::after {
-    content: "-";
-  }
-
-  .launcher-admin-body {
-    @apply grid gap-3.5;
-  }
-
-  .launch-recent-grid {
-    @apply grid-cols-1;
-  }
-
-  .launcher-form-grid {
-    @apply grid grid-cols-1 gap-3;
-  }
-
-  .launcher-fullscreen-line {
-    @apply min-h-[52px];
-  }
-
-  .display-list,
-  .file-list,
-  .wake-list,
-  .wake-adapter-list,
-  .launcher-manage-list {
-    @apply grid grid-cols-1 gap-3;
-  }
-
   .file-filter-row {
     @apply grid grid-cols-[minmax(0,1fr)_118px_minmax(132px,0.62fr)_118px] items-end gap-3;
   }
@@ -2227,16 +694,16 @@
   }
 
   .file-folder-trail {
-    @apply flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-caa-line bg-white/[0.025] p-2;
+    @apply flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-caa-line bg-caa-text/[0.025] p-2;
   }
 
   .file-folder-browser {
-    @apply flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-caa-line bg-white/[0.02] p-2;
+    @apply flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-caa-line bg-caa-text/[0.02] p-2;
   }
 
   .file-folder-crumb,
   .file-folder-chip {
-    @apply inline-flex min-h-9 max-w-full min-w-0 items-center rounded-lg border border-caa-line bg-white/[0.035] px-2.5 text-sm text-caa-muted transition hover:border-caa-lineStrong hover:bg-white/[0.055];
+    @apply inline-flex min-h-9 max-w-full min-w-0 items-center rounded-lg border border-caa-line bg-caa-text/[0.035] px-2.5 text-sm text-caa-muted transition hover:border-caa-lineStrong hover:bg-caa-text/[0.055];
   }
 
   .file-folder-chip {
@@ -2258,192 +725,19 @@
   }
 
   .file-select-control {
-    @apply inline-flex min-h-9 items-center gap-2 rounded-lg border border-caa-line bg-white/[0.035] px-2.5 text-sm text-caa-muted;
+    @apply inline-flex min-h-9 items-center gap-2 rounded-lg border border-caa-line bg-caa-text/[0.035] px-2.5 text-sm text-caa-muted;
   }
 
   .file-select-control input {
     @apply h-4 w-4 accent-caa-cool;
   }
 
-  .foreground-window-card {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.62)] p-3.5;
-  }
-
-  .foreground-window-card > div:first-child {
-    @apply grid min-w-0 gap-1;
-  }
-
-  .foreground-window-card strong {
-    @apply overflow-hidden text-ellipsis whitespace-nowrap text-[1.02rem];
-  }
-
-  .foreground-window-actions {
-    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_76px] gap-2;
-  }
-
-  .display-topology {
-    @apply relative min-h-[126px] overflow-hidden rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-2.5;
-  }
-
-  .display-topology.is-linear {
-    @apply grid min-h-0 grid-cols-2 gap-2;
-  }
-
-  .display-topology-stage {
-    @apply relative mx-auto h-full max-h-[180px] min-h-[104px] w-full;
-  }
-
-  .display-topology-chip {
-    @apply grid min-h-[58px] cursor-pointer content-center gap-0.5 rounded-lg border border-caa-line bg-white/[0.045] px-2 py-2 text-left text-caa-text transition hover:border-caa-lineStrong hover:bg-white/[0.075];
-  }
-
-  .display-topology-screen {
-    @apply absolute min-h-[52px] min-w-[72px];
-  }
-
-  .display-topology-chip strong {
-    @apply text-[1.04rem] leading-none;
-  }
-
-  .display-topology-chip span {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] text-caa-muted;
-  }
-
-  .display-topology-chip.is-primary {
-    @apply border-caa-accent/35 bg-caa-accent/10;
-  }
-
-  .display-topology-chip.is-preview {
-    @apply border-caa-cool/60 bg-caa-cool/15 ring-1 ring-caa-cool/30;
-  }
-
-  .display-topology-chip.is-cast-target {
-    @apply border-caa-accent/55 bg-caa-accent/15;
-  }
-
-  .display-map-legend {
-    @apply grid gap-2;
-  }
-
-  .display-map-row {
-    @apply grid min-h-12 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-caa-line bg-white/[0.025] px-2.5 py-2 text-left text-caa-text transition;
-  }
-
-  .display-map-row:hover {
-    @apply border-caa-cool/50 bg-caa-cool/10;
-  }
-
-  .display-map-row:focus-visible {
-    @apply outline outline-2 outline-offset-2 outline-caa-cool;
-  }
-
-  .display-map-row.is-preview {
-    @apply border-caa-cool/60 bg-caa-cool/15;
-  }
-
-  .display-map-row.is-cast-target {
-    @apply border-caa-accent/55;
-  }
-
-  .display-map-code {
-    @apply grid h-9 w-9 place-items-center rounded-lg bg-caa-cool/20 text-sm font-extrabold text-caa-cool;
-  }
-
-  .display-map-copy {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .display-map-copy strong {
-    @apply truncate text-sm;
-  }
-
-  .display-map-copy span {
-    @apply truncate text-[0.74rem] text-caa-muted;
-  }
-
-  .display-map-flags {
-    @apply flex max-w-[112px] flex-wrap justify-end gap-1;
-  }
-
-  .display-map-flags span {
-    @apply rounded-full border border-caa-line bg-caa-strong px-2 py-0.5 text-[0.68rem] font-semibold text-caa-muted;
-  }
-
-  .display-card,
-  .file-card,
-  .wake-card,
-  .wake-adapter-card,
-  .launcher-manage-item {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-3.5;
-  }
-
-  .launcher-manage-title {
-    @apply flex min-w-0 items-start justify-between gap-3;
-  }
-
-  .launcher-manage-title strong,
-  .launcher-manage-target {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .launcher-manage-title span {
-    @apply shrink-0 text-[0.82rem] text-caa-muted;
-  }
-
-  .launcher-manage-actions {
-    @apply grid grid-cols-[44px_44px_minmax(72px,1fr)_minmax(72px,1fr)] gap-2;
-  }
-
-  .launcher-pin-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .launcher-pin-actions .action-button {
-    @apply min-h-10 px-3 py-2 text-sm;
-  }
-
-  .launcher-reorder-button {
-    @apply min-h-[40px] justify-center px-0 text-[1.05rem];
-  }
-
-  .file-upload-row {
-    @apply grid grid-cols-[minmax(0,1fr)_132px] items-center gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
-  }
-
-  .file-upload-actions {
-    @apply grid grid-cols-1 gap-2;
-  }
-
-  .file-upload-actions .action-button,
-  .file-upload-actions .primary-button {
-    @apply min-h-11 px-3 py-2 text-center;
-  }
-
-  .file-upload-row input[type="file"] {
-    @apply min-w-0 text-sm text-caa-muted;
-  }
-
-  .file-selection-summary {
-    @apply col-span-2 rounded-md border border-caa-line bg-black/10 px-3 py-2 text-sm text-caa-muted;
-  }
-
-  .file-selection-summary.is-error {
-    @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
+  .file-card {
+    @apply grid gap-3 rounded-lg border border-caa-line bg-[var(--surface-2)] p-3.5;
   }
 
   .file-download-button {
     @apply grid place-items-center no-underline;
-  }
-
-  .wake-adapter-card {
-    @apply text-left;
-    display: grid;
-    gap: 0.75rem;
-  }
-
-  .wake-adapter-copy {
-    display: grid;
-    gap: 0.25rem;
   }
 
   .wake-adapter-actions {
@@ -2458,50 +752,16 @@
     padding-inline: 0.75rem;
   }
 
-  .host-wake-adapter-item,
-  .desktop-wake-adapter-item {
+  .host-wake-adapter-item {
     gap: 0.75rem;
   }
 
   .wake-form-grid {
-    @apply grid grid-cols-1 gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
+    @apply grid grid-cols-1 gap-3 rounded-lg border border-caa-line bg-caa-text/[0.035] p-3;
   }
 
   .wake-form-grid .primary-button {
     @apply min-h-12;
-  }
-
-  .display-card.is-primary {
-    @apply border-caa-accent/35 bg-caa-accent/10;
-  }
-
-  .display-card.is-preview {
-    @apply border-caa-cool/55 bg-caa-cool/10;
-  }
-
-  .display-card.is-cast-target {
-    @apply border-caa-accent/55 bg-caa-accent/10;
-  }
-
-  .display-card-head {
-    @apply flex items-start gap-3;
-  }
-
-  .display-title {
-    @apply grid min-w-0 flex-1 gap-1;
-  }
-
-  .display-title strong,
-  .display-device {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .display-badge {
-    @apply grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-caa-lineStrong bg-white/[0.055] font-display text-[1.18rem] font-bold text-caa-text;
-  }
-
-  .display-card-actions {
-    @apply grid gap-2.5;
   }
 
   .file-card-actions {
@@ -2518,7 +778,7 @@
   }
 
   .file-rename-form input {
-    @apply min-h-10 min-w-0 rounded-lg border border-caa-line bg-white/[0.04] px-3 text-sm text-caa-text outline-none transition focus:border-caa-accent/60 focus:bg-caa-accent/10;
+    @apply min-h-10 min-w-0 rounded-lg border border-caa-line bg-caa-text/[0.04] px-3 text-sm text-caa-text outline-none transition focus:border-caa-accent/60 focus:bg-caa-accent/10;
   }
 
   .file-rename-form .primary-button,
@@ -2535,11 +795,11 @@
   }
 
   .display-alias-row {
-    @apply grid grid-cols-[minmax(0,1fr)_64px_58px] gap-2 rounded-lg border border-caa-line bg-white/[0.025] p-2;
+    @apply grid grid-cols-[minmax(0,1fr)_64px_58px] gap-2 rounded-lg border border-caa-line bg-caa-text/[0.025] p-2;
   }
 
   .display-alias-row input {
-    @apply min-h-10 min-w-0 rounded-md border border-caa-line bg-white/[0.04] px-3 text-[0.86rem] text-caa-text outline-none focus:border-caa-accent/60;
+    @apply min-h-10 min-w-0 rounded-md border border-caa-line bg-caa-text/[0.04] px-3 text-[0.86rem] text-caa-text outline-none focus:border-caa-accent/60;
   }
 
   .display-alias-row .action-button {
@@ -2550,12 +810,8 @@
     @apply grid grid-cols-2 gap-2;
   }
 
-  .display-action-row-core {
-    @apply grid-cols-2;
-  }
-
   .display-control-group {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.025] p-2.5;
+    @apply grid gap-2 rounded-lg border border-caa-line bg-caa-text/[0.025] p-2.5;
   }
 
   .display-control-head {
@@ -2583,156 +839,23 @@
   }
 
   .preview-panel {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-3.5;
+    @apply grid gap-3 rounded-lg border border-caa-line bg-[var(--surface-2)] p-3.5;
   }
 
   .preview-frame {
-    @apply grid aspect-video place-items-center overflow-hidden rounded-lg border border-caa-line bg-[#05080b];
+    @apply grid aspect-video place-items-center overflow-hidden rounded-lg border border-caa-line bg-caa-bg;
   }
 
   .preview-frame img {
     @apply h-full w-full object-contain;
   }
 
-  .preview-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .preview-actions .primary-button,
-  .preview-actions .action-button {
-    @apply min-h-11 px-3 text-sm;
-  }
-
-  .display-empty {
-    @apply rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5;
-  }
-
-  .macro-list-card,
-  .macro-editor-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .macro-grid {
-    @apply grid grid-cols-1 gap-3;
-  }
-
-  .macro-group-filter {
-    @apply flex gap-2 overflow-x-auto pb-1;
-  }
-
-  .macro-group-button {
-    @apply min-h-9 shrink-0 cursor-pointer rounded-full border border-caa-line bg-white/[0.035] px-3 text-sm text-caa-muted;
-  }
-
-  .macro-group-button.is-active {
-    @apply border-caa-cool/45 bg-caa-cool/10 text-caa-text;
-  }
-
-  .macro-form-grid {
-    @apply grid grid-cols-[minmax(0,1fr)_92px] gap-3;
-  }
-
-  .macro-picker-row {
-    @apply grid grid-cols-[minmax(0,1fr)_130px] items-end gap-3;
-  }
-
-  .macro-text-row {
-    @apply grid grid-cols-[minmax(0,1fr)_130px] items-end gap-3;
-  }
-
-  .macro-card {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-3.5;
-  }
-
-  .macro-card.needs-confirm {
-    @apply border-caa-danger/25 bg-caa-danger/10;
-  }
-
-  .macro-card-head {
-    @apply flex items-start gap-3;
-  }
-
-  .macro-icon {
-    @apply grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-caa-lineStrong bg-white/[0.055] font-display text-[1.18rem] font-bold text-caa-text;
-  }
-
-  .macro-step-list {
-    @apply grid gap-2;
-  }
-
-  .macro-step-list.compact {
-    @apply gap-1.5;
-  }
-
-  .macro-step-item {
-    @apply grid min-h-10 grid-cols-[28px_minmax(0,1fr)] items-center gap-2 rounded-lg border border-caa-line bg-white/[0.035] px-2.5 py-2 text-sm text-caa-text;
-  }
-
-  .macro-step-index {
-    @apply grid h-6 w-6 place-items-center rounded-full border border-caa-lineStrong bg-white/[0.05] text-xs text-caa-muted;
-  }
-
-  .macro-step-body {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .macro-step-label {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold;
-  }
-
-  .macro-step-meta {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] text-caa-muted;
-  }
-
-  .macro-step-controls {
-    @apply col-span-2 grid grid-cols-[34px_34px_minmax(104px,1fr)_minmax(116px,auto)_58px] items-center gap-2 pt-1;
-  }
-
-  .macro-step-controls .smart-cycle-button {
-    @apply min-h-9 px-2 text-xs;
-  }
-
-  .macro-step-delay {
-    @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-caa-line bg-white/[0.035] px-2 py-1.5 text-[0.72rem] text-caa-muted;
-  }
-
-  .macro-step-delay input {
-    @apply h-7 min-w-0 rounded-md border border-caa-line bg-[rgba(5,8,11,0.74)] px-2 text-right text-sm font-semibold text-caa-text outline-none;
-  }
-
-  .macro-step-continue {
-    @apply min-h-9 rounded-lg border border-caa-line bg-white/[0.035] px-2.5 py-1.5 text-xs;
-  }
-
-  .macro-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .macro-actions .primary-button {
-    @apply col-span-2;
-  }
-
-  .macro-actions .primary-button,
-  .macro-actions .action-button {
-    @apply min-h-11;
-  }
-
   .setting-head {
     @apply flex items-start justify-between gap-3;
   }
 
-  .launch-card .card-actions,
-  .quick-card .card-actions {
-    @apply flex flex-wrap gap-2.5;
-  }
-
-  .quick-card .dock-button,
-  .launch-card .dock-button {
-    @apply min-h-11 px-3 py-2.5;
-  }
-
   .toggle-line {
-    @apply flex items-center justify-between gap-3.5 rounded-lg border border-caa-line bg-white/[0.04] px-4 py-3.5;
+    @apply flex items-center justify-between gap-3.5 rounded-lg border border-caa-line bg-caa-text/[0.04] px-4 py-3.5;
   }
 
   .toggle-line input {
@@ -2743,28 +866,20 @@
     @apply mt-3.5;
   }
 
-  .host-trust-toggle span,
-  .screen-wake-toggle span {
+  .host-trust-toggle span {
     @apply grid gap-1;
   }
 
-  .host-trust-toggle small,
-  .screen-wake-toggle small {
+  .host-trust-toggle small {
     @apply text-caa-muted;
   }
 
-  #settingsSummary,
-  #sensitivityMeter,
-  #scrollSensitivityValue {
-    @apply leading-relaxed;
-  }
-
   .toast {
-    @apply pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[min(90vw,460px)] -translate-x-1/2 rounded-full border border-caa-accent/30 bg-[rgba(12,17,25,0.95)] px-[18px] py-3.5 shadow-panel;
+    @apply pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[min(90vw,460px)] -translate-x-1/2 rounded-full border border-caa-accent/30 bg-[var(--surface)] px-[18px] py-3.5 shadow-panel;
   }
 
   .osd-toast {
-    @apply pointer-events-none fixed right-5 top-5 z-[70] grid max-w-[min(520px,calc(100vw_-_40px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border border-caa-cool/35 bg-[rgba(7,11,15,0.86)] px-4 py-3.5 shadow-panel backdrop-blur-xl;
+    @apply pointer-events-none fixed right-5 top-5 z-[70] grid max-w-[min(520px,calc(100vw_-_40px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border border-caa-cool/35 bg-[var(--surface)] px-4 py-3.5 shadow-panel backdrop-blur-xl;
   }
 
   .osd-toast.has-meter {
@@ -2776,7 +891,7 @@
   }
 
   .osd-dot {
-    @apply h-2.5 w-2.5 rounded-full bg-caa-cool shadow-[0_0_0_12px_rgba(121,229,198,0.08)];
+    @apply h-2.5 w-2.5 rounded-full bg-caa-cool shadow-[0_0_0_12px_oklch(var(--caa-accent)/0.08)];
   }
 
   .osd-toast div {
@@ -2797,7 +912,7 @@
   }
 
   .osd-meter {
-    @apply col-span-2 h-2 overflow-hidden rounded-full border border-caa-line bg-white/[0.08];
+    @apply col-span-2 h-2 overflow-hidden rounded-full border border-caa-line bg-caa-text/[0.08];
   }
 
   .osd-meter span {
@@ -2815,39 +930,6 @@
 
   .confirm-sheet {
     @apply fixed inset-0 z-50 grid items-end justify-items-center p-5;
-  }
-
-  .confirm-backdrop {
-    @apply absolute inset-0 bg-black/55 backdrop-blur-md;
-  }
-
-  .confirm-card {
-    @apply relative z-[1] w-full max-w-[520px] animate-sheet rounded-lg border border-caa-danger/30 bg-[rgba(18,24,36,0.98)] p-5 shadow-panel;
-  }
-
-  .confirm-actions {
-    @apply mt-[18px] grid grid-cols-[minmax(110px,0.45fr)_minmax(0,1fr)] gap-3;
-  }
-
-  .confirm-hold-button {
-    @apply relative grid min-h-[66px] cursor-pointer content-center gap-1 overflow-hidden rounded-lg border border-caa-danger/40 bg-caa-danger/10 text-[#fff0ee] [touch-action:none];
-  }
-
-  .confirm-hold-button strong,
-  .confirm-hold-button small {
-    @apply relative z-[1];
-  }
-
-  .confirm-hold-button small {
-    @apply text-[#fff0ee]/70;
-  }
-
-  .confirm-hold-fill {
-    @apply absolute inset-0 origin-left scale-x-0 bg-gradient-to-r from-caa-danger/70 to-caa-accent/60 transition-transform duration-[60ms] ease-linear;
-  }
-
-  .confirm-hold-button.is-holding {
-    @apply shadow-[0_0_0_8px_rgba(255,111,97,0.08)];
   }
 
   .host-hero,
@@ -2879,18 +961,6 @@
     @apply mt-3.5 gap-2.5;
   }
 
-  .takeover-request {
-    @apply mt-3.5 grid gap-3 rounded-lg border border-caa-accent/30 bg-caa-accent/10 px-3.5 py-3;
-  }
-
-  .takeover-request strong {
-    @apply block text-caa-text;
-  }
-
-  .takeover-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
   .cast-helper-actions {
     @apply grid grid-cols-1 gap-2 sm:grid-cols-3;
   }
@@ -2904,7 +974,7 @@
   }
 
   .host-config-transfer {
-    @apply rounded-lg border border-caa-line bg-white/[0.025] p-3;
+    @apply rounded-lg border border-caa-line bg-caa-text/[0.025] p-3;
   }
 
   .host-config-transfer summary {
@@ -2928,7 +998,7 @@
   }
 
   .host-config-import-preview {
-    @apply mt-3 rounded-lg border border-caa-line bg-white/[0.035] p-3 text-sm leading-snug text-caa-muted;
+    @apply mt-3 rounded-lg border border-caa-line bg-caa-text/[0.035] p-3 text-sm leading-snug text-caa-muted;
   }
 
   .host-config-import-preview strong {
@@ -2944,7 +1014,7 @@
   }
 
   .host-config-import-preview.is-error {
-    @apply border-caa-danger/40 bg-caa-danger/10 text-[#ffd8d4];
+    @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
   }
 
   .host-config-import-preview.is-pending {
@@ -2956,7 +1026,7 @@
   }
 
   .host-config-import-count {
-    @apply rounded-md border border-caa-lineStrong bg-white/[0.055] px-2 py-1 text-xs font-semibold text-caa-text;
+    @apply rounded-md border border-caa-lineStrong bg-caa-text/[0.055] px-2 py-1 text-xs font-semibold text-caa-text;
   }
 
   .diagnostics-list {
@@ -2964,11 +1034,11 @@
   }
 
   .diagnostic-item {
-    @apply grid grid-cols-[76px_minmax(0,1fr)] items-start gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
+    @apply grid grid-cols-[76px_minmax(0,1fr)] items-start gap-3 rounded-lg border border-caa-line bg-caa-text/[0.035] p-3;
   }
 
   .diagnostic-badge {
-    @apply inline-flex min-h-7 items-center justify-center rounded-full border border-caa-lineStrong bg-white/[0.04] px-2 text-[0.76rem] font-semibold text-caa-muted;
+    @apply inline-flex min-h-7 items-center justify-center rounded-full border border-caa-lineStrong bg-caa-text/[0.04] px-2 text-[0.76rem] font-semibold text-caa-muted;
   }
 
   .diagnostic-copy {
@@ -2989,7 +1059,7 @@
   }
 
   .diagnostic-item.is-ok .diagnostic-badge {
-    @apply border-caa-ok/40 bg-caa-ok/10 text-[#c9ffe9];
+    @apply border-caa-ok/40 bg-caa-ok/10 text-caa-accent;
   }
 
   .diagnostic-item.is-warn,
@@ -2999,7 +1069,7 @@
 
   .diagnostic-item.is-warn .diagnostic-badge,
   .diagnostic-item.is-checking .diagnostic-badge {
-    @apply border-caa-accent/40 bg-caa-accent/10 text-[#ffd9b0];
+    @apply border-caa-accent/40 bg-caa-accent/10 text-caa-muted;
   }
 
   .diagnostic-item.is-error {
@@ -3007,7 +1077,7 @@
   }
 
   .diagnostic-item.is-error .diagnostic-badge {
-    @apply border-caa-danger/40 bg-caa-danger/10 text-[#ffd4d0];
+    @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
   }
 
   .host-log-panel {
@@ -3015,7 +1085,7 @@
   }
 
   .host-log-list {
-    @apply grid max-h-[360px] gap-1.5 overflow-auto rounded-lg border border-caa-line bg-[rgba(6,9,13,0.64)] p-3;
+    @apply grid max-h-[360px] gap-1.5 overflow-auto rounded-lg border border-caa-line bg-[var(--surface-2)] p-3;
   }
 
   .host-log-line {
@@ -3055,11 +1125,11 @@
   }
 
   .host-section-nav {
-    @apply sticky top-3 z-30 mt-[18px] grid grid-cols-2 gap-2 rounded-xl border border-caa-line bg-[rgba(11,11,12,0.9)] p-2 shadow-panel backdrop-blur-xl sm:grid-cols-4;
+    @apply sticky top-3 z-30 mt-[18px] grid grid-cols-2 gap-2 rounded-xl border border-caa-line bg-[var(--surface)] p-2 shadow-panel backdrop-blur-xl sm:grid-cols-4;
   }
 
   .host-section-nav button {
-    @apply min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-line hover:bg-white/[0.045] hover:text-caa-text focus-visible:text-caa-text;
+    @apply min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-line hover:bg-caa-text/[0.045] hover:text-caa-text focus-visible:text-caa-text;
   }
 
   .host-section-nav button:nth-child(2) {
@@ -3088,7 +1158,7 @@
   }
 
   .host-panel-toggle {
-    @apply ml-auto min-h-11 min-w-[64px] shrink-0 cursor-pointer rounded-lg border border-caa-line bg-white/[0.035] px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-accent/35 hover:bg-caa-accent/10 hover:text-caa-cool;
+    @apply ml-auto min-h-11 min-w-[64px] shrink-0 cursor-pointer rounded-lg border border-caa-line bg-caa-text/[0.035] px-3 text-sm font-semibold text-caa-muted transition hover:border-caa-accent/35 hover:bg-caa-accent/10 hover:text-caa-cool;
   }
 
   .host-panel-toggle[aria-expanded="false"] {
@@ -3116,7 +1186,7 @@
   }
 
   .host-power-schedule label input {
-    @apply min-h-[54px] w-full rounded-lg border border-caa-line bg-white/[0.04] px-3 text-caa-text outline-none focus:border-caa-accent/50;
+    @apply min-h-[54px] w-full rounded-lg border border-caa-line bg-caa-text/[0.04] px-3 text-caa-text outline-none focus:border-caa-accent/50;
   }
 
   .host-power-schedule label small {
@@ -3152,7 +1222,7 @@
   }
 
   .hold-confirm-button {
-    @apply relative grid min-h-[76px] cursor-pointer content-center gap-1 overflow-hidden rounded-xl border border-caa-danger/40 bg-caa-danger/10 px-4 text-center text-[#fff0ee] [touch-action:none];
+    @apply relative grid min-h-[76px] cursor-pointer content-center gap-1 overflow-hidden rounded-xl border border-caa-danger/40 bg-caa-danger/10 px-4 text-center text-caa-danger [touch-action:none];
   }
 
   .hold-confirm-button strong,
@@ -3161,7 +1231,7 @@
   }
 
   .hold-confirm-button small {
-    @apply text-xs text-[#fff0ee]/70;
+    @apply text-xs text-caa-danger/70;
   }
 
   .hold-confirm-fill {
@@ -3169,11 +1239,11 @@
   }
 
   .hold-confirm-button.is-holding {
-    @apply shadow-[0_0_0_7px_rgba(255,69,58,0.08)];
+    @apply shadow-[0_0_0_7px_oklch(var(--caa-danger)/0.08)];
   }
 
   .hold-confirm-cancel {
-    @apply min-h-11 cursor-pointer rounded-lg border border-caa-line bg-white/[0.04] px-4 font-semibold text-caa-muted;
+    @apply min-h-11 cursor-pointer rounded-lg border border-caa-line bg-caa-text/[0.04] px-4 font-semibold text-caa-muted;
   }
 
   .cast-body {
@@ -3181,7 +1251,7 @@
   }
 
   .cast-shell {
-    @apply min-h-screen bg-[#05080b];
+    @apply min-h-screen bg-caa-bg;
   }
 
   .cast-standby {
@@ -3193,7 +1263,7 @@
   }
 
   .cast-stage {
-    @apply relative min-h-screen overflow-hidden bg-[#05080b];
+    @apply relative min-h-screen overflow-hidden bg-caa-bg;
   }
 
   .cast-player-frame {
@@ -3202,15 +1272,16 @@
 
   .cast-video,
   .cast-frame {
-    @apply h-full w-full border-0 bg-[#05080b];
+    @apply h-full w-full border-0 bg-caa-bg;
   }
 
   .cast-video {
+    background: oklch(12% .006 85);
     @apply object-contain;
   }
 
   .cast-external-panel {
-    @apply grid h-full w-full place-content-center justify-items-center gap-3 bg-[#05080b] px-6 text-center;
+    @apply grid h-full w-full place-content-center justify-items-center gap-3 bg-caa-bg px-6 text-center;
   }
 
   .cast-external-panel h2 {
@@ -3238,11 +1309,12 @@
   }
 
   .cast-gate .subline {
+    color: oklch(96% .006 85);
     @apply pointer-events-none max-w-[420px];
   }
 
   .cast-overlay {
-    @apply pointer-events-auto absolute left-5 top-5 grid max-w-[520px] gap-4 rounded-lg border border-caa-line bg-[rgba(7,11,15,0.78)] p-4 backdrop-blur-xl;
+    @apply pointer-events-auto absolute left-5 top-5 grid max-w-[520px] gap-4 rounded-lg border border-caa-line bg-[var(--surface-2)] p-4 backdrop-blur-xl;
   }
 
   .cast-overlay h2 {
@@ -3261,347 +1333,16 @@
     @apply w-fit;
   }
 
-  #panel-cast {
-    @apply gap-3;
-  }
-
-  .cast-hub-hero {
-    @apply relative mb-1 flex items-end justify-between gap-4 overflow-hidden rounded-xl border border-caa-cool/20 p-5;
-    background:
-      radial-gradient(circle at 84% 18%, rgba(121, 229, 198, 0.18), transparent 38%),
-      linear-gradient(135deg, rgba(28, 39, 48, 0.96), rgba(10, 15, 20, 0.96));
-  }
-
-  .cast-hub-hero::after {
-    content: "";
-    @apply pointer-events-none absolute -right-8 -top-12 h-36 w-36 rounded-full border border-caa-cool/20;
-    box-shadow: 0 0 70px rgba(121, 229, 198, 0.13);
-  }
-
-  .cast-hub-hero h3 {
-    @apply mt-1 text-[1.55rem];
-  }
-
-  .cast-receiver-link {
-    @apply relative z-[1] inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-caa-cool/30 bg-caa-cool/10 px-4 text-sm font-semibold text-caa-text no-underline transition hover:border-caa-cool/60 hover:bg-caa-cool/20;
-  }
-
-  .cast-destination-card {
-    @apply grid grid-cols-[48px_minmax(0,1fr)] items-center gap-3 rounded-xl border border-caa-line bg-white/[0.035] p-3.5;
-  }
-
-  .cast-destination-icon {
-    @apply grid h-12 w-12 place-items-center rounded-lg border border-caa-cool/30 bg-caa-cool/10 text-xl text-caa-cool;
-  }
-
-  .cast-destination-copy {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .cast-destination-copy strong,
-  .cast-destination-copy span {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .cast-destination-list {
-    @apply col-span-2;
-  }
-
-  .cast-now-playing {
-    @apply grid gap-3 overflow-hidden rounded-xl border border-caa-cool/30 p-4;
-    background:
-      linear-gradient(140deg, rgba(25, 50, 49, 0.5), rgba(14, 20, 26, 0.96) 46%),
-      rgba(13, 18, 24, 0.82);
-  }
-
-  .cast-now-playing.is-idle {
-    @apply border-caa-line;
-    background: rgba(13, 18, 24, 0.72);
-  }
-
-  .cast-now-playing-summary {
-    @apply grid grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3;
-  }
-
-  .cast-now-playing-glyph {
-    @apply grid h-14 w-14 place-items-center rounded-xl border border-caa-cool/35 bg-caa-cool/15 text-xl font-bold text-caa-cool;
-  }
-
-  .cast-now-playing.is-idle .cast-now-playing-glyph {
-    @apply border-caa-lineStrong bg-white/[0.04] text-caa-muted;
-  }
-
-  .cast-now-playing-copy {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .cast-now-playing-copy h3,
-  .cast-now-playing-copy .inline-note {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .cast-state-pill {
-    @apply inline-flex min-h-8 items-center rounded-full border border-caa-line bg-white/[0.04] px-3 text-xs font-bold text-caa-muted;
-  }
-
-  .cast-state-pill.is-live {
-    @apply border-caa-ok/35 bg-caa-ok/10 text-[#c9ffe9];
-  }
-
-  .cast-state-pill.is-error {
-    @apply border-caa-danger/40 bg-caa-danger/10 text-caa-danger;
-  }
-
-  .cast-workspace-tabs {
-    @apply sticky top-0 z-10 flex gap-1 overflow-x-auto rounded-xl border border-caa-line bg-[rgba(8,12,16,0.9)] p-1.5 backdrop-blur-xl;
-    scrollbar-width: none;
-  }
-
-  .cast-workspace-tabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .cast-workspace-tab {
-    @apply inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent px-3.5 text-sm font-semibold text-caa-muted transition;
-  }
-
-  .cast-workspace-tab:hover {
-    @apply bg-white/[0.045] text-caa-text;
-  }
-
-  .cast-workspace-tab.is-active {
-    @apply border-caa-cool/25 bg-caa-cool/15 text-caa-text;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  }
-
-  .cast-tab-count {
-    @apply inline-flex min-w-5 items-center justify-center rounded-full bg-white/[0.08] px-1.5 text-[0.68rem] leading-5 text-caa-muted;
-  }
-
-  .cast-workspace-pane {
-    @apply grid gap-3 pt-1;
-  }
-
-  .cast-send-card {
-    @apply mb-0;
-  }
-
-  .cast-send-head {
-    @apply flex items-start justify-between gap-3;
-  }
-
   .cast-link-row {
     @apply flex flex-wrap gap-2;
-  }
-
-  .cast-link-tools {
-    @apply grid grid-cols-[minmax(96px,1fr)_minmax(96px,1fr)] items-center gap-2;
-  }
-
-  .cast-link-tools .inline-note {
-    @apply col-span-2 min-h-8 content-center px-1 text-center;
-  }
-
-  .cast-scope-bar {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-2.5 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-stretch;
-  }
-
-  .cast-scope-item {
-    @apply grid gap-0.5 rounded-md border border-caa-line bg-white/[0.025] px-2.5 py-2;
-  }
-
-  .cast-scope-item strong {
-    @apply text-[0.82rem] font-semibold text-caa-text;
-  }
-
-  .cast-scope-item span {
-    @apply text-[0.74rem] leading-snug text-caa-muted;
-  }
-
-  .cast-scope-bar .smart-cycle-button {
-    @apply min-h-9 justify-center;
-  }
-
-  .cast-progress-panel {
-    @apply grid gap-2 rounded-lg border border-caa-line bg-white/[0.035] p-3;
-  }
-
-  .cast-browser-source-card {
-    @apply grid gap-3.5 rounded-lg border border-caa-cool/20 bg-caa-cool/10 p-4;
-  }
-
-  .cast-history-card {
-    @apply mb-4 grid gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-4;
-  }
-
-  .cast-favorites-card {
-    @apply mb-4 grid gap-3 rounded-lg border border-caa-accent/25 bg-caa-accent/10 p-4;
-  }
-
-  .cast-favorites-head-actions {
-    @apply flex shrink-0 items-center gap-2;
-  }
-
-  .cast-favorites-head-actions .action-button {
-    @apply min-h-10 px-3 py-2 text-xs;
-  }
-
-  .cast-history-head-actions {
-    @apply flex shrink-0 items-center gap-2;
-  }
-
-  .cast-history-head-actions .action-button {
-    @apply min-h-10 px-3 py-2 text-xs;
-  }
-
-  .cast-source-list {
-    @apply grid grid-cols-1 gap-2.5;
-  }
-
-  .cast-source-item {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-[rgba(13,18,24,0.72)] p-3;
-  }
-
-  .cast-source-main {
-    @apply grid min-w-0 gap-1;
-  }
-
-  .cast-source-main strong,
-  .cast-source-main span {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .cast-source-main span {
-    @apply text-sm text-caa-muted;
-  }
-
-  .cast-source-actions {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .cast-source-actions .action-button {
-    @apply min-h-10 justify-center px-2.5 py-2 text-center text-sm;
-  }
-
-  @media (min-width: 520px) {
-    .cast-source-actions,
-    .file-card-actions.with-cast-pins {
-      grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-    }
-  }
-
-  .cast-compat-card {
-    @apply grid gap-3;
-  }
-
-  .cast-compat-grid {
-    @apply grid gap-2;
-  }
-
-  .cast-compat-head-actions {
-    @apply flex shrink-0 flex-wrap items-center justify-end gap-2;
-  }
-
-  .cast-compat-head-actions .inline-note {
-    @apply min-w-0;
-  }
-
-  .cast-compat-head-actions .smart-cycle-button {
-    @apply min-h-8 min-w-[3.25rem] px-2.5 text-[0.76rem];
-  }
-
-  .cast-compat-item {
-    @apply grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2.5 rounded-lg border border-caa-line bg-white/[0.035] p-2.5;
-  }
-
-  .cast-compat-badge {
-    @apply inline-flex min-h-7 items-center justify-center rounded-full border border-caa-lineStrong bg-white/[0.04] px-2 text-[0.72rem] font-semibold text-caa-muted;
-  }
-
-  .cast-compat-body {
-    @apply grid min-w-0 gap-0.5;
-  }
-
-  .cast-compat-body strong {
-    @apply text-[0.92rem] text-caa-text;
-  }
-
-  .cast-compat-body span,
-  .cast-compat-body small {
-    @apply min-w-0 break-words text-[0.78rem] leading-snug text-caa-muted;
-  }
-
-  .cast-compat-item.is-ok {
-    @apply border-caa-ok/25 bg-caa-ok/10;
-  }
-
-  .cast-compat-item.is-ok .cast-compat-badge {
-    @apply border-caa-ok/40 bg-caa-ok/10 text-[#c9ffe9];
-  }
-
-  .cast-compat-item.is-warn,
-  .cast-compat-item.is-checking {
-    @apply border-caa-accent/25 bg-caa-accent/10;
-  }
-
-  .cast-compat-item.is-warn .cast-compat-badge,
-  .cast-compat-item.is-checking .cast-compat-badge {
-    @apply border-caa-accent/40 bg-caa-accent/10 text-[#ffd9b0];
-  }
-
-  .cast-display-panel {
-    @apply grid gap-3 rounded-lg border border-caa-line bg-white/[0.035] p-3;
-  }
-
-  .cast-display-list {
-    @apply grid grid-cols-2 gap-2;
-  }
-
-  .cast-display-button {
-    @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .cast-progress-meta {
-    @apply flex items-center justify-between gap-3 text-sm text-caa-muted;
-  }
-
-  .cast-progress-panel input[type="range"] {
-    @apply w-full accent-caa-cool;
-  }
-
-  .cast-control-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-
-  .cast-control-card > .setting-head,
-  .cast-control-card > .cast-control-grid,
-  .cast-control-card > .cast-display-panel,
-  .cast-control-card > .action-wide {
-    grid-column: 1 / -1;
   }
 }
 
 @layer utilities {
   @media (min-width: 780px) {
-    .launch-columns {
-      @apply grid-cols-2;
-    }
-
-    .cast-queue-item {
-      @apply grid-cols-[minmax(0,1fr)_164px] items-center;
-    }
-
-    .display-action-row-core {
-      @apply grid-cols-4;
-    }
 
     .file-card-actions {
       @apply grid-cols-4;
-    }
-
-    .launcher-form-grid {
-      @apply grid-cols-2;
     }
 
     .wake-form-grid {
@@ -3613,54 +1354,12 @@
     }
   }
 
-  @media (min-width: 1181px) {
-    .remote-cockpit {
-      @apply grid-cols-[minmax(220px,0.72fr)_minmax(0,760px)_minmax(220px,0.72fr)] gap-3;
-    }
-
-    .remote-cockpit > .center-stage {
-      @apply order-2;
-    }
-
-    .remote-cockpit > .remote-rail:first-of-type {
-      @apply order-1;
-    }
-
-    .remote-cockpit > .remote-rail:last-of-type {
-      @apply order-3;
-    }
-
-    .remote-rail {
-      @apply grid gap-3;
-    }
-  }
-
   @media (max-width: 1180px) {
-    .remote-cockpit {
-      @apply grid-cols-1;
-    }
 
-    .remote-rail {
-      @apply hidden;
-    }
-
-    .launch-columns,
     .host-hero,
-    .host-grid,
-    .pair-stage {
+    .host-grid {
       @apply grid-cols-1;
     }
-  }
-
-  @media (orientation: portrait) {
-    .remote-cockpit {
-      @apply grid-cols-1;
-    }
-
-    .remote-rail {
-      @apply hidden;
-    }
-
   }
   @media (max-width: 760px) {
     .host-audio-route-control {
@@ -3681,7 +1380,6 @@
 
     .shell-topbar,
     .topbar-side,
-    .status-strip-side,
     .setting-head {
       @apply flex-col;
     }
@@ -3691,362 +1389,17 @@
       @apply w-full;
     }
 
-    .cast-compat-head-actions {
-      @apply grid w-full grid-cols-5 gap-2;
-    }
-
-    .cast-compat-head-actions .inline-note {
-      @apply col-span-full;
-    }
-
-    .cast-compat-head-actions .smart-cycle-button {
-      @apply min-w-0 px-1.5 text-center;
-    }
-
-    .cast-hub-hero {
-      @apply items-start p-4;
-    }
-
-    .cast-hub-hero .subline {
-      @apply mt-1;
-    }
-
-    .cast-receiver-link {
-      @apply min-h-9 px-3 text-xs;
-    }
-
-    .cast-now-playing-summary {
-      @apply grid-cols-[48px_minmax(0,1fr)];
-    }
-
-    .cast-now-playing-glyph {
-      @apply h-12 w-12;
-    }
-
-    .cast-state-pill {
-      @apply col-span-2 justify-self-start;
-    }
-
-    .cast-workspace-tab {
-      @apply px-3;
-    }
-
     .route-nav a {
       @apply flex-1 justify-center px-2;
-    }
-
-    .status-strip {
-      @apply items-stretch;
-    }
-
-    .control-header {
-      @apply grid-cols-1 gap-2 px-2.5 py-2.5;
-    }
-
-    .control-header .eyebrow,
-    .control-header .subline {
-      @apply hidden;
-    }
-
-    .control-header .status-title {
-      @apply overflow-hidden text-ellipsis whitespace-nowrap text-base;
-    }
-
-    .control-header .status-strip-side {
-      @apply w-full flex-row items-center justify-between gap-2;
-    }
-
-    .host-glyph {
-      @apply mr-2 h-[34px] w-[34px];
-    }
-
-    .mobile-entry-panel {
-      @apply hidden;
-    }
-
-    .mobile-control-deck {
-      @apply order-1 grid;
-      padding: 6px;
-    }
-
-    .mobile-control-deck-head {
-      display: none;
-    }
-
-    .mobile-control-button {
-      min-height: 44px;
-    }
-
-    .remote-cockpit {
-      @apply order-2;
-    }
-
-    .thumb-flow-panel,
-    .sleep-card,
-    .media-remote-panel,
-    .smart-panel {
-      @apply hidden;
-    }
-
-    .mobile-entry-grid {
-      @apply grid-cols-3 gap-1.5;
-    }
-
-    .mobile-entry-button {
-      @apply min-h-[52px] px-2 py-1.5;
-    }
-
-    .mobile-entry-icon {
-      @apply h-7 w-7;
-    }
-
-    #controllerState {
-      @apply min-h-[34px] px-2.5 text-[0.78rem];
-    }
-
-    .mode-switch {
-      @apply flex-none gap-1 p-1;
-    }
-
-    .mode-switch-button {
-      @apply min-h-[34px] min-w-[64px] px-2;
-    }
-
-    .action-grid,
-    .scene-grid,
-    .launch-grid,
-    .compact-grid,
-    .sub-category-bar,
-    .thumb-flow-grid,
-    .smart-action-grid,
-    .routine-grid {
-      @apply grid-cols-2;
-    }
-
-    .quick-strip .compact-grid {
-      @apply grid-cols-3;
-    }
-
-    .center-stage {
-      @apply gap-2.5;
-    }
-
-    #modePanelButton,
-    #modePanelTouch,
-    #modePanelAir {
-      @apply order-1;
-    }
-
-    .media-remote-panel {
-      @apply order-2;
-    }
-
-    .thumb-flow-panel {
-      @apply order-first p-2;
-    }
-
-    .thumb-flow-panel .mini-panel-head {
-      @apply hidden;
-    }
-
-    .sleep-card {
-      @apply order-4;
-    }
-
-    .center-actions-panel {
-      @apply order-2;
-    }
-
-    .smart-panel {
-      @apply order-5;
-    }
-
-    .mode-panel {
-      @apply p-3;
-    }
-
-    #modePanelTouch {
-      @apply pb-3;
-    }
-
-    .trackpad-click-row {
-      @apply hidden;
-    }
-
-    .touchpad {
-      @apply mt-2;
-      height: clamp(280px, 40svh, 360px);
-      min-height: 0;
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.08),
-        0 18px 52px rgba(0, 0, 0, 0.24);
-    }
-
-    .touchpad::before,
-    .touchpad::after {
-      @apply hidden;
-    }
-
-    .touchpad-copy {
-      @apply top-1/2 -translate-y-1/2;
-    }
-
-    .mode-header {
-      @apply flex-row items-center gap-2;
-    }
-
-    .mode-header > div {
-      @apply min-w-0;
-    }
-
-    .mode-header h3 {
-      @apply text-[1.08rem];
-    }
-
-    .mode-header .eyebrow {
-      @apply mb-1;
-    }
-
-    body.is-remote-active .remote-screen {
-      @apply pb-24;
-    }
-
-    body.is-remote-active .tab-bar {
-      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 grid grid-cols-6 gap-1 p-1;
-    }
-
-    .tab-more-button {
-      @apply grid;
-    }
-
-    .tab-button[data-tab="browser"],
-    .tab-button[data-tab="custom"],
-    .tab-button[data-tab="system"],
-    .tab-button[data-tab="settings"] {
-      @apply hidden;
-    }
-
-    .command-drawer {
-      @apply fixed inset-0 z-50 grid items-end p-0;
-    }
-
-    .command-drawer-backdrop {
-      @apply block absolute inset-0 bg-black/55 backdrop-blur-sm;
-    }
-
-    .command-sheet {
-      @apply w-full max-w-none rounded-b-none border-x-0 border-b-0 p-3 pb-[calc(env(safe-area-inset-bottom)+1rem)];
-      max-height: calc(100svh - 18px);
-      overflow: hidden;
-    }
-
-    .command-sheet-head {
-      @apply items-start gap-2;
-    }
-
-    .command-sheet-actions {
-      @apply grid grid-cols-3 gap-1.5;
-    }
-
-    .command-sheet-actions .smart-cycle-button {
-      @apply min-h-9 px-2 text-[0.76rem];
-    }
-
-    .command-stack {
-      @apply min-h-0 overflow-auto pr-1;
-    }
-
-    .command-search-results {
-      @apply max-h-[30svh];
-    }
-
-    body.command-drawer-open .quick-command-button {
-      @apply hidden;
-    }
-
-    .remote-key-row {
-      @apply mt-2 grid-cols-3 gap-1.5;
-    }
-
-    .remote-key-button {
-      @apply min-h-[40px] p-1.5 text-[0.82rem];
-    }
-
-    .dpad-shell {
-      @apply mt-2 mb-1 max-w-[246px];
-    }
-
-    .dpad-button {
-      @apply text-lg;
-    }
-
-    .ok-button {
-      @apply gap-1 p-3;
-    }
-
-    .ok-button strong {
-      @apply text-[1.55rem];
-    }
-
-    .ok-button span {
-      @apply text-[0.76rem];
-    }
-
-    .mode-help,
-    .remote-hint {
-      @apply hidden;
-    }
-
-    .tab-button {
-      @apply min-h-[46px] basis-[52px] px-1 py-1 text-[0.72rem];
-    }
-
-    .tab-icon {
-      @apply h-5 w-5 text-[0.72rem];
     }
 
     body.is-remote-active .toast {
       @apply top-3 bottom-auto max-w-[calc(100vw_-_32px)] rounded-lg px-4 py-3 text-sm;
     }
 
-    .scheduler-row {
-      @apply grid-cols-1;
-    }
-
     .file-filter-row,
-    .file-upload-row,
-    .local-profile-save,
-    .local-profile-transfer-grid,
-    .local-profile-import-actions,
-    .host-config-import-actions,
-    .foreground-window-actions,
-    .macro-form-grid,
-    .launcher-form-grid,
-    .macro-picker-row,
-    .macro-text-row,
-    .macro-actions {
+    .host-config-import-actions {
       @apply grid-cols-1;
-    }
-
-    .macro-step-controls {
-      @apply grid-cols-[34px_34px_minmax(0,1fr)_58px];
-    }
-
-    .macro-step-delay,
-    .macro-step-continue {
-      @apply col-span-2;
-    }
-
-    .sleep-status-row {
-      @apply flex-col;
-    }
-
-    .sleep-status-row .inline-note {
-      @apply max-w-full text-left;
-    }
-
-    .sleep-preset-editor {
-      @apply grid-cols-2;
     }
 
     .cast-overlay {
@@ -4056,19 +1409,11 @@
     .cast-controls {
       @apply grid-cols-1;
     }
-
-    .cast-control-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 
   @media (orientation: landscape) and (max-height: 560px) {
     .app-shell {
       @apply w-[calc(100%_-_16px)] max-w-[1440px] pt-2.5;
-    }
-
-    .remote-screen {
-      @apply pb-20;
     }
 
     .shell-topbar {
@@ -4080,580 +1425,9 @@
       @apply hidden;
     }
 
-    .status-strip {
-      @apply px-3.5 py-3;
-    }
-
-    .control-header {
-      @apply order-none grid-cols-[minmax(0,1fr)_auto] px-2.5 py-2;
-    }
-
-    #lockBanner {
-      @apply order-1;
-    }
-
-    .control-header .eyebrow,
-    .control-header .subline {
-      @apply hidden;
-    }
-
-    .control-header .status-title {
-      @apply text-base;
-    }
-
-    .control-header .status-strip-side {
-      @apply flex-row items-center;
-    }
-
-    .host-glyph {
-      @apply h-[34px] w-[34px];
-    }
-
-    .remote-cockpit {
-      @apply order-2 grid-cols-1 gap-2;
-    }
-
-    .remote-cockpit > .center-stage {
-      @apply order-1;
-    }
-
-    .remote-cockpit > .remote-rail:first-of-type {
-      @apply order-2;
-    }
-
-    .remote-cockpit > .remote-rail:last-of-type {
-      @apply order-3;
-    }
-
-    .remote-rail {
-      @apply hidden;
-    }
-
-    .mini-panel-head {
-      @apply mb-2.5;
-    }
-
-    .touchpad {
-      @apply min-h-[min(30svh,230px)];
-    }
-
-    .mini-panel,
-    .panel,
-    .mode-panel,
-    .center-actions-panel {
+    .panel {
       @apply p-2.5;
     }
-
-    .thumb-flow-panel {
-      @apply p-2.5;
-    }
-
-    .thumb-flow-panel .mini-panel-head {
-      @apply hidden;
-    }
-
-    .thumb-flow-grid {
-      @apply grid-cols-2;
-    }
-
-    .thumb-flow-button {
-      @apply min-h-[50px] px-2 py-1.5;
-    }
-
-    .thumb-flow-button small {
-      @apply hidden;
-    }
-
-    .mode-header {
-      @apply gap-2;
-    }
-
-    .mode-header h3 {
-      @apply text-base;
-    }
-
-    .remote-key-row {
-      @apply hidden;
-    }
-
-    .dpad-shell {
-      @apply mt-1.5 w-full max-w-[196px] grid-cols-[42px_78px_42px] grid-rows-[42px_78px_42px];
-    }
-
-    .ok-button {
-      @apply h-[78px] w-[78px] p-2;
-    }
-
-    .ok-button strong {
-      @apply text-xl;
-    }
-
-    .ok-button span,
-    .mode-help,
-    .remote-hint {
-      @apply hidden;
-    }
-
-    body.is-remote-active .primary-command-bar,
-    .primary-command-bar {
-      @apply fixed left-2 right-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-20 grid grid-cols-6 gap-1 p-1.5;
-    }
-
-    .tab-more-button {
-      @apply grid;
-    }
-
-    .tab-button[data-tab="browser"],
-    .tab-button[data-tab="custom"],
-    .tab-button[data-tab="system"],
-    .tab-button[data-tab="settings"] {
-      @apply hidden;
-    }
-
-    .command-drawer {
-      @apply fixed inset-0 z-50 grid items-end p-0;
-    }
-
-    .command-drawer-backdrop {
-      @apply block absolute inset-0 bg-black/55 backdrop-blur-sm;
-    }
-
-    .command-sheet {
-      @apply w-full max-w-none rounded-b-none border-x-0 border-b-0 p-2.5 pb-[calc(env(safe-area-inset-bottom)+0.75rem)];
-      max-height: calc(100svh - 12px);
-      overflow: hidden;
-    }
-
-    .command-stack {
-      @apply min-h-0 overflow-auto pr-1;
-    }
-
-    .quick-command-button {
-      @apply bottom-[calc(env(safe-area-inset-bottom)+3.95rem)] min-h-10 px-3 text-[0.8rem];
-    }
-
-    .panel-stack {
-      @apply order-4;
-    }
-
-    .tab-button {
-      @apply min-h-[42px] px-2 py-1 text-[0.74rem];
-    }
-
-    .tab-icon {
-      @apply h-5 w-5;
-    }
-  }
-
-  @media (max-width: 520px) {
-    .confirm-actions {
-      @apply grid-cols-1;
-    }
-
-    .local-profile-actions {
-      @apply grid-cols-1;
-    }
-
-    .sleep-preset-editor {
-      @apply grid-cols-1;
-    }
-
-    .touchpad-copy {
-      @apply right-3.5;
-    }
-
-    .trackpad-click-row {
-      @apply grid-cols-2;
-    }
-
-    .gesture-hint {
-      @apply max-w-[calc(100%_-_36px)];
-    }
-
-    .quick-strip .compact-grid,
-    .smart-action-grid,
-    .routine-grid {
-      @apply grid-cols-3;
-    }
-
-    .thumb-flow-panel {
-      @apply p-2;
-    }
-
-    .thumb-flow-panel .mini-panel-head {
-      @apply hidden;
-    }
-
-    .thumb-flow-grid {
-      @apply grid-cols-6;
-    }
-
-    .thumb-flow-button {
-      @apply min-h-[58px] grid-cols-1 justify-items-center px-1.5 py-2 text-center;
-    }
-
-    .thumb-flow-button .action-icon {
-      @apply row-span-1;
-    }
-
-    .thumb-flow-button .action-title {
-      @apply text-[0.78rem];
-    }
-
-    .thumb-flow-button small {
-      @apply hidden;
-    }
-
-    .mode-help {
-      @apply hidden;
-    }
-
-    .tab-bar {
-      @apply grid grid-cols-6 overflow-visible;
-    }
-
-    .quick-command-button {
-      @apply right-2 bottom-[calc(env(safe-area-inset-bottom)+4.15rem)] min-h-10 px-2.5;
-    }
-
-    .quick-command-button strong {
-      @apply hidden;
-    }
-
-    .command-result-button {
-      @apply grid-cols-[30px_minmax(0,1fr)] gap-2;
-    }
-
-    .command-result-kind {
-      @apply hidden;
-    }
-
-    .tab-button {
-      @apply min-w-0 flex-auto px-0.5 text-[0.68rem];
-    }
-
-    .quick-strip .action-button,
-    .smart-panel .action-button {
-      @apply min-h-[66px] px-2 py-2.5;
-    }
-
-    .dpad-shell {
-      @apply mt-2.5 w-full max-w-[246px] grid-cols-[52px_104px_52px] grid-rows-[52px_104px_52px];
-    }
-
-    .ok-button {
-      @apply h-[104px] w-[104px];
-    }
-
-    .action-icon {
-      @apply h-[26px] w-[26px] whitespace-nowrap text-[0.68rem] leading-none;
-    }
-  }
-
-  @media (orientation: landscape) and (max-height: 560px) and (max-width: 980px) {
-    body.is-remote-active .remote-shell {
-      @apply pt-1 pb-2;
-    }
-
-    body.is-remote-active .remote-screen {
-      @apply gap-1.5 pb-16;
-    }
-
-    .control-header {
-      @apply static grid-cols-[minmax(0,1fr)_auto] gap-2 px-2.5 py-1.5;
-    }
-
-    .remote-cockpit {
-      @apply grid-cols-1 gap-1.5;
-    }
-
-    .remote-cockpit > .center-stage {
-      @apply grid max-w-none grid-cols-[minmax(270px,1fr)_minmax(220px,0.78fr)] items-start gap-2;
-    }
-
-    .thumb-flow-panel {
-      @apply col-span-2 order-1 p-1.5;
-    }
-
-    .thumb-flow-grid {
-      @apply grid-cols-6;
-    }
-
-    .thumb-flow-button {
-      @apply min-h-11 grid-cols-[auto_minmax(0,1fr)] justify-items-start px-2 py-1.5 text-left;
-    }
-
-    .thumb-flow-button .action-icon {
-      @apply row-span-1 h-6 w-6 text-[0.68rem];
-    }
-
-    .thumb-flow-button .action-title {
-      @apply text-[0.76rem];
-    }
-
-    #modePanelButton,
-    #modePanelTouch,
-    #modePanelAir,
-    .simple-remote-panel {
-      @apply col-start-1 row-start-2 row-span-3 order-2;
-    }
-
-    .media-remote-panel {
-      @apply col-start-2 row-start-2 order-3;
-    }
-
-    .sleep-card {
-      @apply col-start-2 row-start-3 order-4 p-2;
-    }
-
-    .smart-panel {
-      @apply col-start-2 row-start-4 order-5 p-2;
-    }
-
-    .media-remote-panel .mini-panel-head,
-    .smart-panel .smart-panel-head {
-      @apply hidden;
-    }
-
-    .quick-strip .compact-grid,
-    .smart-action-grid,
-    .routine-grid {
-      @apply grid-cols-3 gap-1.5;
-    }
-
-    .quick-strip .action-button,
-    .smart-panel .action-button {
-      @apply min-h-11 px-2 py-1.5;
-    }
-
-    .quick-strip .action-title,
-    .smart-panel .action-title {
-      @apply text-[0.78rem];
-    }
-
-    .quick-strip .action-button small,
-    .smart-panel .action-button small {
-      @apply hidden;
-    }
-
-    .sleep-status-row {
-      @apply hidden;
-    }
-
-    .sleep-preset-grid {
-      @apply grid-cols-3 gap-1.5;
-    }
-
-    .sleep-preset-editor {
-      @apply hidden;
-    }
-
-    .sleep-preset-button {
-      @apply min-h-10 py-1;
-    }
-
-    .sleep-preset-button strong {
-      @apply text-[0.92rem];
-    }
-
-    .sleep-preset-button span {
-      @apply text-[0.68rem];
-    }
-
-    .mode-panel,
-    .center-actions-panel {
-      @apply p-2;
-    }
-
-    .mode-header {
-      @apply gap-2;
-    }
-
-    .mode-header h3 {
-      @apply text-[0.96rem];
-    }
-
-    .mode-header .eyebrow {
-      @apply hidden;
-    }
-
-    .mode-header .mini-pill,
-    .mode-values .mini-pill {
-      @apply min-h-8 px-2 text-[0.76rem];
-    }
-
-    .dpad-shell {
-      @apply mt-1 max-w-[204px] grid-cols-[44px_88px_44px] grid-rows-[44px_88px_44px];
-    }
-
-    .ok-button {
-      @apply h-[88px] w-[88px] p-2;
-    }
-
-    .ok-button strong {
-      @apply text-[1.36rem];
-    }
-
-    .touchpad {
-      @apply mt-2 min-h-[clamp(168px,42svh,230px)];
-    }
-
-    .touchpad-copy span,
-    .gesture-hint {
-      @apply hidden;
-    }
-
-    .trackpad-click-row {
-      @apply mt-1.5 grid-cols-4 gap-1.5;
-    }
-
-    .trackpad-click-row .action-button,
-    .air-mouse-actions .action-button {
-      @apply min-h-10 px-2 py-1.5 text-[0.78rem];
-    }
-
-    .air-mouse-pad {
-      @apply mt-2 min-h-[clamp(160px,40svh,220px)];
-    }
-
-    .air-mouse-actions {
-      @apply mt-1.5 grid-cols-3 gap-1.5;
-    }
-
-    .simple-remote-panel {
-      @apply gap-2 p-2;
-    }
-
-    .simple-remote-head {
-      @apply hidden;
-    }
-
-    .simple-remote-grid {
-      @apply grid-cols-3 gap-1.5;
-    }
-
-    .simple-remote-button {
-      @apply min-h-[72px] px-2 py-2;
-    }
-
-    .primary-command-bar,
-    body.is-remote-active .primary-command-bar {
-      @apply bottom-[calc(env(safe-area-inset-bottom)+0.35rem)] p-1;
-    }
-
-    .tab-button {
-      @apply min-h-10;
-    }
-
-    .quick-command-button {
-      @apply right-2 bottom-[calc(env(safe-area-inset-bottom)+3.7rem)] min-h-10;
-    }
-  }
-
-  @media (hover: none) and (pointer: coarse) {
-    .mobile-entry-panel,
-    .thumb-flow-panel,
-    .sleep-card,
-    .media-remote-panel,
-    .smart-panel,
-    .trackpad-click-row {
-      @apply hidden;
-    }
-
-    .mobile-control-deck {
-      @apply order-1 grid p-1.5;
-      padding: 6px;
-    }
-
-    .mobile-control-deck-head {
-      display: none;
-    }
-
-    .mobile-control-button {
-      min-height: 44px;
-    }
-
-    .remote-cockpit {
-      @apply order-2 grid-cols-1;
-    }
-
-    .remote-cockpit > .center-stage {
-      @apply grid max-w-[760px] grid-cols-1;
-    }
-
-    #modePanelButton,
-    #modePanelTouch,
-    #modePanelAir,
-    .simple-remote-panel {
-      @apply col-auto row-auto;
-    }
-
-    .touchpad {
-      height: clamp(260px, 40svh, 360px);
-      min-height: 0;
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.08),
-        0 18px 52px rgba(0, 0, 0, 0.24);
-    }
-
-    .touchpad::before,
-    .touchpad::after {
-      @apply hidden;
-    }
-  }
-
-  @media (max-width: 760px), (orientation: landscape) and (max-height: 560px) and (max-width: 980px) {
-    body.control-mode-touch .primary-command-bar {
-      @apply hidden;
-    }
-
-    body.control-mode-touch .quick-command-button {
-      @apply bottom-[calc(env(safe-area-inset-bottom)+0.75rem)];
-    }
-  }
-
-  @media (orientation: landscape) and (max-height: 560px) and (max-width: 980px) {
-    .mobile-entry-panel,
-    .thumb-flow-panel,
-    .sleep-card,
-    .media-remote-panel,
-    .smart-panel,
-    .trackpad-click-row {
-      @apply hidden;
-    }
-
-    .mobile-control-deck {
-      @apply order-1 grid;
-      padding: 6px;
-    }
-
-    .mobile-control-deck-head {
-      display: none;
-    }
-
-    .mobile-control-button {
-      min-height: 44px;
-    }
-
-    .remote-cockpit {
-      @apply order-2 grid-cols-1;
-    }
-
-    .remote-cockpit > .center-stage {
-      @apply grid max-w-[760px] grid-cols-1;
-    }
-
-    #modePanelButton,
-    #modePanelTouch,
-    #modePanelAir,
-    .simple-remote-panel {
-      @apply col-auto row-auto;
-    }
-  }
-
-  .command-drawer.hidden,
-  .mobile-tab-sheet.hidden {
-    display: none;
   }
 
   .host-audio-route-item {
@@ -4705,7 +1479,7 @@
   }
 
   .host-audio-route-control select {
-    @apply min-h-11 w-full rounded-lg border border-caa-line bg-white/[0.04] px-3 text-caa-text outline-none transition focus:border-caa-accent/60;
+    @apply min-h-11 w-full rounded-lg border border-caa-line bg-caa-text/[0.04] px-3 text-caa-text outline-none transition focus:border-caa-accent/60;
   }
 
   .host-application-item {

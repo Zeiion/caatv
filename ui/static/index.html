@@ -3,22 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#f7f5ef">
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/assets/icon.svg?v=114" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=114">
+  <link rel="stylesheet" href="/assets/design-system.css?v=115">
+  <link rel="icon" href="/assets/icon.svg?v=115" type="image/svg+xml">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=115">
 </head>
 <body>
+  <a class="skip-link" href="#page">跳到主要内容</a>
   <div id="app" class="app">
     <section id="loadingScreen" class="loading-screen" aria-live="polite">
-      <img class="brand-mark" src="/assets/icon.svg?v=114" alt="">
+      <img class="brand-mark" src="/assets/icon.svg?v=115" alt="">
       <p>正在寻找 CAATV 接收器…</p>
     </section>
 
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
-        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=114" alt=""><span>CAATV</span></div>
+        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=115" alt=""><span>CAATV</span></div>
         <h1>连接电脑</h1>
         <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
@@ -31,13 +33,7 @@
         <label>这台手机的名称<input id="deviceLabelInput" maxlength="24" placeholder="例如：我的 iPhone"></label>
         <button id="pairButton" class="primary wide" type="submit">连接到电脑</button>
         <p id="pairError" class="form-error hidden"></p>
-        <div id="pairAndroidDownload" class="pair-download">
-          <span><strong>Android App</strong><small>支持动作传感器与自动发现 · 0.2.1 测试版</small></span>
-          <a class="secondary app-download-button" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.1-debug.apk" aria-label="下载 CAATV Android App 0.2.1 测试版">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"/></svg>
-            下载安装包
-          </a>
-        </div>
+
       </form>
     </main>
 
@@ -60,7 +56,7 @@
         </div>
       </header>
 
-      <main id="page" class="page">
+      <main id="page" class="page" tabindex="-1">
         <section id="tab-home" class="tab-panel" data-tab="home"></section>
 
         <section id="tab-remote" class="tab-panel hidden" data-tab="remote">
@@ -82,24 +78,26 @@
           <div class="section-heading"><h1>投到电脑</h1></div>
           <form id="castForm" class="cast-composer surface">
             <label>视频或直播链接<textarea id="castUrl" rows="3" placeholder="粘贴 Bilibili、抖音、HLS、MP4 等链接"></textarea></label>
-            <label>标题（可选）<input id="castTitle" placeholder="会显示在正在播放中"></label>
-            <label id="castAudioField" class="hidden">播放扬声器<select id="castAudioDevice"><option value="">系统默认</option></select><small class="field-help">仅影响这条内容；指定设备由 mpv 播放。</small></label>
+            <details class="cast-options"><summary>播放选项</summary><div class="cast-options-fields">
+            <label>标题（可选）<input id="castTitle" placeholder="为这条内容取个名字"></label>
+            <label id="castAudioField" class="hidden">播放扬声器<select id="castAudioDevice"><option value="">系统默认</option></select><small class="field-help">仅用于这次播放。</small></label>
             <label id="castDisplayField" class="hidden">接收显示器<select id="castDisplay"></select></label>
+            </div></details>
             <div class="two-actions">
               <button class="primary" type="submit">立即播放</button>
               <button id="queueCastButton" class="secondary" type="button">接着播放</button>
               <button id="queueEndCastButton" class="secondary" type="button">加到队尾</button>
             </div>
-            <div class="file-picker">
-              <label>或选择本地音视频<input id="castFileInput" type="file" accept="video/*,audio/*" multiple></label>
+            <details class="cast-local"><summary>播放本地音视频</summary><div class="file-picker">
+              <label>选择文件<input id="castFileInput" type="file" accept="video/*,audio/*" multiple></label>
               <button id="uploadCastButton" class="quiet-button" type="button">上传并播放</button>
-            </div>
+            </div></details>
           </form>
           <div id="castCollections"></div>
         </section>
 
         <section id="tab-more" class="tab-panel hidden" data-tab="more">
-          <div class="section-heading"><h1>更多</h1></div>
+          <div class="section-heading"><div><p class="page-kicker">设备与偏好</p><h1>更多</h1></div></div>
           <div id="moreContent"></div>
         </section>
       </main>
@@ -126,7 +124,7 @@
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=114" defer></script>
-	<script src="/assets/remote-v2.js?v=114" defer></script>
+	<script src="/assets/hold-seek.js?v=115" defer></script>
+	<script src="/assets/remote-v2.js?v=115" defer></script>
 </body>
 </html>

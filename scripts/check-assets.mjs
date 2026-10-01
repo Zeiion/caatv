@@ -18,3 +18,6 @@ for (const name of ["index.html","assets/remote-v2.js","assets/remote-v2.css"]) 
 }
 assert.ok(referenced.has("assets/remote-v2.js") && referenced.has("assets/desktop-v2.js"));
 console.log(`Static resource references verified (${referenced.size} assets, ${pages.length} pages).`);
+
+assert.equal(readFileSync(resolve(root,"assets/design-system.css"),"utf8"), readFileSync(new URL("../desktop/tauri-shell/ui/design-system.css",import.meta.url),"utf8"), "Desktop design tokens are stale; run npm run build:css.");
+for (const name of pages) assert.ok(readFileSync(resolve(root,name),"utf8").includes('/assets/design-system.css'), `${name}: shared design tokens missing`);

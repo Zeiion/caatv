@@ -12,7 +12,7 @@
     "tauri:dev": "node scripts/caatv.mjs tauri-dev",
     "tauri:build": "node scripts/caatv.mjs tauri-build",
     "desktop-shell:verify": "node ./scripts/verify-desktop-shell.mjs",
-    "build:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
+    "build:css": "node scripts/sync-design.mjs && tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify",
     "watch:css": "tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --watch",
     "mobile:verify": "node ./scripts/verify-mobile.mjs",
     "test": "node scripts/check.mjs",

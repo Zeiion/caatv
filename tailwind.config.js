@@ -3,23 +3,22 @@ module.exports = {
   content: [
     "./ui/static/**/*.html",
     "./ui/static/assets/**/*.js",
-    "./ui/static/assets/app.tailwind.css",
   ],
   theme: {
     extend: {
       colors: {
         caa: {
-          bg: "rgb(11 11 12 / <alpha-value>)",
-          surface: "rgba(21,21,23,0.88)",
-          strong: "rgba(28,28,30,0.97)",
-          line: "rgba(255,255,255,0.09)",
-          lineStrong: "rgba(255,255,255,0.16)",
-          text: "rgb(245 245 247 / <alpha-value>)",
-          muted: "rgb(180 180 187 / <alpha-value>)",
-          accent: "rgb(50 213 131 / <alpha-value>)",
-          cool: "rgb(102 224 176 / <alpha-value>)",
-          danger: "rgb(255 69 58 / <alpha-value>)",
-          ok: "rgb(50 213 131 / <alpha-value>)",
+          bg: "oklch(var(--caa-bg) / <alpha-value>)",
+          surface: "oklch(var(--caa-surface) / <alpha-value>)",
+          strong: "oklch(var(--caa-raised) / <alpha-value>)",
+          line: "oklch(var(--caa-line) / .12)",
+          lineStrong: "oklch(var(--caa-line) / .2)",
+          text: "oklch(var(--caa-text) / <alpha-value>)",
+          muted: "oklch(var(--caa-muted) / <alpha-value>)",
+          accent: "oklch(var(--caa-accent) / <alpha-value>)",
+          cool: "oklch(var(--caa-accent) / <alpha-value>)",
+          danger: "oklch(var(--caa-danger) / <alpha-value>)",
+          ok: "oklch(var(--caa-accent) / <alpha-value>)",
         },
       },
       fontFamily: {
@@ -27,7 +26,7 @@ module.exports = {
         display: ["-apple-system", "BlinkMacSystemFont", "Segoe UI Variable", "Segoe UI", "system-ui", "sans-serif"],
       },
       boxShadow: {
-        panel: "0 18px 50px rgba(0,0,0,0.34)",
+        panel: "0 8px 24px oklch(var(--caa-line) / .06)",
       },
       keyframes: {
         rise: {

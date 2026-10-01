@@ -15,6 +15,18 @@ CAATV（Computer as a TV）在电脑上运行本地服务，手机通过同一�
 
 手机界面采用“首页 / 遥控 / 投屏 / 更多”四个入口。复杂配置从“更多”进入 Host 工具页。项目已移除手表专用模式，小屏和横屏使用同一套完整遥控界面。
 
+## 界面与设计
+
+暖白界面以手机操作为先，常用遥控直接可达，屏幕、声音和维护设置按需展开。手机、接收器、Host 工具和桌面壳共用设计令牌，不依赖外部字体或在线样式服务。
+
+[产品原则](PRODUCT.md) · [设计规范](DESIGN.md) · [界面整理记录](docs/DESIGN_REVIEW.md)
+
+<p><img src="docs/images/remote-light.png" width="250" alt="CAATV 手机首页，暖白背景与遥控入口"></p>
+
+![CAATV 桌面接收器](docs/images/receiver-light.png)
+
+截图来自浏览器回归的固定示例数据。
+
 ## 支持范围
 
 | 环境 | 当前用途 |

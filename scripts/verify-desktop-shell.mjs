@@ -6,6 +6,7 @@ import process from "node:process";
 const root = new URL("../", import.meta.url);
 const files = {
   html: await readFile(new URL("desktop/tauri-shell/ui/index.html", root), "utf8"),
+  tokens: await readFile(new URL("desktop/tauri-shell/ui/design-system.css", root), "utf8"),
   css: await readFile(new URL("desktop/tauri-shell/ui/app.css", root), "utf8"),
   js: await readFile(new URL("desktop/tauri-shell/ui/app.js", root), "utf8"),
   api: readGoPackage(fileURLToPath(new URL("internal/app", root))),
@@ -25,7 +26,7 @@ const checks = [
   ["服务启动故障停止自动重试并保留手动恢复", files.js.includes("if (serviceFault)") && files.js.includes('serviceFault = ""')],
   ["桌面品牌使用小猫矢量图标", files.html.includes('<img class="brand-mark" src="./icon.svg" alt="">')],
   ["状态接口限制本机访问与 Tauri 来源", files.api.includes("isHostLocalRequest(r)") && files.api.includes('origin == "http://tauri.localhost"')],
-  ["视觉令牌对齐黑灰绿桌面体系", ["#0b0b0c", "#1c1c1e", "#32d583"].every((token) => files.css.includes(token))],
+  ["使用共享浅色设计令牌", files.html.includes("./design-system.css") && files.tokens.includes("color-scheme: light") && files.css.includes("--line: var(--border)")],
   ["桌面按钮保持 44px 操作目标", /\.icon-button\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s.test(files.css) && /min-height:\s*46px/.test(files.css)],
   ["包含清晰键盘焦点", files.css.includes("button:focus-visible") && files.css.includes("outline: 2px solid var(--focus)")],
   ["支持减少动态效果", files.css.includes("prefers-reduced-motion")],

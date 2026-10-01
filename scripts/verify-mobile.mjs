@@ -274,7 +274,6 @@ includes("mobile/ios/Sources/ContentView.swift", [
 ]);
 includes("ui/static/assets/remote-v2.js", [
 	'window.CAATVNative?.openDevicePicker !== "function"',
-	'href="/downloads/caatv-android.apk"',
 	"0.2.1 测试版",
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
@@ -493,9 +492,6 @@ checks.push("remote-v2.js: top card and compact playback surfaces share source p
 includes("ui/static/assets/remote-v2.css", [
 	".system-audio-output",
 	".audio-device-manager",
-	".pair-download",
-	".app-download-button",
-  "--bg: #0b0b0c",
   "min-height: 44px",
   "border-top: 1px solid var(--border)",
   ".dpad .dpad-ok",
@@ -527,7 +523,6 @@ includes("ui/static/assets/remote-v2.css", [
   ".playback-timer-presets",
   ".playback-timer-effects",
   ".playback-timer-custom",
-  "--primary: #32d583",
   ".cast-timeline",
   ".native-player-actions",
   ".list-actions",
@@ -550,10 +545,7 @@ includes("ui/static/assets/remote-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
-	'<img class="brand-mark" src="/assets/icon.svg?v=114" alt="">',
-	'id="pairAndroidDownload"',
-	'href="/downloads/caatv-android.apk"',
-	'download="CAATV-Mobile-0.2.1-debug.apk"',
+	'<img class="brand-mark" src="/assets/icon.svg?v=115" alt="">',
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
@@ -562,9 +554,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=114',
-	'hold-seek.js?v=114',
-	'remote-v2.js?v=114',
+	'remote-v2.css?v=115',
+	'hold-seek.js?v=115',
+	'remote-v2.js?v=115',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -820,8 +812,6 @@ includes("ui/static/assets/host.js", [
 includes("ui/static/assets/desktop-v2.css", [
 	".desktop-default-audio-card",
 	".desktop-default-audio select",
-  "--bg: #0b0b0c",
-  "--primary: #32d583",
   ".desktop-video-card",
   ".desktop-audio-route-row",
   ".desktop-source-output",
@@ -866,7 +856,7 @@ includes("ui/static/assets/desktop-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
-	'<img src="/assets/icon.svg?v=114" alt="">',
+	'<img src="/assets/icon.svg?v=115" alt="">',
   'class="icon-library"',
   'aria-current="page"',
   'id="desktopMiniPlayer"',
@@ -877,10 +867,10 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=114',
-	'hold-seek.js?v=114',
-	'desktop-v2.js?v=114',
-  'content="#0b0b0c"',
+	'desktop-v2.css?v=115',
+	'hold-seek.js?v=115',
+	'desktop-v2.js?v=115',
+  'content="#f7f5ef"',
 ]);
 includes("ui/static/host.html", [
 	'data-tool="files"',
@@ -910,9 +900,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=114',
-	'hold-seek.js?v=114',
-	'host.js?v=114',
+	'app.css?v=115',
+	'hold-seek.js?v=115',
+	'host.js?v=115',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
 	".host-default-audio-control",
@@ -992,23 +982,23 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=114',
-	'cast.js?v=114',
+	'app.css?v=115',
+	'cast.js?v=115',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v114',
-	'remote-v2.css?v=114',
-	'hold-seek.js?v=114',
-	'remote-v2.js?v=114',
-	'app.css?v=114',
-	'host.js?v=114',
-	'desktop-v2.css?v=114',
-	'desktop-v2.js?v=114',
-	'cast.js?v=114',
+	'caatv-shell-v115',
+	'remote-v2.css?v=115',
+	'hold-seek.js?v=115',
+	'remote-v2.js?v=115',
+	'app.css?v=115',
+	'host.js?v=115',
+	'desktop-v2.css?v=115',
+	'desktop-v2.js?v=115',
+	'cast.js?v=115',
 ]);
 includes("ui/static/manifest.webmanifest", [
-  '"background_color": "#0b0b0c"',
-  '"theme_color": "#0b0b0c"',
+  '"background_color": "#f7f5ef"',
+  '"theme_color": "#f7f5ef"',
 ]);
 
 const syntax = spawnSync(

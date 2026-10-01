@@ -882,6 +882,7 @@
   function applicationsHTML() {
     const applications = state.data?.runningApplications || [];
     const error = state.data?.applicationError || "";
+    if (!applications.length && !error) return "";
     const content = applications.length ? applications.map((application) => {
       const process = String(application.processName || "应用");
       const title = String(application.title || process);
@@ -1230,7 +1231,7 @@
     const outerClass = standalone ? "section desktop-quick-replay desktop-quick-replay-standalone" : "side-panel desktop-quick-replay";
     const headingClass = standalone ? "section-heading" : "side-panel-heading";
     const heading = standalone ? "h2" : "h3";
-    return `<section class="${outerClass}"><div class="${headingClass}"><span><${heading}>快速重播</${heading}><small>收藏与最近播放已去重</small></span><button type="button" data-view-action="library">全部</button></div><div class="desktop-replay-list">${rows}</div></section>`;
+    return `<section class="${outerClass}"><div class="${headingClass}"><span><${heading}>快速重播</${heading}><small>从喜欢的内容继续</small></span><button type="button" data-view-action="library">全部</button></div><div class="desktop-replay-list">${rows}</div></section>`;
   }
 
   function libraryHTML() {
@@ -1240,7 +1241,7 @@
     return `
 	  <section class="section"><div class="section-heading"><div><h2>待播队列</h2><p>投屏结束后自动继续</p></div>${queue.length ? `<span class="queue-header-actions">${queue.length > 1 ? `<button class="queue-batch-open" type="button" data-desktop-queue-batch-open aria-haspopup="dialog" aria-controls="desktopQueueBatchDialog">批量</button>` : ""}<button class="queue-clear" type="button" data-desktop-queue-action="clear">清空队列</button></span>` : ""}</div>${desktopQueuePlaybackModeSummaryHTML()}${desktopQueueChangeHTML()}${queue.length ? `<div class="list">${queue.map((item, i) => rowHTML(item, i, "queue", queue.length)).join("")}</div>` : `<div class="empty">还没有待播内容</div>`}</section>
       <section class="section"><div class="section-heading"><div><h2>收藏</h2><p>随时重新播放</p></div>${favorites.length ? `<button class="queue-clear" type="button" data-desktop-library-clear="favorite">清空收藏</button>` : ""}</div>${favorites.length ? `<div class="list">${favorites.map((item, i) => rowHTML(item, i, "favorite")).join("")}</div>` : `<div class="empty">收藏过的内容会出现在这里</div>`}</section>
-      <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>同一内容自动去重并累计播放次数</p></div>${history.length ? `<button class="queue-clear" type="button" data-desktop-library-clear="history">清空记录</button>` : ""}</div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
+      <section class="section"><div class="section-heading"><div><h2>最近播放</h2><p>继续看上次的内容</p></div>${history.length ? `<button class="queue-clear" type="button" data-desktop-library-clear="history">清空记录</button>` : ""}</div>${history.length ? `<div class="list">${history.slice(0,15).map((item, i) => rowHTML(item, i, "history")).join("")}</div>` : `<div class="empty">还没有播放记录</div>`}</section>`;
   }
 
   function devicesHTML() {
@@ -1264,7 +1265,7 @@
         <article class="settings-card"><h3>投屏接收</h3><p>DLNA ${compat.ssdpAvailable ? "已就绪" : "不可用"} · FCast ${compat.fcastAvailable ? `已就绪，端口 ${compat.fcastPort || 46899}` : "不可用"} · 播放内核 ${escapeHTML(compat.mpv?.available ? "mpv" : "HTML5 降级")}</p><a href="/cast">打开接收页</a></article>
         <article class="settings-card"><h3>局域网发现</h3><p>${escapeHTML(discovery.status || "正在检测")}。手机应用应能在同一网络中自动发现这台电脑。</p><button data-refresh-desktop="1">重新检查</button></article>
         <article class="settings-card"><h3>工具与维护</h3><p>管理常用操作、文件和连接。</p><div class="desktop-tool-links"><a href="/host?tool=launchers&from=desktop">启动器</a><a href="/host?tool=tv&from=desktop">电视模式</a><a href="/host?tool=macros&from=desktop">自定义宏</a><a href="/host?tool=files&from=desktop">文件传输</a><a href="/host?tool=browser&from=desktop">投屏助手</a><a href="/host?tool=displays&from=desktop">屏幕与显示</a><a href="/host?tool=wake&from=desktop">局域网唤醒</a><a href="/host?tool=discovery&from=desktop">局域网设备</a><a href="/host?tool=devices&from=desktop">配对设备</a><a href="/host?tool=diagnostics&from=desktop">连接诊断与配置</a><a href="/host?tool=events&from=desktop">最近事件</a><a href="/host?tool=logs&from=desktop">运行日志</a></div></article>
-        <article class="settings-card"><h3>手机遥控</h3><p>打开手机端测试首页、上下文遥控、触控板和链接投屏。</p><a href="/remote">打开手机端</a></article>
+        <article class="settings-card"><h3>手机遥控</h3><p>用手机控制电脑、输入文字或发送视频链接。</p><a href="/remote">打开手机端</a></article>
       </div>`;
   }
 

@@ -1,3 +1,4 @@
+import "../../../scripts/sync-design.mjs";
 import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
