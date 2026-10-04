@@ -155,7 +155,7 @@ includes("internal/app/nva.go", [
   "func newBilibiliNVARefreshSpec",
   "func (a *App) refreshCastSource",
   'case "SwitchSpeed":',
-	'case "SwitchQuality":',
+  'case "SwitchQuality", "SwitchQn":',
 	"nvaHighestQn   = 127",
 	"func buildBilibiliNVAQualityOptions",
 	"func (a *App) switchBilibiliCastQuality",

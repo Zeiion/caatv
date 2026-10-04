@@ -240,6 +240,9 @@ func TestEndOfContentTimerStopsBeforeQueuedCast(t *testing.T) {
 	if ended.Code != http.StatusOK || held.Active || held.ID != current.ID || held.Status != "ended" {
 		t.Fatalf("ended cast should stop before next item: status=%d cast=%+v", ended.Code, held)
 	}
+	if nvaPlaybackState(application.currentCastStatus()) != 7 {
+		t.Fatal("end timer must stop NVA sender autoplay as well as the local queue")
+	}
 	if queue := application.currentCastQueue(); len(queue.Items) != 1 || queue.Items[0].Title != "Episode 2" {
 		t.Fatalf("end timer should preserve the next item: %+v", queue)
 	}

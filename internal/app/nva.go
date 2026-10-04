@@ -186,14 +186,18 @@ func (a *App) handleNVAProjection(w http.ResponseWriter, r *http.Request) {
 }
 
 type nvaSession struct {
-	app       *App
-	conn      net.Conn
-	reader    *bufio.Reader
-	sessionID string
-	deviceID  string
-	writeMu   sync.Mutex
-	counterMu sync.Mutex
-	counter   uint32
+	app           *App
+	conn          net.Conn
+	reader        *bufio.Reader
+	sessionID     string
+	deviceID      string
+	writeMu       sync.Mutex
+	counterMu     sync.Mutex
+	counter       uint32
+	playbackMu    sync.Mutex
+	lastCastID    string
+	lastPlayState int
+	lastEndedID   string
 }
 
 type nvaFrame struct {
@@ -208,6 +212,7 @@ func (s *nvaSession) serve() {
 	done := make(chan struct{})
 	defer close(done)
 	go s.pingLoop(done)
+	go s.playbackLoop(done)
 	for {
 		_ = s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 		frame, err := readNVAFrame(s.reader)
@@ -229,7 +234,8 @@ func (s *nvaSession) serve() {
 			continue
 		}
 		_ = s.sendResponse(frame.counter, nil)
-		go s.handleCommand(frame.method, frame.params)
+		// Preserve wire order: a slow Play must not overtake a later Stop/Play.
+		s.handleCommand(frame.method, frame.params)
 	}
 }
 
@@ -253,6 +259,8 @@ func (s *nvaSession) pingLoop(done <-chan struct{}) {
 }
 
 func (s *nvaSession) handleCommand(method string, params map[string]any) {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
 	switch method {
 	case "Play", "PlayUrl":
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
@@ -273,12 +281,14 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 			Speed:         nvaPlaybackSpeedPointer(effectiveParams["userDesireSpeed"]),
 			SourceRefresh: refresh,
 		}
-		if _, err := s.app.startCast(context.Background(), request, "哔哩必连"); err != nil {
+		status, err := s.app.startCast(context.Background(), request, "哔哩必连")
+		if err != nil {
 			s.app.logger.Printf("nva start cast failed: %v", err)
 			_ = s.sendCommand("OnPlayState", map[string]any{"playState": 7})
 			return
 		}
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 4})
+		s.lastCastID, s.lastPlayState = status.ID, 4
 		_ = s.sendCommand("PLAY_SUCCESS", nil)
 	case "Pause":
 		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "pause"})
@@ -292,7 +302,7 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 		s.app.applyDLNAVolume(context.Background(), int(nvaNumber(params["volume"])))
 	case "SwitchSpeed":
 		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "set_speed", Value: nvaNumber(params["speed"])})
-	case "SwitchQuality":
+	case "SwitchQuality", "SwitchQn":
 		requested := int(nvaNumber(firstNVAValue(params, "qn", "Qn", "quality", "userDesireQn")))
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
 		if _, err := s.app.switchBilibiliCastQuality(context.Background(), requested, "哔哩必连"); err != nil {

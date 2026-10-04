@@ -4,7 +4,20 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestMPVNextCastDoesNotReusePreviousReceiver(t *testing.T) {
+	now := time.Now()
+	for _, active := range []bool{true, false} {
+		if !shouldLaunchCastReceiver(CastStatus{Backend: "mpv", Active: active, ReceiverUpdatedAt: now}, now) {
+			t.Fatal("new mpv session must launch despite a fresh previous heartbeat")
+		}
+	}
+	if shouldLaunchCastReceiver(CastStatus{Backend: "html5", Active: true, ReceiverUpdatedAt: now}, now) {
+		t.Fatal("HTML5 should reuse its live polling receiver")
+	}
+}
 
 func TestMPVArgumentsCarryFCastPlaybackOptions(t *testing.T) {
 	volume := 0.42
@@ -24,6 +37,7 @@ func TestMPVArgumentsCarryFCastPlaybackOptions(t *testing.T) {
 	for _, expected := range []string{
 		"--input-ipc-server=\\\\.\\pipe\\caatv-test",
 		"--fullscreen=yes",
+		"--keep-open=yes",
 		"--start=12.500",
 		"--volume=42.00",
 		"--speed=1.250",
@@ -46,10 +60,10 @@ func TestMPVAudioDeviceRejectsUntrustedEndpoint(t *testing.T) {
 	}
 }
 
-func TestMPVExitDistinguishesFailureFromNaturalEnd(t *testing.T) {
+func TestMPVExitDistinguishesFailureFromUserClose(t *testing.T) {
 	ended := mpvProcessReceiverUpdate("session-1", nil)
-	if ended.Status != "ended" || ended.Error != "" {
-		t.Fatalf("successful exit should be a natural end: %+v", ended)
+	if ended.Status != "stopped" || ended.Error != "" {
+		t.Fatalf("window close must not masquerade as EOF: %+v", ended)
 	}
 	failed := mpvProcessReceiverUpdate("session-2", errors.New("exit status 2"))
 	if failed.Status != "error" || !strings.Contains(failed.Error, "异常退出") || !strings.Contains(failed.Error, "exit status 2") {

@@ -20,6 +20,7 @@ import (
 )
 
 type CastStatus struct {
+	suppressAutoNext    bool
 	Active              bool                `json:"active"`
 	ID                  string              `json:"id,omitempty"`
 	URL                 string              `json:"url,omitempty"`
@@ -1427,6 +1428,11 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 }
 
 func shouldLaunchCastReceiver(before CastStatus, now time.Time) bool {
+	// HTML5 polls for new sessions; mpv is bound to one URL/session and must
+	// be relaunched even when its previous heartbeat is still fresh.
+	if strings.EqualFold(before.Backend, "mpv") {
+		return true
+	}
 	if before.ReceiverUpdatedAt.IsZero() {
 		return true
 	}
@@ -2075,6 +2081,7 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 	var transition *castAutomaticTransition
 	holdAtEnd := status == "ended" && a.completeEndOfContentPlaybackTimer("cast", a.castSession.ID, "")
 	if holdAtEnd {
+		a.castSession.suppressAutoNext = true
 		a.castSession.Active = false
 		a.castSession.CommandSeq++
 		a.castSession.Command = "stop"

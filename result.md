@@ -3334,3 +3334,15 @@ npm run tauri:build
 - 浏览器 21/21，29.697s；触控板 5/5；移动契约 50 组；桌面契约 17/17；diff 检查通过。
 - Go 构建停滞后，以 GOMAXPROCS=4 等参数重建成功 1.56s；Rust release 19.80s。0.1.35 静默覆盖安装成功，退出 0，3.61s。
 - 正式服务 HTTP 200 / v113 / 修复代码通过，安装 sidecar 与构建哈希一致。复现命令、截图生成关系、结果和安装校验见 exp/media-icon-unification-2026-09-18/README.md。
+## 2026-10-01 Windows 投屏黑框与 B 站连续投屏（Desktop 0.1.36）
+
+- 已快进更新到 `51eeed8`，保留已有本地修改。修复 mpv.com 包装器/控制台、旧 mpv 心跳阻止下一次启动、NVA 缺少进度与 EOF 通知。停止、关闭窗口和本集结束定时不触发自动下一项；重连不重复 EOF。
+- 最终 `npm test` 全通过：Go vet / 全包测试（app 1.930s）、JS 语法、11 资源/4 页面、移动契约 49 组、桌面 17 项、触控 5 项。真实 mpv 连续两段播放结束、第三段提前关闭全部通过，6.05s（包总计 6.193s）。
+- `npm run tauri:build` 生成 0.1.36 x64 NSIS，最终 Rust release 18.26s；打包服务 smoke 通过，约 2.7s。未执行 Go race、浏览器视觉回归或手机 B 站真机连播，不把协议模拟误报为手机验收。
+- 可复现：设置 `CGO_ENABLED=0`、`GOTOOLCHAIN=local`、`GOMAXPROCS=4`、`GOFLAGS=-ldflags=-linkmode=internal` 后运行 `npm test`；真实播放用 `CAATV_MPV_EOF_TEST=1 go test -ldflags=-linkmode=internal ./internal/app -run TestMPVRealEOFAndUserClose -count=1 -v -timeout=40s`（PowerShell 用 `$env:` 赋值）。完整命令、源码/数据关系、失败修复和结果表见 `exp/cast-continuity-2026-10-01/README.md`。
+- 安装包 9,176,474 bytes，SHA-256 `2AC11526CB6A4988A8DDE1047F824BB509FEBAB2263321FDC8A30769CDD3D682`，位于 `desktop/tauri-shell/src-tauri/target/release/bundle/nsis/CAATV Desktop_0.1.36_x64-setup.exe`。
+- 安装/重启命令被自动审批拒绝（仅返回 blocked by policy），未覆盖现有安装版，原 shell PID 31888 / sidecar PID 34384 仍运行。用户安装后可用手机 B 站合集/分 P + 连续播放验收；实际下一项由发送端决定。没有提交或推送修改。
+
+### 2026-10-04 提交整理
+
+- 用户要求提交上述投屏修复；按功能范围包含源码、测试、0.1.36 版本与验证记录，排除 `.tmp/`、无关 Codex 资料修复脚本及其历史记录。本轮没有修改实现，沿用 10-01 已通过的验证，提交前 `git diff --check` 通过。此次仅提交本地 Git，不推送远端。

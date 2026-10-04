@@ -86,6 +86,14 @@ func discoverMPVPath() string {
 		if candidate == "" {
 			continue
 		}
+		// PATH may resolve mpv.com, a console wrapper spawning mpv.exe. Launch
+		// the actual player so Stop owns the video process, not just its wrapper.
+		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(candidate), ".com") {
+			executable := strings.TrimSuffix(candidate, filepath.Ext(candidate)) + ".exe"
+			if info, err := os.Stat(executable); err == nil && !info.IsDir() {
+				candidate = executable
+			}
+		}
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			if absolute, err := filepath.Abs(candidate); err == nil {
 				return absolute
@@ -140,6 +148,7 @@ func (m *mpvBackend) Start(sessionID string, options mpvPlayOptions) error {
 	ipcPath := mpvIPCPath(sessionID)
 	args := mpvArguments(ipcPath, options)
 	cmd := exec.Command(path, args...)
+	configureMPVProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		m.lastError = err.Error()
 		m.mu.Unlock()
@@ -177,7 +186,9 @@ func mpvArguments(ipcPath string, options mpvPlayOptions) []string {
 	args := []string{
 		"--force-window=immediate",
 		"--fullscreen=yes",
-		"--keep-open=no",
+		// Keep EOF observable through IPC; a normal process exit can also mean
+		// the user closed the window and must not trigger sender autoplay.
+		"--keep-open=yes",
 		"--no-terminal",
 		"--input-ipc-server=" + ipcPath,
 		"--title=CAATV Cast",
@@ -302,6 +313,25 @@ func (m *mpvBackend) monitor(sessionID string) {
 			duration, durationOK := m.propertyNumber("duration")
 			speed, speedOK := m.propertyNumber("speed")
 			paused, pauseOK := m.propertyBool("pause")
+			ended, _ := m.propertyBool("eof-reached")
+			if ended {
+				m.mu.Lock()
+				active = m.cmd != nil && m.sessionID == sessionID && !m.stopping
+				if active {
+					m.stopLocked(true)
+				}
+				m.mu.Unlock()
+				if active {
+					_, notify := m.app.updateCastFromReceiver(castReceiverUpdateRequest{
+						ID: sessionID, Status: "ended", DurationSeconds: &duration,
+					})
+					m.app.signalFCastState()
+					if notify {
+						m.app.notifyDLNAEventSubscribers("AVTransport")
+					}
+				}
+				return
+			}
 			if !posOK && !durationOK && !speedOK && !pauseOK {
 				continue
 			}
@@ -468,7 +498,7 @@ func (m *mpvBackend) waitProcess(cmd *exec.Cmd, sessionID string) {
 
 func mpvProcessReceiverUpdate(sessionID string, err error) castReceiverUpdateRequest {
 	if err == nil {
-		return castReceiverUpdateRequest{ID: sessionID, Status: "ended"}
+		return castReceiverUpdateRequest{ID: sessionID, Status: "stopped"}
 	}
 	return castReceiverUpdateRequest{
 		ID:     sessionID,
