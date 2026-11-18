@@ -1,0 +1,50 @@
+PASS internal/app/mdns.go: 4 contract checks
+PASS internal/control/application_manager_windows.go: 3 contract checks
+PASS internal/control/windows.go: 5 contract checks
+PASS internal/app: 27 contract checks
+PASS internal/app/playback_audio_focus.go: 8 contract checks
+PASS internal/store/store.go: 5 contract checks
+PASS internal/app/mobile_media.go: 14 contract checks
+PASS internal/app/cast_browser_source.go: 18 contract checks
+PASS internal/app/cast.go: 25 contract checks
+PASS internal/app/nva.go: 10 contract checks
+PASS internal/app/playback_rules.go: 5 contract checks
+PASS mobile/android/app/src/main/AndroidManifest.xml: 9 contract checks
+PASS mobile/android/app/build.gradle.kts: 2 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt: 4 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.kt: 15 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MediaControlService.kt: 12 contract checks
+PASS mobile/android/app/src/main/res/drawable/ic_caatv_notification.xml: 2 contract checks
+PASS mobile/ios/project.yml: 7 contract checks
+PASS mobile/ios/Sources/ReceiverDiscovery.swift: 3 contract checks
+PASS mobile/ios/Sources/ReceiverWebView.swift: 10 contract checks
+PASS mobile/ios/Sources/MobileNowPlayingController.swift: 12 contract checks
+PASS mobile/ios/Sources/ContentView.swift: 4 contract checks
+PASS ui/static/assets/remote-v2.js: 192 contract checks
+PASS remote-v2.js: explicit playback source owns the top control context
+PASS remote-v2.js: top card and compact playback surfaces share source priority
+PASS ui/static/assets/remote-v2.css: 53 contract checks
+PASS ui/static/index.html: 12 contract checks
+PASS ui/embed.go: 1 contract checks
+PASS scripts/stage-mobile-download.ps1: 2 contract checks
+PASS ui/static/assets/desktop-v2.js: 148 contract checks
+PASS desktop-v2.js: compatibility JSON field casing
+PASS ui/static/assets/host.js: 87 contract checks
+PASS ui/static/assets/desktop-v2.css: 44 contract checks
+PASS ui/static/desktop.html: 15 contract checks
+PASS ui/static/host.html: 30 contract checks
+PASS ui/static/assets/app.tailwind.css: 25 contract checks
+PASS ui/static/assets/cast-helper.js: 31 contract checks
+PASS ui/static/assets/hold-seek.js: 10 contract checks
+PASS ui/static/assets/cast.js: 3 contract checks
+PASS ui/static/cast.html: 2 contract checks
+PASS ui/static/sw.js: 9 contract checks
+PASS ui/static/manifest.webmanifest: 2 contract checks
+PASS remote-v2.js: node --check
+PASS desktop-v2.js: node --check
+PASS host.js: node --check
+PASS hold-seek.js: node --check
+PASS hold-seek.js: short/long/cancel/boundary behavior
+PASS cast-helper.js: node --check
+PASS cast-helper.js: episode extraction and chapter cue/exact seek behavior
+Mobile contract verification passed (49 groups).

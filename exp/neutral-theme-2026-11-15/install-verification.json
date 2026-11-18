@@ -1,0 +1,13 @@
+{
+  "version": "0.1.45",
+  "healthStatus": 200,
+  "liveAssetsMatch": [
+    "assets/design-system.css",
+    "assets/theme.js",
+    "assets/icon.png",
+    "sw.js"
+  ],
+  "installedMatchesNsisPatchedBuild": true,
+  "installedEmbedsCurrentSidecar": true,
+  "installedSha256": "e9c2734e210cccbc2c01f64a7b848cc3336eb6d1ef1673dffabd6afb890d6c29"
+}

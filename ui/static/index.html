@@ -1,26 +1,28 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5ef">
+  <meta name="theme-color" content="#fcfcfc">
+  <script src="/assets/theme.js?v=126"></script>
   <title>CAATV</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.css?v=115">
-  <link rel="icon" href="/assets/icon.svg?v=115" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=115">
+  <link rel="stylesheet" href="/assets/design-system.css?v=126">
+  <link rel="icon" href="/assets/icon.png?v=126" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=126">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=120">
 </head>
 <body>
   <a class="skip-link" href="#page">跳到主要内容</a>
   <div id="app" class="app">
     <section id="loadingScreen" class="loading-screen" aria-live="polite">
-      <img class="brand-mark" src="/assets/icon.svg?v=115" alt="">
+      <img class="brand-mark" src="/assets/icon.png?v=126" width="256" height="256" alt="">
       <p>正在寻找 CAATV 接收器…</p>
     </section>
 
     <main id="pairScreen" class="pair-screen hidden">
       <div class="pair-copy">
-        <div class="brand-row"><img class="brand-mark" src="/assets/icon.svg?v=115" alt=""><span>CAATV</span></div>
+        <div class="brand-row"><img class="brand-mark" src="/assets/icon.png?v=126" width="256" height="256" alt=""><span>CAATV</span><button class="theme-toggle" data-theme-toggle type="button" aria-label="切换为浅色主题" title="切换为浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="theme-moon" d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/></svg></button></div>
         <h1>连接电脑</h1>
         <p class="muted">输入电脑端显示的配对码。配对一次，之后会自动连接。</p>
       </div>
@@ -47,6 +49,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
         </button>
         <div class="receiver-actions">
+          <button class="theme-toggle" data-theme-toggle type="button" aria-label="切换为浅色主题" title="切换为浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="theme-moon" d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/></svg></button>
           <button id="playbackTimerButton" class="icon-button playback-timer-button hidden" type="button" aria-label="播放定时" aria-expanded="false" aria-controls="playbackTimerPopover">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg><span class="playback-timer-count hidden"></span>
           </button>
@@ -124,7 +127,7 @@
     <p id="queueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=115" defer></script>
-	<script src="/assets/remote-v2.js?v=115" defer></script>
+	<script src="/assets/hold-seek.js?v=116" defer></script>
+	<script src="/assets/remote-v2.js?v=116" defer></script>
 </body>
 </html>

@@ -1,0 +1,6 @@
+Timestamp: 2026-10-05T01:49:09.3661735+08:00
+Node: v24.19.0
+Command: node scripts/test-tooling.mjs
+Exit: 0
+Seconds: 2.7625755
+Tooling behavior verified (9 checks: document links and safe release paths).

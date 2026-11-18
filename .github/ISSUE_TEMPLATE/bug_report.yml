@@ -1,0 +1,45 @@
+name: 缺陷报告
+description: 报告可复现的功能、兼容性或界面问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查阅 README、docs/USAGE.md 与已有 issue。
+        安全漏洞请按 SECURITY.md 私下报告；不要公开配对码、令牌、个人路径和媒体链接。
+  - type: input
+    id: version
+    attributes:
+      label: CAATV 版本或提交号
+      description: 同时说明源码、独立服务包还是桌面壳。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 电脑系统与架构、手机系统、浏览器或发送端 App 版本；协议问题补充 Wi-Fi / 有线 / VPN 等网络结构。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动……
+        2. 打开……
+        3. 点击……
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 预期与实际结果
+      description: 包括失败频率和可用的临时解决方式。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏日志与截图
+      description: 界面问题请说明屏幕尺寸。删除真实配对码、令牌、私人文件名和链接，仅保留与复现有关的片段。

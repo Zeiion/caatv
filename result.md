@@ -1,5 +1,107 @@
 # CAATV Results
 
+## 2026-11-09 旧安装版拦截修复与主题切换
+
+现场运行 `C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe` 版本为 0.1.35，22:00:50 和 22:01:03 的 Defender 1116、1117 事件记录其内置服务及更新临时文件被隔离。23:36 使用安全情报 1.463.210.0 完成 0.1.37 服务、桌面壳和安装包三次自定义扫描，无新增检测。经 Windows 管理员确认后静默安装退出 0，系统目录已更新 0.1.37，接口返回 200，4545/46899 监听，DLNA/FCast 正常且 14 台配对设备可见。
+
+根据随后要求，新增默认暗色与可保存的浅色选择。Tauri 壳和遥控、播放管理、Host、Cast 四个网页入口共用主题控制器与语义颜色。同步主题脚本在 head 中执行，首次渲染使用保存的偏好。无偏好或存储异常时默认暗色，同源标签页同步选择。静态缓存升级 v117，桌面版本升级 0.1.38。
+
+环境为 Windows amd64、Go 1.22.3、Node.js 24.22.1、Rust 1.95.0。先将 Node 24 所在目录加入本次 PATH。
+
+```powershell
+$env:GOMAXPROCS = '4'
+$env:GOTOOLCHAIN = 'local'
+$env:CGO_ENABLED = '0'
+$env:GOFLAGS = '-ldflags=-linkmode=internal'
+npm test
+npm run test:ui
+Push-Location desktop/tauri-shell
+npm run prepare:sidecar
+cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+npm run tauri:build
+Pop-Location
+```
+
+核心检查最终通过，耗时 14.78 秒。原界面回归 27 组通过，主题专项覆盖 20 项并检查刷新保留、键盘操作、同源同步和存储异常，合计 43.32 秒。Rust release 测试 4/4，最终构建命令耗时 58.08 秒。首次核心检查发现测试仍要求固定暖白 meta 色与旧缓存版本，更新对应断言后通过。首次 prepare:sidecar 的 Go 子进程长时间无输出，终止后用显式本地工具链环境重试成功，未确定首次停滞的根因。
+
+0.1.38 的服务、桌面壳、安装包三次 Defender 自定义扫描完成且无新增检测，扫描约 1.87 秒。安装包 SHA-256 为 `C0AB21E43FD2F744C389AB00E0F75004A7CE6CD81330F7015D65D9247B4C0DDC`。安装退出 0，系统目录版本核实为 0.1.38，桌面与开始菜单快捷方式均指向该路径。重开后的真实服务接口和主题脚本返回 200，页面含暗色默认值和 v117 主题脚本，4545/46899 正常监听，14 台配对设备和 DLNA/FCast 可见，扫描至安装后验证期间新增 CAATV 检测为 0。截图、测量数据与脚本对应关系见 [主题验证记录](exp/theme-switch-2026-11-09/README.md)。
+
+## 2026-11-06 桌面服务异常恢复（Desktop 0.1.37）
+
+Defender 事件 1116、1117 显示 0.1.35 的内置服务文件和后续更新临时文件分别在 01:34、13:02 被识别为 `Trojan:Win32/Bearfoos.A!ml` 并隔离。排查开始时只有桌面壳进程，4545 未监听。旧版刷新走后台轮询分支，发现已有启动错误便直接返回，界面却提示「状态已刷新」。
+
+0.1.37 只在接口返回有效状态后提示成功。刷新在离线时直接恢复，失败时显示最新原因。运行中连续两次检查失败会自动恢复一次，失败后继续探测并保留手动重试。Windows 225、226 都会显示保护历史入口；恢复过程不更改 Defender 设置。
+
+复现环境为 Windows amd64、Go 1.22.3、Node.js 24.22.1、Rust 1.95.0。所有记录按北京时间。
+
+```powershell
+$env:GOMAXPROCS = '4'
+$env:GOFLAGS = '-ldflags=-linkmode=internal'
+npm test
+node scripts/test-desktop-recovery.mjs
+Push-Location desktop/tauri-shell
+$env:CAATV_FORCE_SIDECAR_REBUILD = '1'
+npm run prepare:sidecar
+Remove-Item Env:CAATV_FORCE_SIDECAR_REBUILD
+cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+npm run tauri:build
+Pop-Location
+```
+
+核心检查耗时 39.33 秒，桌面契约 16/16、恢复行为 3 组通过。最终 Rust 测试 4/4，从格式检查和 Rust 测试到 NSIS 构建耗时 44.12 秒。安装包 `CAATV Desktop_0.1.37_x64-setup.exe` 的 SHA-256 为 `05C4BE9DF6F894F151984BD310730227A6AE431A0FD92B0E3183A64BC99C84C2`。Defender 实时防护开启，自定义扫描和本地验证期间未发现新增 CAATV 检测。
+
+真实 Windows 环境终止空闲的受管 sidecar 后，约 7.60 秒生成替代进程，4545、46899 由新 PID 监听，接口返回 200，DLNA、FCast 和 14 台配对设备可见。当前运行 0.1.37 本地构建，`Program Files` 中仍是 0.1.35。桌面工具无法激活实际窗口执行鼠标点击，手动恢复由自动化行为回归覆盖。现场步骤和分项指标见 [桌面恢复验证](exp/desktop-recovery-2026-11-06.md)。
+
+## 2026-10-05 品牌重绘与开源质量审计（static v116）
+
+本轮对象为 CAATV；不是 NSDiff 模型实验。将猫咪品牌升级为高分辨率材质位图，统一 Web/PWA/DLNA/Tauri/Android/iOS 的 17 个导出资源；更新 README 与 5 张真实页面截图、架构和注释、贡献/安全/发布规范及社区模板。修复 FCast 内容隔离与并发、Windows 上传失败清理、打包路径保护、浏览器回归 Windows 路径兼容、离线缓存边界/存储异常，以及触控板说明被底栏遮挡的问题。
+
+环境：Windows amd64、Go 1.22.3、Node.js 24.19.0、Chrome 154.0.8037.93、Python 3.11.7 / Pillow 10.2.0。日期按 Asia/Shanghai；原 PATH 的 Node 20.13.1 低于仓库要求，本轮使用可用 Node 24。原有任务记录与无关未提交文件保留。
+
+可复现命令（先按 README 准备 Node 22+）：
+
+```powershell
+npm ci
+$env:GOMAXPROCS = '4'
+$env:GOFLAGS = '-ldflags=-linkmode=internal'
+npm test
+npm run test:ui
+npm run docs:screenshots
+python scripts/export-brand-icons.py
+go build -o artifacts/caatv-quality.exe ./cmd/caatv-server
+node scripts/smoke-server.mjs artifacts/caatv-quality.exe
+Push-Location desktop/tauri-shell
+npm ci
+npm run prepare:sidecar
+cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+npm run tauri:build
+Pop-Location
+npm audit --json
+npm audit --omit=dev --json
+```
+
+| 检查 | 实际结果 | 时间 / 指标 |
+| --- | --- | --- |
+| 全量核心检查 | 通过 | 最终墙钟 24.275s；Go vet/test、JS 语法、49 组移动契约、17 组桌面契约、5 项触控生命周期、SW、9 项工具行为和文档/资源检查 |
+| 后端定向检查 | 通过 | 11 顶层测试、13 子测试；墙钟 2.666s；上传回滚缺陷先复现后修复 |
+| 浏览器回归 | 通过 | 27 项，包括 3 种竖屏触控板说明可见性；40.145s，无 JS 错误 |
+| 品牌与截图 | 通过 | 17 图标哈希、5 当前截图；手机390×844，接收器1440×960，Host1440×1470；原图/提示词/数据/导出脚本齐全 |
+| Windows sidecar | 通过 | 1.875s |
+| Windows Rust release 测试 | 通过 | 4 项；编译3.80s，墙钟4.678s |
+| Windows NSIS 打包 | 通过 | 29.453s；生成0.1.36开发构建，未据此声称安装态或硬件验收通过 |
+| Go 服务构建与冒烟 | 通过 | 3.747s；内嵌页面、启动、配对、持久化、跨站拒绝和助手限权 |
+| 独立服务包与重复构建 | 通过（重试后） | 首次并行编译停滞214.424s；app编译改为单线程后5.920s，同目录重复构建4.168s，包内37个README链接/2设计文件/治理文档/无运行数据检查通过；该包二进制冒烟2.154s |
+| Android Debug 构建 | 受阻 | 6.74s，SDK元数据被其他进程占用，尚未进入应用编译；五档图标与引用静态检查通过 |
+| iOS 图标 | 静态通过 | 1024×1024 RGB、Assets JSON及XcodeGen引用有效；无Xcode构建结果 |
+| npm审计 | 未全部解决 | 根开发依赖5 high来自同一braces告警链；生产omit-dev和桌面npm均0。上游暂无已发布补丁，保留原始报告 |
+| Go race | 未执行 | 本机CGO关闭且缺所需C编译器；已配置CI但没有远端运行结论 |
+
+NSIS SHA256：`1980710c96f15db56fa033ba4e5e02e0bdeb643eafb9efeabfb589ae99ddd682`。安装包位于 `desktop/tauri-shell/src-tauri/target/release/bundle/nsis/CAATV Desktop_0.1.36_x64-setup.exe`。
+
+独立服务包：`dist/caatv-quality-2026-10-05.zip`，SHA256 `052b8786e0ed42c28d7d2a53b50311226e954d22afca1fc79ddcb92e46e329f0`。本机 Go 1.22.3 首次 `-trimpath` 打包编译停滞；只结束本轮拥有的构建进程，使用 `$env:GOFLAGS='-gcflags=caatv/internal/app=-c=1'` 后执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/caatv.ps1 build -DistDir dist/caatv-quality-2026-10-05 -NoOpen` 成功；路径保护仍生效。详见 `package-build.log` 与 `docs/TESTING.md`，不把首次失败隐去。
+
+审计矩阵、完整日志、浏览器结果与失败处理集中于 `exp/open-source-quality-2026-10-05/`。品牌生成使用内置 imagegen，请求指定 image-2；服务未返回模型ID，未伪造模型确认。图标追溯见 `docs/brand/README.md` 和 `exports.json`，截图数据与复现见 `docs/SCREENSHOTS.md` 和 `docs/images/screenshots.json`。本轮未执行签名、公开发布、真机移动/投屏全格式或Windows硬件动作验收。
+
 ## 2026-08-31 全系统功能审计与播放优先级优化（static v105 / Desktop 0.1.29）
 
 完成接收、发现、投屏、播放管理、遥控、队列、自动化、设备、Host、Cast、桌面壳和移动响应式的系统审计，并集中修复播放状态优先级：Desktop 首次发现可控内容会进入“正在播放”，用户主动切页后轮询不再抢页，非播放页保留按当前来源更新的迷你控制。修复了 Desktop 把 lower-camel JSON 兼容字段误读为大写字段、导致 DLNA/FCast 永远显示未就绪的问题；导航结构图标改为 SVG 并同步 `aria-current`；Tauri 总览新增“打开播放管理”。
@@ -3270,6 +3372,15 @@ npm run tauri:build
 - 静默覆盖安装成功，安装文件版本 0.1.30。首次自动启动调用被执行环境审批拒绝；随后安装态桌面壳与 sidecar 成功运行，4545 / 46899 正常监听，`/api/desktop-shell` 与 `/remote` 返回 200，正式页面引用 static v106 和新版小猫图标。最近 10 分钟无新增 Defender 检测记录。
 - 完整原因、命令、指标与边界见 `exp/cat-icon-service-startup-diagnostics-2026-09-08.md`。
 
+## 2026-09-08 Codex / ChatGPT Windows 本地资料提示修复
+
+- 复现提示为“打开您的个人资料时出了点问题，部分功能可能无法使用”；实际安装包为 `OpenAI.Codex 26.901.6511.0`，主进程仍名为 `ChatGPT.exe`，AppX 状态为 `Ok`。
+- Chromium 用户数据目录为 `%APPDATA%\Codex\web\Codex`；目录所有者和写权限正常，`Local State`、`Default\Preferences` 均通过 JSON 解析，未发现持续性 AppModel 启动失败，因此优先处理升级或重复启动留下的资料锁与局部资料状态。
+- 新增可回滚脚本 `exp/repair_codex_web_profile.ps1`。脚本仅在全部 Codex 桌面进程退出后运行，把 `Default`、`Local State`、`lockfile` 移入同级时间戳备份目录，不删除 `.codex`、项目或任务数据，然后通过 AppUserModelId `OpenAI.Codex_2p2nqsd0c76g0!App` 重新启动。
+- PowerShell AST 语法校验通过；脚本 SHA-256 为 `B33B6872AA6F6252EE87793C6784829B07107D7CCC3C63C0A83C82828497C94D`。
+- 已用隐藏 PowerShell 启动一次性修复器，命令为 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File exp/repair_codex_web_profile.ps1 -WaitTimeoutSeconds 86400 -Relaunch`；日志 `%TEMP%\codex-web-profile-repair.log` 已记录等待状态。
+- 启动修复器时另有两个 Codex 任务仍为 `inProgress`。为避免中断任务，本轮没有强制关闭共享应用进程；修复将在用户下一次正常完全退出应用时自动执行。
+
 ## 2026-09-08 CAATV Desktop 启动恢复
 
 - 恢复结果：已从 `C:\Program Files\CAATV Desktop\caatv-desktop-shell.exe` 成功启动安装版 `0.1.29`；桌面壳和内置 sidecar 均保持运行，原生主窗口可见且可以交互。
@@ -3346,3 +3457,82 @@ npm run tauri:build
 ### 2026-10-04 提交整理
 
 - 用户要求提交上述投屏修复；按功能范围包含源码、测试、0.1.36 版本与验证记录，排除 `.tmp/`、无关 Codex 资料修复脚本及其历史记录。本轮没有修改实现，沿用 10-01 已通过的验证，提交前 `git diff --check` 通过。此次仅提交本地 Git，不推送远端。
+
+## 2026-10-05 同步代码、重新打包与启动尝试
+
+- `git fetch origin` 成功，`git merge --ff-only origin/main` 返回 Already up to date；远端 51eeed8，本地 4877f46 含投屏修复，尚未推送。保留既有工作区改动。
+- PowerShell 设置 `CGO_ENABLED=0`、`GOTOOLCHAIN=local`、`GOMAXPROCS=4`、`GOFLAGS=-ldflags=-linkmode=internal`、`CAATV_FORCE_SIDECAR_REBUILD=1`，将已安装 stable Rust 工具链 bin 加入本次进程 PATH，执行 `npm run tauri:build` 成功；Rust release 37.22s，重新生成 0.1.36 x64 NSIS。
+- `node scripts/smoke-server.mjs desktop/tauri-shell/src-tauri/binaries/caatv-server-x86_64-pc-windows-msvc.exe` 通过，约 2.77s，覆盖新服务启动、内嵌页面、配对、持久化及助手权限；没有修改实现或重复手机端实测。
+- 安装包路径 `desktop/tauri-shell/src-tauri/target/release/bundle/nsis/CAATV Desktop_0.1.36_x64-setup.exe`；9,176,053 bytes；SHA-256 `8C537216D80C676974FDD6496AB440F5DD80903A20BB7E8131A5D7A3B6B13AA9`。
+- 自动审批再次拒绝停止旧进程、静默安装和重启命令（blocked by policy，未提供具体原因）。命令未执行，当前安装仍为 0.1.35，`/remote` HTTP 200；运行 sidecar SHA-256 `DD8D669AF934BA6164B501A1FCDCE41218EB17C34A828FA7075EBA0378427888`，新构建为 `77C5505ED0D59A9786D1EA0509C68686E294F18C3EE6FD2EDDCB3E0B384260F2`，确认未误报更新成功。需要手动安装并启动新版。
+
+## 2026-11-10 CAATV 品牌图标重设计
+
+- 采用“吉祥物就是 logo”的方向，奶油橘猫头融合电视屏幕，以播放三角作为鼻子，简化小尺寸细节。用户指定的 `ip-as-logo-skill` 未在当前环境找到；实际使用已安装 imagegen 技能和内置生成工具，未声明具体模型 ID。
+- 新原图 `docs/brand/icon-master.png`，SHA256 `7e180ce42ded8cedc2b698a5b79a1e9113febfbb312f917f03d36bb88c4cd8d8`；完整提示词在 `docs/brand/icon-prompt.txt`。旧原图与提示词保留在 `exp/icon-redesign-2026-11-10/`。
+- 复现：`python scripts/export-brand-icons.py` → `python scripts/preview-brand-icons.py`；Pillow 10.2.0，17 份平台资源解码与哈希一致，ICO 七档 / Tauri RGBA / iOS RGB 校验通过。最后一次预览生成与资源校验 0.738s；输出有标注和无标注两版无网格对比图，输入输出映射与指标见 `verification.json`。
+- `node scripts/check-assets.mjs`：通过，15 assets / 4 pages / 2 manifest icons，0.55s。
+- `node scripts/verify-desktop-shell.mjs`：16/16，通过，0.87s。
+- `node scripts/verify-mobile.mjs`：49 组，通过，2.94s。
+- `node scripts/test-service-worker.mjs`：通过，0.44s；图标 URL 与离线缓存版本升级为 v118。
+- `node scripts/check-docs.mjs`：首次因设计记录文件尚未创建失败，补齐后通过，85 个本地目标 / 95 份 Markdown；与最终预览重建合计 1.44s。命令日志见 `exp/icon-redesign-2026-11-10/checks.json`。
+- 人工查看 16–256px 对比：24/32px 可辨双眼与播放鼻子，16px 主要以猫头轮廓与双眼识别，不将美学观察伪装成量化模型指标。本次为品牌设计，不涉及 NSDiff 实验。
+- 已更新各平台源资源，未构建/安装原生应用，运行中的旧安装包和历史文档截图不作为新版图标验收证据。
+
+
+## 2026-11-10 品牌 UI 对齐与重新打包
+
+- Desktop 0.1.39 / 样式与离线缓存 v119：森林绿、奶油白、橘色统一，独立成功绿色，14px 控件 / 22px 面板。
+- 主题 20 组（6.24s），正文最低 14.66:1、主/次按钮最低 6.98:1；交互 27 项（40.92s）通过，浏览器错误 0。Desktop 16/16、Mobile 49 组、资源与缓存检查通过。
+- NSIS 构建 66.62s，安装包 9,626,734 bytes；SHA256 `a146bc0aa0774f7cd0411b5983e2bdb849eeb9d11e88f8590266a81876c316df`。新 sidecar 烟雾验证 1.028s，健康接口 200，6 项资源一致，桌面 exe 含新 sidecar。未覆盖安装。
+- 命令、图片映射、限制与日志见 [完整记录](exp/brand-ui-2026-11-10/README.md)。本任务不涉及 NSDiff 实验。
+
+
+## 2026-11-11 黑绿主题与本机覆盖更新
+
+- 按用户反馈改为近纯黑 + 深灰 + 绿色操作，移除橘色界面强调；0.1.40 / static v120。
+- 20 组主题检查通过（6.59s），正文最低 16.30:1，主/次按钮最低 7.62:1。资源、Desktop 16/16、Mobile 49 组、SW 回归通过。
+- 首轮 Node/Go 链接停滞，终止本轮进程后重试成功；构建 70.90s，安装退出 0。正式安装态确认 0.1.40，服务 200，6 项资源一致，sidecar 哈希与新构建一致。真实窗口已查看，黑绿界面、服务就绪。
+- 安装包 SHA256 `eb77ab974f910998d6b17e239e3b54ace6e836f6d36e0ec9009453ec00f86556`。命令、耗时、图片映射与限制见 [完整记录](exp/black-green-2026-11-11/README.md)。
+
+
+## 2026-11-12 黑绿图标与投屏浮层
+
+- 图标改为黑白绿，17 份资源校验通过。投屏面板默认折叠，展开后离开 2.5s 收起；右上通知最大 220px、1.6s 自动消失。
+- 375/1440px 浮层行为回归通过（15.56s）；资源、Mobile 49 组、SW 回归通过。
+- 0.1.41 合并构建 35.47s；8 项内嵌资源验证通过（0.990s）。安装包 SHA256 `4ee66a40a46a288b8baa182bb7026b704fd1a2eef4fac1fd11f68c99e2476a62`。
+- 自动审批拒绝覆盖安装/重启，未提供具体原因，本机仍为 0.1.40。复现命令、图片映射、失败修复与限制见 [记录](exp/green-icon-2026-11-12/README.md)。
+# 2026-11-15 布偶猫品牌与双色主题
+
+完成六张独立布偶猫候选，均 1254×1254，保留完整提示词；按预先决定接入 A1，导出 17 份平台资源。默认主题为奶白/燕麦米/可可灰棕，深色为暖炭灰/深可可/奶白文字；已有主题偏好保留。缓存 v123，Desktop 0.1.42。
+
+验证：`node scripts/test-theme.mjs` 20 项通过、6992ms，正文与可见主/次操作对比度 ≥4.5；`node scripts/verify-mobile.mjs` 49 组，`node scripts/verify-desktop-shell.mjs` 16 项通过。资源引用、Service Worker、375/1440px 投屏折叠与自动隐藏验证均通过。移动验证最初因旧 manifest 色值断言失败，已同步默认浅色值并重跑通过。
+
+`npm --prefix desktop/tauri-shell run tauri:build`（CAATV_FORCE_SIDECAR_REBUILD=1）完成 0.1.42 NSIS，Rust release 阶段 42.95s。`python exp/mascot-2026-11-15/verify-package.py` 校验打包资源，哈希与耗时见生成的 package-verification.json。此前自动安装被审批拒绝，本次没有重试安装，不能把构建完成视为本机已更新。
+
+原图、脚本、命令、截图和日志：[exp/mascot-2026-11-15](exp/mascot-2026-11-15/README.md)。主题截图来自隔离 fixture，未连接真实投屏设备；原生 Android/iOS 未构建。
+
+
+## 2026-11-15 C1-v2
+使用内置 imagegen 参考 C1 编辑一次（约 20 秒）：缩小下眼周毛色、放大圆眼睛。输出 docs/brand/candidates-2026-11-15/C1-v2.png，保留 C1 与当前平台资源，未重新打包。提示词为同目录 C1-v2-prompt.txt；生成具有随机性，保留原图用于后续导出。
+
+## 2026-11-15 C 眼周方向修正
+用户进一步明确花纹覆盖整个眼睛、偏左下延伸。内置 imagegen 输出 C1-v4.png（约 24 秒）；先前在生成中的局部斑点版本保存为 C1-v3.png。两张均位于 docs/brand/candidates-2026-11-15，精确提示词同目录保存。未更新平台资源或安装包。
+
+## 2026-11-15 C1-v5
+用户取消左下定向要求，恢复原 C1 自然眼影花纹，范围目标约原来一半，眼睛放大。内置 imagegen 参考原 C1 编辑一次，耗时约 19 秒，输出 docs/brand/candidates-2026-11-15/C1-v5.png；精确提示词同目录 C1-v5-prompt.txt。未覆盖原始候选或更新安装包。
+
+## 2026-11-15 C1-v6
+基于 C1-v5 使用内置 imagegen 编辑一次（约 23 秒）。提示目标：花纹面积增加约 25%，左侧往左下、右侧往右下略移，保留眼睛位置尺寸并改善自然毛色轮廓。原始输出与完整提示词保存在 docs/brand/candidates-2026-11-15/C1-v6.png 和 C1-v6-prompt.txt。未覆盖平台资源，未重新打包。
+
+## 2026-11-15 最终采用原始 C1
+根据用户反馈回到原始 C1，取消历次微调，17 份平台图标已导出，缓存 v124。Desktop 0.1.43 NSIS 构建成功，Rust release 25.42 秒。主题 20 项、移动契约 49 组、静态引用和离线缓存验证通过，文档截图已更新。移动验证初次因缓存版本断言未同步失败，更新断言后通过。包验证首次 HTTP 超时，重跑通过（0.634 秒）：8 个嵌入资源字节一致，桌面程序包含当前 sidecar。命令：python scripts/export-brand-icons.py；node scripts/test-theme.mjs；node scripts/verify-mobile.mjs；npm --prefix desktop/tauri-shell run tauri:build（CAATV_FORCE_SIDECAR_REBUILD=1）；python exp/c-final-2026-11-15/verify-package.py。构建日志、截图、校验哈希保存在 exp/c-final-2026-11-15。本次未重试此前审批拒绝的自动安装。
+
+## 2026-11-15 用户附图定稿并安装 0.1.44
+用户明确授权安装。以附图为参考通过内置 imagegen 编辑一次（约 19 秒），色块更实并对齐 C 奶白/可可配色。输入保存为 docs/brand/candidates-2026-11-15/user-selected.png，输出 C-solid.png，提示词 C-solid-prompt.txt；当前品牌主图同步为该输出，导出 17 份资源，缓存 v125。
+验证命令：python scripts/export-brand-icons.py；node scripts/check-assets.mjs；node scripts/test-service-worker.mjs；node scripts/test-theme.mjs（20 项）；node scripts/verify-mobile.mjs（49 组）；node scripts/capture-doc-screenshots.mjs；npm --prefix desktop/tauri-shell run tauri:build（CAATV_FORCE_SIDECAR_REBUILD=1）；python exp/c-solid-2026-11-15/verify-package.py（8 资源一致，0.929 秒）。全部通过。
+安装器通过 Start-Process -ArgumentList /S -WindowStyle Hidden -Wait 执行，退出 0。已启动 Program Files/CAATV Desktop/caatv-desktop-shell.exe。注册表 DisplayVersion=0.1.44；运行态 4545/assets/icon.png 与源码一致，api/desktop-shell HTTP 200。最初全文件哈希比较不一致，经逐字节诊断仅 Tauri 打包类型标记 UNK→NSS 三字节变化，已安装文件包含当前完整 sidecar，属正常 NSIS 标记。核验和哈希保存于 exp/c-solid-2026-11-15/install-verification.json；构建日志、包验证与主题截图同目录。
+
+## 2026-11-15 中性深浅界面 0.1.45
+按反馈去除界面可可棕：近纯白浅色、中性黑灰深色，Logo 不变。20 项主题检查通过（6460ms），49 组移动契约、静态资源、离线缓存通过；8 个包内资源校验一致（0.993 秒）。构建时批量改版本误改 tracing 锁定版本，已恢复 0.1.44 并修正脚本仅匹配应用包，离线重建通过。
+已按延续安装授权覆盖安装并启动 0.1.45，安装器退出 0，注册表版本确认。verify-installed.py 验证已安装二进制、sidecar 及实际服务的 CSS/theme.js/icon/sw.js 一致，健康接口 200。复现命令、调整脚本、测试截图、构建日志、安装校验结果见 exp/neutral-theme-2026-11-15/README.md。

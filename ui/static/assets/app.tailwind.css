@@ -1508,3 +1508,26 @@
     @apply border-t border-caa-line pt-3 text-sm text-caa-muted;
   }
 }
+
+/* Compact receiver chrome: collapsed by default, independent of page theme. */
+.cast-body .cast-overlay { left: 12px; top: 12px; right: auto; width: min(310px, calc(100vw - 24px)); max-width: none; padding: 8px; gap: 0; border-radius: 14px; background: rgb(12 12 12 / .86); color: #f5f5f5; border: 1px solid rgb(255 255 255 / .14); }
+.cast-body .cast-overlay.is-collapsed { width: auto; padding: 0; background: rgb(12 12 12 / .6); }
+.cast-overlay-toggle { min-height: 44px; padding: 0 12px; border: 0; border-radius: 13px; background: transparent; color: #eee; font-size: 12px; cursor: pointer; }
+.cast-overlay-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.cast-overlay-panel { display: grid; gap: 8px; padding: 4px; }
+.cast-body .cast-overlay h2 { margin: 0; font-size: 15px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cast-body .cast-overlay .section-label { display: none; }
+.cast-body .cast-overlay .subline { margin: 3px 0 0; font-size: 11px; color: #aaa; }
+.cast-body .cast-controls { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
+.cast-body .cast-controls .action-button { min-height: 44px; padding: 0 8px; font-size: 12px; background: #202020; color: #eee; }
+.cast-body .cast-controls .action-danger { color: #ffaaaa; }
+.cast-body .cast-link-row { gap: 12px; }
+.cast-body .cast-link-row a { display: inline-flex; align-items: center; min-height: 44px; font-size: 12px; color: #bbb; }
+.cast-body .osd-toast { top: 12px; right: 12px; width: min(220px, calc(100vw - 140px)); min-width: 0; max-width: 220px; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgb(12 12 12 / .82); border-color: rgb(255 255 255 / .14); box-shadow: none; }
+.cast-body .osd-toast strong { font-size: 12px; color: #eee; }
+.cast-body .osd-toast span { font-size: 10px; color: #aaa; }
+.cast-body .osd-dot { width: 6px; height: 6px; box-shadow: none; }
+.cast-body .osd-meter { height: 3px; }
+@media (max-width: 640px) {
+  .cast-body:has(.cast-overlay:not(.is-collapsed)) .osd-toast { opacity: 0; }
+}

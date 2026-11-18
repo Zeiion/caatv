@@ -1,19 +1,19 @@
 /* Shared semantic tokens for every served CAATV surface. */
 :root {
   color-scheme: light;
-  --caa-bg: 97% .008 85;
-  --caa-surface: 99% .004 85;
-  --caa-raised: 94% .009 85;
-  --caa-hover: 90% .012 85;
-  --caa-text: 25% .012 85;
-  --caa-muted: 46% .015 85;
-  --caa-faint: 50% .015 85;
-  --caa-accent: 43% .09 160;
+  --caa-bg: 99% 0 0;
+  --caa-surface: 100% 0 0;
+  --caa-raised: 96% 0 0;
+  --caa-hover: 92% 0 0;
+  --caa-text: 22% 0 0;
+  --caa-muted: 43% 0 0;
+  --caa-faint: 49% 0 0;
+  --caa-accent: 25% 0 0;
   --caa-danger: 48% .17 25;
-  --caa-line: 25% .012 85;
+  --caa-line: 22% 0 0;
   --bg: oklch(var(--caa-bg));
-  --bg-elevated: oklch(96% .008 85);
-  --sidebar: oklch(96% .008 85);
+  --bg-elevated: oklch(96% 0 0);
+  --sidebar: oklch(96% 0 0);
   --surface: oklch(var(--caa-surface));
   --surface-2: oklch(var(--caa-raised));
   --surface-3: oklch(var(--caa-hover));
@@ -22,18 +22,58 @@
   --faint: oklch(var(--caa-faint));
   --border: oklch(var(--caa-line) / .12);
   --primary: oklch(var(--caa-accent));
-  --primary-strong: oklch(37% .09 160);
-  --primary-ink: oklch(99% .004 85);
-  --green: var(--primary);
+  --primary-strong: oklch(16% 0 0);
+  --primary-ink: oklch(100% 0 0);
+  --caa-success: 43% .09 160;
+  --green: oklch(var(--caa-success));
+  --warning: oklch(45% 0 0);
   --red: oklch(var(--caa-danger));
-  --shadow: 0 12px 28px oklch(25% .012 85 / .07);
-  --radius-control: 12px;
-  --radius-panel: 20px;
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --shadow: 0 12px 28px oklch(22% 0 0 / .07);
+  --radius-control: 14px;
+  --radius-panel: 22px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --ease-ui: cubic-bezier(.22, 1, .36, 1);
   font-family: var(--font-ui);
   font-synthesis: none;
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --caa-bg: 17% 0 0;
+  --caa-surface: 22% 0 0;
+  --caa-raised: 28% 0 0;
+  --caa-hover: 34% 0 0;
+  --caa-text: 96% 0 0;
+  --caa-muted: 78% 0 0;
+  --caa-faint: 70% 0 0;
+  --caa-accent: 92% 0 0;
+  --caa-danger: 75% .14 25;
+  --caa-line: 96% 0 0;
+  --bg-elevated: oklch(19% 0 0);
+  --sidebar: oklch(19% 0 0);
+  --primary-strong: oklch(100% 0 0);
+  --primary-ink: oklch(17% 0 0);
+  --caa-success: 76% .08 155;
+  --shadow: 0 12px 28px oklch(0% 0 0 / .22);
+  --warning: oklch(78% 0 0);
+}
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.theme-toggle:hover { background: var(--surface-2); }
+.theme-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.theme-toggle .theme-moon, [data-theme="light"] .theme-toggle .theme-sun { display: none; }
+[data-theme="light"] .theme-toggle .theme-moon { display: block; }
+.brand-row .theme-toggle { margin-left: auto; }
 [hidden] { display: none !important; }
 :where(button, a, input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--primary);

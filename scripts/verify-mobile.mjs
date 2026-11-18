@@ -545,7 +545,7 @@ includes("ui/static/assets/remote-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/index.html", [
-	'<img class="brand-mark" src="/assets/icon.svg?v=115" alt="">',
+	'<img class="brand-mark" src="/assets/icon.png?v=126" width="256" height="256" alt="">',
   'id="miniPlayer"',
   'id="playbackTimerButton"',
   'id="playbackTimerPopover"',
@@ -554,9 +554,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=115',
-	'hold-seek.js?v=115',
-	'remote-v2.js?v=115',
+	'remote-v2.css?v=120',
+	'hold-seek.js?v=116',
+	'remote-v2.js?v=116',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -856,7 +856,7 @@ includes("ui/static/assets/desktop-v2.css", [
   'data-hold-seek-active="true"',
 ]);
 includes("ui/static/desktop.html", [
-	'<img src="/assets/icon.svg?v=115" alt="">',
+	'<img src="/assets/icon.png?v=126" width="256" height="256" alt="">',
   'class="icon-library"',
   'aria-current="page"',
   'id="desktopMiniPlayer"',
@@ -867,10 +867,10 @@ includes("ui/static/desktop.html", [
   'id="desktopCastRecoveryStatus"',
 	'id="desktopPowerConfirmDialog"',
 	'id="desktopPowerConfirmHold"',
-	'desktop-v2.css?v=115',
-	'hold-seek.js?v=115',
-	'desktop-v2.js?v=115',
-  'content="#f7f5ef"',
+	'desktop-v2.css?v=120',
+	'hold-seek.js?v=116',
+	'desktop-v2.js?v=116',
+  'content="#fcfcfc"',
 ]);
 includes("ui/static/host.html", [
 	'data-tool="files"',
@@ -900,9 +900,9 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=115',
-	'hold-seek.js?v=115',
-	'host.js?v=115',
+	'app.css?v=126',
+	'hold-seek.js?v=116',
+	'host.js?v=116',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
 	".host-default-audio-control",
@@ -982,23 +982,23 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=115',
-	'cast.js?v=115',
+	'app.css?v=126',
+	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v115',
-	'remote-v2.css?v=115',
-	'hold-seek.js?v=115',
-	'remote-v2.js?v=115',
-	'app.css?v=115',
-	'host.js?v=115',
-	'desktop-v2.css?v=115',
-	'desktop-v2.js?v=115',
-	'cast.js?v=115',
+	'caatv-shell-v126',
+	'remote-v2.css?v=120',
+	'hold-seek.js?v=116',
+	'remote-v2.js?v=116',
+	'app.css?v=126',
+	'host.js?v=116',
+	'desktop-v2.css?v=120',
+	'desktop-v2.js?v=116',
+	'cast.js?v=122',
 ]);
 includes("ui/static/manifest.webmanifest", [
-  '"background_color": "#f7f5ef"',
-  '"theme_color": "#f7f5ef"',
+  '"background_color": "#fcfcfc"',
+  '"theme_color": "#fcfcfc"',
 ]);
 
 const syntax = spawnSync(

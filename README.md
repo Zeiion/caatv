@@ -1,8 +1,16 @@
-# CAATV
+<p align="center">
+  <img src="docs/images/icon.png" width="112" height="112" alt="CAATV 应用图标">
+</p>
+
+# CAATV · Computer as a TV
 
 把连接大屏的 Windows 电脑变成可以用手机操控的影音终端。
 
 CAATV（Computer as a TV）在电脑上运行本地服务，手机通过同一局域网打开网页或原生 App，完成触控板操作、键盘输入、媒体控制和内容投屏。无需云账户，配对和配置保存在电脑本地。
+
+[快速开始](#从源码启动) · [使用与排障](docs/USAGE.md) · [架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md) · [MIT 许可](LICENSE)
+
+**项目状态：持续开发中。** Windows 是实际系统控制的目标平台；移动原生工程、不同硬件和第三方投屏客户端的验证范围各不相同。仓库中的构建脚本不表示对应安装包已经公开发布，具体检查以 [验证记录](docs/VERIFICATION.md) 和 [result.md](result.md) 中的日期、环境和命令为准。
 
 ## 能做什么
 
@@ -17,15 +25,31 @@ CAATV（Computer as a TV）在电脑上运行本地服务，手机通过同一�
 
 ## 界面与设计
 
-暖白界面以手机操作为先，常用遥控直接可达，屏幕、声音和维护设置按需展开。手机、接收器、Host 工具和桌面壳共用设计令牌，不依赖外部字体或在线样式服务。
+界面默认暗色，可通过顶部主题按钮切换浅色并记住选择。常用遥控直接可达，屏幕、声音和维护设置按需展开。手机网页、接收器、Host 工具和桌面壳共用设计令牌。
 
 [产品原则](PRODUCT.md) · [设计规范](DESIGN.md) · [界面整理记录](docs/DESIGN_REVIEW.md)
 
-<p><img src="docs/images/remote-light.png" width="250" alt="CAATV 手机首页，暖白背景与遥控入口"></p>
+<table>
+  <tr>
+    <th>手机首页</th>
+    <th>触控与遥控</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/remote-home.png" width="280" alt="CAATV 手机首页：已连接电脑、打开遥控和投屏入口"></td>
+    <td><img src="docs/images/remote-controls.png" width="280" alt="CAATV 手机遥控：方向键、触控板和键盘入口"></td>
+  </tr>
+</table>
 
-![CAATV 桌面接收器](docs/images/receiver-light.png)
+![CAATV 桌面接收器：接收就绪、示例配对码与连接入口](docs/images/receiver-desktop.png)
 
-截图来自浏览器回归的固定示例数据。
+<details>
+<summary>查看电脑上的 Host 控制台</summary>
+
+![CAATV Host 控制台：连接、设备和系统工具](docs/images/host-console.png)
+
+</details>
+
+截图由当前页面源码在浏览器中渲染，使用固定示例数据，不包含私人媒体、真实配对凭据或硬件验收结论。复现命令、数据来源与图片元数据见 [截图维护](docs/SCREENSHOTS.md)。
 
 ## 支持范围
 
@@ -61,6 +85,8 @@ npm run dev -- --local
 npm ci
 npm run dev -- -Local
 ```
+
+`Local` 只绑定 HTTP 到本机，仍会启动局域网发现与 FCast。完全关闭网络发现和 FCast 的页面开发方式见 [仅本机 HTTP 模式](docs/USAGE.md#仅本机-http-模式)。
 
 打开 [本机控制台](http://127.0.0.1:4545/host)。需要手机连接时，去掉 `--local` / `-Local`，服务默认监听 `:4545`；允许系统防火墙在家庭专用网络接收连接，然后在手机打开控制台显示的局域网地址或扫描二维码。
 
@@ -100,7 +126,7 @@ npm run test:ui          # 手机、小屏、横屏与桌面的浏览器回归
 npm run build:css        # 修改 Tailwind 源文件后重新生成 CSS
 ```
 
-浏览器截图与结果写入 `artifacts/ui-review/`。测试不会修改真实用户配置。本轮实际检查记录见 [验证记录](docs/VERIFICATION.md)，变更见 [CHANGELOG](CHANGELOG.md)。更多运行方式和验证边界见 [贡献指南](CONTRIBUTING.md) 与 [测试说明](docs/TESTING.md)。
+浏览器截图与结果写入 `artifacts/ui-review/`；测试使用临时目录和固定示例数据。实际检查记录见 [验证记录](docs/VERIFICATION.md) 与 [result.md](result.md)，变更见 [CHANGELOG](CHANGELOG.md)。更多运行方式和验证边界见 [贡献指南](CONTRIBUTING.md) 与 [测试说明](docs/TESTING.md)。README 图片通过 `npm run docs:screenshots` 单独生成。
 
 ## 构建
 
@@ -137,10 +163,15 @@ scripts/               开发、打包和验证入口
 docs/                  架构、使用、测试与发布说明
 ```
 
-模块职责与数据流见 [架构说明](docs/ARCHITECTURE.md)。需求维护在 [PRD](caatv_requirements_for_codex.md)，任务记录在 [todo-list.md](todo-list.md)。历史实验记录位于 `exp/`，不代表当前版本的功能或验收结果。
+模块职责与数据流见 [架构说明](docs/ARCHITECTURE.md)。当前任务维护在 [TODO.md](TODO.md)，可复现验证和实验汇总在 [result.md](result.md)；产品需求见 [PRD](caatv_requirements_for_codex.md)，较早的任务记录见 [todo-list.md](todo-list.md)。`exp/` 保留按日期归档的调查、脚本和证据，历史记录不代表当前版本的功能或验收结果。
 
 ## 贡献与许可
 
 欢迎提交可复现问题和完整功能修复。请先阅读 [贡献指南](CONTRIBUTING.md)，为实际行为提供测试，并同步变更涉及的需求和文档。
+
+- 使用问题与缺陷：先查阅 [使用与排障](docs/USAGE.md)，然后在 [仓库 Issues](https://gitee.com/Zeiion/caatv/issues) 提供版本、复现步骤和脱敏日志。
+- 界面问题：附上屏幕尺寸、浏览器版本、操作步骤，以及不含私人信息的截图。
+- 安全问题：遵循 [私下报告方式](SECURITY.md#报告问题)，不要在公开 issue 上传可用凭据或漏洞利用细节。
+- 社区交流：遵循 [行为准则](CODE_OF_CONDUCT.md)。项目不承诺固定回复时限。
 
 项目源码使用 [MIT License](LICENSE)。第三方组件保留各自许可证，说明见 [第三方组件](THIRD_PARTY_NOTICES.md)。

@@ -2,11 +2,16 @@ name: checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   core:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -39,7 +44,9 @@ jobs:
           name: browser-results
           path: artifacts/ui-review
           if-no-files-found: ignore
+          retention-days: 14
   desktop:
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -55,8 +62,9 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run build:css
       - run: npm ci --prefix desktop/tauri-shell
       - run: npm run prepare:sidecar --prefix desktop/tauri-shell
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+      - run: cargo +stable test --locked --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml

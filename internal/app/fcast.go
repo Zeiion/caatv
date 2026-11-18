@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -38,8 +39,10 @@ const (
 )
 
 type fcastSession struct {
-	app     *App
-	conn    net.Conn
+	app  *App
+	conn net.Conn
+	// writeMu keeps version negotiation, packet encoding and connection writes
+	// consistent when the session reader and playback broadcaster run together.
 	writeMu sync.Mutex
 	version int
 	remote  string
@@ -208,6 +211,11 @@ func encodeFCastPacket(opcode byte, message any) ([]byte, error) {
 }
 
 func (s *fcastSession) send(opcode byte, message any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if s.closed {
+		return net.ErrClosed
+	}
 	if !s.supports(opcode) {
 		return nil
 	}
@@ -216,16 +224,12 @@ func (s *fcastSession) send(opcode byte, message any) error {
 	if err != nil {
 		return err
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.closed {
-		return net.ErrClosed
-	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	_, err = s.conn.Write(packet)
 	return err
 }
 
+// supports is called with writeMu held.
 func (s *fcastSession) supports(opcode byte) bool {
 	switch s.version {
 	case 1:
@@ -311,12 +315,14 @@ func (s *fcastSession) handle(opcode byte, body []byte) error {
 		if err := json.Unmarshal(body, &message); err != nil {
 			return err
 		}
+		version := fcastProtocolVersion
 		if message.Version > 0 && message.Version < fcastProtocolVersion {
-			s.version = message.Version
-		} else {
-			s.version = fcastProtocolVersion
+			version = message.Version
 		}
-		if s.version >= 3 {
+		s.writeMu.Lock()
+		s.version = version
+		s.writeMu.Unlock()
+		if version >= 3 {
 			_ = s.send(fcastOpcodeInitial, s.app.fcastInitialMessage())
 			s.app.sendFCastState(s)
 		}
@@ -372,9 +378,13 @@ func (a *App) playFCast(message fcastPlayMessage) error {
 	}
 	mediaURL := strings.TrimSpace(play.URL)
 	if mediaURL == "" {
+		contentType, ok := fcastInlineContentType(play.Container)
+		if !ok {
+			return errors.New("FCast inline content must use an audio, video, HLS or DASH media type")
+		}
 		token := strconv.FormatInt(time.Now().UnixNano(), 36)
 		a.fcastMu.Lock()
-		a.fcastContent = fcastContent{Token: token, Body: []byte(play.Content), ContentType: firstNonEmpty(strings.TrimSpace(play.Container), "application/octet-stream")}
+		a.fcastContent = fcastContent{Token: token, Body: []byte(play.Content), ContentType: contentType}
 		a.fcastMu.Unlock()
 		mediaURL = a.primaryURL + "/api/fcast/content/" + token
 	}
@@ -420,11 +430,40 @@ func (a *App) handleFCastContent(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", content.ContentType)
+	// Sender-controlled inline manifests share the control UI's origin. Never
+	// allow HTML/SVG or a MIME-sniffed document to execute with host privileges.
+	contentType, safe := fcastInlineContentType(content.ContentType)
+	if !safe {
+		contentType = "application/octet-stream"
+		w.Header().Set("Content-Disposition", "attachment")
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.Itoa(len(content.Body)))
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(content.Body)
+	}
+}
+
+func fcastInlineContentType(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "application/octet-stream", true
+	}
+	mediaType, params, err := mime.ParseMediaType(value)
+	if err != nil {
+		return "", false
+	}
+	if strings.HasPrefix(mediaType, "audio/") || strings.HasPrefix(mediaType, "video/") {
+		return mime.FormatMediaType(mediaType, params), true
+	}
+	switch mediaType {
+	case "application/octet-stream", "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml":
+		return mime.FormatMediaType(mediaType, params), true
+	default:
+		return "", false
 	}
 }
 

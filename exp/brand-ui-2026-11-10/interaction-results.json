@@ -1,0 +1,115 @@
+{
+  "date": "2026-11-10T15:40:38.209Z",
+  "elapsedMs": 40917,
+  "results": [
+    {
+      "name": "Portrait touchpad instructions stay above fixed navigation",
+      "result": "PASS"
+    },
+    {
+      "name": "More: progressive settings retain projection modes and meaningful tools",
+      "result": "PASS"
+    },
+    {
+      "name": "Background refresh preserves unfinished timer input",
+      "result": "PASS"
+    },
+    {
+      "name": "Launcher invokes the paired action API",
+      "result": "PASS"
+    },
+    {
+      "name": "Fullscreen stays visible in all four remote modes",
+      "result": "PASS"
+    },
+    {
+      "name": "Keyboard draft and touchpad survive background refresh",
+      "result": "PASS"
+    },
+    {
+      "name": "Keyboard mode changes and failed sends retain exact draft",
+      "result": "PASS"
+    },
+    {
+      "name": "Sending prevents duplicates and preserves edits made during the request",
+      "result": "PASS"
+    },
+    {
+      "name": "Cast stopping updates fullscreen without replacing the touchpad",
+      "result": "PASS"
+    },
+    {
+      "name": "Fallback media controls use named SVG icons and small screens retain full navigation",
+      "result": "PASS"
+    },
+    {
+      "name": "Cast fullscreen targets the cast API; entering More preserves navigation",
+      "result": "PASS"
+    },
+    {
+      "name": "System media retains an explained, disabled fullscreen control",
+      "result": "PASS"
+    },
+    {
+      "name": "Selected web player fullscreen preserves its page target",
+      "result": "PASS"
+    },
+    {
+      "name": "Explicit web source survives refresh while a cast is active",
+      "result": "PASS"
+    },
+    {
+      "name": "Selected foreground webpage enables window fullscreen",
+      "result": "PASS"
+    },
+    {
+      "name": "Foreground Bilibili exposes three distinct fullscreen actions",
+      "result": "PASS"
+    },
+    {
+      "name": "All named tools show exactly one expanded panel and a return route",
+      "result": "PASS"
+    },
+    {
+      "name": "Tool page action forwards pairing credentials to the remote endpoint",
+      "result": "PASS"
+    },
+    {
+      "name": "Tool load failures have visible feedback",
+      "result": "PASS"
+    },
+    {
+      "name": "Phone landscape, tablet, desktop and reduced motion layouts",
+      "result": "PASS"
+    },
+    {
+      "name": "Disconnect clears both cookie and local token instead of reconnecting",
+      "result": "PASS"
+    },
+    {
+      "name": "Light design: home, pairing and cast keep primary tasks visible",
+      "result": "PASS"
+    },
+    {
+      "name": "Settings disclosures survive changed snapshots and empty shortcuts add no panels",
+      "result": "PASS"
+    },
+    {
+      "name": "File empty state switches to working filters when a file arrives",
+      "result": "PASS"
+    },
+    {
+      "name": "All served surfaces use readable light tokens at phone and desktop widths",
+      "result": "PASS"
+    },
+    {
+      "name": "Desktop shell shares the light theme and all three views remain usable",
+      "result": "PASS"
+    },
+    {
+      "name": "No browser JavaScript errors",
+      "result": "PASS"
+    }
+  ],
+  "errors": []
+}

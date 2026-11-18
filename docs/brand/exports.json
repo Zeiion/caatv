@@ -1,0 +1,94 @@
+{
+  "source": "docs/brand/icon-master.png",
+  "sourceSha256": "0ac43454883609d05e0da4291f9c7cabb8af13052e1041b06a89497a967e0066",
+  "script": "scripts/export-brand-icons.py",
+  "pillowVersion": "10.2.0",
+  "transform": "RGB conversion, Lanczos resizing and platform container encoding only",
+  "outputs": [
+    {
+      "path": "ui/static/assets/icon.png",
+      "bytes": 53024,
+      "sha256": "e160ba0b1859b4f12fa237f97225752ec36de48a7086d15b31435b6c98cbf705"
+    },
+    {
+      "path": "ui/static/assets/icon-48.png",
+      "bytes": 3313,
+      "sha256": "d34dadef06380ec79aec9743c9295e4c5ea47a3c4681e010bc2316077b694f6d"
+    },
+    {
+      "path": "ui/static/assets/icon-120.png",
+      "bytes": 13512,
+      "sha256": "0e4cf3b14feba867bf929270910cd9be1c4293349b76b78be27a7f13d4de8a27"
+    },
+    {
+      "path": "ui/static/assets/icon-192.png",
+      "bytes": 30770,
+      "sha256": "5cb61395027dfb94d05d86057c0d1ed77233714d8d1af4f851e56b36696d0b9c"
+    },
+    {
+      "path": "ui/static/assets/icon-512.png",
+      "bytes": 200139,
+      "sha256": "bc4d0913e3d166231e3ba41ac6aed81e40eba1c80a6fa9d4c7e6367b9204c812"
+    },
+    {
+      "path": "ui/static/assets/apple-touch-icon.png",
+      "bytes": 27455,
+      "sha256": "80111a058218d3e836bd92f77639fa3d37dbf31e83d2beda5644a3dad5c29552"
+    },
+    {
+      "path": "docs/images/icon.png",
+      "bytes": 53024,
+      "sha256": "e160ba0b1859b4f12fa237f97225752ec36de48a7086d15b31435b6c98cbf705"
+    },
+    {
+      "path": "desktop/tauri-shell/ui/icon.png",
+      "bytes": 53024,
+      "sha256": "e160ba0b1859b4f12fa237f97225752ec36de48a7086d15b31435b6c98cbf705"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.png",
+      "bytes": 225159,
+      "sha256": "b00b72b804f55f669322f039df31bcf187bfdfbc555c6bfd953a3f99076912a4"
+    },
+    {
+      "path": "mobile/ios/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "bytes": 686248,
+      "sha256": "89b29768ffab66b63a7af5c9e629f04c3727d454d0016c9926f2648fa23d4ae4"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+      "bytes": 3313,
+      "sha256": "d34dadef06380ec79aec9743c9295e4c5ea47a3c4681e010bc2316077b694f6d"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+      "bytes": 5960,
+      "sha256": "4e653db7fd7a8771a5afcfe0b28a93da37379880ffa8d64ac2d1df588bbd1ead"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+      "bytes": 9393,
+      "sha256": "943a159fe6cd03eac798c2332d1129b6b4e6ced1f12d116bc123d71d5f184f0f"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+      "bytes": 18477,
+      "sha256": "765776c8fb15a403e790f9b99f042635d451ebdc06dc1e036af475c22d12d7f0"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "bytes": 30770,
+      "sha256": "5cb61395027dfb94d05d86057c0d1ed77233714d8d1af4f851e56b36696d0b9c"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.ico",
+      "bytes": 84071,
+      "sha256": "de70e4c33293f20b443945ca373fc4a1bc6d5a6ab8682abb56f789c5b083c287"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.icns",
+      "bytes": 1270115,
+      "sha256": "c76f22025e1d3eba84bee9aeb7a5d5731f0dd107a9d05a9144645ddbc473dd71"
+    }
+  ]
+}

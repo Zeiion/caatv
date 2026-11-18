@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: a finished premium raster app icon for CAATV (Computer as a TV), a local-first home theater remote control application, requested using image-2.
+Primary request: redesign the existing cream-and-ginger cat mascot as a sophisticated, beautifully crafted app icon. One iconic sculpted cat head, front facing and slightly dimensional, with graceful pointed ears, warm ivory porcelain face and toasted amber ear interiors and forehead accents. The cat's face incorporates a very subtle smoked-glass TV screen shape around its expressive dark eyes, conveying a friendly home cinema companion. Small terracotta nose, restrained confident friendly expression.
+Style/medium: premium industrial product rendering, tactile satin ceramic, precise rounded bevels, gentle subsurface warmth, refined studio highlights and ambient occlusion; substantial three-dimensional form, exceptionally high design craft. No flat vector shapes or outline drawing.
+Composition/framing: a single centered cat head fills about 65 percent of the square. Strong silhouette legible at 32 pixels. Ear tips and all essential details within the central 78 percent circle. Edge-to-edge uniform rich warm charcoal background (#171A19), no separate rounded tile, no border, no exterior margin or mockup. All four corners filled with charcoal; operating systems apply their own icon mask.
+Lighting/mood: soft large studio light from upper left, subtle amber edge light, dignified, warm and calm.
+Color palette: warm porcelain ivory, burnt amber and dark charcoal, consistent with a warm-white and forest-green product interface.
+Text: none.
+Constraints: square high resolution image; one single icon; no text, letters, labels, watermark, grid, remote control prop, multiple variants, photographic animal fur, cheap clipart, cartoon outlines, excessive gloss or tiny decorative details.

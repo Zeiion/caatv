@@ -1,0 +1,49 @@
+[
+  {
+    "command": "node scripts/check-assets.mjs",
+    "chunk_id": "19b7ea",
+    "wall_time_seconds": 0.5455122,
+    "exit_code": 0,
+    "original_token_count": 19,
+    "output": "Static resource references verified (15 assets, 4 pages, 2 manifest icons).\n"
+  },
+  {
+    "command": "node scripts/verify-desktop-shell.mjs",
+    "chunk_id": "d66c8d",
+    "wall_time_seconds": 0.8703884,
+    "exit_code": 0,
+    "original_token_count": 184,
+    "output": "PASS 主窗口不再包含 iframe\nPASS 没有旧网页路由标签栏\nPASS 具备总览、接收与设置三个桌面任务区\nPASS 网页功能只作为外部工具入口\nPASS 桌面专属服务与系统操作齐全\nPASS 桌面壳使用紧凑本机状态接口\nPASS Rust 健康检查不再轮询完整 Host 快照\nPASS 启动错误不会被 allSettled 吞掉\nPASS sidecar 被拦截或提前退出时提供具体诊断\nPASS 桌面品牌使用固定尺寸的 PNG 图标\nPASS 状态接口限制本机访问与 Tauri 来源\nPASS 使用共享深浅色设计令牌\nPASS 桌面按钮保持 44px 操作目标\nPASS 包含清晰键盘焦点\nPASS 支持减少动态效果\nPASS 窄窗仅重排同一套内容\ndesktop shell contract: 16/16 passed\n"
+  },
+  {
+    "command": "node scripts/verify-mobile.mjs",
+    "chunk_id": "ca23a1",
+    "wall_time_seconds": 2.9445466,
+    "exit_code": 0,
+    "original_token_count": 709,
+    "output": "PASS internal/app/mdns.go: 4 contract checks\nPASS internal/control/application_manager_windows.go: 3 contract checks\nPASS internal/control/windows.go: 5 contract checks\nPASS internal/app: 27 contract checks\nPASS internal/app/playback_audio_focus.go: 8 contract checks\nPASS internal/store/store.go: 5 contract checks\nPASS internal/app/mobile_media.go: 14 contract checks\nPASS internal/app/cast_browser_source.go: 18 contract checks\nPASS internal/app/cast.go: 25 contract checks\nPASS internal/app/nva.go: 10 contract checks\nPASS internal/app/playback_rules.go: 5 contract checks\nPASS mobile/android/app/src/main/AndroidManifest.xml: 9 contract checks\nPASS mobile/android/app/build.gradle.kts: 2 contract checks\nPASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt: 4 contract checks\nPASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.kt: 15 contract checks\nPASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MediaControlService.kt: 12 contract checks\nPASS mobile/android/app/src/main/res/drawable/ic_caatv_notification.xml: 2 contract checks\nPASS mobile/ios/project.yml: 7 contract checks\nPASS mobile/ios/Sources/ReceiverDiscovery.swift: 3 contract checks\nPASS mobile/ios/Sources/ReceiverWebView.swift: 10 contract checks\nPASS mobile/ios/Sources/MobileNowPlayingController.swift: 12 contract checks\nPASS mobile/ios/Sources/ContentView.swift: 4 contract checks\nPASS ui/static/assets/remote-v2.js: 192 contract checks\nPASS remote-v2.js: explicit playback source owns the top control context\nPASS remote-v2.js: top card and compact playback surfaces share source priority\nPASS ui/static/assets/remote-v2.css: 53 contract checks\nPASS ui/static/index.html: 12 contract checks\nPASS ui/embed.go: 1 contract checks\nPASS scripts/stage-mobile-download.ps1: 2 contract checks\nPASS ui/static/assets/desktop-v2.js: 148 contract checks\nPASS desktop-v2.js: compatibility JSON field casing\nPASS ui/static/assets/host.js: 87 contract checks\nPASS ui/static/assets/desktop-v2.css: 44 contract checks\nPASS ui/static/desktop.html: 15 contract checks\nPASS ui/static/host.html: 30 contract checks\nPASS ui/static/assets/app.tailwind.css: 25 contract checks\nPASS ui/static/assets/cast-helper.js: 31 contract checks\nPASS ui/static/assets/hold-seek.js: 10 contract checks\nPASS ui/static/assets/cast.js: 3 contract checks\nPASS ui/static/cast.html: 2 contract checks\nPASS ui/static/sw.js: 9 contract checks\nPASS ui/static/manifest.webmanifest: 2 contract checks\nPASS remote-v2.js: node --check\nPASS desktop-v2.js: node --check\nPASS host.js: node --check\nPASS hold-seek.js: node --check\nPASS hold-seek.js: short/long/cancel/boundary behavior\nPASS cast-helper.js: node --check\nPASS cast-helper.js: episode extraction and chapter cue/exact seek behavior\nMobile contract verification passed (49 groups).\n"
+  },
+  {
+    "command": "node scripts/test-service-worker.mjs",
+    "chunk_id": "52d44a",
+    "wall_time_seconds": 0.4370568,
+    "exit_code": 0,
+    "original_token_count": 37,
+    "output": "PASS Service Worker: request boundaries, canonical navigation, offline fallback, HTTP errors, storage failures, asset cache and owned-cache cleanup\n"
+  },
+  {
+    "command": "node scripts/check-docs.mjs",
+    "chunk_id": "e3fc36",
+    "wall_time_seconds": 0.904317,
+    "exit_code": 1,
+    "original_token_count": 33,
+    "output": "Documentation link checks failed:\ndocs/brand/README.md:33: ../../exp/icon-redesign-2026-11-10/README.md (missing file or directory)\n"
+  },
+  {
+    "command": "python scripts/preview-brand-icons.py; node scripts/check-docs.mjs",
+    "exit_code": 0,
+    "wall_time_seconds": 1.4380438,
+    "output": "Verified 17 exports; saved labelled/plain previews (0.738s).\nDocumentation links verified (85 local destinations in 95 Markdown files).",
+    "note": "Sequential final rerun after creating the missing design record."
+  }
+]

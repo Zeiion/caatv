@@ -1,20 +1,18 @@
 # Mobile App Overrides
 
-This page uses the master design system without visual overrides.
+This page records interaction requirements for the mobile app. Shared WebView styling follows [DESIGN.md](../../../DESIGN.md); the [master](../MASTER.md) records the native discovery screens separately.
 
 - Native receiver picker remains a platform list, not a branded landing screen.
-- Shared `/remote` stays dark to match the full-screen receiver context, while native iOS discovery follows system light/dark appearance.
+- Shared `/remote` defaults to dark and supports a saved light theme. Native Android discovery remains dark, and native iOS currently forces dark appearance.
 - The receiver chip is the persistent computer-switch entry; browser fallback continues to open “更多”.
 - Verify 375px portrait, compact landscape, safe-area bottom inset, reduced motion, Dynamic Type/system font scaling, and 44pt/48dp touch targets before release.
 
-## Watch remote
+## Compact viewports
 
-- At watch-class viewports (about 450×500 CSS px or smaller), replace phone-level navigation with three essentials: 鼠标、控制器、其他。
-- Keep pointer movement gestures isolated from horizontal page switching. Header and pagination regions may switch pages by swipe; visible 44×44px page buttons are always available as the non-gesture alternative.
-- Reserve round-screen and system safe areas on every edge. The status header, primary controls, and page switcher must fit without document scrolling.
-- Reuse the existing dark tokens and outline SVG language. Do not introduce a separate wearable color palette, miniature text-only links, or icon targets smaller than 44px.
-- “连接与偏好”提供默认关闭、可持久化的“圆表模式”开关；只有本机显式开启后才在 451×500 以下视口使用基础遥控。普通手机必须说明生效范围，圆表小屏显示“使用中”；关闭时恢复完整 Remote，圆表“其他”页必须保留同样清晰的返回完整界面入口。
-- 圆表模式使用更大的左右安全边距，即使 WebView 不报告 CSS `shape: round`，关键状态和操作也不能落入物理圆屏裁切区。
+- 手表专用模式及圆表开关已移除，小屏与横屏保留“首页 / 遥控 / 投屏 / 更多”的完整入口。
+- 小视口允许正常纵向滚动，不能通过缩小文字、隐藏导航或压缩触控目标来强行放入一屏。
+- 触控板手势保持独立，不能让移动指针意外切换页面；验证指针取消、页面离开和后台恢复后的按钮释放。
+- 旧版本本地偏好不能重新激活已移除的圆表界面。
 
 ## Current playback override
 
@@ -31,5 +29,5 @@ This page uses the master design system without visual overrides.
 - 用户离开完整播放页后，在底部导航上方保留一条 64px 左右的紧凑播放条；只展示标题、来源 / 状态、可用时的进度和一个播放 / 暂停动作。
 - 点击标题区域回到已有完整控制：CAATV Cast 回首页，网页播放器 / 前台视频 / 系统媒体会话回“遥控 > 智能”。当前页已经展示完整控制时必须隐藏，避免同屏重复。
 - 多个浏览器标签或系统媒体会话用文字显示来源数量；条内仍只控制当前选中或正在播放的来源，不以一次动作抢占其它内容。
-- 播放条固定在底部导航上方并补偿页面底部 padding；平板侧栏布局改为屏幕底部居中。圆表模式保持专用界面，不叠加手机播放条。
-- 保持 `#0B0B0C`、`#1C1C1E` 和 `#32D583` 黑绿原色调；不使用蓝紫色、渐变、封面大卡或 emoji 图标。
+- 播放条固定在底部导航上方并补偿页面底部 padding；平板侧栏布局改为屏幕底部居中。小屏仍使用同一播放上下文，避免遮挡最后一行内容。
+- 网页沿用共享暖白与深绿语义令牌；不要把原生发现页的深色硬编码复制到网页。功能图标与位图品牌图标各自保持一致，不以 emoji 代替控件名称。

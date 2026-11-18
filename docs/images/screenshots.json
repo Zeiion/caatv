@@ -1,0 +1,87 @@
+{
+  "capturedAt": "2026-11-15T12:59:06.083Z",
+  "fixtureTime": "2026-10-05T10:00:00+08:00",
+  "source": "scripts/lib/ui-fixture.mjs",
+  "script": "scripts/capture-doc-screenshots.mjs",
+  "command": "npm run docs:screenshots",
+  "environment": {
+    "node": "v20.13.1",
+    "browser": "157.0.8103.51",
+    "platform": "win32"
+  },
+  "elapsedMs": 1032,
+  "captures": [
+    {
+      "file": "remote-home.png",
+      "page": "/remote?panel=home",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "image": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 26318,
+      "sha256": "238f974b707d2a7767a0d12a13513dd43be909a31792e7e46251c06a2687ddf4"
+    },
+    {
+      "file": "remote-controls.png",
+      "page": "/remote?panel=remote",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "image": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 23938,
+      "sha256": "15310a1ab189f94aae89466b6b8405347bfd01c38315e77ed2f7e315ec6b71be"
+    },
+    {
+      "file": "remote-pairing.png",
+      "page": "/remote",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "image": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 25315,
+      "sha256": "264df4985f086f271bdcb0374fe590976a2e7b76901f8604d2960f93aaacd6aa"
+    },
+    {
+      "file": "receiver-desktop.png",
+      "page": "/desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 960
+      },
+      "image": {
+        "width": 1440,
+        "height": 960
+      },
+      "bytes": 56570,
+      "sha256": "22dd5867336c8cbc16d2156e2b6770fc349ae87a8cdb0f102d016bb2b020b1e9"
+    },
+    {
+      "file": "host-console.png",
+      "page": "/host",
+      "viewport": {
+        "width": 1440,
+        "height": 960
+      },
+      "image": {
+        "width": 1440,
+        "height": 1470
+      },
+      "bytes": 85313,
+      "sha256": "d5f05627ed61a189f2ee05e3f12ad84c300ffb0c1d58441937555a43449fecb9"
+    }
+  ],
+  "errors": [],
+  "scope": "Real Web UI with synthetic data. No native or hardware validation. Font rasterization may vary by platform."
+}

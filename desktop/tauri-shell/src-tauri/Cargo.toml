@@ -1,6 +1,6 @@
 [package]
 name = "caatv-desktop-shell"
-version = "0.1.36"
+version = "0.1.45"
 edition = "2021"
 
 [build-dependencies]

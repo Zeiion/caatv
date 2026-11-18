@@ -18,40 +18,58 @@ use tauri::{
 mod sidecar;
 
 const MAIN_WINDOW: &str = "main";
+const SERVICE_ADDRESS: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
+    std::net::Ipv4Addr::LOCALHOST,
+    4545,
+));
 fn managed_sidecar() -> &'static Mutex<Option<Child>> {
     SIDECAR_CHILD.get_or_init(|| Mutex::new(None))
 }
 
 fn stop_sidecar_impl() -> Result<(), String> {
     let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    if let Some(mut child) = guard.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+    stop_managed_child(&mut guard)
+}
+
+fn stop_managed_child(slot: &mut Option<Child>) -> Result<(), String> {
+    if let Some(child) = slot.as_mut() {
+        if child.try_wait().map_err(to_message)?.is_none() {
+            if let Err(error) = child.kill() {
+                if child.try_wait().map_err(to_message)?.is_none() {
+                    return Err(format!("无法停止本机服务：{error}"));
+                }
+            }
+            child.wait().map_err(to_message)?;
+        }
+        *slot = None;
     }
     Ok(())
 }
 
 fn ensure_sidecar_impl() -> Result<u32, String> {
     let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    if let Some(child) = guard.as_mut() {
+    ensure_managed_child(&mut guard)
+}
+
+fn ensure_managed_child(slot: &mut Option<Child>) -> Result<u32, String> {
+    if let Some(child) = slot.as_mut() {
         match child.try_wait().map_err(to_message)? {
             None => return Ok(child.id()),
             Some(_) => {
-                *guard = None;
+                *slot = None;
             }
         }
     }
 
-    if local_service_ready() {
+    if TcpStream::connect_timeout(&SERVICE_ADDRESS, Duration::from_millis(750)).is_ok() {
         return Err(
-            "127.0.0.1:4545 已被未受桌面端管理的 CAATV 服务占用，请先关闭旧的 caatv-server.exe"
-                .to_string(),
+            "127.0.0.1:4545 已被其他进程占用。请检查端口占用并释放后再点刷新。".to_string(),
         );
     }
 
     let child = spawn_sidecar_impl()?;
     let pid = child.id();
-    *guard = Some(child);
+    *slot = Some(child);
     Ok(pid)
 }
 
@@ -75,15 +93,9 @@ fn spawn_sidecar_impl() -> Result<Child, String> {
         .stderr(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    command.spawn().map_err(sidecar_spawn_message)
-}
-
-fn sidecar_spawn_message(error: std::io::Error) -> String {
-    #[cfg(windows)]
-    if error.raw_os_error() == Some(225) {
-        return "Windows 安全中心已阻止内置服务（检测代码 225）。请打开“Windows 安全中心 → 病毒和威胁防护 → 保护历史记录”查看 CAATV 检测详情；确认来源可信后再选择允许并点击“重启本机服务”。".to_string();
-    }
-    format!("无法启动内置服务：{error}")
+    command
+        .spawn()
+        .map_err(|error| sidecar::sidecar_io_message("无法启动内置服务", error))
 }
 
 fn resolve_sidecar_path() -> Result<std::path::PathBuf, String> {
@@ -91,12 +103,8 @@ fn resolve_sidecar_path() -> Result<std::path::PathBuf, String> {
 }
 
 fn local_service_ready() -> bool {
-    let addr: SocketAddr = match "127.0.0.1:4545".parse() {
-        Ok(value) => value,
-        Err(_) => return false,
-    };
     let timeout = Duration::from_millis(750);
-    let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
+    let mut stream = match TcpStream::connect_timeout(&SERVICE_ADDRESS, timeout) {
         Ok(value) => value,
         Err(_) => return false,
     };
@@ -110,11 +118,9 @@ fn local_service_ready() -> bool {
     {
         return false;
     }
-    let mut buffer = [0_u8; 64];
-    match stream.read(&mut buffer) {
-        Ok(size) if size > 0 => String::from_utf8_lossy(&buffer[..size]).contains(" 200 "),
-        _ => false,
-    }
+    let status_prefix = b"HTTP/1.1 200 ";
+    let mut buffer = [0_u8; 13];
+    stream.read_exact(&mut buffer).is_ok() && &buffer == status_prefix
 }
 
 #[cfg(windows)]
@@ -237,17 +243,17 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn ensure_sidecar() -> Result<u32, String> {
+async fn ensure_sidecar() -> Result<u32, String> {
     ensure_sidecar_impl()
 }
 
 #[tauri::command]
-fn service_ready() -> bool {
+async fn service_ready() -> bool {
     local_service_ready()
 }
 
 #[tauri::command]
-fn sidecar_exit_reason() -> Result<Option<String>, String> {
+async fn sidecar_exit_reason() -> Result<Option<String>, String> {
     let mut guard = managed_sidecar().lock().map_err(to_message)?;
     let Some(child) = guard.as_mut() else {
         return Ok(None);
@@ -262,9 +268,10 @@ fn sidecar_exit_reason() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn restart_sidecar() -> Result<u32, String> {
-    stop_sidecar_impl()?;
-    ensure_sidecar_impl()
+async fn restart_sidecar() -> Result<u32, String> {
+    let mut guard = managed_sidecar().lock().map_err(to_message)?;
+    stop_managed_child(&mut guard)?;
+    ensure_managed_child(&mut guard)
 }
 
 #[tauri::command]
@@ -445,9 +452,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn defender_block_has_actionable_message() {
-        let message = sidecar_spawn_message(std::io::Error::from_raw_os_error(225));
-        assert!(message.contains("Windows 安全中心"));
-        assert!(message.contains("保护历史记录"));
-        assert!(message.contains("检测代码 225"));
+        for code in [225, 226] {
+            let message =
+                sidecar::sidecar_io_message("启动", std::io::Error::from_raw_os_error(code));
+            assert!(message.contains("Windows 安全防护已阻止内置服务"));
+            assert!(message.contains("保护历史记录"));
+            assert!(message.contains(&format!("系统错误 {code}")));
+        }
     }
 }

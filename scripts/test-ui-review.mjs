@@ -1,42 +1,36 @@
-import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { resolve, extname } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-const root = resolve(import.meta.dirname, '..');
+import { root, base, startFixtureServer, launchReviewBrowser } from './lib/ui-fixture.mjs';
 const out = resolve(root, process.env.CAATV_UI_REVIEW_OUTPUT || 'artifacts/ui-review');
-await mkdir(out, {recursive:true});
-const base = { paired:true, deviceName:'客厅电脑', deviceLabel:'我的手机', trustedLAN:true, pairCode:'123456', pairURL:'http://localhost/remote', qrCodeURL:'/assets/icon.svg', urls:[], platform:'windows', executor:'Windows', cast:{active:false}, castQueue:{items:[]}, displays:[{id:'screen-1',index:1,name:'主显示器',primary:true,width:1920,height:1080},{id:'screen-2',index:2,name:'客厅电视',width:3840,height:2160}], foregroundWindow:{title:'桌面',processName:'explorer',displayId:'screen-1'}, audioRouting:{devices:[{id:'speaker',name:'电脑扬声器',default:true}],applications:[]}, launchers:[{id:'demo',name:'常用网站',kind:'url',target:'https://example.com'}], tvProfiles:[{id:'tv-demo',name:'客厅影音'}], macros:[{id:'macro-demo',name:'观影准备',description:'切换播放环境',steps:[]}], files:[], pairedDevices:[], events:[], runningApplications:[], browserSources:[], mediaSessions:[] };
-let data = structuredClone(base), actions=[];
-const server=createServer(async(req,res)=>{
- try {
-  const url=new URL(req.url,'http://localhost');
-  if(url.pathname.startsWith('/api/')) {
-   let body=''; for await (const chunk of req) body+=chunk;
-   if(req.method==='POST') actions.push({path:url.pathname,headers:req.headers,body:body?JSON.parse(body):{}});
-   res.setHeader('Content-Type','application/json');
-   res.end(JSON.stringify(['/api/bootstrap','/api/host'].includes(url.pathname)?data:{}));return;
-  }
-  let name=({'/':'index.html','/remote':'index.html','/host':'host.html','/desktop':'desktop.html','/cast':'cast.html'})[url.pathname] || url.pathname.slice(1);
-  const baseDir=url.pathname.startsWith('/shell/') ? resolve(root,'desktop/tauri-shell/ui') : resolve(root,'ui/static');
-  if(url.pathname.startsWith('/shell/')) name=url.pathname.slice('/shell/'.length)||'index.html';
-  const file=resolve(baseDir,name);
-  if(!file.startsWith(baseDir+'/')) {res.writeHead(403);res.end();return;}
-  res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'})[extname(file)] || 'application/octet-stream');
-  res.end(await readFile(file));
- } catch(e) {res.writeHead(404);res.end();}
-});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const origin=`http://127.0.0.1:${server.address().port}`;
-const browser=await chromium.launch({headless:true,executablePath:process.env.CAATV_CHROME || (process.platform === 'win32' ? resolve(process.env.PROGRAMFILES || 'C:/Program Files','Google/Chrome/Application/chrome.exe') : undefined)});
-const context=await browser.newContext({viewport:{width:375,height:812},serviceWorkers:'block'});
-const page=await context.newPage();
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
+await mkdir(out, { recursive: true });
+let data = structuredClone(base), actions = [];
+const { server, origin } = await startFixtureServer(() => data, actions);
+let browser, context, page;
+const errors=[];
 const results=[]; const start=Date.now();
 async function check(name,fn){await fn();results.push({name,result:'PASS'});console.log('PASS',name);}
 async function open(path){await page.goto(origin+path);await page.waitForLoadState('networkidle');}
 async function noOverflow(){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');}
 try {
+ browser = await launchReviewBrowser();
+ context=await browser.newContext({viewport:{width:375,height:812},serviceWorkers:'block'});
+ // This suite retains the light-theme visual baseline. test-theme covers defaults and switching.
+ await context.addInitScript(()=>localStorage.setItem('caatv.theme','light'));
+ page=await context.newPage();
+ page.on('pageerror',e=>errors.push(e.message));
+ await check('Portrait touchpad instructions stay above fixed navigation',async()=>{
+  for(const [width,height] of [[360,640],[375,812],[390,844]]){
+   await page.setViewportSize({width,height});await open('/remote?panel=remote');
+   await page.locator('[data-mode="touchpad"]').click();
+   const pad=await page.locator('#touchpad').boundingBox();
+   const nav=await page.locator('#bottomNav').boundingBox();
+   const hint=await page.locator('.touchpad-hint').boundingBox();
+   assert.ok(pad.height>=220,'touchpad remains large enough to use');
+   assert.ok(hint.y+hint.height<nav.y,'gesture instructions are hidden by navigation');
+  }
+  await page.setViewportSize({width:375,height:812});
+ });
  await check('More: progressive settings retain projection modes and meaningful tools',async()=>{
   await open('/remote?panel=more');await page.locator('[data-settings-section="screen-audio"] > summary').click();await page.locator('#moreContent .display-settings').waitFor();
   assert.equal(await page.locator('#moreContent [data-action="display_mode_extend"]').count(),1);
@@ -277,7 +271,7 @@ try {
  await check('Desktop shell shares the light theme and all three views remain usable',async()=>{
   const shell=await context.newPage();shell.on('pageerror',e=>errors.push(e.message));
   await shell.addInitScript(()=>{window.__TAURI__={core:{invoke:async(command)=>({get_runtime_platform:'windows',get_autostart_enabled:false,ensure_sidecar:1234,service_ready:true,sidecar_exit_reason:''})[command]}};});
-  await shell.route('http://127.0.0.1:4545/api/desktop-shell',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...base,primaryURL:'http://192.0.2.1:4545',qrCodeURL:origin+'/assets/icon.svg'})}));
+  await shell.route('http://127.0.0.1:4545/api/desktop-shell',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...base,primaryURL:'http://192.0.2.1:4545',qrCodeURL:origin+'/fixtures/pair-qr.png'})}));
   for(const [width,height] of [[1100,800],[600,800]]){
    await shell.setViewportSize({width,height});await shell.goto(origin+'/shell/');
    await shell.locator('#heroDevice').filter({hasText:'客厅电脑'}).waitFor();
@@ -294,6 +288,10 @@ try {
  assert.deepEqual(errors,[]);
  results.push({name:'No browser JavaScript errors',result:'PASS'});
 } finally {
- await writeFile(resolve(out,'results.json'),JSON.stringify({date:new Date().toISOString(),elapsedMs:Date.now()-start,results,errors},null,2));
- await browser.close();await new Promise(r=>server.close(r));
+ try {
+  await writeFile(resolve(out,'results.json'),JSON.stringify({date:new Date().toISOString(),elapsedMs:Date.now()-start,results,errors},null,2));
+ } finally {
+  try { await browser?.close(); }
+  finally { await new Promise(r=>server.close(r)); }
+ }
 }

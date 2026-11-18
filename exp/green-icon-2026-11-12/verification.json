@@ -1,0 +1,177 @@
+{
+  "script": "scripts/preview-brand-icons.py",
+  "inputs": [
+    "exp/green-icon-2026-11-12/icon-before.png",
+    "docs/brand/icon-master.png"
+  ],
+  "outputs": [
+    "exp/green-icon-2026-11-12/comparison-plain.png",
+    "exp/green-icon-2026-11-12/comparison.png"
+  ],
+  "previewSizes": [
+    256,
+    128,
+    64,
+    48,
+    32,
+    24,
+    16
+  ],
+  "transform": "Lanczos resize and paste only; no redrawing",
+  "verifiedExports": [
+    {
+      "path": "ui/static/assets/icon.png",
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "ui/static/assets/icon-48.png",
+      "size": [
+        48,
+        48
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "ui/static/assets/icon-120.png",
+      "size": [
+        120,
+        120
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "ui/static/assets/icon-192.png",
+      "size": [
+        192,
+        192
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "ui/static/assets/icon-512.png",
+      "size": [
+        512,
+        512
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "ui/static/assets/apple-touch-icon.png",
+      "size": [
+        180,
+        180
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "docs/images/icon.png",
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "desktop/tauri-shell/ui/icon.png",
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.png",
+      "size": [
+        512,
+        512
+      ],
+      "mode": "RGBA",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/ios/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "size": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+      "size": [
+        48,
+        48
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+      "size": [
+        72,
+        72
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+      "size": [
+        96,
+        96
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+      "size": [
+        144,
+        144
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "size": [
+        192,
+        192
+      ],
+      "mode": "RGB",
+      "format": "PNG"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.ico",
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGB",
+      "format": "ICO"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/icons/icon.icns",
+      "size": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "format": "ICNS"
+    }
+  ],
+  "elapsedSeconds": 0.843
+}

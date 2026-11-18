@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用与排障
+    url: https://gitee.com/Zeiion/caatv/blob/master/docs/USAGE.md
+    about: 连接、投屏、数据目录与常见限制
+  - name: 私下报告安全问题
+    url: https://gitee.com/Zeiion
+    about: 通过维护者个人页可用的私下渠道联系，不要在公开 issue 披露凭据或利用细节

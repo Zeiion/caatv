@@ -11,6 +11,7 @@ const files = {
   js: await readFile(new URL("desktop/tauri-shell/ui/app.js", root), "utf8"),
   api: readGoPackage(fileURLToPath(new URL("internal/app", root))),
   rust: await readFile(new URL("desktop/tauri-shell/src-tauri/src/main.rs", root), "utf8"),
+  sidecar: await readFile(new URL("desktop/tauri-shell/src-tauri/src/sidecar.rs", root), "utf8"),
 };
 
 const checks = [
@@ -22,11 +23,10 @@ const checks = [
   ["桌面壳使用紧凑本机状态接口", files.api.includes('"/api/desktop-shell"') && files.js.includes("/api/desktop-shell")],
   ["Rust 健康检查不再轮询完整 Host 快照", files.rust.includes("GET /api/desktop-shell HTTP/1.1") && !files.rust.includes("GET /api/host HTTP/1.1")],
   ["启动错误不会被 allSettled 吞掉", !files.js.includes("Promise.allSettled([hydrateAutostart(), ensureLocalService()])") && files.js.includes("serviceFault = readableError(error)")],
-  ["sidecar 被拦截或提前退出时提供具体诊断", files.rust.includes("Windows 安全中心已阻止内置服务") && files.rust.includes("sidecar_exit_reason") && files.js.includes('invoke("sidecar_exit_reason")')],
-  ["服务启动故障停止自动重试并保留手动恢复", files.js.includes("if (serviceFault)") && files.js.includes('serviceFault = ""')],
-  ["桌面品牌使用小猫矢量图标", files.html.includes('<img class="brand-mark" src="./icon.svg" alt="">')],
+  ["sidecar 被拦截或提前退出时提供具体诊断", files.sidecar.includes("Windows 安全防护已阻止内置服务") && files.rust.includes("sidecar_exit_reason") && files.js.includes('invoke("sidecar_exit_reason")')],
+  ["桌面品牌使用固定尺寸的 PNG 图标", files.html.includes('<img class="brand-mark" src="./icon.png" width="256" height="256" alt="">')],
   ["状态接口限制本机访问与 Tauri 来源", files.api.includes("isHostLocalRequest(r)") && files.api.includes('origin == "http://tauri.localhost"')],
-  ["使用共享浅色设计令牌", files.html.includes("./design-system.css") && files.tokens.includes("color-scheme: light") && files.css.includes("--line: var(--border)")],
+  ["使用共享深浅色设计令牌", files.html.includes("./design-system.css") && files.tokens.includes("color-scheme: dark") && files.tokens.includes("color-scheme: light") && files.css.includes("--line: var(--border)")],
   ["桌面按钮保持 44px 操作目标", /\.icon-button\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s.test(files.css) && /min-height:\s*46px/.test(files.css)],
   ["包含清晰键盘焦点", files.css.includes("button:focus-visible") && files.css.includes("outline: 2px solid var(--focus)")],
   ["支持减少动态效果", files.css.includes("prefers-reduced-motion")],

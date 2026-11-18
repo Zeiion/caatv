@@ -20,3 +20,15 @@ artifacts/
 playwright-report/
 test-results/
 .DS_Store
+
+# Local review output can contain pairing state, private media URLs and logs.
+.tmp/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore

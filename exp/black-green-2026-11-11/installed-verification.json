@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-11",
+  "healthStatus": 200,
+  "assetsMatchSource": [
+    "assets/icon.png",
+    "assets/design-system.css",
+    "assets/remote-v2.css",
+    "assets/desktop-v2.css",
+    "assets/app.css",
+    "sw.js"
+  ],
+  "sidecarSha256": "2a4fd26a07b149a7946e8582d4ac0cfb8cff34e59e4f6d7014aafb7e1564e45e",
+  "elapsedSeconds": 2.646
+}

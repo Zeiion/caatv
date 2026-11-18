@@ -32,7 +32,16 @@ fn binary_name() -> &'static str {
 }
 
 pub fn extract_embedded_sidecar() -> Result<PathBuf, String> {
-    install(&data_dir()?, SIDECAR_BYTES).map_err(|error| format!("无法准备内置服务：{error}"))
+    install(&data_dir()?, SIDECAR_BYTES)
+        .map_err(|error| sidecar_io_message("无法准备内置服务", error))
+}
+
+pub fn sidecar_io_message(action: &str, error: std::io::Error) -> String {
+    #[cfg(windows)]
+    if let Some(code @ (225 | 226)) = error.raw_os_error() {
+        return format!("Windows 安全防护已阻止内置服务（系统错误 {code}）。请在 Windows 安全中心的「保护历史记录」查看详情。安装经核验的更新后可点刷新重试。");
+    }
+    format!("{action}：{error}")
 }
 
 // Keep a stable executable path for firewall rules. Failed replacement leaves
@@ -40,9 +49,14 @@ pub fn extract_embedded_sidecar() -> Result<PathBuf, String> {
 fn install(directory: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     fs::create_dir_all(directory)?;
     let destination = directory.join(binary_name());
-    if fs::read(&destination).ok().as_deref() == Some(bytes) {
-        executable_permissions(&destination)?;
-        return Ok(destination);
+    match fs::read(&destination) {
+        Ok(existing) if existing == bytes => {
+            executable_permissions(&destination)?;
+            return Ok(destination);
+        }
+        #[cfg(windows)]
+        Err(error) if matches!(error.raw_os_error(), Some(225 | 226)) => return Err(error),
+        _ => {}
     }
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

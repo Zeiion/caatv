@@ -1,14 +1,14 @@
 # CAATV Mobile
 
-CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-SD API直接查找桌面端发布的 `_caatv._tcp`，选择电脑后加载该电脑提供的 V2 手机界面。配对 token、Cookie 和 Web Storage 都由系统 WebView 持久保存。
+CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-SD API 查找桌面端发布的 `_caatv._tcp`，选择电脑后加载该电脑提供的手机界面。配对 token、Cookie 和 Web Storage 由系统 WebView 持久保存。它是电脑遥控客户端，不负责在手机上播放投屏媒体。
 
-移动端视觉规范位于 `design-system/caatv-mobile/MASTER.md`：使用系统字体、黑色背景、单一绿色动作色和原生列表模式，禁止渐变光斑、超大标题、悬浮胶囊导航以及把每个动作做成厚重卡片。iOS 发现页跟随系统 light/dark appearance；共享遥控页保持适合全屏媒体场景的深色界面。
+共享遥控网页使用 [项目设计规范](../DESIGN.md) 的暖白界面。原生设备发现页当前仍为深色：Android 使用 `MainActivity.kt` 中的配色，iOS 在 `CAATVMobileApp.swift` 显式设置 `.dark`，不是跟随系统外观。移动设计文档见 [MASTER.md](../design-system/caatv-mobile/MASTER.md)，原生与网页验收应分别记录。
 
 ## 用户流程
 
 1. 手机和电脑连接同一个 Wi-Fi。
 2. App 自动列出附近 CAATV 电脑。
-3. 第一次选择电脑后，在 V2 配对页输入桌面显示的 6 位码。
+3. 第一次选择电脑后按服务端配对策略连接：默认可信局域网模式允许免码配对，关闭后需要输入电脑显示的 6 位码。
 4. App 保存 receiver ID 与 URL；下次冷启动先快速探测上次电脑，在线则自动进入，离线则继续展示发现列表。
 5. 点手机界面顶部的接收器名称，会通过 `CAATVNative.openDevicePicker()` 回到原生设备选择器。
 6. Bonjour 被访客网络、AP isolation 或路由器组播设置阻断时，可以输入电脑页面显示的 IP 地址。
@@ -34,7 +34,7 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 
 - Android 8.0+（minSdk 26）。
 - 使用 `NsdManager` 解析 DNS-SD；旧系统显式持有 `WifiManager.MulticastLock`。
-- 声明 Internet、Wi-Fi multicast 与 Android 17+ `ACCESS_LOCAL_NETWORK` 权限。
+- Manifest 声明 Internet、Wi-Fi multicast 和 `ACCESS_LOCAL_NETWORK`；具体系统版本的运行时授权仍需实机验证。
 - WebView 支持多文件选择，因此 V2 “上传并播放”在 App 中可用。
 - 原生壳通过 `SensorManager` 读取加速度计，并经 `CAATVNative.setMotionSensorEnabled()` 桥接给共享遥控页；因此“摇晃找鼠标”不受局域网 HTTP 的浏览器安全上下文限制，App 进入后台或关闭开关后会停止采样。
 - 播放期间以前台 `MediaControlService` 承载 Android `MediaSession`；通知和锁屏动作只包含当前来源真实支持的播放、暂停、上下项与进度能力，没有内容时立即退出服务。
@@ -45,7 +45,7 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 Windows 开发机需要 JDK 17、Android SDK Platform 35、Build Tools 34.0.0 和 Platform Tools。仓库已提交 Gradle 8.9 Wrapper，因此构建不依赖全局 Gradle，也不强制安装 Android Studio：
 
 ```powershell
-cd C:\Users\Zeiion\Documents\Code\ai\caatv\mobile\android
+cd mobile/android
 .\gradlew.bat :app:lintDebug :app:assembleDebug
 # APK: app\build\outputs\apk\debug\app-debug.apk
 ```
@@ -66,7 +66,7 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 adb shell am start -n com.zeiion.caatv.mobile/.MainActivity
 ```
 
-本机命令行环境的安装版本、校验值和复现结果记录在 `exp/android-build-environment-2026-08-30.md`。Android Studio 仍可直接打开 `mobile/android`，但只是可选 IDE；模拟器体积较大，真机调试不需要它。
+历史命令行环境的安装版本、校验值和复现结果记录在 `exp/android-build-environment-2026-08-30.md`；该记录不等同于当前提交已经重新构建。Android Studio 也可直接打开 `mobile/android`；真机调试无需安装模拟器。
 
 ## iOS / iPadOS
 
@@ -98,3 +98,9 @@ go test ./internal/app -run TestMDNSResponseAdvertisesCAATVService -count=1
 ```
 
 `mobile:verify` 校验 Android/iOS 权限、系统发现 API、稳定 ID、原生 Web bridge、服务端 TXT contract 和 Web 端 JavaScript 语法。
+
+该命令是源码契约检查，不证明 Gradle / Xcode 编译成功、运行时权限获批或后台媒体操作可用。发布前分别记录平台、设备、系统版本、构建命令和实际操作结果，参见 [测试说明](../docs/TESTING.md)。
+
+## 数据与安全
+
+移动端保存接收器地址和连接凭据。遗失设备或不再共享的浏览器应在电脑 Host 设备列表解绑；仅修改配对码不会撤销已有连接权限。应用允许连接局域网 HTTP 服务，传输不会因此自动加密；只连接自己信任的电脑与网络，参见 [安全说明](../SECURITY.md)。

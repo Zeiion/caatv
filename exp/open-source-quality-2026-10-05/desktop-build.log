@@ -1,0 +1,12 @@
+   Compiling caatv-desktop-shell v0.1.36 (C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri)
+    Finished `release` profile [optimized] target(s) in 3.80s
+     Running unittests src\main.rs (desktop\tauri-shell\src-tauri\target\release\deps\caatv_desktop_shell-cd2eeb9ecae1dbe6.exe)
+
+running 4 tests
+test tests::defender_block_has_actionable_message ... ok
+test sidecar::tests::failed_replacement_preserves_existing_destination_and_cleans_temporary_file ... ok
+test sidecar::tests::install_updates_one_stable_executable_without_leaking_temporary_files ... ok
+test sidecar::tests::embedded_service_is_executable_on_the_build_platform ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

@@ -283,8 +283,8 @@ function Ensure-NodeDeps {
     Write-CaatvLog "installing npm dependencies"
     Push-Location $RepoRoot
     try {
-      & npm install --no-audit --no-fund
-      if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+      & npm ci --no-audit --no-fund
+      if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
     } finally {
       Pop-Location
     }
@@ -368,8 +368,32 @@ function Get-ReleaseDistDir {
 function Build-Release {
   Require-Source
   Require-Command "go"
+  $ReleaseDir = [IO.Path]::GetFullPath((Get-ReleaseDistDir))
+  # A custom output path must never turn a build into deleting source or user data.
+  $ReleasePrefix = $ReleaseDir.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+  $SourcePath = [IO.Path]::GetFullPath($RepoRoot)
+  if ($SourcePath.Equals($ReleaseDir, [StringComparison]::OrdinalIgnoreCase) -or $SourcePath.StartsWith($ReleasePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Release directory cannot be the source directory or its parent: $ReleaseDir"
+  }
+  $InspectPath = $ReleaseDir
+  while ($InspectPath) {
+    if (Test-Path -LiteralPath $InspectPath) {
+      if ((Get-Item -LiteralPath $InspectPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Release directory cannot use a symbolic link or junction: $InspectPath"
+      }
+    }
+    $InspectPath = [IO.Path]::GetDirectoryName($InspectPath)
+  }
+  if (Test-Path -LiteralPath $ReleaseDir) {
+    $ExistingEntries = @(Get-ChildItem -LiteralPath $ReleaseDir -Force)
+    $ExpectedEntries = @("caatv.exe", "caatv.ps1", "README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md", "docs", "licenses", "mobile", "design-system")
+    $UnexpectedEntries = @($ExistingEntries | Where-Object { $_.Name -notin $ExpectedEntries })
+    $KnownPackage = (Test-Path -LiteralPath (Join-Path $ReleaseDir "caatv.exe") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $ReleaseDir "caatv.ps1") -PathType Leaf)
+    if ($ExistingEntries.Count -gt 0 -and (-not $KnownPackage -or $UnexpectedEntries.Count -gt 0)) {
+      throw "Refusing to replace a directory with unrelated files or runtime data; choose a new -DistDir: $ReleaseDir"
+    }
+  }
   Build-CssOnce $true
-  $ReleaseDir = Get-ReleaseDistDir
   $ExePath = Join-Path $ReleaseDir "caatv.exe"
   $ZipPath = "$ReleaseDir.zip"
   Write-CaatvLog "building Windows release package: $ReleaseDir"
@@ -403,10 +427,10 @@ function Build-Release {
     $env:CGO_ENABLED = $OldCgo
   }
 
-  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md")) {
+  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md")) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot $Document) -Destination $ReleaseDir -Force
   }
-  foreach ($Directory in @("docs", "licenses")) {
+  foreach ($Directory in @("docs", "licenses", "design-system")) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot $Directory) -Destination $ReleaseDir -Recurse -Force
   }
   New-Item -ItemType Directory -Path (Join-Path $ReleaseDir "mobile") -Force | Out-Null
@@ -523,8 +547,8 @@ function Invoke-Tauri {
     Write-CaatvLog "installing Tauri npm dependencies"
     Push-Location $TauriDir
     try {
-      & npm install --no-audit --no-fund
-      if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+      & npm ci --no-audit --no-fund
+      if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
     } finally {
       Pop-Location
     }

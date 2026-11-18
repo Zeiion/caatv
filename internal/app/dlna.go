@@ -5,14 +5,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -46,11 +43,6 @@ const (
 	dlnaDeviceClass                 = "DMR-1.50"
 	msMediaReceiverRegistrarType    = "urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1"
 	msMediaReceiverRegistrarName    = "X_MS_MediaReceiverRegistrar"
-)
-
-var (
-	dlnaIconPNG, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAATElEQVR42u3asQ0AMAgDQTbKZKxPm8xAB9G95AGud9zlBcAkwMlaMQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgD8AvhIA/R5Y0hg7pJIAuQAAAABJRU5ErkJggg==")
-	dlnaIcon120PNG = renderDLNAIconPNG(120)
 )
 
 type dlnaEventSubscription struct {
@@ -1220,9 +1212,16 @@ func (a *App) handleDLNAIcon(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	body := dlnaIconPNG
+	asset := "assets/icon-48.png"
 	if strings.HasSuffix(r.URL.Path, "/icon-120.png") {
-		body = dlnaIcon120PNG
+		asset = "assets/icon-120.png"
+	}
+	// Use the same raster brand assets as the web and native clients.
+	body, err := fs.ReadFile(a.staticFS, asset)
+	if err != nil {
+		a.logger.Printf("DLNA icon unavailable: %v", err)
+		http.Error(w, "missing icon asset", http.StatusInternalServerError)
+		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -1231,69 +1230,6 @@ func (a *App) handleDLNAIcon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write(body)
-}
-
-func renderDLNAIconPNG(size int) []byte {
-	if size < 16 {
-		size = 16
-	}
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	background := color.RGBA{R: 15, G: 23, B: 42, A: 255}
-	accent := color.RGBA{R: 20, G: 184, B: 166, A: 255}
-	highlight := color.RGBA{R: 226, G: 232, B: 240, A: 255}
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			img.SetRGBA(x, y, background)
-		}
-	}
-	margin := size / 6
-	screenTop := size / 4
-	screenBottom := size * 2 / 3
-	for y := screenTop; y < screenBottom; y++ {
-		for x := margin; x < size-margin; x++ {
-			img.SetRGBA(x, y, accent)
-		}
-	}
-	border := max(2, size/24)
-	for y := screenTop; y < screenTop+border; y++ {
-		for x := margin; x < size-margin; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-	}
-	for y := screenBottom - border; y < screenBottom; y++ {
-		for x := margin; x < size-margin; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-	}
-	for y := screenTop; y < screenBottom; y++ {
-		for x := margin; x < margin+border; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-		for x := size - margin - border; x < size-margin; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-	}
-	standTop := screenBottom
-	standBottom := min(size-margin, standTop+size/8)
-	standLeft := size/2 - border
-	standRight := size/2 + border
-	for y := standTop; y < standBottom; y++ {
-		for x := standLeft; x < standRight; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-	}
-	baseTop := standBottom
-	baseBottom := min(size-margin/2, baseTop+border)
-	for y := baseTop; y < baseBottom; y++ {
-		for x := size / 3; x < size*2/3; x++ {
-			img.SetRGBA(x, y, highlight)
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return dlnaIconPNG
-	}
-	return buf.Bytes()
 }
 
 func (a *App) handleDLNAAVTransportSCPD(w http.ResponseWriter, r *http.Request) {

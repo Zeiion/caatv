@@ -1,13 +1,15 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5ef">
+  <meta name="theme-color" content="#fcfcfc">
+  <script src="/assets/theme.js?v=126"></script>
   <title>CAATV Receiver</title>
-  <link rel="stylesheet" href="/assets/design-system.css?v=115">
-  <link rel="icon" href="/assets/icon.svg?v=115" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/desktop-v2.css?v=115">
+  <link rel="stylesheet" href="/assets/design-system.css?v=126">
+  <link rel="icon" href="/assets/icon.png?v=126" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=126">
+	<link rel="stylesheet" href="/assets/desktop-v2.css?v=120">
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true">
@@ -21,7 +23,7 @@
   </svg>
   <div class="desktop-app">
     <aside class="sidebar">
-      <a class="brand" href="/desktop" aria-label="CAATV"><img src="/assets/icon.svg?v=115" alt=""><strong>CAATV</strong></a>
+      <a class="brand" href="/desktop" aria-label="CAATV"><img src="/assets/icon.png?v=126" width="256" height="256" alt=""><strong>CAATV</strong></a>
       <nav id="desktopNav">
         <button class="active" data-view="receive" aria-label="接收" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#icon-receiver"/></svg><span>接收</span></button>
         <button id="nowPlayingNav" class="hidden" data-view="playing" aria-label="正在播放"><svg class="nav-icon" aria-hidden="true"><use href="#icon-play"/></svg><span>正在播放</span><i></i></button>
@@ -36,6 +38,7 @@
       <header class="topbar">
         <div><p id="viewOverline">RECEIVER</p><h1 id="viewTitle">接收</h1></div>
         <div class="top-actions">
+          <button class="theme-toggle" data-theme-toggle type="button" aria-label="切换为浅色主题" title="切换为浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="theme-moon" d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/></svg></button>
           <span id="controllerPill" class="controller-pill">暂无手机在线</span>
           <button id="desktopPlaybackTimerButton" class="icon-button playback-timer-button hidden" aria-label="播放定时" aria-expanded="false" aria-controls="desktopPlaybackTimerPopover"><svg aria-hidden="true"><use href="#icon-clock"/></svg><span class="playback-timer-count hidden"></span></button>
           <button id="refreshDesktop" class="icon-button" aria-label="刷新"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></button>
@@ -56,7 +59,7 @@
     <p id="desktopQueueSyncStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="desktopCastRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
-	<script src="/assets/hold-seek.js?v=115" defer></script>
-	<script src="/assets/desktop-v2.js?v=115" defer></script>
+	<script src="/assets/hold-seek.js?v=116" defer></script>
+	<script src="/assets/desktop-v2.js?v=116" defer></script>
 </body>
 </html>

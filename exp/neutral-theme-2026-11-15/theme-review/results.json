@@ -1,0 +1,297 @@
+{
+  "elapsedMs": 6460,
+  "results": [
+    {
+      "name": "remote",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "打开遥控",
+          "contrast": 15.909984431773273
+        },
+        {
+          "label": "投到电脑",
+          "contrast": 15.385854191467274
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "打开遥控",
+          "contrast": 15.076088862964724
+        },
+        {
+          "label": "投到电脑",
+          "contrast": 12.99532539459341
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "打开遥控",
+          "contrast": 15.909984431773273
+        },
+        {
+          "label": "投到电脑",
+          "contrast": 15.385854191467274
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "打开遥控",
+          "contrast": 15.076088862964724
+        },
+        {
+          "label": "投到电脑",
+          "contrast": 12.99532539459341
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "连接手机",
+          "contrast": 15.909984431773273
+        },
+        {
+          "label": "打开手机端",
+          "contrast": 13.546931509481066
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "连接手机",
+          "contrast": 15.076088862964724
+        },
+        {
+          "label": "打开手机端",
+          "contrast": 10.47417699899295
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "连接手机",
+          "contrast": 15.909984431773273
+        },
+        {
+          "label": "打开手机端",
+          "contrast": 13.546931509481066
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "连接手机",
+          "contrast": 15.076088862964724
+        },
+        {
+          "label": "打开手机端",
+          "contrast": 10.47417699899295
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [],
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "手机配对",
+          "contrast": 15.385854191467274
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "手机配对",
+          "contrast": 12.99532539459341
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9734452903984125,
+      "contrast": 16.788774805522493,
+      "controls": [
+        {
+          "label": "手机配对",
+          "contrast": 15.385854191467274
+        }
+      ],
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.004776953480693728,
+      "contrast": 17.12258638503033,
+      "controls": [
+        {
+          "label": "手机配对",
+          "contrast": 12.99532539459341
+        }
+      ],
+      "overflow": false
+    }
+  ]
+}

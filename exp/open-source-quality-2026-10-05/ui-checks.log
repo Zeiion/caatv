@@ -1,0 +1,26 @@
+PASS Portrait touchpad instructions stay above fixed navigation
+PASS More: progressive settings retain projection modes and meaningful tools
+PASS Background refresh preserves unfinished timer input
+PASS Launcher invokes the paired action API
+PASS Fullscreen stays visible in all four remote modes
+PASS Keyboard draft and touchpad survive background refresh
+PASS Keyboard mode changes and failed sends retain exact draft
+PASS Sending prevents duplicates and preserves edits made during the request
+PASS Cast stopping updates fullscreen without replacing the touchpad
+PASS Fallback media controls use named SVG icons and small screens retain full navigation
+PASS Cast fullscreen targets the cast API; entering More preserves navigation
+PASS System media retains an explained, disabled fullscreen control
+PASS Selected web player fullscreen preserves its page target
+PASS Explicit web source survives refresh while a cast is active
+PASS Selected foreground webpage enables window fullscreen
+PASS Foreground Bilibili exposes three distinct fullscreen actions
+PASS All named tools show exactly one expanded panel and a return route
+PASS Tool page action forwards pairing credentials to the remote endpoint
+PASS Tool load failures have visible feedback
+PASS Phone landscape, tablet, desktop and reduced motion layouts
+PASS Disconnect clears both cookie and local token instead of reconnecting
+PASS Light design: home, pairing and cast keep primary tasks visible
+PASS Settings disclosures survive changed snapshots and empty shortcuts add no panels
+PASS File empty state switches to working filters when a file arrives
+PASS All served surfaces use readable light tokens at phone and desktop widths
+PASS Desktop shell shares the light theme and all three views remain usable

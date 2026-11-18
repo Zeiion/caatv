@@ -1,0 +1,185 @@
+{
+  "elapsedMs": 2124,
+  "results": [
+    {
+      "name": "remote",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "remote",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "host",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "cast",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 375,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 375,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 1440,
+      "theme": "dark",
+      "scheme": "dark",
+      "bg": 0.009454388170146603,
+      "contrast": 14.875351122287658,
+      "overflow": false
+    },
+    {
+      "name": "shell",
+      "width": 1440,
+      "theme": "light",
+      "scheme": "light",
+      "bg": 0.9131096750646547,
+      "contrast": 14.72214178114739,
+      "overflow": false
+    }
+  ]
+}

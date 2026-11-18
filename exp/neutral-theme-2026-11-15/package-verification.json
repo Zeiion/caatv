@@ -1,0 +1,32 @@
+{
+  "version": "0.1.45",
+  "elapsedSeconds": 0.993,
+  "embeddedAssetsVerified": [
+    "assets/icon.png",
+    "assets/design-system.css",
+    "assets/remote-v2.css",
+    "assets/desktop-v2.css",
+    "assets/app.css",
+    "assets/cast.js",
+    "cast.html",
+    "sw.js"
+  ],
+  "shellContainsCurrentSidecar": true,
+  "files": [
+    {
+      "path": "desktop/tauri-shell/src-tauri/target/release/bundle/nsis/CAATV Desktop_0.1.45_x64-setup.exe",
+      "bytes": 9606914,
+      "sha256": "d93cf8ac9175deee3774aaaa8d735ac5db2603191d60ecf226cd9c7e0e7a8aef"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/target/release/caatv-desktop-shell.exe",
+      "bytes": 24262656,
+      "sha256": "0742ed1ea5190a5b881b3ff45727842c0faafcff6d12552cec4c0d4210dfd322"
+    },
+    {
+      "path": "desktop/tauri-shell/src-tauri/binaries/caatv-server-x86_64-pc-windows-msvc.exe",
+      "bytes": 15211008,
+      "sha256": "0ea2db6fd059644cb65ebb1a4409c418c6b7f29d2dc315878f4900d6fa51dc56"
+    }
+  ]
+}

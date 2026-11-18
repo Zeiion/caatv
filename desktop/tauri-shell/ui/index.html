@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f5ef">
+  <meta name="theme-color" content="#fcfcfc">
+  <script src="./theme.js"></script>
   <title>CAATV Desktop</title>
-  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icon.png" type="image/png">
   <link rel="stylesheet" href="./design-system.css">
   <link rel="stylesheet" href="./app.css">
 </head>
@@ -28,7 +29,7 @@
   <div class="desktop-shell">
     <aside class="sidebar">
       <a class="brand" href="#overview" data-view-link="overview" aria-label="CAATV Desktop 总览">
-        <img class="brand-mark" src="./icon.svg" alt="">
+        <img class="brand-mark" src="./icon.png" width="256" height="256" alt="">
         <span><strong>CAATV</strong><small>Desktop</small></span>
       </a>
 
@@ -62,6 +63,7 @@
           <p id="pageDescription">查看本机接收状态与常用桌面操作。</p>
         </div>
         <div class="topbar-actions">
+          <button class="theme-toggle" data-theme-toggle type="button" aria-label="切换为浅色主题" title="切换为浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="theme-moon" d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/></svg></button>
           <span id="headerStatus" class="status-chip"><span class="status-dot is-starting"></span>正在启动</span>
           <button id="refreshButton" class="icon-button" type="button" aria-label="刷新状态" title="刷新状态">
             <svg><use href="#icon-refresh"/></svg>

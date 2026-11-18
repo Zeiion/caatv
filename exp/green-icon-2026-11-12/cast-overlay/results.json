@@ -1,0 +1,19 @@
+{
+  "elapsedMs": 15352,
+  "results": [
+    {
+      "width": 375,
+      "collapsed": true,
+      "autoHide": true,
+      "keyboard": true,
+      "compactOsd": true
+    },
+    {
+      "width": 1440,
+      "collapsed": true,
+      "autoHide": true,
+      "keyboard": true,
+      "compactOsd": true
+    }
+  ]
+}

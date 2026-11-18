@@ -1,0 +1,31 @@
+
+> caatv-tauri-shell@0.1.40 tauri:build
+> npm run prepare:sidecar && node ./scripts/tauri-build.mjs
+
+
+> caatv-tauri-shell@0.1.40 prepare:sidecar
+> node ./scripts/prepare-sidecar.mjs
+
+Shared design tokens synchronized to the desktop shell.
+node:internal/errors:984
+  const err = new Error(message);
+              ^
+
+Error: Command failed: go build -ldflags=-linkmode=internal -H=windowsgui -o C:\Users\Zeiion\AppData\Local\Temp\caatv-sidecar-9840.exe ./cmd/caatv-server
+    at genericNodeError (node:internal/errors:984:15)
+    at wrappedFn (node:internal/errors:538:14)
+    at checkExecSyncError (node:child_process:890:11)
+    at execFileSync (node:child_process:926:15)
+    at file:///C:/Users/Zeiion/Documents/Code/ai/caatv/desktop/tauri-shell/scripts/prepare-sidecar.mjs:33:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:222:25)
+    at async ModuleLoader.import (node:internal/modules/esm/loader:316:24)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:123:5) {
+  status: 4294967295,
+  signal: null,
+  output: [ null, null, null ],
+  pid: 34916,
+  stdout: null,
+  stderr: null
+}
+
+Node.js v20.13.1

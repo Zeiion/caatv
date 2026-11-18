@@ -1,0 +1,254 @@
+Started: 2026-10-05T01:52:57.8788658+08:00
+Node: v24.19.0
+Go: go version go1.22.3 windows/amd64
+GOMAXPROCS: 4
+Controlled fresh target: C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05
+Command: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/caatv.ps1 build -DistDir dist/caatv-quality-2026-10-05
+[01:52:58] [caatv] building CSS
+
+> caatv-web@0.1.0 build:css
+> node scripts/sync-design.mjs && tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify
+
+Shared design tokens synchronized to the desktop shell.
+Browserslist: caniuse-lite is outdated. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+Rebuilding...
+
+Done in 439ms.
+[01:53:04] [caatv] building Windows release package: C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05
+[01:53:04] [caatv] compiling server (go build -v; the first run also compiles dependencies)
+internal/unsafeheader
+internal/coverage/rtcov
+internal/goarch
+internal/cpu
+internal/godebugs
+internal/abi
+internal/chacha8rand
+internal/goexperiment
+internal/goos
+runtime/internal/atomic
+runtime/internal/math
+internal/bytealg
+runtime/internal/sys
+internal/race
+sync/atomic
+unicode
+unicode/utf8
+internal/itoa
+math/bits
+cmp
+internal/syscall/windows/sysdll
+unicode/utf16
+crypto/internal/alias
+math
+slices
+crypto/subtle
+runtime
+crypto/internal/boring/sig
+encoding
+log/internal
+golang.org/x/sys/internal/unsafeheader
+internal/nettrace
+container/list
+vendor/golang.org/x/crypto/cryptobyte/asn1
+vendor/golang.org/x/crypto/internal/alias
+image/color
+internal/reflectlite
+sync
+internal/testlog
+github.com/Microsoft/go-winio/internal/stringbuffer
+internal/bisect
+errors
+sort
+internal/singleflight
+internal/godebug
+io
+strconv
+internal/oserror
+syscall
+bytes
+strings
+reflect
+internal/syscall/windows
+internal/syscall/windows/registry
+bufio
+time
+internal/safefilepath
+internal/syscall/execenv
+path
+internal/poll
+hash
+hash/crc32
+internal/fmtsort
+io/fs
+encoding/binary
+os
+crypto/internal/randutil
+math/rand
+crypto
+crypto/cipher
+encoding/base64
+fmt
+path/filepath
+context
+crypto/internal/boring
+crypto/md5
+os/exec
+compress/flate
+math/big
+crypto/sha1
+archive/zip
+encoding/hex
+encoding/json
+log
+crypto/rand
+encoding/xml
+vendor/golang.org/x/net/dns/dnsmessage
+internal/intern
+caatv/internal/store
+crypto/aes
+crypto/des
+net/netip
+caatv/internal/control
+crypto/internal/edwards25519/field
+net
+crypto/internal/nistec/fiat
+embed
+crypto/internal/bigmod
+crypto/internal/boring/bbig
+crypto/internal/nistec
+crypto/sha512
+golang.org/x/sys/windows
+encoding/asn1
+crypto/ecdh
+crypto/elliptic
+crypto/internal/edwards25519
+vendor/golang.org/x/crypto/cryptobyte
+crypto/hmac
+crypto/ed25519
+crypto/rc4
+crypto/rsa
+crypto/ecdsa
+github.com/Microsoft/go-winio/internal/fs
+github.com/Microsoft/go-winio/pkg/guid
+crypto/sha256
+crypto/dsa
+crypto/x509/pkix
+encoding/pem
+github.com/Microsoft/go-winio/internal/socket
+net/url
+vendor/golang.org/x/crypto/chacha20
+vendor/golang.org/x/crypto/internal/poly1305
+github.com/Microsoft/go-winio
+crypto/x509
+vendor/golang.org/x/sys/cpu
+vendor/golang.org/x/crypto/hkdf
+io/ioutil
+compress/gzip
+vendor/golang.org/x/text/transform
+vendor/golang.org/x/text/unicode/bidi
+vendor/golang.org/x/crypto/chacha20poly1305
+net/textproto
+vendor/golang.org/x/net/http2/hpack
+vendor/golang.org/x/text/secure/bidirule
+vendor/golang.org/x/text/unicode/norm
+mime
+mime/quotedprintable
+crypto/tls
+net/http/internal
+vendor/golang.org/x/net/idna
+mime/multipart
+net/http/internal/ascii
+vendor/golang.org/x/net/http/httpguts
+vendor/golang.org/x/net/http/httpproxy
+github.com/skip2/go-qrcode/bitset
+net/http/httptrace
+image
+hash/adler32
+net/http
+github.com/skip2/go-qrcode/reedsolomon
+html
+compress/zlib
+math/rand/v2
+image/png
+regexp/syntax
+github.com/skip2/go-qrcode
+runtime/debug
+regexp
+caatv/ui
+github.com/gorilla/websocket
+flag
+os/signal
+caatv/internal/app
+caatv/internal/app: C:\Program Files\Go\pkg\tool\windows_amd64\compile.exe: exit status 0xffffffff
+go build failed
+At C:\Users\Zeiion\Documents\Code\ai\caatv\scripts\caatv.ps1:418 char:34
++       if ($LASTEXITCODE -ne 0) { throw "go build failed" }
++                                  ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (go build failed:String) [], RuntimeException
+    + FullyQualifiedErrorId : go build failed
+ 
+First build exit: 1
+First build seconds: 214.4239194
+Initial build was stopped after 214.424 seconds: owned Go 1.22.3 app compiler showed no CPU progress while all threads waited. No source or user directories were removed.
+Retry started: 2026-10-05T01:56:57.9655730+08:00
+Retry GOFLAGS: -gcflags=caatv/internal/app=-c=1
+[01:56:58] [caatv] building CSS
+
+> caatv-web@0.1.0 build:css
+> node scripts/sync-design.mjs && tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify
+
+Shared design tokens synchronized to the desktop shell.
+Browserslist: caniuse-lite is outdated. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+Rebuilding...
+
+Done in 408ms.
+[01:56:59] [caatv] building Windows release package: C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05
+[01:56:59] [caatv] compiling server (go build -v; the first run also compiles dependencies)
+caatv/internal/app
+caatv/cmd/caatv-server
+[01:57:02] [caatv] server compiled in 2.6s
+[01:57:03] [caatv] release package ready:
+  C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05\caatv.exe
+  C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05.zip
+Retry build exit: 0
+Retry build seconds: 5.9198752
+[01:57:04] [caatv] building CSS
+
+> caatv-web@0.1.0 build:css
+> node scripts/sync-design.mjs && tailwindcss -i ./ui/static/assets/app.tailwind.css -o ./ui/static/assets/app.css --minify
+
+Shared design tokens synchronized to the desktop shell.
+Browserslist: caniuse-lite is outdated. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+Rebuilding...
+
+Done in 406ms.
+[01:57:05] [caatv] building Windows release package: C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05
+[01:57:05] [caatv] compiling server (go build -v; the first run also compiles dependencies)
+[01:57:06] [caatv] server compiled in 1.2s
+[01:57:08] [caatv] release package ready:
+  C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05\caatv.exe
+  C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05.zip
+Repeat build exit: 0
+Repeat build seconds: 4.1675127
+Finished: 2026-10-05T01:57:08.0743540+08:00
+Package content verified: 37 README local links, 2 matching design-system files, governance documents and no runtime data.
+ZIP contents verified: 46 entries, all 14 key release files present
+
+Algorithm : SHA256
+Hash      : 052B8786E0ED42C28D7D2A53B50311226E954D22AFCA1FC79DDCB92E46E329F0
+Path      : C:\Users\Zeiion\Documents\Code\ai\caatv\dist\caatv-quality-2026-10-05.zip
+
+
+Packaged server smoke passed: startup, embedded assets, pairing, persistence and scoped browser access.
+Smoke exit: 0
+Smoke seconds: 2.1543548
+Smoke finished: 2026-10-05T01:57:58.0572651+08:00

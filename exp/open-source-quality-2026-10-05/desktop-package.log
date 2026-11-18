@@ -1,0 +1,10 @@
+        Info Looking up installed tauri packages to check mismatched versions...
+   Compiling caatv-desktop-shell v0.1.36 (C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri)
+    Finished `release` profile [optimized] target(s) in 20.80s
+       Built application at: C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe
+        Info Patching C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release\caatv-desktop-shell.exe with bundle type information: nsis
+        Info Target: x64
+     Running makensis to produce C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.36_x64-setup.exe
+    Finished 1 bundle at:
+        C:\Users\Zeiion\Documents\Code\ai\caatv\desktop\tauri-shell\src-tauri\target\release\bundle\nsis\CAATV Desktop_0.1.36_x64-setup.exe
+

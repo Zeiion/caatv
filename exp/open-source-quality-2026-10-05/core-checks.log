@@ -1,0 +1,154 @@
+
+> go vet ./...
+
+> go test ./...
+?   	caatv/exp/cast-pointer-regression	[no test files]
+ok  	caatv/cmd/caatv-server	0.417s
+?   	caatv/scripts/fixtures	[no test files]
+?   	caatv/ui	[no test files]
+ok  	caatv/internal/app	3.475s
+ok  	caatv/internal/control	0.212s
+ok  	caatv/internal/store	(cached)
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\cast-helper.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\cast.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\desktop-v2.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\hold-seek.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\host.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\assets\remote-v2.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check ui\static\sw.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check desktop\tauri-shell\ui\app.js
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\caatv.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\capture-doc-screenshots.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\check-assets.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\check-docs.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\check.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\lib\ui-fixture.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\smoke-server.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\source-contracts.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\sync-design.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\test-browser-episodes.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\test-hold-seek.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\test-service-worker.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\test-touchpad-lifecycle.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\test-ui-review.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\verify-desktop-shell.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check scripts\verify-mobile.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check desktop\tauri-shell\scripts\prepare-sidecar.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe --check desktop\tauri-shell\scripts\tauri-build.mjs
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/check-assets.mjs
+Static resource references verified (14 assets, 4 pages, 2 manifest icons).
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/check-docs.mjs
+Documentation links verified (68 local destinations in 88 Markdown files).
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/verify-mobile.mjs
+PASS internal/app/mdns.go: 4 contract checks
+PASS internal/control/application_manager_windows.go: 3 contract checks
+PASS internal/control/windows.go: 5 contract checks
+PASS internal/app: 27 contract checks
+PASS internal/app/playback_audio_focus.go: 8 contract checks
+PASS internal/store/store.go: 5 contract checks
+PASS internal/app/mobile_media.go: 14 contract checks
+PASS internal/app/cast_browser_source.go: 18 contract checks
+PASS internal/app/cast.go: 25 contract checks
+PASS internal/app/nva.go: 10 contract checks
+PASS internal/app/playback_rules.go: 5 contract checks
+PASS mobile/android/app/src/main/AndroidManifest.xml: 9 contract checks
+PASS mobile/android/app/build.gradle.kts: 2 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt: 4 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.kt: 15 contract checks
+PASS mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MediaControlService.kt: 12 contract checks
+PASS mobile/android/app/src/main/res/drawable/ic_caatv_notification.xml: 2 contract checks
+PASS mobile/ios/project.yml: 7 contract checks
+PASS mobile/ios/Sources/ReceiverDiscovery.swift: 3 contract checks
+PASS mobile/ios/Sources/ReceiverWebView.swift: 10 contract checks
+PASS mobile/ios/Sources/MobileNowPlayingController.swift: 12 contract checks
+PASS mobile/ios/Sources/ContentView.swift: 4 contract checks
+PASS ui/static/assets/remote-v2.js: 192 contract checks
+PASS remote-v2.js: explicit playback source owns the top control context
+PASS remote-v2.js: top card and compact playback surfaces share source priority
+PASS ui/static/assets/remote-v2.css: 53 contract checks
+PASS ui/static/index.html: 12 contract checks
+PASS ui/embed.go: 1 contract checks
+PASS scripts/stage-mobile-download.ps1: 2 contract checks
+PASS ui/static/assets/desktop-v2.js: 148 contract checks
+PASS desktop-v2.js: compatibility JSON field casing
+PASS ui/static/assets/host.js: 87 contract checks
+PASS ui/static/assets/desktop-v2.css: 44 contract checks
+PASS ui/static/desktop.html: 15 contract checks
+PASS ui/static/host.html: 30 contract checks
+PASS ui/static/assets/app.tailwind.css: 25 contract checks
+PASS ui/static/assets/cast-helper.js: 31 contract checks
+PASS ui/static/assets/hold-seek.js: 10 contract checks
+PASS ui/static/assets/cast.js: 3 contract checks
+PASS ui/static/cast.html: 2 contract checks
+PASS ui/static/sw.js: 9 contract checks
+PASS ui/static/manifest.webmanifest: 2 contract checks
+PASS remote-v2.js: node --check
+PASS desktop-v2.js: node --check
+PASS host.js: node --check
+PASS hold-seek.js: node --check
+PASS hold-seek.js: short/long/cancel/boundary behavior
+PASS cast-helper.js: node --check
+PASS cast-helper.js: episode extraction and chapter cue/exact seek behavior
+Mobile contract verification passed (49 groups).
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/verify-desktop-shell.mjs
+PASS 主窗口不再包含 iframe
+PASS 没有旧网页路由标签栏
+PASS 具备总览、接收与设置三个桌面任务区
+PASS 网页功能只作为外部工具入口
+PASS 桌面专属服务与系统操作齐全
+PASS 桌面壳使用紧凑本机状态接口
+PASS Rust 健康检查不再轮询完整 Host 快照
+PASS 启动错误不会被 allSettled 吞掉
+PASS sidecar 被拦截或提前退出时提供具体诊断
+PASS 服务启动故障停止自动重试并保留手动恢复
+PASS 桌面品牌使用固定尺寸的 PNG 图标
+PASS 状态接口限制本机访问与 Tauri 来源
+PASS 使用共享浅色设计令牌
+PASS 桌面按钮保持 44px 操作目标
+PASS 包含清晰键盘焦点
+PASS 支持减少动态效果
+PASS 窄窗仅重排同一套内容
+desktop shell contract: 17/17 passed
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/test-touchpad-lifecycle.mjs
+PASS Lost capture cancels the pending long press and never clicks
+PASS Cancel releases a held drag and next gesture moves normally
+PASS Page/tab/cast UI transition releases held drag once
+PASS Second finger releases a drag before scrolling
+PASS Canceled tap cannot issue a delayed click
+Touchpad lifecycle: 5/5 passed
+
+> C:\Users\Zeiion\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe scripts/test-service-worker.mjs
+PASS Service Worker: request boundaries, canonical navigation, offline fallback, HTTP errors, asset cache and owned-cache cleanup
+
+All core checks passed. Run npm run test:race and npm run test:ui for concurrency and browser checks.

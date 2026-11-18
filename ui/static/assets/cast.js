@@ -16,6 +16,7 @@ let castMediaRetry = 0;
 let castMediaRetryTimer = 0;
 let castResumeTarget = 0;
 let castGateActive = false;
+let castOverlayTimer = 0;
 const CAST_RECEIVER_HEARTBEAT_MS = 5000;
 // Keep one fast, receiver-local retry for a transient media element failure.
 // The Host owns the two visible shared retries after that so every controller
@@ -45,6 +46,7 @@ document.addEventListener("DOMContentLoaded", () => {
   castUI.gateIcon = document.getElementById("castGateIcon");
   castUI.gateLabel = document.getElementById("castGateLabel");
   castUI.gateHint = document.getElementById("castGateHint");
+  bindCastOverlay();
 
   castUI.playButton.addEventListener("click", () => sendCastControl("play_pause"));
   castUI.fullscreenButton.addEventListener("click", () => sendCastControl("fullscreen"));
@@ -61,6 +63,37 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("pagehide", reportReceiverClosing);
   window.addEventListener("beforeunload", reportReceiverClosing);
 });
+
+function bindCastOverlay() {
+  const toggle = document.getElementById("castOverlayToggle");
+  const panel = document.getElementById("castOverlayPanel");
+  const overlay = toggle.closest(".cast-overlay");
+  function collapse() {
+    window.clearTimeout(castOverlayTimer);
+    panel.hidden = true;
+    overlay.classList.add("is-collapsed");
+    toggle.setAttribute("aria-expanded", "false");
+  }
+  function schedule() {
+    window.clearTimeout(castOverlayTimer);
+    castOverlayTimer = window.setTimeout(() => {
+      if (panel.contains(document.activeElement) || overlay.matches(":hover")) return;
+      collapse();
+    }, 2500);
+  }
+  toggle.addEventListener("click", () => {
+    if (!panel.hidden) { collapse(); return; }
+    panel.hidden = false;
+    overlay.classList.remove("is-collapsed");
+    toggle.setAttribute("aria-expanded", "true");
+    schedule();
+  });
+  overlay.addEventListener("pointerleave", schedule);
+  overlay.addEventListener("focusout", schedule);
+  overlay.addEventListener("keydown", event => {
+    if (event.key === "Escape") { toggle.focus(); collapse(); }
+  });
+}
 
 function bindReceiverStateEvents() {
   const video = castUI.video;
@@ -141,7 +174,7 @@ function showCastOsd(message, meta, descriptor = null) {
   castOsdTimer = window.setTimeout(() => {
     castUI.osd.classList.remove("is-visible");
     castUI.osd.classList.add("hidden");
-  }, 3400);
+  }, 1600);
 }
 
 function renderCastOsdMeter(descriptor) {

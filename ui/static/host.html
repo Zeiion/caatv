@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5ef">
+  <meta name="theme-color" content="#fcfcfc">
+  <script src="/assets/theme.js?v=126"></script>
   <title>CAATV Host Console</title>
-  <link rel="stylesheet" href="/assets/design-system.css?v=115">
-  <link rel="icon" href="/assets/icon.svg?v=115" type="image/svg+xml">
-	<link rel="stylesheet" href="/assets/app.css?v=115">
-  <link rel="stylesheet" href="/assets/tools.css?v=115">
+  <link rel="stylesheet" href="/assets/design-system.css?v=126">
+  <link rel="icon" href="/assets/icon.png?v=126" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=126">
+	<link rel="stylesheet" href="/assets/app.css?v=126">
+  <link rel="stylesheet" href="/assets/tools.css?v=116">
 </head>
 <body class="host-body">
   <a class="skip-link" href="#hostMain">跳到主要内容</a>
@@ -22,6 +24,7 @@
         <p class="subline">连接设备，管理电脑与播放体验。</p>
       </div>
       <div class="topbar-side">
+          <button class="theme-toggle" data-theme-toggle type="button" aria-label="切换为浅色主题" title="切换为浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="theme-moon" d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/></svg></button>
         <nav class="route-nav" aria-label="页面导航">
           <a href="/remote">遥控</a>
           <a href="/desktop">桌面</a>
@@ -380,7 +383,7 @@
 	  </div>
 	</dialog>
   </main>
-	<script defer src="/assets/hold-seek.js?v=115"></script>
-	<script defer src="/assets/host.js?v=115"></script>
+	<script defer src="/assets/hold-seek.js?v=116"></script>
+	<script defer src="/assets/host.js?v=116"></script>
 </body>
 </html>

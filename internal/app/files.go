@@ -157,12 +157,19 @@ func (a *App) saveSharedFileHeader(header *multipart.FileHeader, uploadedBy, nam
 	if err != nil {
 		return SharedFile{}, fmt.Errorf("保存文件失败：%w", err)
 	}
-	defer output.Close()
+	committed := false
+	defer func() {
+		// Windows cannot remove a file while this writable handle is open.
+		// Close first on every failure, including an empty or oversized upload.
+		_ = output.Close()
+		if !committed {
+			_ = os.Remove(dataPath)
+		}
+	}()
 
 	buffer := make([]byte, 512)
 	n, readErr := input.Read(buffer)
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		_ = os.Remove(dataPath)
 		return SharedFile{}, errors.New("读取上传文件失败")
 	}
 	contentType := sharedFileContentType(name, header.Header.Get("Content-Type"), buffer[:n])
@@ -170,7 +177,6 @@ func (a *App) saveSharedFileHeader(header *multipart.FileHeader, uploadedBy, nam
 	if n > 0 {
 		count, err := output.Write(buffer[:n])
 		if err != nil {
-			_ = os.Remove(dataPath)
 			return SharedFile{}, errors.New("保存文件失败")
 		}
 		written += int64(count)
@@ -178,17 +184,18 @@ func (a *App) saveSharedFileHeader(header *multipart.FileHeader, uploadedBy, nam
 	remaining := maxSharedFileBytes - written + 1
 	count, err := io.Copy(output, io.LimitReader(input, remaining))
 	if err != nil {
-		_ = os.Remove(dataPath)
 		return SharedFile{}, errors.New("保存文件失败")
 	}
 	written += count
 	if written > maxSharedFileBytes {
-		_ = os.Remove(dataPath)
 		return SharedFile{}, errors.New("文件不能超过 128 MB")
 	}
 	if written == 0 {
-		_ = os.Remove(dataPath)
 		return SharedFile{}, errors.New("不能上传空文件")
+	}
+	// Publish metadata only after the data file has been closed successfully.
+	if err := output.Close(); err != nil {
+		return SharedFile{}, fmt.Errorf("完成文件写入失败：%w", err)
 	}
 
 	file := SharedFile{
@@ -203,9 +210,9 @@ func (a *App) saveSharedFileHeader(header *multipart.FileHeader, uploadedBy, nam
 	}
 	file = hydrateSharedFile(file)
 	if err := writeSharedFileMeta(metaPath, file); err != nil {
-		_ = os.Remove(dataPath)
 		return SharedFile{}, fmt.Errorf("保存文件元数据失败：%w", err)
 	}
+	committed = true
 	return file, nil
 }
 

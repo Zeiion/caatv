@@ -1,5 +1,7 @@
 # CAATV Mobile Design System
 
+本文件维护移动交互原则及原生发现页的当前边界。共享 `/remote` 网页的视觉以 [DESIGN.md](../../DESIGN.md) 和 `ui/static/assets/design-system.css` 为准，默认暗色并支持切换浅色。手表专用模式已退出当前产品。
+
 ## Design read
 
 客厅场景下用于发现电脑、投屏和遥控的工具型移动界面；采用接近 iOS/Android 系统媒体遥控器的中性视觉，优先保证单手操作、状态可读和低干扰。
@@ -17,13 +19,15 @@
 
 ## Visual tokens
 
-| Token | Dark web / Android | Native iOS |
+以下值描述当前原生实现，WebView 主题由共享网页控制。Android 以 `mobile/android/app/src/main/java/com/zeiion/caatv/mobile/MainActivity.kt` 为准；iOS 使用系统语义色，但 `CAATVMobileApp.swift` 当前强制 `.dark`，尚未跟随系统外观。
+
+| Token | Native Android | Native iOS |
 | --- | --- | --- |
-| Background | `#0B0B0C` / `#101012` | `systemBackground` |
+| Background | `#101012` | `systemBackground` in dark appearance |
 | Surface | `#1C1C1E` | `secondarySystemGroupedBackground` |
-| Raised surface | `#2C2C2E` | system grouped list |
+| Border | `#38383A` | system grouped list separators |
 | Text | `#F5F5F7` | `label` |
-| Secondary text | `#B4B4BB` | `secondaryLabel` |
+| Secondary text | `#A1A1AA` | `secondaryLabel` |
 | Action | `#32D583` | `systemGreen` |
 | Action ink | `#071B11` | high-contrast system foreground |
 | Connected | `#32D583` | `systemGreen` |
@@ -44,10 +48,10 @@
 - Queue-wide transforms stay inside the existing queue playback/settings context and appear only when applicable. Explain the exact scope before execution, keep current playback untouched, make the result visible to every controller, and provide one exact shared undo; never require drag as the only way to reorder. Persist the resulting queue automatically, expose the real saved/degraded state in the same compact context, restore only valid items after restart, and never restore an obsolete undo snapshot.
 - Per-site playback automation stays inside the existing collapsed source settings. Automatic audio focus requires one unambiguous media-session match, preserves a restorable snapshot, yields to manual changes, and exposes one semantic 44px undo button in recent automatic actions; never add a new navigation destination for it.
 - Persistent now playing: when full playback controls are outside the current destination, show one compact bar above the bottom navigation. It contains one title, one source/status line, a thin progress indicator, and one play/pause control. Tapping the copy opens the existing full control surface; never create a second playback page.
-- Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area; watch-class layouts use their dedicated controls instead.
+- Hide the compact bar when the current page already exposes the same full controls. Reserve scroll padding for fixed bars and the system safe area. Small viewports retain the complete shared remote; there is no separate watch mode.
 - Device rows: connected dot, device name, address, optional “上次连接”; the first discovered row is never styled as implicitly selected.
 - Press feedback changes color/opacity/ripple without moving layout. Reduced motion removes non-essential transitions.
-- Icons are SVG, SF Symbols, or Android vector/platform primitives; no emoji as structural controls.
+- Functional icons use consistent SVG, SF Symbols, or Android vector/platform primitives with accessible names. The product identity uses the generated raster brand icon; do not confuse it with the functional icon family. No emoji as structural controls.
 
 ## Copy
 

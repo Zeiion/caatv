@@ -341,7 +341,7 @@ ensure_node_deps() {
   fi
   if [[ "$SKIP_INSTALL" -eq 0 && ! -d "$REPO_ROOT/node_modules/tailwindcss" ]]; then
     log "installing npm dependencies"
-    (cd "$REPO_ROOT" && npm install --no-audit --no-fund)
+    (cd "$REPO_ROOT" && npm ci --no-audit --no-fund)
   fi
 }
 
@@ -419,17 +419,40 @@ release_dist_dir() {
 build_release() {
   require_source
   require_command go
-  build_css_once "required"
   local dist_dir bin_path archive_path
   dist_dir="$(release_dist_dir)"
+  [[ ! -L "$dist_dir" ]] || die "release directory cannot be a symbolic link: $dist_dir"
+  mkdir -p "$(dirname "$dist_dir")"
+  if [[ -d "$dist_dir" ]]; then
+    dist_dir="$(cd "$dist_dir" && pwd -P)"
+  else
+    dist_dir="$(cd "$(dirname "$dist_dir")" && pwd -P)/$(basename "$dist_dir")"
+  fi
+  local source_path entry known_package=0
+  source_path="$(cd "$REPO_ROOT" && pwd -P)"
+  case "$source_path/" in
+    "$dist_dir/"*) die "release directory cannot be the source directory or its parent: $dist_dir" ;;
+  esac
+  [[ "$dist_dir" != / ]] || die "release directory cannot be the filesystem root"
+  [[ -f "$dist_dir/caatv" && -f "$dist_dir/caatv.sh" ]] && known_package=1
+  if [[ -d "$dist_dir" ]]; then
+    while IFS= read -r -d '' entry; do
+      [[ "$known_package" -eq 1 ]] || die "refusing to replace unrelated files; choose a new --dist-dir: $dist_dir"
+      case "$(basename "$entry")" in
+        caatv|caatv.sh|README.md|LICENSE|SECURITY.md|THIRD_PARTY_NOTICES.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|CHANGELOG.md|PRODUCT.md|DESIGN.md|caatv_requirements_for_codex.md|todo-list.md|TODO.md|result.md|docs|licenses|mobile|design-system) ;;
+        *) die "refusing to replace a directory with unrelated files or runtime data; choose a new --dist-dir: $dist_dir" ;;
+      esac
+    done < <(find "$dist_dir" -mindepth 1 -maxdepth 1 -print0)
+  fi
+  build_css_once "required"
   bin_path="$dist_dir/caatv"
   archive_path="$dist_dir.tar.gz"
   log "building release package: $dist_dir"
   rm -rf "$dist_dir"
   mkdir -p "$dist_dir"
   (cd "$REPO_ROOT" && go build -trimpath -ldflags="-s -w" -o "$bin_path" ./cmd/caatv-server)
-  cp "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CHANGELOG.md" "$REPO_ROOT/PRODUCT.md" "$REPO_ROOT/DESIGN.md" "$dist_dir/"
-  cp -R "$REPO_ROOT/docs" "$REPO_ROOT/licenses" "$dist_dir/"
+  cp "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CODE_OF_CONDUCT.md" "$REPO_ROOT/CHANGELOG.md" "$REPO_ROOT/PRODUCT.md" "$REPO_ROOT/DESIGN.md" "$REPO_ROOT/TODO.md" "$REPO_ROOT/result.md" "$dist_dir/"
+  cp -R "$REPO_ROOT/docs" "$REPO_ROOT/licenses" "$REPO_ROOT/design-system" "$dist_dir/"
   cp "$REPO_ROOT/caatv_requirements_for_codex.md" "$REPO_ROOT/todo-list.md" "$dist_dir/"
   mkdir -p "$dist_dir/mobile"
   cp "$REPO_ROOT/mobile/README.md" "$dist_dir/mobile/README.md"
@@ -539,7 +562,7 @@ run_tauri() {
   [[ -d "$tauri_dir" ]] || die "missing Tauri directory: $tauri_dir"
   if [[ "$SKIP_INSTALL" -eq 0 && ! -d "$tauri_dir/node_modules" ]]; then
     log "installing Tauri npm dependencies"
-    (cd "$tauri_dir" && npm install --no-audit --no-fund)
+    (cd "$tauri_dir" && npm ci --no-audit --no-fund)
   fi
   log "running Tauri script: npm run $npm_script"
   (cd "$tauri_dir" && npm run "$npm_script")
