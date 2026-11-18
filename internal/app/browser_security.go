@@ -48,7 +48,7 @@ func (a *App) validBrowserHost(r *http.Request) bool {
 	if name != "" && (strings.EqualFold(host, name) || strings.EqualFold(host, name+".local")) {
 		return true
 	}
-	for _, address := range a.urls {
+	for _, address := range a.ListenURLs() {
 		candidate, err := url.Parse(address)
 		if err == nil && strings.EqualFold(host, candidate.Hostname()) {
 			return true

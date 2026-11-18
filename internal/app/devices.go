@@ -130,7 +130,7 @@ func (a *App) setPairCode(code string) {
 }
 
 func (a *App) pairURL() string {
-	return a.primaryURL + "/remote?pairCode=" + url.QueryEscape(a.pairCodeValue())
+	return a.PrimaryRemoteURL() + "/remote?pairCode=" + url.QueryEscape(a.pairCodeValue())
 }
 
 func randomPairCode() string {

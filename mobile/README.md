@@ -9,10 +9,11 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 1. 手机和电脑连接同一个 Wi-Fi。
 2. App 自动列出附近 CAATV 电脑。
 3. 第一次选择电脑后按服务端配对策略连接：默认可信局域网模式允许免码配对，关闭后需要输入电脑显示的 6 位码。
-4. App 保存 receiver ID 与 URL；下次冷启动先快速探测上次电脑，在线则自动进入，离线则继续展示发现列表。
-5. 点手机界面顶部的接收器名称，会通过 `CAATVNative.openDevicePicker()` 回到原生设备选择器。
-6. Bonjour 被访客网络、AP isolation 或路由器组播设置阻断时，可以输入电脑页面显示的 IP 地址。
-7. 电脑有可控内容时，App 把标题、状态、进度和真实可用动作同步到系统媒体控件；通知栏、锁屏、控制中心和耳机按键直接请求当前电脑，不依赖后台 WebView 执行 JavaScript。
+4. App 保存持久化 receiver ID 与 URL；冷启动先核对上次地址的 hostId，地址变化时按同一 ID 重新发现并连接。连接失败后会继续自动发现；用户主动打开设备选择器时保持手动选择。
+5. 原生发现每 10 秒重新解析已知电脑；桌面端每 15 秒发布当前地址，重启或 DHCP 更新后仍沿用同一 ID。手动输入地址后也会学习真实 ID；旧地址被其他电脑占用时不会自动连错。
+6. 点手机界面顶部的接收器名称，会通过 `CAATVNative.openDevicePicker()` 回到原生设备选择器。
+7. Bonjour 被访客网络、AP isolation 或路由器组播设置阻断时，可以输入电脑页面显示的 IP 地址。
+8. 电脑有可控内容时，App 把标题、状态、进度和真实可用动作同步到系统媒体控件；通知栏、锁屏、控制中心和耳机按键直接请求当前电脑，不依赖后台 WebView 执行 JavaScript。
 
 ## 发现协议
 
@@ -40,7 +41,7 @@ CAATV Mobile 是 Android / iOS 原生发现壳。它使用系统 Bonjour / DNS-S
 - 播放期间以前台 `MediaControlService` 承载 Android `MediaSession`；通知和锁屏动作只包含当前来源真实支持的播放、暂停、上下项与进度能力，没有内容时立即退出服务。
 - Android 14+ 仅在系统实际授予签名级 `MEDIA_CONTENT_CONTROL` 权限时补充远程设备标记；普通安装包使用标准 MediaStyle，播放控制不受影响。系统媒体按键通过已配对 token 调用 `/api/mobile/media`，每次都校验当前来源和目标 ID。
 
-运行 CAATV Desktop 后，同一局域网的 Android 手机可直接打开 `http://<电脑IP>:4545/remote`，在未配对页或“更多 → 连接与偏好”下载 0.2.1 Debug 测试包。固定直链为 `http://<电脑IP>:4545/downloads/caatv-android.apk`；服务端会以 APK MIME 类型和附件文件名返回。测试包是 Debug 签名，Android 可能要求授权当前浏览器安装未知应用。
+运行 CAATV Desktop 后，同一局域网的 Android 手机可直接打开 `http://<电脑IP>:4545/remote`，在未配对页或“更多 → 连接与偏好”下载 0.2.2 Debug 测试包。固定直链为 `http://<电脑IP>:4545/downloads/caatv-android.apk`；服务端会以 APK MIME 类型和附件文件名返回。测试包是 Debug 签名，Android 可能要求授权当前浏览器安装未知应用。
 
 Windows 开发机需要 JDK 17、Android SDK Platform 35、Build Tools 34.0.0 和 Platform Tools。仓库已提交 Gradle 8.9 Wrapper，因此构建不依赖全局 Gradle，也不强制安装 Android Studio：
 
@@ -56,7 +57,7 @@ cd mobile/android
 .\scripts\stage-mobile-download.ps1
 ```
 
-脚本会把构建产物复制到 `ui/static/downloads/CAATV-Mobile-0.2.1-debug.apk` 并输出字节数和 SHA-256；随后重建 Desktop，即可由 sidecar 提供同一份安装包。
+脚本会把构建产物复制到 `ui/static/downloads/CAATV-Mobile-0.2.2-debug.apk` 并输出字节数和 SHA-256；随后重建 Desktop，即可由 sidecar 提供同一份安装包。
 
 连接已开启 USB 调试的手机后可直接覆盖安装并启动：
 
@@ -104,3 +105,11 @@ go test ./internal/app -run TestMDNSResponseAdvertisesCAATVService -count=1
 ## 数据与安全
 
 移动端保存接收器地址和连接凭据。遗失设备或不再共享的浏览器应在电脑 Host 设备列表解绑；仅修改配对码不会撤销已有连接权限。应用允许连接局域网 HTTP 服务，传输不会因此自动加密；只连接自己信任的电脑与网络，参见 [安全说明](../SECURITY.md)。
+
+## 动态地址恢复验证
+
+Android 在 `mobile/android` 下运行 `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`，单元测试覆盖 DHCP 地址变化、错误 hostId、主动选择设备和过期异步探测。
+
+macOS 在仓库根目录运行 `swiftc mobile/ios/Sources/ReceiverReconnectPolicy.swift scripts/test-mobile-reconnect.swift -o /tmp/caatv-mobile-reconnect-test`，再执行 `/tmp/caatv-mobile-reconnect-test`；iOS 完整编译仍按上文 Xcode 流程执行。
+
+这些检查不替代手机与电脑在真实 Wi-Fi 下更换 DHCP 地址后的验收。

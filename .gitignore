@@ -15,6 +15,7 @@ mobile/android/.gradle/
 mobile/android/local.properties
 mobile/ios/CAATVMobile.xcodeproj/
 mobile/ios/DerivedData/
+mobile/ios/Sources/Info.plist
 
 artifacts/
 playwright-report/

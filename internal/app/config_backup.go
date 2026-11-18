@@ -109,7 +109,7 @@ func (a *App) buildConfigBackup() HostConfigBackupResponse {
 		DeviceName:            a.deviceName,
 		Executor:              a.executor.Name(),
 		Platform:              runtime.GOOS,
-		PrimaryURL:            a.primaryURL,
+		PrimaryURL:            a.PrimaryRemoteURL(),
 		TrustedLAN:            a.store.TrustedLANEnabled(),
 		Launchers:             launchers,
 		TVProfiles:            tvProfiles,

@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var discovery = ReceiverDiscovery()
     @StateObject private var nowPlaying = MobileNowPlayingController()
     @AppStorage("lastReceiverID") private var lastReceiverID = ""
@@ -12,6 +13,8 @@ struct ContentView: View {
     @State private var reconnectAttempted = false
     @State private var allowDiscoveryAutoConnect = true
     @State private var pickerMessage = ""
+    @State private var reconnectPolicy = ReceiverReconnectPolicy()
+    @State private var pendingReceiverURL: URL?
 
     var body: some View {
         ZStack {
@@ -21,17 +24,11 @@ struct ContentView: View {
                     url: connectedURL,
                     mediaController: nowPlaying,
                     openDevicePicker: {
-                        nowPlaying.clear()
-                        allowDiscoveryAutoConnect = false
-                        showingPicker = true
-                        discovery.start()
+                        showPicker(allowAutomatic: false)
                     },
                     connectionFailed: {
-                        nowPlaying.clear()
-                        allowDiscoveryAutoConnect = false
-                        pickerMessage = "上次的电脑暂时无法连接，正在继续发现…"
-                        showingPicker = true
-                        discovery.start()
+                        showPicker(allowAutomatic: true)
+                        pickerMessage = "电脑暂时无法连接，正在重新查找…"
                     }
                 )
                 .ignoresSafeArea()
@@ -50,15 +47,51 @@ struct ContentView: View {
             reconnectLastReceiver()
         }
         .onReceive(discovery.$receivers) { receivers in
-            guard allowDiscoveryAutoConnect, showingPicker, !lastReceiverID.isEmpty,
-                  let receiver = receivers.first(where: { $0.id == lastReceiverID }) else {
-                return
+            reconnectDiscoveredReceiver(receivers)
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                discovery.refresh()
+            } else {
+                reconnectPolicy.invalidate()
+                pendingReceiverURL = nil
+                discovery.stop()
             }
-            connect(receiver)
+        }
+    }
+
+    private func showPicker(allowAutomatic: Bool) {
+        reconnectPolicy.invalidate()
+        pendingReceiverURL = nil
+        nowPlaying.clear()
+        connectedURL = nil
+        allowDiscoveryAutoConnect = allowAutomatic
+        showingPicker = true
+        pickerMessage = ""
+        if allowAutomatic { discovery.refresh() } else { discovery.start() }
+    }
+
+    private func reconnectDiscoveredReceiver(_ receivers: [CAATVReceiver]) {
+        guard let receiver = receivers.first(where: {
+            ReceiverReconnectPolicy.shouldReconnect(
+                expectedID: lastReceiverID, currentURL: connectedURL,
+                allowAutomatic: allowDiscoveryAutoConnect,
+                candidateID: $0.id, candidateURL: $0.remoteURL)
+        }), pendingReceiverURL != receiver.remoteURL else { return }
+        let attempt = reconnectPolicy.beginAttempt()
+        let expectedID = lastReceiverID
+        pendingReceiverURL = receiver.remoteURL
+        Task {
+            let verified = await probeReceiver(receiver.remoteURL, expectedID: expectedID)
+            guard reconnectPolicy.isCurrent(attempt) else { return }
+            pendingReceiverURL = nil
+            if let verified { connect(verified) }
         }
     }
 
     private func connect(_ receiver: CAATVReceiver) {
+        let attempt = reconnectPolicy.beginAttempt()
+        pendingReceiverURL = nil
         allowDiscoveryAutoConnect = false
         lastReceiverID = receiver.id
         lastReceiverName = receiver.name
@@ -66,6 +99,15 @@ struct ContentView: View {
         connectedURL = receiver.remoteURL
         showingPicker = false
         pickerMessage = ""
+        if receiver.id.hasPrefix("http://") || receiver.id.hasPrefix("https://") {
+            Task {
+                guard let identified = await probeReceiver(receiver.remoteURL),
+                      reconnectPolicy.isCurrent(attempt), connectedURL == receiver.remoteURL else { return }
+                lastReceiverID = identified.id
+                lastReceiverName = identified.name
+                reconnectDiscoveredReceiver(discovery.receivers)
+            }
+        }
     }
 
     private func connectManual(_ value: String) {
@@ -73,13 +115,8 @@ struct ContentView: View {
             pickerMessage = "请输入有效的电脑 IP 或 URL"
             return
         }
-        lastReceiverID = url.absoluteString
-        allowDiscoveryAutoConnect = false
-        lastReceiverName = "手动连接"
-        lastReceiverURL = url.absoluteString
-        connectedURL = url
-        showingPicker = false
-        pickerMessage = ""
+        connect(CAATVReceiver(id: url.absoluteString, serviceName: url.absoluteString,
+            name: "手动连接", host: url.host ?? "", port: url.port ?? 4545, remoteURL: url))
     }
 
     private func reconnectLastReceiver() {
@@ -87,33 +124,44 @@ struct ContentView: View {
         reconnectAttempted = true
         guard let url = URL(string: lastReceiverURL), !lastReceiverURL.isEmpty else { return }
         pickerMessage = "正在重连 \(lastReceiverName.isEmpty ? "上次的电脑" : lastReceiverName)…"
+        let attempt = reconnectPolicy.beginAttempt()
+        let expectedID = lastReceiverID
         Task {
-            if await reachable(url) {
-                allowDiscoveryAutoConnect = false
-                connectedURL = url
-                showingPicker = false
-                pickerMessage = ""
+            let receiver = await probeReceiver(url, expectedID: expectedID)
+            guard reconnectPolicy.isCurrent(attempt), showingPicker,
+                  allowDiscoveryAutoConnect, connectedURL == nil else { return }
+            if let receiver {
+                connect(receiver)
             } else {
                 pickerMessage = "上次的电脑不在线，正在发现附近设备…"
             }
         }
     }
 
-    private func reachable(_ remoteURL: URL) async -> Bool {
+    private func probeReceiver(_ remoteURL: URL, expectedID: String = "") async -> CAATVReceiver? {
         guard var components = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false) else {
-            return false
+            return nil
         }
         components.path = "/api/bootstrap"
         components.query = nil
-        guard let apiURL = components.url else { return false }
+        components.fragment = nil
+        guard let apiURL = components.url else { return nil }
         var request = URLRequest(url: apiURL)
         request.timeoutInterval = 1.5
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let actualURL = response.url, actualURL.host == apiURL.host,
+                  actualURL.port == apiURL.port, actualURL.scheme == apiURL.scheme,
+                  let bootstrap = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = bootstrap["hostId"] as? String,
+                  ReceiverReconnectPolicy.accepts(expectedID: expectedID, actualID: id) else { return nil }
+            return CAATVReceiver(id: id, serviceName: id,
+                name: bootstrap["deviceName"] as? String ?? "CAATV", host: remoteURL.host ?? "",
+                port: remoteURL.port ?? 4545, remoteURL: remoteURL)
         } catch {
-            return false
+            return nil
         }
     }
 
@@ -221,7 +269,7 @@ private struct DevicePickerView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("选择电脑")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         discovery.refresh()
                     } label: {

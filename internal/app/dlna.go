@@ -382,10 +382,10 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 		DIALAvailable:      true,
 		Status:             status,
 		UUID:               uuid,
-		DLNADescriptionURL: a.primaryURL + "/dlna/description.xml",
-		DIALDescriptionURL: a.primaryURL + "/dial/description.xml",
-		DIALApplicationURL: a.primaryURL + "/dial/apps/",
-		DIALAppURL:         a.primaryURL + "/dial/apps/CAATV",
+		DLNADescriptionURL: a.PrimaryRemoteURL() + "/dlna/description.xml",
+		DIALDescriptionURL: a.PrimaryRemoteURL() + "/dial/description.xml",
+		DIALApplicationURL: a.PrimaryRemoteURL() + "/dial/apps/",
+		DIALAppURL:         a.PrimaryRemoteURL() + "/dial/apps/CAATV",
 		Services: []string{
 			"MediaRenderer",
 			"AVTransport",
@@ -507,7 +507,7 @@ func (a *App) announceSSDPAlive(actor string) error {
 
 func (a *App) sendSSDPAlive(conn ssdpPacketConn, group *net.UDPAddr) (int, error) {
 	sent := 0
-	for _, message := range ssdpAliveMessages(a.dlnaUUID, a.dialUUID, a.primaryURL) {
+	for _, message := range ssdpAliveMessages(a.dlnaUUID, a.dialUUID, a.PrimaryRemoteURL()) {
 		if _, err := writeSSDPPacket(conn, []byte(message), group); err != nil {
 			a.logger.Printf("dlna ssdp alive failed: %v", err)
 			return sent, err
@@ -573,7 +573,7 @@ func (a *App) handleSSDPMessage(conn *net.UDPConn, remoteAddr *net.UDPAddr, mess
 }
 
 func (a *App) ssdpURLForRemote(remoteAddr *net.UDPAddr) string {
-	return ssdpURLForRemoteAddr(a.primaryURL, a.urls, remoteAddr)
+	return ssdpURLForRemoteAddr(a.PrimaryRemoteURL(), a.ListenURLs(), remoteAddr)
 }
 
 func ssdpURLForRemoteAddr(primaryURL string, urls []string, remoteAddr *net.UDPAddr) string {
@@ -1074,10 +1074,10 @@ func isMSMediaReceiverRegistrarSSDPType(st string) bool {
 
 func (a *App) baseURLForRequest(r *http.Request) string {
 	if r == nil {
-		return a.primaryURL
+		return a.PrimaryRemoteURL()
 	}
 	if host := strings.TrimSpace(r.Host); host != "" {
-		for _, candidate := range a.urls {
+		for _, candidate := range a.ListenURLs() {
 			parsed, err := url.Parse(strings.TrimSpace(candidate))
 			if err != nil {
 				continue
@@ -1092,10 +1092,10 @@ func (a *App) baseURLForRequest(r *http.Request) string {
 	}
 	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil {
 		if ip := net.ParseIP(host); ip != nil {
-			return ssdpURLForRemoteAddr(a.primaryURL, a.urls, &net.UDPAddr{IP: ip})
+			return ssdpURLForRemoteAddr(a.PrimaryRemoteURL(), a.ListenURLs(), &net.UDPAddr{IP: ip})
 		}
 	}
-	return a.primaryURL
+	return a.PrimaryRemoteURL()
 }
 
 func isSafeRequestHost(host string) bool {

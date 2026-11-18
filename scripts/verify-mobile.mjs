@@ -181,8 +181,8 @@ includes("mobile/android/app/src/main/AndroidManifest.xml", [
   'android.hardware.sensor.accelerometer',
 ]);
 includes("mobile/android/app/build.gradle.kts", [
-  'versionCode = 3',
-  'versionName = "0.2.1"',
+  'versionCode = 4',
+  'versionName = "0.2.2"',
 ]);
 includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt", [
   'SERVICE_TYPE = "_caatv._tcp."',
@@ -232,8 +232,8 @@ includes("mobile/ios/project.yml", [
   "- _caatv._tcp",
   "NSAllowsLocalNetworking: true",
   "NSMotionUsageDescription",
-  "CURRENT_PROJECT_VERSION: 3",
-  "MARKETING_VERSION: 0.2.1",
+  "CURRENT_PROJECT_VERSION: 4",
+  "MARKETING_VERSION: 0.2.2",
 ]);
 includes("mobile/ios/Sources/ReceiverDiscovery.swift", [
   'searchForServices(ofType: "_caatv._tcp."',
@@ -274,7 +274,7 @@ includes("mobile/ios/Sources/ContentView.swift", [
 ]);
 includes("ui/static/assets/remote-v2.js", [
 	'window.CAATVNative?.openDevicePicker !== "function"',
-	"0.2.1 测试版",
+	"0.2.2 测试版",
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
@@ -556,13 +556,13 @@ includes("ui/static/index.html", [
 	'id="powerConfirmHold"',
 	'remote-v2.css?v=120',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=116',
+	'remote-v2.js?v=127',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
 ]);
 includes("scripts/stage-mobile-download.ps1", [
-	"CAATV-Mobile-0.2.1-debug.apk",
+	"CAATV-Mobile-0.2.2-debug.apk",
 	"Get-FileHash -Algorithm SHA256",
 ]);
 includes("ui/static/assets/desktop-v2.js", [
@@ -986,10 +986,10 @@ includes("ui/static/cast.html", [
 	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v126',
+	'caatv-shell-v127',
 	'remote-v2.css?v=120',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=116',
+	'remote-v2.js?v=127',
 	'app.css?v=126',
 	'host.js?v=116',
 	'desktop-v2.css?v=120',

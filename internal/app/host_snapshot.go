@@ -19,7 +19,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if !paired && !isHostLocalRequest(r) {
 		writeJSON(w, http.StatusOK, bootstrapResponse{
 			HostID: a.mdnsID, DeviceName: a.deviceName, Executor: a.executor.Name(), Platform: runtime.GOOS,
-			PrimaryURL: a.primaryURL, URLs: a.ListenURLs(), TrustedLAN: trustedLAN, RequiresPairCode: requiresPairCode,
+			PrimaryURL: a.PrimaryRemoteURL(), URLs: a.ListenURLs(), TrustedLAN: trustedLAN, RequiresPairCode: requiresPairCode,
 		})
 		return
 	}
@@ -57,7 +57,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Platform:            runtime.GOOS,
 		PairCode:            a.pairCodeValue(),
 		PairURL:             a.pairURL(),
-		PrimaryURL:          a.primaryURL,
+		PrimaryURL:          a.PrimaryRemoteURL(),
 		URLs:                a.ListenURLs(),
 		Paired:              paired,
 		CanControl:          canControl,
@@ -84,7 +84,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		ApplicationError:    applicationError,
 		SceneSuggestion:     sceneSuggestion,
 		ForegroundError:     foregroundError,
-		HostConsoleURL:      a.primaryURL + "/host",
+		HostConsoleURL:      a.PrimaryRemoteURL() + "/host",
 		SupportsHaptics:     true,
 		DefaultTouchMode:    "button",
 		ScheduledShutdown:   a.currentScheduledShutdown(),
@@ -102,7 +102,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	if !isHostLocalRequest(r) {
 		resp.PairCode = ""
-		resp.PairURL = a.primaryURL + "/remote"
+		resp.PairURL = a.PrimaryRemoteURL() + "/remote"
 	}
 	if paired {
 		resp.DeviceLabel = device.Label
@@ -141,7 +141,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		PairCode:            a.pairCodeValue(),
 		PairURL:             a.pairURL(),
 		QRCodeURL:           "/api/pair/qr.png",
-		PrimaryURL:          a.primaryURL,
+		PrimaryURL:          a.PrimaryRemoteURL(),
 		URLs:                a.ListenURLs(),
 		ActiveController:    controllerLabel,
 		ControlTakeover:     a.currentTakeoverInfo(),
@@ -183,7 +183,7 @@ func (a *App) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if !isHostLocalRequest(r) {
 		resp.PairCode = ""
-		resp.PairURL = a.primaryURL + "/remote"
+		resp.PairURL = a.PrimaryRemoteURL() + "/remote"
 		resp.QRCodeURL = ""
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -223,7 +223,7 @@ func (a *App) handleDesktopShell(w http.ResponseWriter, r *http.Request) {
 		Platform:         runtime.GOOS,
 		PairCode:         a.pairCodeValue(),
 		PairURL:          a.pairURL(),
-		PrimaryURL:       a.primaryURL,
+		PrimaryURL:       a.PrimaryRemoteURL(),
 		URLs:             a.ListenURLs(),
 		ActiveController: activeController,
 		PairedDevices:    a.pairedDevicesSnapshot(),

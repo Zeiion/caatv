@@ -3536,3 +3536,16 @@ npm run tauri:build
 ## 2026-11-15 中性深浅界面 0.1.45
 按反馈去除界面可可棕：近纯白浅色、中性黑灰深色，Logo 不变。20 项主题检查通过（6460ms），49 组移动契约、静态资源、离线缓存通过；8 个包内资源校验一致（0.993 秒）。构建时批量改版本误改 tracing 锁定版本，已恢复 0.1.44 并修正脚本仅匹配应用包，离线重建通过。
 已按延续安装授权覆盖安装并启动 0.1.45，安装器退出 0，注册表版本确认。verify-installed.py 验证已安装二进制、sidecar 及实际服务的 CSS/theme.js/icon/sw.js 一致，健康接口 200。复现命令、调整脚本、测试截图、构建日志、安装校验结果见 exp/neutral-theme-2026-11-15/README.md。
+
+
+## 2026-11-18 Windows 同步与动态 IP 重连
+
+Windows 工作副本先以 `a3bbbbc` 保存既有主题、品牌、工具与可靠性改动并推送 Gitee origin/main，Mac 快进同步。无关的 `exp/repair_codex_web_profile.ps1` 保留为 Windows 未跟踪文件。
+
+接收器 ID 首次迁移保留旧算法结果，此后写入本地 state，不随名称、IP 或导入其他电脑配置改变。mDNS、二维码和入口使用当前网卡地址；Android NSD / iOS Bonjour 每 10 秒重新解析，服务每 15 秒公告。自动重连核对 bootstrap hostId，保留主动选择，拒绝过期异步结果；手动地址会学习真实 ID。Android 页面失败后允许同地址重新加载；iOS 主线程隔离、过期导航和取消事件已处理。
+
+验证：`npm test` 全部通过；`CGO_ENABLED=1 go test -race ./...` 通过。Android 使用 Mac JDK 20 / Gradle 8.9 / SDK 35，`:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 通过（4 测试，lint 0 errors / 13 warnings）；iOS 策略执行检查及 Xcode 14.3.1 双架构模拟器编译通过。Mobile 0.2.2（4）由 Windows 原 Debug 密钥签名，证书与旧包一致，没有移动签名私钥。
+
+Windows 在隔离临时工作副本复用原 Cargo 构建缓存生成 Desktop 0.1.46 x64 NSIS（Rust release 34.55s）。临时服务器验证 Desktop 包含当前 sidecar、JS / SW / APK 字节一致，以及重启和端口变化后身份保留；清理临时进程和状态。安装器与 APK 复制至 Windows Downloads。最终 SHA-256 见 docs/VERIFICATION.md。
+
+未安装升级正在运行的 Desktop；没有连接可用的 adb 手机，没有真实 DHCP 切换、iOS 真机签名安装、远端 CI 或 tag / 公开发布。安装新版电脑端及手机端后才能使用完整的新重连逻辑。

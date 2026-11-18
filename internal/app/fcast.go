@@ -386,7 +386,7 @@ func (a *App) playFCast(message fcastPlayMessage) error {
 		a.fcastMu.Lock()
 		a.fcastContent = fcastContent{Token: token, Body: []byte(play.Content), ContentType: contentType}
 		a.fcastMu.Unlock()
-		mediaURL = a.primaryURL + "/api/fcast/content/" + token
+		mediaURL = a.PrimaryRemoteURL() + "/api/fcast/content/" + token
 	}
 	title := "FCast"
 	if play.Metadata != nil {

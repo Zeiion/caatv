@@ -1,5 +1,17 @@
 # 验证记录
 
+## 2026-11-18 动态 IP 恢复
+
+- macOS arm64 执行 Go 全包竞态检查通过；新增接收器身份持久化、配置导入隔离、失败回滚，以及 DHCP 地址变化后 mDNS / bootstrap 更新行为检查。
+- Android Gradle 8.9 / AGP 8.7.3、JDK 20、SDK 35：4 项重连单元测试通过，lint 为 0 errors / 13 warnings，Debug APK 构建成功。警告为现有 UI / 平台 API 等提示，未设置 lint baseline 或忽略错误。
+- Mobile 0.2.2（4）APK 在 Windows 使用原 Debug 密钥重新签名；证书 SHA-256 与 0.2.1 一致（8117c1c0dd626cf42cbe3f99f7e75b8fd5915587d129e2f5e93b708797499ca6）。最终 APK SHA-256：`6ab49fda0824df6a30ad6b52e46a50129681949212a794f4380dd8c71820967f`。
+- iOS Swift 重连策略行为检查通过；Xcode 14.3.1 / iOS 16.4 SDK 模拟器 arm64、x86_64 编译成功，无源码编译警告，未签名安装至真机。
+- 最终 `npm test` 核心检查通过，含 Go vet / 全包测试、JS / 资源 / 文档、49 组移动契约、16 项桌面契约、恢复 / 触控 / Service Worker / 工具行为检查。
+- Windows 原工作副本以 a3bbbbc 保存并推送。Desktop 0.1.46 x64 NSIS 构建成功（Rust release 34.55s）；验证 Desktop 确实嵌入新 sidecar，服务提供的 JS、SW 和 APK 与源文件逐字节一致，重启及监听端口变化后 hostId 不变。安装器 SHA-256：`1f01e27d13cb592bf37f7cdec0cbcb4d2ce36840653925cb1342b9d11c2fe8df`。
+- Windows 下载文件夹已保存安装器与 APK；当前运行的已安装 Desktop 仍为旧版，未执行安装升级或中断用户现有会话。
+
+没有连接可用的 Android adb 设备，未覆盖安装手机；没有主动切断用户 Wi-Fi 或更换 Windows DHCP 地址。自动化地址变化检查与编译不等同于手机真机验收。
+
 ## 2026-10-05 品牌与开源质量
 
 Windows amd64、Go 1.22.3、Node.js 24.19.0、Chrome 154.0.8037.93。本轮执行：

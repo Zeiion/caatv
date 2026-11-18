@@ -12,9 +12,10 @@ import (
 
 func TestFailedPersistenceRollsBackAllState(t *testing.T) {
 	mutations := map[string]func(*Store) error{
-		"pair":  func(s *Store) error { _, err := s.PairDevice("new phone"); return err },
-		"trust": func(s *Store) error { return s.SetTrustedLANEnabled(!s.TrustedLANEnabled()) },
-		"alias": func(s *Store) error { _, err := s.SetDisplayAlias("E1", "TV"); return err },
+		"receiver identity": func(s *Store) error { _, err := s.EnsureReceiverID("existing-host"); return err },
+		"pair":              func(s *Store) error { _, err := s.PairDevice("new phone"); return err },
+		"trust":             func(s *Store) error { return s.SetTrustedLANEnabled(!s.TrustedLANEnabled()) },
+		"alias":             func(s *Store) error { _, err := s.SetDisplayAlias("E1", "TV"); return err },
 		"queue": func(s *Store) error {
 			return s.SetCastQueue([]CastQueueItem{{ID: "new", URL: "https://example.com/movie.mp4"}})
 		},

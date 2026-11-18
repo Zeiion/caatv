@@ -1,5 +1,15 @@
 # CAATV Todo List
 
+## 2026-11-18 Windows 同步与动态 IP 重连
+
+- [x] 保存并推送 Windows 工作副本的既有提交、主题、品牌和可靠性改动至 origin/main（a3bbbbc）；保留无关的本地 Codex 修复脚本。
+- [x] Windows 核心检查通过；修复历史参考文档的缺失图片链接和 manifest 末尾空行。
+- [x] 将接收器 ID 持久化，保持旧设备身份并避免 IP 变化后生成新身份。
+- [x] 刷新 mDNS/本机入口地址，Android/iOS 按同一设备身份重新发现并恢复连接。
+- [x] 补充地址变化、错误设备、过期探测和手动选择的验证；Android 单测 / lint / APK、iOS 策略检查 / 模拟器编译、Go 竞态及核心检查通过，提交并推送。
+- [x] 构建包含新测试包的 Windows Desktop 0.1.46 安装器，验证嵌入的服务、资源及重启后身份；安装器和 APK 已复制至 Windows Downloads。
+- [x] 记录边界：未升级正在运行的 Desktop，未连接手机做覆盖安装或真实 DHCP 地址切换。
+
 ## 2026-10-01 界面与开源体验升级
 
 - [x] 按用户要求核对远端、提交本轮界面升级并推送至 `origin/main`

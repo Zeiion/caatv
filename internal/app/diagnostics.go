@@ -131,7 +131,7 @@ func (a *App) buildDiagnosticsReport(ctx context.Context, opts diagnosticsReport
 		HostID:            a.mdnsID,
 		Executor:          a.executor.Name(),
 		Platform:          runtime.GOOS,
-		PrimaryURL:        a.primaryURL,
+		PrimaryURL:        a.PrimaryRemoteURL(),
 		URLs:              a.ListenURLs(),
 		TrustedLAN:        a.store.TrustedLANEnabled(),
 		ActiveController:  activeLabel,

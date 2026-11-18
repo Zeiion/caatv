@@ -135,6 +135,7 @@ type PairedDevice struct {
 }
 
 type State struct {
+	ReceiverID            string             `json:"receiverId,omitempty"`
 	PairedDevices         []PairedDevice     `json:"pairedDevices"`
 	Launchers             []Launcher         `json:"launchers"`
 	TVProfiles            []TVProfile        `json:"tvProfiles"`
@@ -198,6 +199,25 @@ func (s *Store) DataDir() string {
 	defer s.mu.RUnlock()
 
 	return filepath.Dir(s.path)
+}
+
+// EnsureReceiverID keeps the identity learned by existing phones on first
+// upgrade. After that, a different address or device label cannot change it.
+func (s *Store) EnsureReceiverID(legacyID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.ReceiverID != "" {
+		return s.data.ReceiverID, nil
+	}
+	legacyID = strings.TrimSpace(legacyID)
+	if legacyID == "" {
+		return "", errors.New("receiver identity is required")
+	}
+	s.data.ReceiverID = legacyID
+	if err := s.persistLocked(); err != nil {
+		return "", err
+	}
+	return legacyID, nil
 }
 
 func (s *Store) load() error {

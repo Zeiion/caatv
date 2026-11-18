@@ -987,7 +987,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		ReceiverDisplayName: receiverDisplayName,
 		StartedAt:           now,
 		UpdatedAt:           now,
-		ReceiverURL:         a.primaryURL + "/cast",
+		ReceiverURL:         a.PrimaryRemoteURL() + "/cast",
 		Command:             "load",
 		CommandSeq:          nextSeq,
 		QualityCode:         qualityCode,
@@ -1034,7 +1034,7 @@ func (a *App) castStatusResponseLocked() CastStatus {
 	if len(status.QualityOptions) > 0 {
 		status.QualityOptions = append([]CastQualityOption(nil), status.QualityOptions...)
 	}
-	status.ReceiverURL = a.primaryURL + "/cast"
+	status.ReceiverURL = a.PrimaryRemoteURL() + "/cast"
 	status.CanPrevious = len(a.castBackStack) > 0
 	if status.Recovery != nil {
 		recovery := *status.Recovery
@@ -1424,7 +1424,7 @@ func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, n
 		a.setCastPlaybackFailure(status.ID, "无法打开投屏接收页："+err.Error(), true)
 		return
 	}
-	a.logEvent("投屏接收页已拉起：%s", firstNonEmpty(status.ReceiverURL, a.primaryURL+"/cast"))
+	a.logEvent("投屏接收页已拉起：%s", firstNonEmpty(status.ReceiverURL, a.PrimaryRemoteURL()+"/cast"))
 }
 
 func shouldLaunchCastReceiver(before CastStatus, now time.Time) bool {
@@ -1504,7 +1504,7 @@ func (a *App) castReceiverRecoveryTargetLocked(now time.Time) (CastStatus, bool)
 func (a *App) openCastReceiver(ctx context.Context, status CastStatus) error {
 	receiverURL := strings.TrimSpace(status.ReceiverURL)
 	if receiverURL == "" {
-		receiverURL = a.primaryURL + "/cast"
+		receiverURL = a.PrimaryRemoteURL() + "/cast"
 	}
 	return a.executor.StartTVMode(ctx, store.Launcher{
 		ID:       "cast-receiver",
@@ -2027,7 +2027,7 @@ func (a *App) updateCastFromReceiver(req castReceiverUpdateRequest) (CastStatus,
 		if strings.EqualFold(strings.TrimSpace(req.Status), "idle") {
 			a.castSession.Status = "idle"
 			a.castSession.ReceiverUpdatedAt = time.Now()
-			a.castSession.ReceiverURL = a.primaryURL + "/cast"
+			a.castSession.ReceiverURL = a.PrimaryRemoteURL() + "/cast"
 			a.castSession.UpdatedAt = a.castSession.ReceiverUpdatedAt
 		}
 		response := a.castStatusResponseLocked()
@@ -2251,7 +2251,7 @@ func (a *App) stopCast(origin string) CastStatus {
 	a.castSession.Recovery = nil
 	a.castPrepared = preparedCastStart{}
 	a.castSession.UpdatedAt = time.Now()
-	a.castSession.ReceiverURL = a.primaryURL + "/cast"
+	a.castSession.ReceiverURL = a.PrimaryRemoteURL() + "/cast"
 	status := a.castStatusResponseLocked()
 	a.castMu.Unlock()
 	a.rememberCastProgress(before, false, true)

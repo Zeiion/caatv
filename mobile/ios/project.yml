@@ -15,11 +15,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zeiion.caatv.mobile
         PRODUCT_NAME: CAATV
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SWIFT_VERSION: "5.10"
+        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
-        CURRENT_PROJECT_VERSION: 3
-        MARKETING_VERSION: 0.2.1
+        CURRENT_PROJECT_VERSION: 4
+        MARKETING_VERSION: 0.2.2
     info:
       path: Sources/Info.plist
       properties:

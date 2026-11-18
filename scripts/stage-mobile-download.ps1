@@ -9,7 +9,7 @@ if (-not $ApkPath) {
 }
 $resolvedApk = (Resolve-Path -LiteralPath $ApkPath).Path
 $downloadDir = Join-Path $repoRoot "ui\static\downloads"
-$downloadPath = Join-Path $downloadDir "CAATV-Mobile-0.2.1-debug.apk"
+$downloadPath = Join-Path $downloadDir "CAATV-Mobile-0.2.2-debug.apk"
 New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
 Copy-Item -LiteralPath $resolvedApk -Destination $downloadPath -Force
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $downloadPath

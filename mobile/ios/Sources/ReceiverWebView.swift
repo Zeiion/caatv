@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import CoreMotion
 
+@MainActor
 struct ReceiverWebView: UIViewRepresentable {
     let url: URL
     let mediaController: MobileNowPlayingController
@@ -81,6 +82,7 @@ struct ReceiverWebView: UIViewRepresentable {
         webView.navigationDelegate = nil
     }
 
+    @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var loadedURL: URL?
         weak var webView: WKWebView?
@@ -99,17 +101,23 @@ struct ReceiverWebView: UIViewRepresentable {
             self.connectionFailed = connectionFailed
         }
 
-        func userContentController(
+        nonisolated func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.frameInfo.isMainFrame else { return }
+            Task { @MainActor [weak self] in
+                self?.handleScriptMessage(message)
+            }
+        }
+
+        private func handleScriptMessage(_ message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  let loadedURL,
+                  Self.sameOrigin(message.frameInfo.securityOrigin, loadedURL) else { return }
             if message.name == "caatvDevicePicker" {
                 openDevicePicker()
                 return
             }
-            guard let loadedURL,
-                  Self.sameOrigin(message.frameInfo.securityOrigin, loadedURL) else { return }
             if message.name == "caatvMotionSensor" {
                 if (message.body as? Bool) == true {
                     startMotionSensor()
@@ -164,21 +172,39 @@ struct ReceiverWebView: UIViewRepresentable {
             )
         }
 
-        func webView(
+        nonisolated func webView(
             _ webView: WKWebView,
             didFailProvisionalNavigation navigation: WKNavigation?,
             withError error: Error
         ) {
-            stopMotionSensor()
-            mediaController.clear()
-            connectionFailed()
+            Task { @MainActor [weak self] in
+                self?.handleNavigationFailure(webView, error: error)
+            }
         }
 
-        func webView(
+        nonisolated func webView(
             _ webView: WKWebView,
             didFail navigation: WKNavigation?,
             withError error: Error
         ) {
+            Task { @MainActor [weak self] in
+                self?.handleNavigationFailure(webView, error: error)
+            }
+        }
+
+        private func handleNavigationFailure(_ failedWebView: WKWebView, error: Error) {
+            let failure = error as NSError
+            guard failure.code != NSURLErrorCancelled,
+                  failedWebView === webView, let loadedURL else { return }
+            let failingURL = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+                ?? (failure.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
+            if let failingURL {
+                let expectedPort = loadedURL.port ?? (loadedURL.scheme == "https" ? 443 : 80)
+                let failedPort = failingURL.port ?? (failingURL.scheme == "https" ? 443 : 80)
+                guard failingURL.scheme?.lowercased() == loadedURL.scheme?.lowercased(),
+                      failingURL.host?.lowercased() == loadedURL.host?.lowercased(),
+                      failedPort == expectedPort else { return }
+            }
             stopMotionSensor()
             mediaController.clear()
             connectionFailed()

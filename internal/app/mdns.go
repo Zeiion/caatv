@@ -91,7 +91,7 @@ func (a *App) startMDNSResponder() {
 	a.sendMDNSQuery()
 
 	go func() {
-		announceTicker := time.NewTicker(60 * time.Second)
+		announceTicker := time.NewTicker(15 * time.Second)
 		queryTicker := time.NewTicker(45 * time.Second)
 		defer announceTicker.Stop()
 		defer queryTicker.Stop()
@@ -399,8 +399,9 @@ func (a *App) mdnsServiceInfo() mdnsServiceInfo {
 		port = 4545
 	}
 	host := "caatv-" + a.mdnsID + ".local"
-	primaryURL := a.primaryURL + "/remote"
-	ip := primaryURLIP(a.primaryURL)
+	baseURL := a.PrimaryRemoteURL()
+	primaryURL := baseURL + "/remote"
+	ip := primaryURLIP(baseURL)
 	return mdnsServiceInfo{
 		ID:         a.mdnsID,
 		Service:    mdnsServiceName,
@@ -416,8 +417,8 @@ func (a *App) mdnsServiceInfo() mdnsServiceInfo {
 			"path":   "/remote",
 			"api":    "/api/bootstrap",
 			"url":    primaryURL,
-			"host":   a.primaryURL + "/host",
-			"cast":   a.primaryURL + "/cast",
+			"host":   baseURL + "/host",
+			"cast":   baseURL + "/cast",
 			"ver":    "2",
 		},
 	}

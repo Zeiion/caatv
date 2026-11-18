@@ -36,6 +36,7 @@ type App struct {
 	addr               string
 	urls               []string
 	primaryURL         string
+	networkURLs        func() []string
 	browserHelperToken string
 
 	upgrader websocket.Upgrader
@@ -214,10 +215,14 @@ func New(opts Options) (*App, error) {
 	app.mpv = newMPVBackend(app)
 	app.dlnaUUID = stableDLNAUUID(app.deviceName, app.primaryURL)
 	app.dialUUID = stableDIALUUID(app.deviceName, app.primaryURL)
-	app.mdnsID = stableMDNSID(app.deviceName, app.primaryURL)
+	app.mdnsID, err = opts.Store.EnsureReceiverID(stableMDNSID(app.deviceName, app.primaryURL))
+	if err != nil {
+		return nil, fmt.Errorf("persist receiver identity: %w", err)
+	}
 	app.logEvent("服务启动，主机名 %s，执行器 %s", opts.DeviceName, opts.Executor.Name())
 	app.restorePersistedCastQueue(opts.Store.CastQueue())
 	if !opts.DisableNetworkServices {
+		app.networkURLs = func() []string { return discoverURLs(opts.Addr) }
 		app.startDLNAResponder()
 		app.startMDNSResponder()
 		app.startFCastReceiver(":46899")
@@ -274,10 +279,16 @@ func (a *App) Close() {
 }
 
 func (a *App) PrimaryRemoteURL() string {
+	if urls := a.ListenURLs(); len(urls) > 0 {
+		return urls[0]
+	}
 	return a.primaryURL
 }
 
 func (a *App) ListenURLs() []string {
+	if a.networkURLs != nil {
+		return append([]string(nil), a.networkURLs()...)
+	}
 	out := make([]string, len(a.urls))
 	copy(out, a.urls)
 	return out

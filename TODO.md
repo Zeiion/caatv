@@ -1,5 +1,12 @@
 # CAATV TODO
 
+## 2026-11-18 局域网动态地址恢复
+
+- [x] 保存 Windows 现有工作并推送 origin/main，保留无关本地修复脚本。
+- [x] 持久化接收器身份，刷新入口和 mDNS 地址；Android / iOS 按设备身份恢复发现与重连。
+- [x] Mobile 0.2.2、Desktop 0.1.46 构建和验证通过；安装包保存在 Windows Downloads，验证边界见 docs/VERIFICATION.md。
+
+
 ## 2026-11-09 旧安装版反复触发 Defender 拦截
 
 - [x] 确认当前运行的是系统目录中的 0.1.35，22:00 再次出现 Defender 225，服务端口未监听。

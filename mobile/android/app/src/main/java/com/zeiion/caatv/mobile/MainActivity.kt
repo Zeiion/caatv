@@ -71,6 +71,8 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     private var currentURL = ""
     @Volatile private var loadedPageURL = ""
     private var allowDiscoveryAutoConnect = true
+    private val reconnectPolicy = ReceiverReconnectPolicy()
+    private var pendingReceiverURL = ""
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
@@ -107,12 +109,14 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
     override fun onResume() {
         super.onResume()
-        discovery.start()
+        discovery.refresh()
         webView.onResume()
         if (motionSensorRequested) startMotionSensor()
     }
 
     override fun onPause() {
+        reconnectPolicy.invalidate()
+        pendingReceiverURL = ""
         stopMotionSensor(preserveRequest = true)
         webView.onPause()
         discovery.stop()
@@ -120,6 +124,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     override fun onDestroy() {
+        reconnectPolicy.invalidate()
         stopMotionSensor(preserveRequest = false)
         discovery.stop()
         networkExecutor.shutdownNow()
@@ -134,9 +139,10 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         currentReceivers = receivers
         renderReceivers()
         val lastID = preferences.getString(LAST_ID, "").orEmpty()
-        if (allowDiscoveryAutoConnect && currentURL.isEmpty() && lastID.isNotEmpty()) {
-            receivers.firstOrNull { it.id == lastID }?.let { connect(it) }
-        }
+        receivers.firstOrNull {
+            ReceiverReconnectPolicy.shouldReconnect(lastID, currentURL,
+                allowDiscoveryAutoConnect, it.id, ensureRemotePath(it.remoteURL))
+        }?.let { reconnectDiscoveredReceiver(it) }
     }
 
     override fun onDiscoveryStatus(message: String) {
@@ -298,6 +304,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    if (currentURL.isBlank() || !sameOrigin(Uri.parse(url), Uri.parse(currentURL))) return
                     loadedPageURL = url
                     status.text = "已连接"
                 }
@@ -307,10 +314,11 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame) {
+                    if (request.isForMainFrame && currentURL.isNotBlank() &&
+                        sameOrigin(request.url, Uri.parse(currentURL))) {
                         runOnUiThread {
                             status.text = "电脑暂时无法连接，正在继续发现…"
-                            showPicker(allowAutoConnect = false)
+                            showPicker(allowAutoConnect = true)
                         }
                     }
                 }
@@ -339,6 +347,8 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     private fun connect(receiver: Receiver) {
+        val attempt = reconnectPolicy.beginAttempt()
+        pendingReceiverURL = ""
         stopMotionSensor(preserveRequest = false)
         val url = ensureRemotePath(receiver.remoteURL)
         allowDiscoveryAutoConnect = false
@@ -351,7 +361,37 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             .apply()
         picker.visibility = View.GONE
         webView.visibility = View.VISIBLE
-        if (webView.url != url) webView.loadUrl(url)
+        webView.loadUrl(url)
+        // Legacy/manual entries stored a URL as their ID. Learn the actual
+        // receiver identity only while this is still the selected connection.
+        if (receiver.id == receiver.remoteURL || receiver.id.startsWith("http")) {
+            networkExecutor.execute {
+                val identified = probeReceiver(url) ?: return@execute
+                runOnUiThread {
+                    if (!isDestroyed && reconnectPolicy.isCurrent(attempt) && currentURL == url) {
+                        preferences.edit().putString(LAST_ID, identified.id)
+                            .putString(LAST_NAME, identified.name).apply()
+                        onReceiversChanged(currentReceivers)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reconnectDiscoveredReceiver(receiver: Receiver) {
+        val url = ensureRemotePath(receiver.remoteURL)
+        if (pendingReceiverURL == url) return
+        val expectedID = preferences.getString(LAST_ID, "").orEmpty()
+        val attempt = reconnectPolicy.beginAttempt()
+        pendingReceiverURL = url
+        networkExecutor.execute {
+            val identified = probeReceiver(url, expectedID)
+            runOnUiThread {
+                if (isDestroyed || !reconnectPolicy.isCurrent(attempt)) return@runOnUiThread
+                pendingReceiverURL = ""
+                if (identified != null) connect(identified)
+            }
+        }
     }
 
     private fun reconnectLastReceiver() {
@@ -361,18 +401,14 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             return
         }
         status.text = "正在重连 " + preferences.getString(LAST_NAME, "上次的电脑") + "…"
+        val expectedID = preferences.getString(LAST_ID, "").orEmpty()
+        val attempt = reconnectPolicy.beginAttempt()
         networkExecutor.execute {
-            val available = probe(lastURL)
+            val identified = probeReceiver(lastURL, expectedID)
             runOnUiThread {
-                if (available && currentURL.isEmpty()) {
-                    connect(Receiver(
-                        preferences.getString(LAST_ID, lastURL).orEmpty(),
-                        lastURL,
-                        preferences.getString(LAST_NAME, "CAATV").orEmpty(),
-                        Uri.parse(lastURL).host.orEmpty(),
-                        Uri.parse(lastURL).port,
-                        lastURL,
-                    ))
+                if (isDestroyed || !reconnectPolicy.isCurrent(attempt)) return@runOnUiThread
+                if (identified != null && currentURL.isEmpty() && allowDiscoveryAutoConnect) {
+                    connect(identified)
                 } else if (currentURL.isEmpty()) {
                     showPicker(allowAutoConnect = true)
                     status.text = "上次的电脑不在线，正在发现附近设备…"
@@ -381,25 +417,35 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         }
     }
 
-    private fun probe(remoteURL: String): Boolean {
+    private fun probeReceiver(remoteURL: String, expectedID: String = ""): Receiver? {
         return try {
             val base = URL(remoteURL)
             val api = URL(base.protocol, base.host, base.port.takeIf { it > 0 } ?: 4545, "/api/bootstrap")
-            (api.openConnection() as HttpURLConnection).run {
-                connectTimeout = 1400
-                readTimeout = 1400
-                requestMethod = "GET"
-                useCaches = false
-                val ok = responseCode in 200..299
-                disconnect()
-                ok
-            }
+            val connection = api.openConnection() as HttpURLConnection
+            try {
+                connection.run {
+                    connectTimeout = 1400
+                    readTimeout = 1400
+                    requestMethod = "GET"
+                    useCaches = false
+                    instanceFollowRedirects = false
+                    if (responseCode !in 200..299) return null
+                    val body = inputStream.bufferedReader().use { it.readText() }
+                    val bootstrap = JSONObject(body)
+                    val id = bootstrap.optString("hostId").trim()
+                    if (!ReceiverReconnectPolicy.accepts(expectedID, id)) return null
+                    Receiver(id, id, bootstrap.optString("deviceName", "CAATV"),
+                        base.host, base.port.takeIf { it > 0 } ?: 4545, remoteURL)
+                }
+            } finally { connection.disconnect() }
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
     private fun showPicker(allowAutoConnect: Boolean) {
+        reconnectPolicy.invalidate()
+        pendingReceiverURL = ""
         stopMotionSensor(preserveRequest = false)
         allowDiscoveryAutoConnect = allowAutoConnect
         currentURL = ""
@@ -407,7 +453,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         MediaControlService.clear(this)
         picker.visibility = View.VISIBLE
         webView.visibility = View.GONE
-        discovery.start()
+        if (allowAutoConnect) discovery.refresh() else discovery.start()
         renderReceivers()
     }
 

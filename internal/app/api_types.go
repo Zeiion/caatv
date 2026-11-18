@@ -9,8 +9,8 @@ import (
 const authCookieName = "caatv_token"
 
 const (
-	androidAppDownloadPath = "downloads/CAATV-Mobile-0.2.1-debug.apk"
-	androidAppFilename     = "CAATV-Mobile-0.2.1-debug.apk"
+	androidAppDownloadPath = "downloads/CAATV-Mobile-0.2.2-debug.apk"
+	androidAppFilename     = "CAATV-Mobile-0.2.2-debug.apk"
 )
 
 type Event struct {

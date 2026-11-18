@@ -14,41 +14,61 @@ final class ReceiverDiscovery: NSObject, ObservableObject {
     @Published private(set) var receivers: [CAATVReceiver] = []
     @Published private(set) var status = "正在自动发现同一 Wi-Fi 下的电脑…"
 
-    private let browser = NetServiceBrowser()
+    private var browser: NetServiceBrowser?
     private var services: [String: NetService] = [:]
     private var resolved: [String: CAATVReceiver] = [:]
     private var running = false
-
-    override init() {
-        super.init()
-        browser.delegate = self
-    }
+    private var resolveTimer: Timer?
+    private var restartWork: DispatchWorkItem?
 
     func start() {
         guard !running else { return }
+        restartWork?.cancel()
+        restartWork = nil
         running = true
         status = "正在自动发现同一 Wi-Fi 下的电脑…"
+        let browser = NetServiceBrowser()
+        browser.delegate = self
+        self.browser = browser
         browser.searchForServices(ofType: "_caatv._tcp.", inDomain: "local.")
+        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self, self.running else { return }
+            self.services.values.forEach { $0.resolve(withTimeout: 4) }
+        }
+        resolveTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func stop() {
-        guard running else { return }
-        browser.stop()
+        restartWork?.cancel()
+        restartWork = nil
+        resolveTimer?.invalidate()
+        resolveTimer = nil
         running = false
+        browser?.delegate = nil
+        browser?.stop()
+        browser = nil
+        services.values.forEach {
+            $0.delegate = nil
+            $0.stopMonitoring()
+            $0.stop()
+        }
+        services.removeAll()
     }
 
     func refresh() {
         stop()
-        services.values.forEach { $0.stop() }
-        services.removeAll()
         resolved.removeAll()
         publish()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        let work = DispatchWorkItem { [weak self] in
             self?.start()
         }
+        restartWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 
     private func consume(_ service: NetService) {
+        guard running, services[service.name] === service else { return }
         let txt = service.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
         let values = txt.mapValues { String(data: $0, encoding: .utf8) ?? "" }
         if let proto = values["proto"], !proto.isEmpty, proto.lowercased() != "caatv" {
@@ -101,6 +121,7 @@ final class ReceiverDiscovery: NSObject, ObservableObject {
 
 extension ReceiverDiscovery: NetServiceBrowserDelegate {
     func netServiceBrowserWillSearch(_ browser: NetServiceBrowser) {
+        guard running, self.browser === browser else { return }
         status = "正在自动发现同一 Wi-Fi 下的电脑…"
     }
 
@@ -109,9 +130,13 @@ extension ReceiverDiscovery: NetServiceBrowserDelegate {
         didFind service: NetService,
         moreComing: Bool
     ) {
+        guard running, self.browser === browser else { return }
+        services[service.name]?.stopMonitoring()
+        services[service.name]?.stop()
         services[service.name] = service
         service.delegate = self
         service.resolve(withTimeout: 4)
+        service.startMonitoring()
     }
 
     func netServiceBrowser(
@@ -119,6 +144,9 @@ extension ReceiverDiscovery: NetServiceBrowserDelegate {
         didRemove service: NetService,
         moreComing: Bool
     ) {
+        guard running, self.browser === browser else { return }
+        services[service.name]?.stopMonitoring()
+        services[service.name]?.stop()
         services.removeValue(forKey: service.name)
         resolved.removeValue(forKey: service.name)
         publish()
@@ -128,12 +156,13 @@ extension ReceiverDiscovery: NetServiceBrowserDelegate {
         _ browser: NetServiceBrowser,
         didNotSearch errorDict: [String: NSNumber]
     ) {
-        running = false
+        guard self.browser === browser else { return }
+        stop()
         status = "自动发现不可用，可检查本地网络权限或使用手动地址"
     }
 
     func netServiceBrowserDidStopSearch(_ browser: NetServiceBrowser) {
-        running = false
+        if self.browser === browser { stop() }
     }
 }
 
@@ -150,6 +179,7 @@ extension ReceiverDiscovery: NetServiceDelegate {
         _ sender: NetService,
         didNotResolve errorDict: [String: NSNumber]
     ) {
-        services.removeValue(forKey: sender.name)
+        guard running, services[sender.name] === sender else { return }
+        // Keep the service so a later resolve can recover after DHCP changes.
     }
 }

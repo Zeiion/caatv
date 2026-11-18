@@ -40,18 +40,37 @@ class ReceiverDiscovery(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val receivers = linkedMapOf<String, Receiver>()
     private val pendingResolve = ArrayDeque<NsdServiceInfo>()
+    private val knownServices = linkedMapOf<String, NsdServiceInfo>()
     private var resolving = false
     private var started = false
+    private var generation = 0
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var restartTask: Runnable? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
-    private val discoveryListener = object : NsdManager.DiscoveryListener {
+    private val refreshAddresses = object : Runnable {
+        override fun run() {
+            if (!started) return
+            knownServices.values.forEach { candidate ->
+                if (pendingResolve.none { it.serviceName == candidate.serviceName }) {
+                    pendingResolve.add(candidate)
+                }
+            }
+            resolveNext()
+            mainHandler.postDelayed(this, 10_000)
+        }
+    }
+
+    private fun createDiscoveryListener(epoch: Int) = object : NsdManager.DiscoveryListener {
         override fun onDiscoveryStarted(serviceType: String) {
-            postStatus("正在自动发现同一 Wi-Fi 下的电脑…")
+            mainHandler.post { if (started && generation == epoch) postStatus("正在自动发现同一 Wi-Fi 下的电脑…") }
         }
 
         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
             if (!serviceInfo.serviceType.startsWith("_caatv._tcp")) return
             mainHandler.post {
+                if (!started || generation != epoch) return@post
+                knownServices[serviceInfo.serviceName] = serviceInfo
                 if (pendingResolve.none { it.serviceName == serviceInfo.serviceName }) {
                     pendingResolve.add(serviceInfo)
                 }
@@ -61,6 +80,9 @@ class ReceiverDiscovery(
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
             mainHandler.post {
+                if (!started || generation != epoch) return@post
+                knownServices.remove(serviceInfo.serviceName)
+                pendingResolve.removeAll { it.serviceName == serviceInfo.serviceName }
                 val removed = receivers.entries.removeAll {
                     it.value.serviceName == serviceInfo.serviceName
                 }
@@ -69,12 +91,15 @@ class ReceiverDiscovery(
         }
 
         override fun onDiscoveryStopped(serviceType: String) {
-            postStatus("自动发现已暂停")
+            mainHandler.post { if (generation == epoch) postStatus("自动发现已暂停") }
         }
 
         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-            started = false
-            postStatus("自动发现启动失败（" + errorCode + "），可使用手动地址")
+            mainHandler.post {
+                if (generation != epoch) return@post
+                stop()
+                postStatus("自动发现启动失败（" + errorCode + "），可使用手动地址")
+            }
         }
 
         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -84,29 +109,42 @@ class ReceiverDiscovery(
 
     fun start() {
         if (started) return
+        restartTask?.let { mainHandler.removeCallbacks(it) }
+        restartTask = null
+        generation++
         started = true
         acquireMulticast()
         try {
+            val listener = createDiscoveryListener(generation)
+            discoveryListener = listener
             nsdManager.discoverServices(
                 SERVICE_TYPE,
                 NsdManager.PROTOCOL_DNS_SD,
-                discoveryListener,
+                listener,
             )
+            mainHandler.postDelayed(refreshAddresses, 10_000)
         } catch (error: Exception) {
-            started = false
+            stop()
             postStatus("自动发现不可用：" + (error.message ?: error.javaClass.simpleName))
         }
     }
 
     fun stop() {
-        if (started) {
+        val listener = discoveryListener
+        generation++
+        discoveryListener = null
+        if (started && listener != null) {
             try {
-                nsdManager.stopServiceDiscovery(discoveryListener)
+                nsdManager.stopServiceDiscovery(listener)
             } catch (_: Exception) {
             }
         }
         started = false
+        mainHandler.removeCallbacks(refreshAddresses)
+        restartTask?.let { mainHandler.removeCallbacks(it) }
+        restartTask = null
         pendingResolve.clear()
+        knownServices.clear()
         resolving = false
         multicastLock?.let {
             if (it.isHeld) it.release()
@@ -118,11 +156,14 @@ class ReceiverDiscovery(
         stop()
         receivers.clear()
         publish()
-        mainHandler.postDelayed({ start() }, 200)
+        val epoch = generation
+        restartTask = Runnable { if (generation == epoch) start() }
+        mainHandler.postDelayed(restartTask!!, 200)
     }
 
     private fun resolveNext() {
-        if (resolving || pendingResolve.isEmpty()) return
+        if (!started || resolving || pendingResolve.isEmpty()) return
+        val epoch = generation
         val candidate = pendingResolve.removeFirst()
         resolving = true
         try {
@@ -130,6 +171,7 @@ class ReceiverDiscovery(
             nsdManager.resolveService(candidate, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                     mainHandler.post {
+                        if (!started || generation != epoch) return@post
                         resolving = false
                         resolveNext()
                     }
@@ -137,7 +179,8 @@ class ReceiverDiscovery(
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     mainHandler.post {
-                        consume(serviceInfo)
+                        if (!started || generation != epoch) return@post
+                        if (knownServices.containsKey(serviceInfo.serviceName)) consume(serviceInfo)
                         resolving = false
                         resolveNext()
                     }
