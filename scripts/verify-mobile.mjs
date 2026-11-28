@@ -554,9 +554,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=120',
+	'remote-v2.css?v=128',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=127',
+	'remote-v2.js?v=128',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -986,10 +986,10 @@ includes("ui/static/cast.html", [
 	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v127',
-	'remote-v2.css?v=120',
+	'caatv-shell-v128',
+	'remote-v2.css?v=128',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=127',
+	'remote-v2.js?v=128',
 	'app.css?v=126',
 	'host.js?v=116',
 	'desktop-v2.css?v=120',

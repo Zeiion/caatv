@@ -49,8 +49,8 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
         private const val BG = 0xFF101012.toInt()
         private const val SURFACE = 0xFF1C1C1E.toInt()
-        private const val PRIMARY = 0xFF32D583.toInt()
-        private const val PRIMARY_INK = 0xFF071B11.toInt()
+        private const val PRIMARY = 0xFFE8E8E8.toInt()
+        private const val PRIMARY_INK = 0xFF101010.toInt()
         private const val TEXT = 0xFFF5F5F7.toInt()
         private const val MUTED = 0xFFA1A1AA.toInt()
         private const val BORDER = 0xFF38383A.toInt()
@@ -58,6 +58,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
     private lateinit var root: FrameLayout
     private lateinit var picker: View
+    private lateinit var returnButton: Button
     private lateinit var receiverList: LinearLayout
     private lateinit var status: TextView
     private lateinit var manualAddress: EditText
@@ -111,7 +112,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         super.onResume()
         discovery.refresh()
         webView.onResume()
-        if (motionSensorRequested) startMotionSensor()
+        if (motionSensorRequested && webView.visibility == View.VISIBLE) startMotionSensor()
     }
 
     override fun onPause() {
@@ -138,6 +139,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     override fun onReceiversChanged(receivers: List<Receiver>) {
         currentReceivers = receivers
         renderReceivers()
+        if (picker.visibility == View.VISIBLE && !allowDiscoveryAutoConnect) return
         val lastID = preferences.getString(LAST_ID, "").orEmpty()
         receivers.firstOrNull {
             ReceiverReconnectPolicy.shouldReconnect(lastID, currentURL,
@@ -160,6 +162,10 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             addView(content, ViewGroup.LayoutParams(-1, -2))
         }
 
+        returnButton = makeButton("返回遥控器", false) { returnToRemote() }.apply {
+            visibility = View.GONE
+        }
+        content.addView(returnButton, LinearLayout.LayoutParams(-2, -2))
         content.addView(TextView(this).apply {
             text = "CAATV"
             textSize = 17f
@@ -352,6 +358,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         stopMotionSensor(preserveRequest = false)
         val url = ensureRemotePath(receiver.remoteURL)
         allowDiscoveryAutoConnect = false
+        if (currentURL.isNotEmpty() && currentURL != url) MediaControlService.clear(this)
         currentURL = url
         loadedPageURL = url
         preferences.edit()
@@ -446,15 +453,24 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     private fun showPicker(allowAutoConnect: Boolean) {
         reconnectPolicy.invalidate()
         pendingReceiverURL = ""
-        stopMotionSensor(preserveRequest = false)
+        stopMotionSensor(preserveRequest = !allowAutoConnect)
         allowDiscoveryAutoConnect = allowAutoConnect
-        currentURL = ""
-        loadedPageURL = ""
-        MediaControlService.clear(this)
+        if (allowAutoConnect) {
+            currentURL = ""
+            loadedPageURL = ""
+            MediaControlService.clear(this)
+        }
+        returnButton.visibility = if (currentURL.isEmpty()) View.GONE else View.VISIBLE
         picker.visibility = View.VISIBLE
         webView.visibility = View.GONE
         if (allowAutoConnect) discovery.refresh() else discovery.start()
         renderReceivers()
+    }
+
+    private fun returnToRemote() {
+        picker.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        if (motionSensorRequested) startMotionSensor()
     }
 
     private fun normalizeManualURL(raw: String): String? {
@@ -518,6 +534,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            picker.visibility == View.VISIBLE && currentURL.isNotEmpty() -> returnToRemote()
             webView.visibility == View.VISIBLE && webView.canGoBack() -> webView.goBack()
             webView.visibility == View.VISIBLE -> showPicker(allowAutoConnect = false)
             else -> super.onBackPressed()

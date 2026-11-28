@@ -1,6 +1,6 @@
 # CAATV Mobile Design System
 
-本文件维护移动交互原则及原生发现页的当前边界。共享 `/remote` 网页的视觉以 [DESIGN.md](../../DESIGN.md) 和 `ui/static/assets/design-system.css` 为准，默认暗色并支持切换浅色。手表专用模式已退出当前产品。
+本文件维护移动交互原则及原生发现页的当前边界。共享 `/remote` 网页的视觉以 [DESIGN.md](../../DESIGN.md) 和 `ui/static/assets/design-system.css` 为准，默认浅色并支持切换暗色。手表专用模式已退出当前产品。
 
 ## Design read
 
@@ -28,9 +28,9 @@
 | Border | `#38383A` | system grouped list separators |
 | Text | `#F5F5F7` | `label` |
 | Secondary text | `#A1A1AA` | `secondaryLabel` |
-| Action | `#32D583` | `systemGreen` |
-| Action ink | `#071B11` | high-contrast system foreground |
-| Connected | `#32D583` | `systemGreen` |
+| Action | `#E8E8E8` | `label` |
+| Action ink | `#101010` | high-contrast system foreground |
+| Connected | 状态文字 | `label` |
 | Destructive | `#FF453A` | `systemRed` |
 
 - System font only; no downloaded display font.

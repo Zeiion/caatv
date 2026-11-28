@@ -9,7 +9,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -306,7 +305,6 @@ class MediaControlService : Service() {
             .setContentIntent(contentIntent())
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setColor(0xFF32D583.toInt())
             .setColorized(false)
             .setOnlyAlertOnce(true)
             .setOngoing(state.playing)
@@ -363,7 +361,6 @@ class MediaControlService : Service() {
             .setContentIntent(contentIntent())
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setColor(0xFF32D583.toInt())
             .setOnlyAlertOnce(true)
             .build()
     }
@@ -401,7 +398,6 @@ class MediaControlService : Service() {
             description = "在通知栏、锁屏和耳机按键控制 CAATV 电脑播放"
             setSound(null, null)
             enableVibration(false)
-            lightColor = Color.GREEN
         })
     }
 

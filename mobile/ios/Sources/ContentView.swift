@@ -19,7 +19,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             Color.caatvBackground.ignoresSafeArea()
-            if let connectedURL, !showingPicker {
+            if let connectedURL {
                 ReceiverWebView(
                     url: connectedURL,
                     mediaController: nowPlaying,
@@ -32,11 +32,15 @@ struct ContentView: View {
                     }
                 )
                 .ignoresSafeArea()
-            } else {
+                .accessibilityHidden(showingPicker)
+                .allowsHitTesting(!showingPicker)
+            }
+            if showingPicker {
                 DevicePickerView(
                     discovery: discovery,
                     message: pickerMessage,
                     lastReceiverID: lastReceiverID,
+                    returnToRemote: connectedURL == nil ? nil : { showingPicker = false },
                     connect: connect,
                     connectManual: connectManual
                 )
@@ -63,8 +67,10 @@ struct ContentView: View {
     private func showPicker(allowAutomatic: Bool) {
         reconnectPolicy.invalidate()
         pendingReceiverURL = nil
-        nowPlaying.clear()
-        connectedURL = nil
+        if allowAutomatic {
+            nowPlaying.clear()
+            connectedURL = nil
+        }
         allowDiscoveryAutoConnect = allowAutomatic
         showingPicker = true
         pickerMessage = ""
@@ -72,6 +78,7 @@ struct ContentView: View {
     }
 
     private func reconnectDiscoveredReceiver(_ receivers: [CAATVReceiver]) {
+        guard !showingPicker || allowDiscoveryAutoConnect else { return }
         guard let receiver = receivers.first(where: {
             ReceiverReconnectPolicy.shouldReconnect(
                 expectedID: lastReceiverID, currentURL: connectedURL,
@@ -96,6 +103,7 @@ struct ContentView: View {
         lastReceiverID = receiver.id
         lastReceiverName = receiver.name
         lastReceiverURL = receiver.remoteURL.absoluteString
+        if let connectedURL, connectedURL != receiver.remoteURL { nowPlaying.clear() }
         connectedURL = receiver.remoteURL
         showingPicker = false
         pickerMessage = ""
@@ -184,6 +192,7 @@ private struct DevicePickerView: View {
     @ObservedObject var discovery: ReceiverDiscovery
     let message: String
     let lastReceiverID: String
+    let returnToRemote: (() -> Void)?
     let connect: (CAATVReceiver) -> Void
     let connectManual: (String) -> Void
     @State private var manualAddress = ""
@@ -198,7 +207,7 @@ private struct DevicePickerView: View {
                               : "checkmark.circle.fill")
                             .foregroundStyle(discovery.receivers.isEmpty
                                              ? Color.secondary
-                                             : Color.caatvGreen)
+                                             : Color.primary)
                             .accessibilityHidden(true)
                         Text(message.isEmpty ? discovery.status : message)
                             .font(.subheadline)
@@ -219,7 +228,7 @@ private struct DevicePickerView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     Circle()
-                                        .fill(Color.caatvGreen)
+                                        .fill(Color.primary)
                                         .frame(width: 8, height: 8)
                                         .accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 3) {
@@ -269,6 +278,11 @@ private struct DevicePickerView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("选择电脑")
             .toolbar {
+                if let returnToRemote {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("返回遥控器", action: returnToRemote)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         discovery.refresh()
@@ -279,10 +293,10 @@ private struct DevicePickerView: View {
             }
             .refreshable { discovery.refresh() }
         }
+        .tint(.primary)
     }
 }
 
 private extension Color {
     static let caatvBackground = Color(uiColor: .systemBackground)
-    static let caatvGreen = Color(uiColor: .systemGreen)
 }

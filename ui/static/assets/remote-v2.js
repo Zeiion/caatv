@@ -9,6 +9,10 @@
   const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
   const SHAKE_LOCATE_KEY = "caatv.v2.shakeLocate";
 
+  document.addEventListener("contextmenu", (event) => {
+    if (event.target.closest?.('button, [role="button"], .touchpad')) event.preventDefault();
+  });
+
   const initialParams = new URLSearchParams(location.search);
   const state = {
     data: null,
