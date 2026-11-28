@@ -13,18 +13,36 @@
     if (event.target.closest?.('button, [role="button"], .touchpad')) event.preventDefault();
   });
 
+  // Some WebViews allow reads but reject writes. Keep the latest choice for this page.
+  const temporarySettings = new Map();
+  function readSetting(key) {
+    if (temporarySettings.has(key)) return temporarySettings.get(key);
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+
+  function writeSetting(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      temporarySettings.delete(key);
+    } catch {
+      temporarySettings.set(key, value);
+    }
+  }
+
+  const savedMode = readSetting(MODE_KEY);
   const initialParams = new URLSearchParams(location.search);
   const state = {
     data: null,
-    token: localStorage.getItem(TOKEN_KEY) || "",
+    token: readSetting(TOKEN_KEY) || "",
     tab: initialParams.get("panel") === "cast" || initialParams.get("cast") || initialParams.get("url")
       ? "cast"
-      : (["home", "remote", "more"].includes(initialParams.get("panel")) ? initialParams.get("panel") : (localStorage.getItem(TAB_KEY) || "home")),
-    mode: localStorage.getItem(MODE_KEY) || "context",
+      : (["home", "remote", "more"].includes(initialParams.get("panel")) ? initialParams.get("panel") : (readSetting(TAB_KEY) || "home")),
+    mode: ["context", "dpad", "touchpad", "keyboard"].includes(savedMode) ? savedMode : "context",
     online: true,
     wasCasting: false,
     ws: null,
-    haptics: localStorage.getItem(HAPTIC_KEY) !== "off",
+    haptics: readSetting(HAPTIC_KEY) !== "off",
     refreshTimer: 0,
     initialIntentConsumed: false,
     mediaSessionId: "",
@@ -34,7 +52,7 @@
     playbackTimerOpen: false,
     playbackTimerEffect: "pause",
     playbackTimerCustomMinutes: "",
-    shakeLocate: localStorage.getItem(SHAKE_LOCATE_KEY) === "on",
+    shakeLocate: readSetting(SHAKE_LOCATE_KEY) === "on",
     bootstrapSeq: 0,
     queueRevisionReady: false,
     queueRevisionSeen: 0,
@@ -206,7 +224,7 @@
     const code = params.get("code") || data.pairCode || "";
     if (code) $("#pairCodeInput").value = code;
     if (!$("#deviceLabelInput").value) {
-      $("#deviceLabelInput").value = localStorage.getItem(LABEL_KEY) || defaultDeviceLabel();
+      $("#deviceLabelInput").value = readSetting(LABEL_KEY) || defaultDeviceLabel();
     }
   }
 
@@ -227,7 +245,7 @@
       if (!data.paired) {
         if (state.token) {
           state.token = "";
-          localStorage.removeItem(TOKEN_KEY);
+          writeSetting(TOKEN_KEY, null);
         }
         state.data = data;
         showPair(data);
@@ -278,7 +296,7 @@
     state.queueRevisionSeen = revision;
     const change = queue.lastChange;
     const actor = String(change?.actor || "").trim();
-    const localActor = String(localStorage.getItem(LABEL_KEY) || "").trim();
+    const localActor = String(readSetting(LABEL_KEY) || "").trim();
     if (!change || !actor || actor === localActor) {
       clearQueueNotice();
       return;
@@ -319,7 +337,7 @@
     if (!["home", "remote", "cast", "more"].includes(tab)) tab = "home";
     if (state.tab !== tab) cancelTouchpads();
     state.tab = tab;
-    localStorage.setItem(TAB_KEY, tab);
+    writeSetting(TAB_KEY, tab);
     $$(".tab-panel").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.tab !== tab));
     $$("[data-tab-target]", $("#bottomNav")).forEach((button) => { button.classList.toggle("active", button.dataset.tabTarget === tab); button.setAttribute("aria-current", button.dataset.tabTarget === tab ? "page" : "false"); });
     if (options.scroll !== false) scrollTo({ top: 0, behavior: "smooth" });
@@ -1285,7 +1303,7 @@
       state.browserSourcePageId = "";
     }
     state.mode = "context";
-    localStorage.setItem(MODE_KEY, state.mode);
+    writeSetting(MODE_KEY, state.mode);
     setTab("remote");
   }
 
@@ -1445,7 +1463,7 @@
     }
     const devices = audioDevices();
     const audioSelect = $("#castAudioDevice");
-    const selectedAudio = audioSelect.value || localStorage.getItem(CAST_AUDIO_KEY) || "";
+    const selectedAudio = audioSelect.value || readSetting(CAST_AUDIO_KEY) || "";
     $("#castAudioField").classList.toggle("hidden", devices.length <= 1);
     audioSelect.innerHTML = audioDeviceOptionsHTML(selectedAudio);
     if ([...audioSelect.options].some((option) => option.value === selectedAudio)) audioSelect.value = selectedAudio;
@@ -2282,7 +2300,7 @@
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "device_removed") {
-          localStorage.removeItem(TOKEN_KEY);
+          writeSetting(TOKEN_KEY, null);
           state.token = "";
           bootstrap();
         }
@@ -2462,7 +2480,7 @@
     if (sample?.error) {
       if (state.shakeLocate) {
         state.shakeLocate = false;
-        localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+        writeSetting(SHAKE_LOCATE_KEY, "off");
         nativeMotionActive = false;
         renderMore();
         showToast("这台手机没有可用的动作传感器");
@@ -2528,7 +2546,7 @@
     shakeMotionProbeTimer = window.setTimeout(() => {
       if (!state.shakeLocate || shakeMotionSampleReceived) return;
       state.shakeLocate = false;
-      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      writeSetting(SHAKE_LOCATE_KEY, "off");
       stopNativeMotionSensor();
       renderMore();
       showToast(motionUnavailableMessage());
@@ -2538,7 +2556,7 @@
   async function toggleShakeLocate(button) {
     if (state.shakeLocate) {
       state.shakeLocate = false;
-      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      writeSetting(SHAKE_LOCATE_KEY, "off");
       clearTimeout(shakeMotionProbeTimer);
       shakeMotionProbeTimer = 0;
       stopNativeMotionSensor();
@@ -2553,12 +2571,12 @@
       state.shakeLocate = true;
       if (!startShakeLocateListener()) throw new Error(motionUnavailableMessage());
       armShakeMotionProbe();
-      localStorage.setItem(SHAKE_LOCATE_KEY, "on");
+      writeSetting(SHAKE_LOCATE_KEY, "on");
       renderMore();
       showToast("已开启，左右摇手机即可找鼠标");
     } catch (error) {
       state.shakeLocate = false;
-      localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+      writeSetting(SHAKE_LOCATE_KEY, "off");
       clearTimeout(shakeMotionProbeTimer);
       shakeMotionProbeTimer = 0;
       stopNativeMotionSensor();
@@ -2606,7 +2624,7 @@
     const modeButton = event.target.closest("[data-mode]");
     if (modeButton) {
       state.mode = modeButton.dataset.mode;
-      localStorage.setItem(MODE_KEY, state.mode);
+      writeSetting(MODE_KEY, state.mode);
       vibrate();
       renderRemote();
       return renderMiniPlayer();
@@ -2695,7 +2713,7 @@
     if (event.target.closest("#sendTextButton")) return sendKeyboardText();
     if (event.target.closest("#hapticToggle")) {
       state.haptics = !state.haptics;
-      localStorage.setItem(HAPTIC_KEY, state.haptics ? "on" : "off");
+      writeSetting(HAPTIC_KEY, state.haptics ? "on" : "off");
       renderMore();
       vibrate();
     }
@@ -2703,7 +2721,7 @@
     if (shakeLocateButton) return toggleShakeLocate(shakeLocateButton);
     if (event.target.closest("#forgetButton")) {
       cancelTouchpads();
-      localStorage.removeItem(TOKEN_KEY);
+      writeSetting(TOKEN_KEY, null);
       document.cookie = "caatv_token=; Max-Age=0; Path=/; SameSite=Lax";
       state.data = null;
       state.token = "";
@@ -2796,7 +2814,7 @@
     }
     const castAudio = event.target.closest?.("#castAudioDevice");
     if (castAudio) {
-      localStorage.setItem(CAST_AUDIO_KEY, castAudio.value);
+      writeSetting(CAST_AUDIO_KEY, castAudio.value);
       return;
     }
     const activeCastAudio = event.target.closest?.("[data-cast-audio-device]");
@@ -2929,8 +2947,8 @@
     try {
       const result = await request("/api/pair", { method: "POST", body: JSON.stringify({ code, label }) }, true);
       state.token = result.token;
-      localStorage.setItem(TOKEN_KEY, result.token);
-      localStorage.setItem(LABEL_KEY, result.label || label);
+      writeSetting(TOKEN_KEY, result.token);
+      writeSetting(LABEL_KEY, result.label || label);
       await bootstrap();
     } catch (error) {
       $("#pairError").textContent = error.message;
@@ -2992,7 +3010,7 @@
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   if (state.shakeLocate && !startShakeLocateListener()) {
     state.shakeLocate = false;
-    localStorage.setItem(SHAKE_LOCATE_KEY, "off");
+    writeSetting(SHAKE_LOCATE_KEY, "off");
   } else if (state.shakeLocate) {
     armShakeMotionProbe();
   }

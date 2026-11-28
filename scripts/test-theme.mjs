@@ -79,8 +79,28 @@ try {
   assert.equal(await isolated.locator("html").getAttribute("data-theme"), "light");
   await isolated.locator("[data-theme-toggle]").click();
   assert.equal(await isolated.locator("html").getAttribute("data-theme"), "dark");
-  assert.deepEqual(errors, []);
+  isolated.on("pageerror", error => errors.push(error.message));
+  await isolated.goto(origin + "/remote?panel=remote");
+  await isolated.locator('[data-mode="keyboard"]').click();
+  await isolated.locator("#keyboardText").fill("remote draft");
+  await isolated.locator('[data-mode="touchpad"]').click();
+  await isolated.locator('[data-mode="keyboard"]').click();
+  assert.equal(await isolated.locator("#keyboardText").inputValue(), "remote draft");
   await blocked.close();
+
+  const readOnly = await browser.newContext();
+  await readOnly.addInitScript(() => {
+    localStorage.setItem("caatv.v2.remoteMode", "retired-mode");
+    Storage.prototype.setItem = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
+  });
+  const legacy = await readOnly.newPage();
+  legacy.on("pageerror", error => errors.push(error.message));
+  await legacy.goto(origin + "/remote?panel=remote");
+  await legacy.locator('[data-mode="context"][aria-pressed="true"]').waitFor();
+  await legacy.locator('[data-mode="dpad"]').click();
+  await legacy.locator(".dpad-wrap").waitFor();
+  await readOnly.close();
+  assert.deepEqual(errors, []);
   console.log("PASS theme: 20 surface/size/theme checks, light default, matching dark palette, keyboard switching, persistence, cross-tab sync and blocked storage");
 } finally {
   await writeFile(resolve(output, "results.json"), JSON.stringify({ elapsedMs: Date.now() - start, results }, null, 2));
