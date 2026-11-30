@@ -6,16 +6,16 @@
 
 [简体中文](README.md) · **English**
 
-CAATV turns a Windows PC connected to a TV or large display into a media receiver. From a phone on the same Wi-Fi, you can cast a video, adjust the volume of a particular app, or use the touchscreen as a trackpad and keyboard. Open the remote in your mobile browser or connect through the Android or iOS app. Pairing and settings stay on the PC, and no cloud account is required.
+Run CAATV on a Mac, Windows PC, or Linux computer and use your phone on the same Wi-Fi to cast media and manage the playback queue. With a Windows receiver, you can also use the phone as a trackpad and keyboard or adjust the volume of individual apps. Open the remote in your mobile browser or connect through the Android or iOS app. Pairing and settings stay on the PC, and no cloud account is required.
 
 [Connect your phone](#connect-your-phone) · [Run from source](#run-from-source) · [Build](#build) · [Usage and troubleshooting](docs/USAGE.md) · [License](LICENSE)
 
 ## Connect your phone
 
-1. Connect the Windows PC and phone to the same trusted local network. Start CAATV Desktop or the standalone service on the PC.
+1. Connect your computer and phone to the same trusted local network. Start the standalone service, or open CAATV Desktop on macOS or Windows.
 2. On the PC, open the [host console](http://127.0.0.1:4545/host). Scan its QR code with your phone, or open `http://<PC-IP>:4545/remote` using the PC's LAN address.
 3. The default **Trusted LAN** setting allows pairing without a code. Turn it off in the host console to require each new phone to enter the pairing code shown on the PC.
-4. On the phone, choose **遥控 (Remote)** to control the PC or **投屏 (Cast)** to send a media link or local file.
+4. On the phone, choose **投屏 (Cast)** to send a media link or local file. With a Windows receiver, **遥控 (Remote)** also lets you control the mouse and keyboard.
 
 Paired devices can control the PC. Use a trusted network and keep the service port off the public internet. The security guide covers unpairing, browser helper credentials, and access rules. [Security guide](SECURITY.md)
 
@@ -23,7 +23,7 @@ Paired devices can control the PC. Use a trusted network and keep the service po
 
 | Task | What you can do |
 | --- | --- |
-| Remote control | Switch between directional controls, touchpad gestures, keyboard input, and controls for the active playback source. Multiple paired phones can share control. |
+| Windows remote control | Switch between directional controls, touchpad gestures, keyboard input, and controls for the active playback source. Multiple paired phones can share control. |
 | Casting and queues | Play a media URL or upload a local audio or video file. Queue the next item, revisit history or favorites, and adjust position, volume, or speed when the source supports it. |
 | Windows media and audio | Control individual media sessions, adjust per-app volume, select audio outputs, and restore previous volume levels after audio focus ends. |
 | PC and display management | Identify displays, move windows between them, launch apps, run macros, schedule power actions, transfer files, and use Wake-on-LAN. |
@@ -55,7 +55,7 @@ The web interface starts in light mode. Use the theme button to switch to dark m
 
 ## Platform and playback support
 
-Windows is the target for real system control. On macOS and Linux you can run the service, test the protocols, and develop the web interface. System actions there use a demonstration backend. The phone browser or PWA requires no app installation. Some browser features require HTTPS or platform support. [Native mobile setup and device requirements](mobile/README.md)
+On macOS, run CAATV Desktop.app or the standalone service to pair a phone, send media, and manage the queue. Linux can also run the standalone receiver. Mouse and keyboard input, display management, and per-app system audio controls currently require a Windows receiver. The phone browser or PWA requires no app installation. Some browser features require HTTPS or platform support. [Native mobile setup and device requirements](mobile/README.md)
 
 Casting plays the content on the PC. Phone screen mirroring is outside its scope. For direct media links, the receiver uses mpv when available and falls back to HTML5 playback with the browser's supported formats. DRM, account access, expiring links, and site changes can limit playback. Hardware-dependent features such as DDC/CI monitor controls and per-app audio routing need testing on the target PC. The project is under active development. See the dated test results for platform and device coverage. [Verification records](docs/VERIFICATION.md) · [Test and experiment log](result.md)
 
