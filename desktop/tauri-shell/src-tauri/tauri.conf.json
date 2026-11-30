@@ -25,6 +25,12 @@
   },
   "bundle": {
     "active": true,
+    "licenseFile": "../../../LICENSE",
+    "resources": {
+      "../../../LICENSE": "LICENSE",
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../../licenses/": "licenses/"
+    },
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "targets": [
       "app"

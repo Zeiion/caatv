@@ -8,7 +8,7 @@
 
 CAATV（Computer as a TV）在电脑上运行本地服务，手机通过同一局域网打开网页或原生 App，完成触控板操作、键盘输入、媒体控制和内容投屏。无需云账户，配对和配置保存在电脑本地。
 
-[快速开始](#从源码启动) · [使用与排障](docs/USAGE.md) · [架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md) · [MIT 许可](LICENSE)
+[快速开始](#从源码启动) · [使用与排障](docs/USAGE.md) · [架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md) · [GPLv3 许可](LICENSE)
 
 **项目状态：持续开发中。** Windows 是实际系统控制的目标平台；移动原生工程、不同硬件和第三方投屏客户端的验证范围各不相同。仓库中的构建脚本不表示对应安装包已经公开发布，具体检查以 [验证记录](docs/VERIFICATION.md) 和 [result.md](result.md) 中的日期、环境和命令为准。
 
@@ -174,4 +174,4 @@ docs/                  架构、使用、测试与发布说明
 - 安全问题：遵循 [私下报告方式](SECURITY.md#报告问题)，不要在公开 issue 上传可用凭据或漏洞利用细节。
 - 社区交流：遵循 [行为准则](CODE_OF_CONDUCT.md)。项目不承诺固定回复时限。
 
-项目源码使用 [MIT License](LICENSE)。第三方组件保留各自许可证，说明见 [第三方组件](THIRD_PARTY_NOTICES.md)。
+Copyright © 2026 Zeiion 和 CAATV 贡献者。当前项目代码按 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）分发。自本次许可变更起，分发本项目或其修改版的安装包时，须按 GPLv3 向接收者提供对应源码及许可。此前按 MIT 发布的版本继续适用[原 MIT 条款](licenses/CAATV-MIT-legacy.txt)。第三方组件保留各自许可证，说明见 [第三方组件](THIRD_PARTY_NOTICES.md)。

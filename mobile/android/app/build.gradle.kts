@@ -7,9 +7,23 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
+val licenseAssetsDir = layout.buildDirectory.dir("generated/licenseAssets")
+val prepareLicenseAssets by tasks.registering(Sync::class) {
+    from(rootProject.file("../../LICENSE")) {
+        rename { "CAATV-GPL-3.0.txt" }
+    }
+    from(rootProject.file("../../licenses/CAATV-MIT-legacy.txt"))
+    from(rootProject.file("../../licenses/android"))
+    into(licenseAssetsDir.map { it.dir("licenses") })
+}
+tasks.named("preBuild") {
+    dependsOn(prepareLicenseAssets)
+}
+
 android {
     namespace = "com.zeiion.caatv.mobile"
     compileSdk = 35
+    sourceSets["main"].assets.srcDir(licenseAssetsDir)
 
     defaultConfig {
         applicationId = "com.zeiion.caatv.mobile"

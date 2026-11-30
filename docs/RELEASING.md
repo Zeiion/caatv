@@ -22,7 +22,7 @@ Windows 从 PowerShell 构建；macOS / Linux 使用 Bash。独立服务的非 W
 ```bash
 npm ci --prefix desktop/tauri-shell
 npm run prepare:sidecar --prefix desktop/tauri-shell
-cargo test --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
+cargo test --locked --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
 ```
 
 从仓库根目录执行 `npm run tauri:build`，准备脚本会构建并嵌入目标平台的 Go sidecar。Rust 与平台工具链必须可用，Windows 还需要相应的 MSVC / WebView2 环境。签名证书由发布者配置，不提交到仓库。
@@ -34,6 +34,14 @@ cargo test --release --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml
 Android 使用 `mobile/android` 的 Gradle Wrapper，iOS 使用 `mobile/ios` 的项目生成与 Xcode 流程，具体命令见 [mobile/README.md](../mobile/README.md)。Debug APK 仅用于测试，不应被当作生产签名发布。
 
 ## 分发
+
+对每份 GPLv3 安装包或独立服务，在同一下载位置附上与该二进制对应的源码归档，或提供指向确切版本的免费源码下载链接。源码包含构建和安装脚本及所需的依赖信息。维护二进制下载期间同时维护源码下载。
+
+检查解包后的 `LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `licenses/`。对照最终产物的依赖树补齐第三方许可证、版权及适用的 NOTICE。桌面 Rust 依赖按目标平台运行 `cargo tree --locked --edges normal --target <target> --manifest-path desktop/tauri-shell/src-tauri/Cargo.toml`。Android 可从 `mobile/android` 运行 `./gradlew :app:dependencies --configuration releaseRuntimeClasspath`，核对内嵌的 Debug APK 时使用 `debugRuntimeClasspath`。构建产物和发布资料须覆盖实际分发的组件，包含随 Go 服务提供下载的 Android APK。
+
+Windows x64 的 Rust 许可清单使用 `python scripts/generate-rust-notices.py x86_64-pc-windows-msvc licenses/rust/windows-x86_64.txt` 从锁定依赖生成。换目标时改用对应的 Rust target 和输出文件名。升级工具链时，从对应 Rust 发行版更新标准库版权材料。升级 WebView2 Loader 时，从对应的 Microsoft NuGet 包更新许可和 NOTICE。
+
+Android 构建将许可材料打包至 `assets/licenses/`。更新 APK 后解包核对 `CAATV-GPL-3.0.txt`、`CAATV-MIT-legacy.txt`、`NOTICE.txt` 和 `Apache-2.0.txt`，确认依赖版本与运行时依赖树相符，再将 APK 放入桌面内嵌下载目录。
 
 对最终压缩包或安装包生成 SHA-256 校验值，在发布说明列出平台、版本、提交号、已执行检查和已知限制。先完成以上验证，再由维护者决定创建 tag 或公开发布。本地构建成功不等于已经发布。
 

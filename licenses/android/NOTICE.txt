@@ -1,0 +1,18 @@
+CAATV Mobile
+Maintainer: Zeiion (https://gitee.com/Zeiion)
+Copyright (c) 2026 Zeiion and CAATV contributors
+Project license: GPL-3.0-only (CAATV-GPL-3.0.txt in the APK).
+Prior MIT releases retain their original terms (CAATV-MIT-legacy.txt).
+
+Third-party runtime dependencies
+
+Kotlin Standard Library 2.0.21
+JetBrains s.r.o. and respective authors and developers
+License: Apache License, Version 2.0 (Apache-2.0.txt)
+Source: https://github.com/JetBrains/kotlin/tree/v2.0.21/libraries/stdlib
+Artifact: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/
+
+JetBrains Annotations 13.0
+JetBrains Team and contributors
+License: Apache License, Version 2.0 (Apache-2.0.txt)
+Artifact and source archive: https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/

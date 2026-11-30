@@ -10,6 +10,10 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../licenses/CAATV-MIT-legacy.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zeiion.caatv.mobile
