@@ -415,15 +415,15 @@
         actionTile(item.name, "全屏启动", "play", "tv", item.id)
       ).join("");
       root.innerHTML = `
-        <div class="section-heading"><div><p class="page-kicker">CAATV</p><h1>让大屏听你的</h1></div></div>
+        <div class="section-heading"><h1>首页</h1></div>
         <article class="hero idle">
-          <div class="idle-device"><span class="idle-device-icon" aria-hidden="true">${iconSVG("fullscreen")}</span><span><p class="overline">已连接</p><h2>${escapeHTML(state.data?.deviceName || "电脑已就绪")}</h2><p>打开遥控，开始今晚的放松时间。</p></span></div>
+          <div class="idle-device"><span class="idle-device-icon" aria-hidden="true">${iconSVG("fullscreen")}</span><span><p class="overline">已连接</p><h2>${escapeHTML(state.data?.deviceName || "电脑已就绪")}</h2></span></div>
           <div class="hero-actions">
             <button class="primary" data-tab-target="remote">打开遥控</button>
             <button class="secondary" data-tab-target="cast">投到电脑</button>
           </div>
         </article>
-        ${launcherTiles ? `<section class="home-section"><div class="section-row"><h2>电视模式</h2><button data-tab-target="more">查看全部</button></div><div class="quick-grid">${launcherTiles}</div></section>` : ""}
+        ${launcherTiles ? `<section class="home-section"><div class="section-row"><h2>电视模式</h2>${state.data.tvProfiles.length > 4 ? '<a href="/host?tool=tv">查看全部</a>' : ""}</div><div class="quick-grid">${launcherTiles}</div></section>` : ""}
         ${recent.length ? quickReplayHTML({ limit: 4 }) : ""}`;
     }
   }

@@ -1241,7 +1241,7 @@
     const devices = data.pairedDevices || [];
     return `
       <div class="qr-layout">
-        <article class="device-hero"><div><p class="eyebrow">PAIR A PHONE</p><h2>${escapeHTML(data.pairCode || "------")}</h2><p>手机与电脑连接同一个 Wi-Fi，扫描右侧二维码或打开 ${escapeHTML(data.primaryURL || data.pairURL || "")}。多个已配对手机可以同时控制，不会互相抢占。</p></div><button class="primary" data-refresh-code="1">换一个配对码</button></article>
+        <article class="device-hero"><div><p class="eyebrow">手机配对码</p><h2>${escapeHTML(data.pairCode || "------")}</h2><p>手机与电脑连接同一个 Wi-Fi，扫描配对二维码或打开 ${escapeHTML(data.primaryURL || data.pairURL || "")}。多个已配对手机可以同时控制，不会互相抢占。</p></div><button class="primary" data-refresh-code="1">换一个配对码</button></article>
         <article class="qr-card"><img src="/api/pair/qr.png?t=${Date.now()}" alt="CAATV 手机配对二维码"><strong>用手机相机扫描</strong></article>
       </div>
       <section class="section"><div class="section-heading"><div><h2>已连接设备</h2><p>${devices.length} 台手机已配对</p></div></div>${devices.length ? `<div class="list">${devices.map((item, i) => `<article class="list-row"><span>${item.active ? "●" : String(i+1).padStart(2,"0")}</span><span class="list-copy"><strong>${escapeHTML(item.label)}</strong><small>${item.active ? "当前在线" : "已配对 · 当前离线"}</small></span></article>`).join("")}</div>` : `<div class="empty">扫描二维码连接第一台手机</div>`}</section>`;

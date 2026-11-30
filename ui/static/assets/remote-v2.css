@@ -140,7 +140,8 @@ button:active { opacity: .72; }
 .home-section { margin-top: 24px; }
 .section-row { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 13px; }
 .section-row h2 { margin: 0; font-size: 1.0625rem; letter-spacing: -.01em; }
-.section-row button { min-height: 44px; border: 0; background: transparent; color: var(--primary); font-weight: 700; }
+.section-row a { display: inline-flex; align-items: center; min-width: 44px; text-decoration: none; }
+.section-row a, .section-row button { min-height: 44px; border: 0; background: transparent; color: var(--primary); font-weight: 700; }
 .quick-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .action-tile { min-height: 76px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); display: flex; flex-direction: row; gap: 11px; align-items: center; text-align: left; }
 .action-tile .tile-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--surface-3); color: var(--text); }

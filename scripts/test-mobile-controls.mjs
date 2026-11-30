@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { base, startFixtureServer, launchReviewBrowser } from "./lib/ui-fixture.mjs";
 
-const { server, origin } = await startFixtureServer(() => base);
+const data = structuredClone(base);
+const { server, origin } = await startFixtureServer(() => data);
 const browser = await launchReviewBrowser();
 const errors = [];
 try {
@@ -36,6 +37,13 @@ try {
     await dialog.waitFor({ state: "hidden", timeout: 3000 });
     await controls.keyboard.up("Space");
   }
+  await controls.goto(origin + "/remote?panel=home");
+  await controls.locator(".hero.idle").waitFor();
+  assert.equal(await controls.locator('.home-section a[href="/host?tool=tv"]').count(), 0);
+  data.tvProfiles = Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: "TV " + i }));
+  await controls.reload();
+  await controls.getByRole("link", { name: "查看全部" }).click();
+  assert.equal(new URL(controls.url()).searchParams.get("tool"), "tv");
   await controls.goto(origin + "/remote?panel=cast");
   const textarea = controls.locator("#castUrl");
   await textarea.fill("test selection");

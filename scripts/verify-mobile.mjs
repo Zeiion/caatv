@@ -553,9 +553,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=130',
+	'remote-v2.css?v=131',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=130',
+	'remote-v2.js?v=131',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -867,7 +867,7 @@ includes("ui/static/desktop.html", [
 	'id="desktopPowerConfirmHold"',
 	'desktop-v2.css?v=120',
 	'hold-seek.js?v=116',
-	'desktop-v2.js?v=130',
+	'desktop-v2.js?v=131',
   'content="#fcfcfc"',
 ]);
 includes("ui/static/host.html", [
@@ -984,14 +984,14 @@ includes("ui/static/cast.html", [
 	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v130',
-	'remote-v2.css?v=130',
+	'caatv-shell-v131',
+	'remote-v2.css?v=131',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=130',
+	'remote-v2.js?v=131',
 	'app.css?v=126',
 	'host.js?v=130',
 	'desktop-v2.css?v=120',
-	'desktop-v2.js?v=130',
+	'desktop-v2.js?v=131',
 	'cast.js?v=122',
 ]);
 includes("ui/static/manifest.webmanifest", [
