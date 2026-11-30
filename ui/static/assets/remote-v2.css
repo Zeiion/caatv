@@ -3,11 +3,6 @@ html { min-height: 100%; background: var(--bg); }
 body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; touch-action: manipulation; }
-button, [role="button"], .touchpad {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
 button:disabled { cursor: wait; opacity: .48; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--primary); outline-offset: 2px;
@@ -332,13 +327,8 @@ button:active { opacity: .72; }
 .replay-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
 .replay-card { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .replay-card-main { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; }
-.replay-art { position: relative; width: 100%; aspect-ratio: 16/8.6; display: grid; place-items: center; overflow: hidden; color: rgba(255,255,255,.94); background: linear-gradient(145deg,#243449,#101820); }
-.replay-art::before { content: ""; position: absolute; inset: -30% 42% 22% -18%; border-radius: 50%; background: oklch(var(--caa-accent)/.24); filter: blur(1px); }
-.replay-art::after { content: ""; position: absolute; right: -12%; bottom: -45%; width: 72%; aspect-ratio: 1; border: 1px solid oklch(var(--caa-line)/.13); border-radius: 50%; }
-.replay-art.tone-1 { background: linear-gradient(145deg,#3a2b46,#18121d); }
-.replay-art.tone-2 { background: linear-gradient(145deg,#433521,#19140e); }
-.replay-art.tone-3 { background: linear-gradient(145deg,#244137,#101a17); }
-.replay-art svg { position: relative; z-index: 1; width: 24px; height: 24px; padding: 10px; box-sizing: content-box; border-radius: 50%; background: oklch(25% .012 85 / 0.18); }
+.replay-art { display: grid; place-items: center; min-height: 52px; background: var(--surface-2); color: var(--text); }
+.replay-art svg { width: 24px; height: 24px; }
 .replay-copy { min-width: 0; min-height: 70px; padding: 10px 48px 10px 11px; display: grid; align-content: center; gap: 4px; }
 .replay-copy strong, .replay-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replay-copy strong { font-size: 0.8125rem; }

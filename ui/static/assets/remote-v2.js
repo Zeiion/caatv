@@ -9,10 +9,6 @@
   const CAST_AUDIO_KEY = "caatv.v2.castAudioDevice";
   const SHAKE_LOCATE_KEY = "caatv.v2.shakeLocate";
 
-  document.addEventListener("contextmenu", (event) => {
-    if (event.target.closest?.('button, [role="button"], .touchpad')) event.preventDefault();
-  });
-
   // Some WebViews allow reads but reject writes. Keep the latest choice for this page.
   const temporarySettings = new Map();
   function readSetting(key) {
@@ -159,21 +155,16 @@
     }
   }
 
-  function startPowerConfirmationHold(event) {
-    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
-    if (event.type === "keydown" && event.repeat) return;
-    event.preventDefault();
+  function startPowerConfirmationHold() {
     if (powerConfirmTimer) return;
     const button = $("#powerConfirmHold");
     const fill = $("#powerConfirmFill");
     if (!button || !fill) return;
-    if (event.pointerId !== undefined) {
-      try { button.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
-    }
     button.classList.add("is-holding");
     fill.style.transition = "none";
     fill.style.transform = "scaleX(0)";
     requestAnimationFrame(() => {
+      if (!powerConfirmTimer) return;
       fill.style.transition = "transform 1.2s linear";
       fill.style.transform = "scaleX(1)";
     });
@@ -200,13 +191,7 @@
     const dialog = $("#powerConfirmDialog");
     const button = $("#powerConfirmHold");
     if (!dialog || !button) return;
-    button.addEventListener("pointerdown", startPowerConfirmationHold);
-    button.addEventListener("pointerup", cancelPowerConfirmationHold);
-    button.addEventListener("pointercancel", cancelPowerConfirmationHold);
-    button.addEventListener("lostpointercapture", cancelPowerConfirmationHold);
-    button.addEventListener("keydown", startPowerConfirmationHold);
-    button.addEventListener("keyup", cancelPowerConfirmationHold);
-    button.addEventListener("click", (event) => event.preventDefault());
+    window.CAATVPressControls.bindConfirmation(button, startPowerConfirmationHold, cancelPowerConfirmationHold);
     $("#powerConfirmCancel").addEventListener("click", () => finishPowerConfirmation(false));
     dialog.addEventListener("cancel", (event) => { event.preventDefault(); finishPowerConfirmation(false); });
     dialog.addEventListener("close", () => {
@@ -1495,11 +1480,6 @@
     }).slice(0, limit);
   }
 
-  function replayCardTone(item = {}) {
-    const key = `${item.source || ""}${item.title || ""}${item.url || ""}`;
-    return [...key].reduce((total, char) => total + char.charCodeAt(0), 0) % 4;
-  }
-
   function libraryMeta(item = {}, kind = "history") {
     const source = item.source || shortURL(item.url);
     const count = Number(item.count) > 1 ? `播放 ${Number(item.count)} 次` : "";
@@ -1516,9 +1496,9 @@
       const title = escapeHTML(item.title || shortURL(item.url));
       const resume = resumePoint(item);
       const attrs = `data-cast-item-kind="${kind}" data-item-id="${id}" data-item-url="${url}" data-cast-start-time="${resume}"`;
-      return `<article class="replay-card"><button class="replay-card-main" type="button" ${attrs} aria-label="${resume ? `继续播放 ${title}` : `再次播放 ${title}`}"><span class="replay-art tone-${replayCardTone(item)}" aria-hidden="true">${iconSVG("play")}</span><span class="replay-copy"><strong>${title}</strong><small>${escapeHTML(libraryMeta(item, kind))}</small></span></button><button class="replay-card-more" type="button" data-library-item-menu="${id}" data-library-item-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="libraryItemDialog" aria-label="管理 ${title}">更多</button></article>`;
+      return `<article class="replay-card"><button class="replay-card-main" type="button" ${attrs} aria-label="${resume ? `继续播放 ${title}` : `再次播放 ${title}`}"><span class="replay-art" aria-hidden="true">${iconSVG("play")}</span><span class="replay-copy"><strong>${title}</strong><small>${escapeHTML(libraryMeta(item, kind))}</small></span></button><button class="replay-card-more" type="button" data-library-item-menu="${id}" data-library-item-kind="${kind}" data-item-url="${url}" aria-haspopup="dialog" aria-controls="libraryItemDialog" aria-label="管理 ${title}">更多</button></article>`;
     }).join("");
-    return `<section class="collection quick-replay"><div class="section-row"><span><h2>快速重播</h2><small>从喜欢的内容继续</small></span><button type="button" data-tab-target="cast">全部</button></div><div class="replay-grid">${cards}</div></section>`;
+    return `<section class="collection quick-replay"><div class="section-row"><span><h2>快速重播</h2></span><button type="button" data-tab-target="cast">全部</button></div><div class="replay-grid">${cards}</div></section>`;
   }
 
   function collectionHTML(title, items, kind) {
@@ -1751,7 +1731,7 @@
       ${settingsDisclosure("computer", "电脑与电源", "屏幕开关、定时关机与应用管理", powerManagerHTML() + applicationManagerHTML())}
       ${moreToolsHTML()}
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
-        <button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>
+        ${typeof navigator.vibrate === "function" ? `<button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>` : ""}
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
         ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.2-debug.apk" aria-label="下载 CAATV Android App 0.2.2 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.2 测试版</small></span><em>下载</em></a>` : ""}
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
@@ -2455,11 +2435,10 @@
   function motionAcceleration(event) {
     return [event.nativeAcceleration, event.acceleration, event.accelerationIncludingGravity]
       .find((candidate) => candidate && [candidate.x, candidate.y, candidate.z]
-        .some((value) => Number.isFinite(Number(value)))) || {};
+        .some(Number.isFinite)) || {};
   }
 
-  function motionAxis(event) {
-    const acceleration = motionAcceleration(event);
+  function motionAxis(acceleration) {
     const angle = Number(screen.orientation?.angle ?? window.orientation ?? 0);
     return Math.abs(angle) === 90 || Math.abs(angle) === 270 ? Number(acceleration.y) || 0 : Number(acceleration.x) || 0;
   }
@@ -2495,11 +2474,11 @@
   function handleShakeLocate(event) {
     if (!state.shakeLocate || document.hidden) return;
     const acceleration = motionAcceleration(event);
-    if (![acceleration.x, acceleration.y, acceleration.z].some((value) => Number.isFinite(Number(value)))) return;
+    if (![acceleration.x, acceleration.y, acceleration.z].some(Number.isFinite)) return;
     shakeMotionSampleReceived = true;
     clearTimeout(shakeMotionProbeTimer);
     shakeMotionProbeTimer = 0;
-    const axis = motionAxis(event);
+    const axis = motionAxis(acceleration);
     const sign = Math.abs(axis) >= 8.5 ? Math.sign(axis) : 0;
     if (!sign) return;
     const now = performance.now();

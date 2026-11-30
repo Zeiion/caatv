@@ -260,15 +260,11 @@ function cancelHostPowerConfirmationHold() {
   }
 }
 
-function startHostPowerConfirmationHold(event) {
-  event.preventDefault();
+function startHostPowerConfirmationHold() {
   if (hostPowerConfirmTimer) return;
   const holdButton = document.getElementById("hostPowerConfirmHold");
   const fill = document.getElementById("hostPowerConfirmFill");
   if (!holdButton || !fill) return;
-  if (event.pointerId !== undefined) {
-    try { holdButton.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
-  }
   holdButton.classList.add("is-holding");
   fill.style.transitionDuration = "1200ms";
   fill.style.transform = "scaleX(1)";
@@ -299,16 +295,7 @@ function setupHostPowerConfirmation() {
   const holdButton = document.getElementById("hostPowerConfirmHold");
   const cancelButton = document.getElementById("hostPowerConfirmCancel");
   if (!dialog || !holdButton || !cancelButton) return;
-  holdButton.addEventListener("pointerdown", startHostPowerConfirmationHold);
-  ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"].forEach((name) => {
-    holdButton.addEventListener(name, cancelHostPowerConfirmationHold);
-  });
-  holdButton.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && !event.repeat) startHostPowerConfirmationHold(event);
-  });
-  holdButton.addEventListener("keyup", (event) => {
-    if (event.key === "Enter" || event.key === " ") cancelHostPowerConfirmationHold();
-  });
+  window.CAATVPressControls.bindConfirmation(holdButton, startHostPowerConfirmationHold, cancelHostPowerConfirmationHold);
   cancelButton.addEventListener("click", () => finishHostPowerConfirmation(false));
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
@@ -4651,8 +4638,13 @@ function formatFileSize(size) {
 }
 
 function hostAuthHeaders() {
-  const token = localStorage.getItem("caatv.token");
-  return token ? { "X-CAATV-Token": token } : {};
+  try {
+    const token = localStorage.getItem("caatv.token");
+    return token ? { "X-CAATV-Token": token } : {};
+  } catch {
+    // Same-origin requests still carry the pairing cookie.
+    return {};
+  }
 }
 
 async function hostRequest(path, { method = "GET", body } = {}) {

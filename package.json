@@ -23,7 +23,7 @@
     "mobile:verify": "node ./scripts/verify-mobile.mjs",
     "test": "node scripts/check.mjs",
     "test:race": "go test -race ./...",
-    "test:ui": "node scripts/test-theme.mjs && node scripts/test-ui-review.mjs",
+    "test:ui": "node scripts/test-theme.mjs && node scripts/test-mobile-controls.mjs && node scripts/test-ui-review.mjs",
     "test:touchpad": "node scripts/test-touchpad-lifecycle.mjs",
     "check:assets": "node scripts/check-assets.mjs",
     "check:docs": "node scripts/check-docs.mjs",

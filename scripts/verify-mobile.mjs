@@ -370,8 +370,7 @@ includes("ui/static/assets/remote-v2.js", [
   "function controlSystemPower",
   "function scheduleSystemPower",
   "function confirmPowerAction",
-  "button.setPointerCapture(event.pointerId)",
-  'button.addEventListener("lostpointercapture", cancelPowerConfirmationHold)',
+  "window.CAATVPressControls.bindConfirmation(button, startPowerConfirmationHold, cancelPowerConfirmationHold)",
   'data-system-power="display_on"',
   '`${action}_schedule_${minutes * 60}`',
   "function miniPlaybackModel",
@@ -554,9 +553,9 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=128',
+	'remote-v2.css?v=130',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=129',
+	'remote-v2.js?v=130',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -644,8 +643,7 @@ includes("ui/static/assets/desktop-v2.js", [
   "function controlDesktopPower",
   "function scheduleDesktopPower",
   "function confirmDesktopPowerAction",
-  "button.setPointerCapture(event.pointerId)",
-  'button.addEventListener("lostpointercapture", cancelDesktopPowerConfirmationHold)',
+  "window.CAATVPressControls.bindConfirmation(button, startDesktopPowerConfirmationHold, cancelDesktopPowerConfirmationHold)",
   'data-desktop-power="display_on"',
   "function desktopMiniPlaybackModel",
   "function renderDesktopMiniPlayer",
@@ -869,7 +867,7 @@ includes("ui/static/desktop.html", [
 	'id="desktopPowerConfirmHold"',
 	'desktop-v2.css?v=120',
 	'hold-seek.js?v=116',
-	'desktop-v2.js?v=116',
+	'desktop-v2.js?v=130',
   'content="#fcfcfc"',
 ]);
 includes("ui/static/host.html", [
@@ -902,7 +900,7 @@ includes("ui/static/host.html", [
 	'data-host-panel-jump="hostPowerPanel"',
 	'app.css?v=126',
 	'hold-seek.js?v=116',
-	'host.js?v=116',
+	'host.js?v=130',
 ]);
 includes("ui/static/assets/app.tailwind.css", [
 	".host-default-audio-control",
@@ -986,14 +984,14 @@ includes("ui/static/cast.html", [
 	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v129',
-	'remote-v2.css?v=128',
+	'caatv-shell-v130',
+	'remote-v2.css?v=130',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=129',
+	'remote-v2.js?v=130',
 	'app.css?v=126',
-	'host.js?v=116',
+	'host.js?v=130',
 	'desktop-v2.css?v=120',
-	'desktop-v2.js?v=116',
+	'desktop-v2.js?v=130',
 	'cast.js?v=122',
 ]);
 includes("ui/static/manifest.webmanifest", [

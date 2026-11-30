@@ -595,21 +595,19 @@
     if (fill) { fill.style.transition = "transform .14s ease-out"; fill.style.transform = "scaleX(0)"; }
   }
 
-  function startDesktopPowerConfirmationHold(event) {
-    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
-    if (event.type === "keydown" && event.repeat) return;
-    event.preventDefault();
+  function startDesktopPowerConfirmationHold() {
     if (desktopPowerConfirmTimer) return;
     const button = $("#desktopPowerConfirmHold");
     const fill = $("#desktopPowerConfirmFill");
     if (!button || !fill) return;
-    if (event.pointerId !== undefined) {
-      try { button.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
-    }
     button.classList.add("is-holding");
     fill.style.transition = "none";
     fill.style.transform = "scaleX(0)";
-    requestAnimationFrame(() => { fill.style.transition = "transform 1.2s linear"; fill.style.transform = "scaleX(1)"; });
+    requestAnimationFrame(() => {
+      if (!desktopPowerConfirmTimer) return;
+      fill.style.transition = "transform 1.2s linear";
+      fill.style.transform = "scaleX(1)";
+    });
     desktopPowerConfirmTimer = window.setTimeout(() => finishDesktopPowerConfirmation(true), 1200);
   }
 
@@ -628,13 +626,7 @@
     const dialog = $("#desktopPowerConfirmDialog");
     const button = $("#desktopPowerConfirmHold");
     if (!dialog || !button) return;
-    button.addEventListener("pointerdown", startDesktopPowerConfirmationHold);
-    button.addEventListener("pointerup", cancelDesktopPowerConfirmationHold);
-    button.addEventListener("pointercancel", cancelDesktopPowerConfirmationHold);
-    button.addEventListener("lostpointercapture", cancelDesktopPowerConfirmationHold);
-    button.addEventListener("keydown", startDesktopPowerConfirmationHold);
-    button.addEventListener("keyup", cancelDesktopPowerConfirmationHold);
-    button.addEventListener("click", (event) => event.preventDefault());
+    window.CAATVPressControls.bindConfirmation(button, startDesktopPowerConfirmationHold, cancelDesktopPowerConfirmationHold);
     $("#desktopPowerConfirmCancel").addEventListener("click", () => finishDesktopPowerConfirmation(false));
     dialog.addEventListener("cancel", (event) => { event.preventDefault(); finishDesktopPowerConfirmation(false); });
     dialog.addEventListener("close", () => {

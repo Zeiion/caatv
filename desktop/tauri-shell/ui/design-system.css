@@ -74,6 +74,11 @@
 .theme-toggle .theme-moon, [data-theme="light"] .theme-toggle .theme-sun { display: none; }
 [data-theme="light"] .theme-toggle .theme-moon { display: block; }
 .brand-row .theme-toggle { margin-left: auto; }
+button, [role="button"], summary, .touchpad {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 [hidden] { display: none !important; }
 :where(button, a, input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--primary);
