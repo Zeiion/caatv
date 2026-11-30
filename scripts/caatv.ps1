@@ -386,7 +386,7 @@ function Build-Release {
   }
   if (Test-Path -LiteralPath $ReleaseDir) {
     $ExistingEntries = @(Get-ChildItem -LiteralPath $ReleaseDir -Force)
-    $ExpectedEntries = @("caatv.exe", "caatv.ps1", "README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md", "docs", "licenses", "mobile", "design-system")
+    $ExpectedEntries = @("caatv.exe", "caatv.ps1", "README.md", "README.en.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md", "docs", "licenses", "mobile", "design-system")
     $UnexpectedEntries = @($ExistingEntries | Where-Object { $_.Name -notin $ExpectedEntries })
     $KnownPackage = (Test-Path -LiteralPath (Join-Path $ReleaseDir "caatv.exe") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $ReleaseDir "caatv.ps1") -PathType Leaf)
     if ($ExistingEntries.Count -gt 0 -and (-not $KnownPackage -or $UnexpectedEntries.Count -gt 0)) {
@@ -427,7 +427,7 @@ function Build-Release {
     $env:CGO_ENABLED = $OldCgo
   }
 
-  foreach ($Document in @("README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md")) {
+  foreach ($Document in @("README.md", "README.en.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "PRODUCT.md", "DESIGN.md", "caatv_requirements_for_codex.md", "todo-list.md", "TODO.md", "result.md")) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot $Document) -Destination $ReleaseDir -Force
   }
   foreach ($Directory in @("docs", "licenses", "design-system")) {

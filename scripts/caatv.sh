@@ -439,7 +439,7 @@ build_release() {
     while IFS= read -r -d '' entry; do
       [[ "$known_package" -eq 1 ]] || die "refusing to replace unrelated files; choose a new --dist-dir: $dist_dir"
       case "$(basename "$entry")" in
-        caatv|caatv.sh|README.md|LICENSE|SECURITY.md|THIRD_PARTY_NOTICES.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|CHANGELOG.md|PRODUCT.md|DESIGN.md|caatv_requirements_for_codex.md|todo-list.md|TODO.md|result.md|docs|licenses|mobile|design-system) ;;
+        caatv|caatv.sh|README.md|README.en.md|LICENSE|SECURITY.md|THIRD_PARTY_NOTICES.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|CHANGELOG.md|PRODUCT.md|DESIGN.md|caatv_requirements_for_codex.md|todo-list.md|TODO.md|result.md|docs|licenses|mobile|design-system) ;;
         *) die "refusing to replace a directory with unrelated files or runtime data; choose a new --dist-dir: $dist_dir" ;;
       esac
     done < <(find "$dist_dir" -mindepth 1 -maxdepth 1 -print0)
@@ -451,7 +451,7 @@ build_release() {
   rm -rf "$dist_dir"
   mkdir -p "$dist_dir"
   (cd "$REPO_ROOT" && go build -trimpath -ldflags="-s -w" -o "$bin_path" ./cmd/caatv-server)
-  cp "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CODE_OF_CONDUCT.md" "$REPO_ROOT/CHANGELOG.md" "$REPO_ROOT/PRODUCT.md" "$REPO_ROOT/DESIGN.md" "$REPO_ROOT/TODO.md" "$REPO_ROOT/result.md" "$dist_dir/"
+  cp "$REPO_ROOT/README.md" "$REPO_ROOT/README.en.md" "$REPO_ROOT/LICENSE" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/CODE_OF_CONDUCT.md" "$REPO_ROOT/CHANGELOG.md" "$REPO_ROOT/PRODUCT.md" "$REPO_ROOT/DESIGN.md" "$REPO_ROOT/TODO.md" "$REPO_ROOT/result.md" "$dist_dir/"
   cp -R "$REPO_ROOT/docs" "$REPO_ROOT/licenses" "$REPO_ROOT/design-system" "$dist_dir/"
   cp "$REPO_ROOT/caatv_requirements_for_codex.md" "$REPO_ROOT/todo-list.md" "$dist_dir/"
   mkdir -p "$dist_dir/mobile"
