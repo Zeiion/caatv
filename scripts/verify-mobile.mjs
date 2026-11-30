@@ -555,7 +555,7 @@ includes("ui/static/index.html", [
 	'id="powerConfirmHold"',
 	'remote-v2.css?v=131',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=131',
+	'remote-v2.js?v=132',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
@@ -984,10 +984,10 @@ includes("ui/static/cast.html", [
 	'cast.js?v=122',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v131',
+	'caatv-shell-v132',
 	'remote-v2.css?v=131',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=131',
+	'remote-v2.js?v=132',
 	'app.css?v=126',
 	'host.js?v=130',
 	'desktop-v2.css?v=120',
