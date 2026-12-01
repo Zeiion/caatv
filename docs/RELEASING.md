@@ -41,7 +41,7 @@ Android 使用 `mobile/android` 的 Gradle Wrapper，iOS 使用 `mobile/ios` 的
 
 Windows x64 的 Rust 许可清单使用 `python scripts/generate-rust-notices.py x86_64-pc-windows-msvc licenses/rust/windows-x86_64.txt` 从锁定依赖生成。换目标时改用对应的 Rust target 和输出文件名。升级工具链时，从对应 Rust 发行版更新标准库版权材料。升级 WebView2 Loader 时，从对应的 Microsoft NuGet 包更新许可和 NOTICE。
 
-用同一工作树构建并签名 APK，再用 `scripts/stage-mobile-download.ps1 -ApkPath <APK>` 同时更新安装包与配套源码 ZIP。默认归档当前移动源码，包括尚未提交的修改和新增文件。若 APK 来自特定提交，可显式传入 `-SourceRevision <构建提交>`。手机端的“连接与偏好”提供两个局域网下载入口。
+从同一提交构建并签名 APK，再用 `scripts/stage-mobile-download.ps1 -ApkPath <APK> -SourceRevision <构建提交>` 同时更新安装包与配套源码 ZIP。源码归档默认使用 HEAD，包含构建脚本和许可。手机端的“连接与偏好”提供两个局域网下载入口。
 
 Android 构建将许可材料打包至 `assets/licenses/`。更新 APK 后解包核对 `CAATV-GPL-3.0.txt`、`CAATV-MIT-legacy.txt`、`NOTICE.txt` 和 `Apache-2.0.txt`，确认依赖版本与运行时依赖树相符，再将 APK 放入桌面内嵌下载目录。
 

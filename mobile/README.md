@@ -57,7 +57,7 @@ cd mobile/android
 .\scripts\stage-mobile-download.ps1
 ```
 
-脚本会把构建产物复制到 `ui/static/downloads/CAATV-Mobile-0.2.3-debug.apk` 并输出字节数和 SHA-256；同时将当前工作树中的移动源码、构建脚本及许可打入配套 ZIP。重建 Desktop 后，即可从同一台电脑下载两份文件。
+脚本会把构建产物复制到 `ui/static/downloads/CAATV-Mobile-0.2.3-debug.apk` 并输出字节数和 SHA-256；同时将指定 Git 修订中的移动源码、构建脚本及许可打入配套 ZIP。默认使用 HEAD，构建和打包应使用同一修订。重建 Desktop 后，即可从同一台电脑下载两份文件。
 
 连接已开启 USB 调试的手机后可直接覆盖安装并启动：
 
