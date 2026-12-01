@@ -8,6 +8,21 @@
 - Android API 33 和 iOS 16.4 模拟器验证了无 mDNS、服务返回 503、同地址遇到错误设备、返回前台和手动选机再返回。物理手机跨 Wi-Fi 切换、不同版本 B 站 App 对第三方接收器的筛选仍需真机确认。
 - 360 和 390 像素视口通过真实配对 API 向 HTML5 接收页发送弹幕，检查显示、自动消失以及分 P 和进度。MPV 使用隔离播放器验证 IPC 显示与清除。官方页面跳转测试在网络请求前拦截，未发布站内弹幕。
 
+- Windows x64 NSIS 安装包已构建，SHA-256 为 `8fa2ea1eab6c06f2beb80c1a87884ff8d1f548bf565cdde70f32aacbd1be94f5`。已核对壳内含实际测试的服务、APK 与对应源码，包内服务的启动、配对、持久化、二维码和访问范围检查通过。
+
+## 2026-12-01 Mobile 0.2.3（5）分发和覆盖升级
+
+- Android Debug APK 由 Windows 原调试密钥签名。Windows 与 macOS 的 apksigner 均验证通过，v2/v3 单签名，证书 SHA-256 与仓库旧版一致。
+- Android API 33 模拟器先安装 0.2.2（4），通过旧版手动连接本机测试接收器，在 WebView 写入测试 Cookie 和 localStorage。随后用 adb install -r 覆盖安装 0.2.3（5），首次安装时间保持不变。新版冷启动自动返回原地址，hostId、电脑名和两项 WebView 数据均保留。
+- Android 单测、lint、Debug 构建及 49 组移动契约通过。iOS 通用设备 Release 构建通过，实际产物 Info.plist 显示 0.2.3（5）；该构建未签名。
+- 源码 ZIP 内 39 项逐一对照工作树。解压后重跑 Android 单测并构建，24 项 APK 内容与分发包逐字节一致，另外 3 项是签名元数据。用独立临时 Go 服务测试 APK 和源码两个下载地址，响应均为 200 且与仓库文件字节相同。
+
+| SHA-256 | 校验值 |
+| --- | --- |
+| Android 签名证书 | 8117c1c0dd626cf42cbe3f99f7e75b8fd5915587d129e2f5e93b708797499ca6 |
+| 分发 APK | e4489b7ac76ed0812ab5cd8cf643dd207a584bb7dac1726705b79f34d74a56fb |
+| 对应源码 ZIP | 106a2091cef460f7f7fd5f5188ecc32f96374f1f5b6415b1bdbbb1e04bafc887 |
+
 ## 2026-11-18 动态 IP 恢复
 
 - macOS arm64 执行 Go 全包竞态检查通过；新增接收器身份持久化、配置导入隔离、失败回滚，以及 DHCP 地址变化后 mDNS / bootstrap 更新行为检查。
