@@ -1,180 +1,159 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="112" height="112" alt="CAATV 应用图标">
+  <img src="docs/images/icon.png" width="112" height="112" alt="CAATV app icon">
 </p>
 
 # CAATV · Computer as a TV
 
-**简体中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-在 Mac、Windows 或 Linux 电脑上运行影音接收服务，用同一 Wi-Fi 下的手机投屏和管理播放队列。
+Run CAATV on a Mac, Windows PC, or Linux computer and use your phone on the same Wi-Fi to cast media and manage the playback queue. With a Windows receiver, you can also use the phone as a trackpad and keyboard or adjust the volume of individual apps. Open the remote in your mobile browser or connect through the Android or iOS app. Pairing and settings stay on the PC, and no cloud account is required.
 
-CAATV（Computer as a TV）提供手机网页和原生 App。Windows 接收端还支持用手机移动鼠标、输入文字、控制系统媒体和应用音量。无需云账户，配对和配置保存在电脑本地。
+[Connect your phone](#connect-your-phone) · [Run from source](#run-from-source) · [Build](#build) · [Usage and troubleshooting](docs/USAGE.md) · [License](LICENSE)
 
-[快速开始](#从源码启动) · [使用与排障](docs/USAGE.md) · [架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md) · [GPLv3 许可](LICENSE)
+## Connect your phone
 
-**项目状态：持续开发中。** Windows 是实际系统控制的目标平台；移动原生工程、不同硬件和第三方投屏客户端的验证范围各不相同。仓库中的构建脚本不表示对应安装包已经公开发布，具体检查以 [验证记录](docs/VERIFICATION.md) 和 [result.md](result.md) 中的日期、环境和命令为准。
+1. Connect your computer and phone to the same trusted local network. Start the standalone service, or open CAATV Desktop on macOS or Windows.
+2. On the PC, open the [host console](http://127.0.0.1:4545/host). Scan its QR code with your phone, or open `http://<PC-IP>:4545/remote` using the PC's LAN address.
+3. The default **Trusted LAN** setting allows pairing without a code. Turn it off in the host console to require each new phone to enter the pairing code shown on the PC.
+4. On the phone, choose **投屏 (Cast)** to send a media link or local file. With a Windows receiver, **遥控 (Remote)** also lets you control the mouse and keyboard.
 
-## 能做什么
+Paired devices can control the PC. Use a trusted network and keep the service port off the public internet. The security guide covers unpairing, browser helper credentials, and access rules. [Security guide](SECURITY.md)
 
-- **Windows 系统遥控**：方向键、触控板、键盘和按当前播放来源显示的控制。支持多台已配对手机共同操作。
-- **内容投屏**：提交媒体链接、上传本地音视频、维护待播队列、收藏和历史记录；支持播放进度、音量、倍速及来源实际提供的能力。
-- **Windows 媒体与声音**：查看系统媒体会话，按应用播控、调节音量、选择声音输出，并在声音聚焦结束后恢复先前音量。
-- **大屏和设备管理**：显示器识别与移屏、启动器、宏命令、定时电源操作、文件传输和 Wake-on-LAN。
-- **接收协议**：CAATV Cast、DLNA / UPnP、FCast，以及 DIAL 的 CAATV 应用入口。协议和站点兼容性见 [使用与排障](docs/USAGE.md)。
-- **原生壳**：Tauri 桌面壳负责服务启动、托盘和 Windows 开机自启；Android / iOS 工程提供局域网发现、WebView 和系统媒体控件。
+## Features
 
-手机界面采用“首页 / 遥控 / 投屏 / 更多”四个入口。复杂配置从“更多”进入 Host 工具页。项目已移除手表专用模式，小屏和横屏使用同一套完整遥控界面。
+| Task | What you can do |
+| --- | --- |
+| Windows remote control | Switch between directional controls, touchpad gestures, keyboard input, and controls for the active playback source. Multiple paired phones can share control. |
+| Casting and queues | Play a media URL or upload a local audio or video file. Queue the next item, revisit history or favorites, and adjust position, volume, or speed when the source supports it. |
+| Windows media and audio | Control individual media sessions, adjust per-app volume, select audio outputs, and restore previous volume levels after audio focus ends. |
+| PC and display management | Identify displays, move windows between them, launch apps, run macros, schedule power actions, transfer files, and use Wake-on-LAN. |
+| Receiver protocols | Receive content through CAATV Cast, DLNA/UPnP, FCast, or CAATV's DIAL application endpoint. [Protocol and site compatibility](docs/USAGE.md) |
+| Native apps | The Tauri desktop app manages the local service, system tray, and Windows startup. The Android and iOS projects add LAN discovery, a WebView remote, and system media controls. |
 
-## 界面与设计
+The phone interface has four tabs: **首页 (Home)**, **遥控 (Remote)**, **投屏 (Cast)**, and **更多 (More)**. More opens the host tools for advanced settings. Small screens and landscape layouts use the same remote.
 
-网页界面默认浅色，可通过顶部主题按钮切换暗色并记住选择。常用遥控直接可达，屏幕、声音和维护设置按需展开。手机网页、接收器、Host 工具和桌面壳共用设计令牌。
-
-[产品原则](PRODUCT.md) · [设计规范](DESIGN.md) · [界面整理记录](docs/DESIGN_REVIEW.md)
+## Screenshots
 
 <table>
+  <tr><th>Phone home screen</th><th>Remote controls</th></tr>
   <tr>
-    <th>手机首页</th>
-    <th>触控与遥控</th>
-  </tr>
-  <tr>
-    <td><img src="docs/images/remote-home.png" width="280" alt="CAATV 手机首页：已连接电脑、打开遥控和投屏入口"></td>
-    <td><img src="docs/images/remote-controls.png" width="280" alt="CAATV 手机遥控：方向键、触控板和键盘入口"></td>
+    <td><img src="docs/images/remote-home.png" width="280" alt="A connected PC with buttons to open the remote or cast media"></td>
+    <td><img src="docs/images/remote-controls.png" width="280" alt="Phone remote with directional, touchpad, and keyboard modes"></td>
   </tr>
 </table>
 
-![CAATV 桌面接收器：接收就绪、示例配对码与连接入口](docs/images/receiver-desktop.png)
+![Desktop receiver with its pairing code and connection controls](docs/images/receiver-desktop.png)
 
 <details>
-<summary>查看电脑上的 Host 控制台</summary>
+<summary>Show the host console</summary>
 
-![CAATV Host 控制台：连接、设备和系统工具](docs/images/host-console.png)
+![Host console with connections, devices, and system tools](docs/images/host-console.png)
 
 </details>
 
-截图由当前页面源码在浏览器中渲染，使用固定示例数据，不包含私人媒体、真实配对凭据或硬件验收结论。复现命令、数据来源与图片元数据见 [截图维护](docs/SCREENSHOTS.md)。
+The web interface starts in light mode. Use the theme button to switch to dark mode and save your preference. The phone remote, receiver, host tools, and desktop app share the same design tokens. Screenshots use sample receiver data. [Design guidelines](DESIGN.md) · [Product principles](PRODUCT.md) · [Screenshot generation](docs/SCREENSHOTS.md)
 
-## 支持范围
+## Platform and playback support
 
-| 环境 | 当前用途 |
-| --- | --- |
-| Windows | 实际电脑控制、媒体会话、显示器和音频功能的主要目标平台 |
-| macOS | 可运行 CAATV Desktop.app 或独立服务，供手机配对、提交媒体和管理队列。鼠标、键盘、显示器和系统音频控制尚未实现 |
-| Linux | 可运行独立接收服务与网页；系统控制使用演示执行器 |
-| 手机浏览器 / PWA | 主要遥控入口，无需安装 App；部分浏览器能力依赖 HTTPS 或系统支持 |
-| Android / iOS | 原生发现与媒体控制工程；构建和设备限制见 [移动端文档](mobile/README.md) |
+On macOS, run CAATV Desktop.app or the standalone service to pair a phone, send media, and manage the queue. Linux can also run the standalone receiver. Mouse and keyboard input, display management, and per-app system audio controls currently require a Windows receiver. The phone browser or PWA requires no app installation. Some browser features require HTTPS or platform support. [Native mobile setup and device requirements](mobile/README.md)
 
-投屏是让电脑播放内容，不是手机屏幕镜像。DRM、付费内容、登录态、临时链接及网站改版可能限制播放。mpv 可用时用于直链媒体播放；缺少 mpv 时降级到 HTML5 接收页，其格式支持取决于浏览器。显示器 DDC/CI、应用声音路由和原生系统媒体需要目标设备验证。
+Casting plays the content on the PC. Phone screen mirroring is outside its scope. For direct media links, the receiver uses mpv when available and falls back to HTML5 playback with the browser's supported formats. DRM, account access, expiring links, and site changes can limit playback. Hardware-dependent features such as DDC/CI monitor controls and per-app audio routing need testing on the target PC. The project is under active development. See the dated test results for platform and device coverage. [Verification records](docs/VERIFICATION.md) · [Test and experiment log](result.md)
 
-## 使用独立服务包
+## Run the standalone service
 
-解压对应平台压缩包后，在该目录运行 Windows 的 `caatv.exe`，或 macOS / Linux 的 `./caatv`。默认监听 4545 端口，随后在电脑打开 `http://127.0.0.1:4545/host`。独立包已内嵌页面，无需安装 Node.js 或 Go。关闭终端中的服务使用 Ctrl+C；后台启动可用包内 `caatv.ps1` / `caatv.sh` 的 `package-start` 和 `stop` 命令。
+Extract the archive for your platform and run `caatv.exe` on Windows or `./caatv` on macOS or Linux. The service includes its web pages and listens on port 4545 by default. Open the [host console](http://127.0.0.1:4545/host) on the PC. The standalone package runs without Node.js or Go.
 
-下文源码开发命令需要完整 Git 仓库，不在独立运行包中执行。
+Press Ctrl+C to stop a foreground service. For background operation, use the included `caatv.ps1` or `caatv.sh` script with the `package-start` and `stop` commands.
 
-## 从源码启动
+## Run from source
 
-需要 Go 1.22 或更新版本、Node.js 22 或更新版本和 npm。生产构建建议使用仍受维护的 Go 工具链。
+Install Go 1.22 or newer, Node.js 22 or newer, and npm. Use a maintained Go toolchain for production builds. From a terminal:
 
 ```bash
-git clone https://gitee.com/Zeiion/caatv.git
+git clone https://github.com/Zeiion/caatv.git
 cd caatv
 npm ci
-npm run dev -- --local
 ```
 
-上述 `--local` 参数用于 macOS / Linux 本机开发。Windows PowerShell 使用：
+For local development on Windows, run this in PowerShell:
 
 ```powershell
-npm ci
 npm run dev -- -Local
 ```
 
-`Local` 只绑定 HTTP 到本机，仍会启动局域网发现与 FCast。完全关闭网络发现和 FCast 的页面开发方式见 [仅本机 HTTP 模式](docs/USAGE.md#仅本机-http-模式)。
+On macOS or Linux:
 
-打开 [本机控制台](http://127.0.0.1:4545/host)。需要手机连接时，去掉 `--local` / `-Local`，服务默认监听 `:4545`；允许系统防火墙在家庭专用网络接收连接，然后在手机打开控制台显示的局域网地址或扫描二维码。
+```bash
+npm run dev -- --local
+```
 
-也可以直接运行 Go 服务，静态资源会嵌入二进制：
+This binds HTTP to loopback. LAN discovery and FCast still start. To connect a phone, run `npm run dev` without the local flag and allow incoming connections on the Windows private network. To disable discovery and FCast for web development, see the [local-only HTTP setup](docs/USAGE.md#仅本机-http-模式).
+
+You can also start the Go service directly with the web assets embedded in the executable:
 
 ```bash
 npm run build:css
 go run ./cmd/caatv-server -addr :4545 -data-dir .caatv
 ```
 
-macOS / Linux 上启动成功不代表 Windows 控制功能已经通过实机验证。
-
-## 第一次连接
-
-1. 电脑和手机连接同一可信局域网。
-2. 在电脑打开 `/host`，确认地址与接收状态。
-3. 手机扫码，或输入 `http://电脑IP:4545/remote`。
-4. 默认可信局域网模式允许免码配对；关闭后，新设备必须输入电脑上显示的配对码。
-5. 在“投屏”提交链接或上传音视频。连接 Windows 时，还可以在“遥控”使用触控板和键盘。
-
-配对设备拥有控制电脑的权限。请只在可信网络运行，不要把服务端口映射到公网。关闭免码配对、设备解绑、浏览器助手凭据及协议边界见 [安全说明](SECURITY.md)。
-
-| 页面 | 用途 |
+| Route | Purpose |
 | --- | --- |
-| `/remote` | 手机日常遥控和投屏 |
-| `/desktop` | 大屏接收状态与当前播放 |
-| `/host` | 本机配对、设备、文件、显示器和诊断工具 |
-| `/cast` | HTML5 投屏接收页 |
+| `/remote` | Phone remote and casting |
+| `/desktop` | Receiver status and current playback |
+| `/host` | Local pairing, devices, files, displays, and diagnostics |
+| `/cast` | HTML5 playback receiver |
 
-## 开发和检查
+## Development and tests
 
 ```bash
-npm test                 # Go vet、Go 测试、JS 语法、资源引用和功能契约
-npm run test:race        # Go 并发检查，需要支持 race 的本地工具链
+npm test                         # Go vet, Go tests, JavaScript syntax, assets, and behavior checks
+npm run test:race                # Go race detector on a supported toolchain
 npx playwright install chromium
-npm run test:ui          # 手机、小屏、横屏与桌面的浏览器回归
-npm run build:css        # 修改 Tailwind 源文件后重新生成 CSS
+npm run test:ui                  # Phone, landscape, small-screen, and desktop browser tests
+npm run build:css                # Regenerate CSS after editing the Tailwind source
 ```
 
-浏览器截图与结果写入 `artifacts/ui-review/`；测试使用临时目录和固定示例数据。实际检查记录见 [验证记录](docs/VERIFICATION.md) 与 [result.md](result.md)，变更见 [CHANGELOG](CHANGELOG.md)。更多运行方式和验证边界见 [贡献指南](CONTRIBUTING.md) 与 [测试说明](docs/TESTING.md)。README 图片通过 `npm run docs:screenshots` 单独生成。
+Browser tests use temporary data and fixtures. Results and screenshots are written to `artifacts/ui-review/`. To regenerate the README screenshots, run `npm run docs:screenshots`. [Testing guide](docs/TESTING.md) · [Verification records](docs/VERIFICATION.md) · [Changelog](CHANGELOG.md)
 
-## 构建
+## Build
 
 ```bash
-npm run build           # 当前平台的独立 Go 服务压缩包
-npm run package:start   # 启动打包产物
+npm run build           # Package the standalone Go service for the current platform
+npm run package:start   # Start the packaged service
 npm run status
 npm run logs
 npm run stop
 ```
 
-Windows 默认生成 `dist/caatv-windows-amd64/caatv.exe` 和 `.zip`；macOS / Linux 生成 `dist/caatv-<goos>-<goarch>/caatv` 和 `.tar.gz`。
+The default Windows build produces `dist/caatv-windows-amd64/caatv.exe` and a ZIP archive. macOS and Linux builds produce `dist/caatv-<goos>-<goarch>/caatv` and a tar.gz archive.
 
-Tauri 桌面壳还需要 Rust 及平台构建依赖：
+Building the Tauri desktop app also requires Rust and the platform build dependencies:
 
 ```bash
 npm run tauri:dev
 npm run tauri:build
 ```
 
-Windows 桌面用户入口为 `caatv-desktop-shell.exe`，内嵌 Go sidecar 由桌面壳释放和管理。更新服务代码后需要重新构建整个桌面壳。发布前检查、签名及移动端打包见 [发布流程](docs/RELEASING.md)。
+On Windows, launch `caatv-desktop-shell.exe`. The app extracts and manages its bundled Go service. Rebuild the desktop app after changing the service. The release guide covers signing, mobile packaging, and providing the corresponding source alongside binaries. [Release guide](docs/RELEASING.md)
 
-## 项目结构
+## Project layout
 
-```text
-cmd/caatv-server/       服务进程、日志和退出管理
-internal/app/          路由、访问控制、动作编排、投屏与发现协议
-internal/control/      Windows 系统实现与非 Windows 演示实现
-internal/store/        配对、配置和播放记录持久化
-ui/static/             手机、Host、大屏与接收页面
-mobile/                Android / iOS 原生工程
-desktop/tauri-shell/   桌面壳与 sidecar 构建
-scripts/               开发、打包和验证入口
-docs/                  架构、使用、测试与发布说明
-```
+| Directory | Contents |
+| --- | --- |
+| `cmd/caatv-server/` | Service entry point, logging, and shutdown |
+| `internal/app/` | Routes, access control, actions, casting, and discovery protocols |
+| `internal/control/` | Windows system controls and demonstration backends for other platforms |
+| `internal/store/` | Pairing, configuration, and playback history |
+| `ui/static/` | Phone remote, host console, desktop receiver, and playback pages |
+| `mobile/` | Native Android and iOS projects |
+| `desktop/tauri-shell/` | Desktop app and bundled service build |
+| `scripts/` | Development, packaging, and verification commands |
+| `docs/` | Architecture, usage, testing, and release guides |
 
-模块职责与数据流见 [架构说明](docs/ARCHITECTURE.md)。当前任务维护在 [TODO.md](TODO.md)，可复现验证和实验汇总在 [result.md](result.md)；产品需求见 [PRD](caatv_requirements_for_codex.md)，较早的任务记录见 [todo-list.md](todo-list.md)。`exp/` 保留按日期归档的调查、脚本和证据，历史记录不代表当前版本的功能或验收结果。
+For implementation details, see the [architecture guide](docs/ARCHITECTURE.md). Project requirements, planned work, and the task history are tracked in the [PRD](caatv_requirements_for_codex.md), [task backlog](TODO.md), and [task log](todo-list.md). The `exp/` directory contains dated investigations and experiments.
 
-## 贡献与许可
+## Contributing and license
 
-欢迎提交可复现问题和完整功能修复。请先阅读 [贡献指南](CONTRIBUTING.md)，为实际行为提供测试，并同步变更涉及的需求和文档。
+For bugs, include the version, reproduction steps, and redacted logs. For a UI issue, include the screen size, browser version, and a screenshot with private information removed. Report security issues privately using the security guide. [GitHub Issues](https://github.com/Zeiion/caatv/issues) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
-- 使用问题与缺陷：先查阅 [使用与排障](docs/USAGE.md)，然后在 [仓库 Issues](https://gitee.com/Zeiion/caatv/issues) 提供版本、复现步骤和脱敏日志。
-- 界面问题：附上屏幕尺寸、浏览器版本、操作步骤，以及不含私人信息的截图。
-- 安全问题：遵循 [私下报告方式](SECURITY.md#报告问题)，不要在公开 issue 上传可用凭据或漏洞利用细节。
-- 社区交流：遵循 [行为准则](CODE_OF_CONDUCT.md)。项目不承诺固定回复时限。
-
-Copyright © 2026 Zeiion 和 CAATV 贡献者。当前项目代码按 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）分发。自本次许可变更起，分发本项目或其修改版的安装包时，须按 GPLv3 向接收者提供对应源码及许可。此前按 MIT 发布的版本继续适用[原 MIT 条款](licenses/CAATV-MIT-legacy.txt)。第三方组件保留各自许可证，说明见 [第三方组件](THIRD_PARTY_NOTICES.md)。
+Copyright © 2026 Zeiion and the CAATV contributors. Current project code is licensed under **GPL-3.0-only**. When distributing binaries of CAATV or a modified version, provide the corresponding source and license to recipients as required by GPLv3. Earlier releases published under MIT retain their original terms. Third-party components retain their own licenses. [GPLv3 license](LICENSE) · [Legacy MIT license](licenses/CAATV-MIT-legacy.txt) · [Third-party notices](THIRD_PARTY_NOTICES.md)
