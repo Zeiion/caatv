@@ -74,6 +74,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/cast/favorites/display", a.handleCastFavoriteDisplay)
 	mux.HandleFunc("/api/cast/favorites/remove", a.handleCastFavoriteRemove)
 	mux.HandleFunc("/api/cast/favorites/clear", a.handleCastFavoriteClear)
+	mux.HandleFunc("/api/cast/bilibili", a.handleBilibiliCast)
 	mux.HandleFunc("/api/cast/control", a.handleCastControl)
 	mux.HandleFunc("/api/cast/receiver", a.handleCastReceiverUpdate)
 	mux.HandleFunc("/api/cast/browser-source", a.handleCastBrowserSource)
@@ -118,6 +119,19 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/", a.handleRemotePage)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The desktop supervisor only needs the local HTTP event loop. Avoid
+		// snapshots, device queries and an access log write on every probe.
+		if r.URL.Path == "/api/healthz" {
+			if !isLoopbackRequest(r) {
+				http.Error(w, "loopback only", http.StatusForbidden)
+			} else if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
 		start := time.Now()
 		mux.ServeHTTP(w, r)
 		a.logger.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))

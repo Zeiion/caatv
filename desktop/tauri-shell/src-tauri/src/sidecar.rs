@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -8,7 +8,21 @@ use std::{
 const SIDECAR_BYTES: &[u8] = include_bytes!(env!("CAATV_SIDECAR_PATH"));
 const APP_ID: &str = "com.zeiion.caatv.desktop";
 
-fn data_dir() -> Result<PathBuf, String> {
+// A quiet restart must preserve the last failure. Drain the entire pipe even
+// after the size limit so the child cannot block on a full stderr buffer.
+pub fn capture_stderr(mut input: impl Read, path: &Path, pid: u32) {
+    let mut prefix = Vec::new();
+    let _ = (&mut input).take(64 * 1024).read_to_end(&mut prefix);
+    if !prefix.is_empty() {
+        if let Ok(mut file) = fs::File::create(path) {
+            let _ = writeln!(file, "pid={pid}");
+            let _ = file.write_all(&prefix);
+        }
+    }
+    let _ = io::copy(&mut input, &mut io::sink());
+}
+
+pub fn data_dir() -> Result<PathBuf, String> {
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -31,9 +45,8 @@ fn binary_name() -> &'static str {
     }
 }
 
-pub fn extract_embedded_sidecar() -> Result<PathBuf, String> {
-    install(&data_dir()?, SIDECAR_BYTES)
-        .map_err(|error| sidecar_io_message("无法准备内置服务", error))
+pub fn extract_embedded_sidecar(directory: &Path) -> Result<PathBuf, String> {
+    install(directory, SIDECAR_BYTES).map_err(|error| sidecar_io_message("无法准备内置服务", error))
 }
 
 pub fn sidecar_io_message(action: &str, error: std::io::Error) -> String {
@@ -122,6 +135,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn stderr_capture_keeps_the_cause_across_quiet_restarts_and_limits_size() {
+        let dir = TestDir::new();
+        let path = dir.0.join("stderr.log");
+        let data = vec![b'A'; 128 * 1024];
+        let mut input = io::Cursor::new(data);
+        capture_stderr(&mut input, &path, 321);
+        assert_eq!(input.position(), 128 * 1024);
+        capture_stderr(io::empty(), &path, 654);
+        let stored = fs::read(path).unwrap();
+        assert!(stored.starts_with(b"pid=321\nAAAA"));
+        assert_eq!(stored.len(), b"pid=321\n".len() + 64 * 1024);
     }
 
     #[test]

@@ -424,7 +424,7 @@ func (a *App) currentCastCompatibility() CastCompatibilityInfo {
 				Label:    "哔哩必连 Nirvana / NVA",
 				Status:   boolCastRouteStatus(ssdpAvailable, "compatible", "unavailable"),
 				UseCase:  "Bilibili 手机 App 识别接收端后建立 NVA 长连接，并下发视频、暂停、恢复、拖动、音量和停止命令。",
-				Boundary: "依赖 Bilibili 手机端携带的授权参数和其 TV 取流接口；会员清晰度仍受手机账号权限约束。",
+				Boundary: "使用发送端媒体地址、公开媒体或 B 站播放器。App 是否提供接收器和弹幕按钮取决于客户端版本；登录和会员内容在官方播放器中处理。",
 			},
 			{
 				ID:       "fcast",

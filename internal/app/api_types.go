@@ -9,8 +9,8 @@ import (
 const authCookieName = "caatv_token"
 
 const (
-	androidAppDownloadPath = "downloads/CAATV-Mobile-0.2.2-debug.apk"
-	androidAppFilename     = "CAATV-Mobile-0.2.2-debug.apk"
+	androidAppDownloadPath = "downloads/CAATV-Mobile-0.2.3-debug.apk"
+	androidAppFilename     = "CAATV-Mobile-0.2.3-debug.apk"
 )
 
 type Event struct {
@@ -193,6 +193,7 @@ type desktopShellResponse struct {
 	Platform         string                      `json:"platform"`
 	PairCode         string                      `json:"pairCode"`
 	PairURL          string                      `json:"pairURL"`
+	PairQRPNG        []byte                      `json:"pairQRPNG,omitempty"`
 	PrimaryURL       string                      `json:"primaryURL"`
 	URLs             []string                    `json:"urls"`
 	ActiveController string                      `json:"activeController,omitempty"`

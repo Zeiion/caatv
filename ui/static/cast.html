@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/assets/design-system.css?v=130">
   <link rel="icon" href="/assets/icon.png?v=126" type="image/png">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=126">
-  <link rel="stylesheet" href="/assets/app.css?v=126">
+  <link rel="stylesheet" href="/assets/app.css?v=133">
 </head>
 <body class="cast-body">
   <aside id="castOsd" class="osd-toast hidden" aria-live="polite">
@@ -38,6 +38,7 @@
     <section id="castStage" class="cast-stage hidden">
       <div class="cast-player-frame">
         <video id="castVideo" class="cast-video hidden" controls playsinline autoplay></video>
+        <div id="castDanmaku" class="cast-danmaku" hidden></div>
         <iframe id="castFrame" class="cast-frame hidden" title="CAATV Cast content" allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
         <div id="castExternalPanel" class="cast-external-panel hidden">
           <p class="section-label">网页投屏</p>
@@ -75,6 +76,6 @@
       </aside>
     </section>
   </main>
-  <script defer src="/assets/cast.js?v=122"></script>
+  <script defer src="/assets/cast.js?v=133"></script>
 </body>
 </html>

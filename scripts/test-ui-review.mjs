@@ -270,8 +270,13 @@ try {
  });
  await check('Desktop shell shares the light theme and all three views remain usable',async()=>{
   const shell=await context.newPage();shell.on('pageerror',e=>errors.push(e.message));
-  await shell.addInitScript(()=>{window.__TAURI__={core:{invoke:async(command)=>({get_runtime_platform:'windows',get_autostart_enabled:false,ensure_sidecar:1234,service_ready:true,sidecar_exit_reason:''})[command]}};});
-  await shell.route('http://127.0.0.1:4545/api/desktop-shell',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...base,primaryURL:'http://192.0.2.1:4545',qrCodeURL:origin+'/fixtures/pair-qr.png'})}));
+  await shell.addInitScript(()=>{window.__TAURI__={core:{invoke:async(command)=>({get_runtime_platform:'windows',get_autostart_enabled:false,sidecar_status:{phase:'running',pid:1234,restarts:0}})[command]}};});
+  const png = await (await fetch(origin + '/fixtures/pair-qr.png')).arrayBuffer();
+  const pairQRPNG = Buffer.from(png).toString('base64');
+  let shellSnapshot = {...base, pairQRPNG};
+  let legacyImageRequests = 0;
+  await shell.route('**/api/pair/qr.png*',r=>{legacyImageRequests++;return r.fulfill({status:403});});
+  await shell.route('http://127.0.0.1:4545/api/desktop-shell',r=>r.fulfill({json:shellSnapshot}));
   for(const [width,height] of [[1100,800],[600,800]]){
    await shell.setViewportSize({width,height});await shell.goto(origin+'/shell/');
    await shell.locator('#heroDevice').filter({hasText:'客厅电脑'}).waitFor();
@@ -280,9 +285,25 @@ try {
     assert.equal(await shell.locator(`[data-view-panel="${view}"]`).isVisible(),true);
     assert.equal(await shell.evaluate(()=>getComputedStyle(document.body).colorScheme),'light');
     assert.ok(await shell.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    if (view === 'receiver') {
+     const qr = shell.locator('#pairQRCode');
+     await qr.waitFor({state:'visible'});
+     assert.equal(await qr.evaluate(img=>img.naturalWidth),256);
+     assert.ok(await shell.locator('#pairQRStatus').isHidden());
+    }
     await shell.screenshot({path:resolve(out,`shell-${view}-${width}.png`),fullPage:true});
    }
   }
+  await shell.locator('.primary-nav [data-view="receiver"]').click();
+  shellSnapshot = {...base};
+  await shell.locator('#refreshButton').click();
+  await shell.getByText('二维码暂不可用，可复制配对链接。').waitFor();
+  assert.ok(await shell.locator('#copyPairLinkButton').isEnabled());
+  assert.ok(await shell.locator('#pairQRCode').isHidden());
+  shellSnapshot = {...base,pairQRPNG};
+  await shell.locator('#refreshButton').click();
+  await shell.locator('#pairQRCode').waitFor({state:'visible'});
+  assert.equal(legacyImageRequests,0);
   await shell.close();
  });
  assert.deepEqual(errors,[]);

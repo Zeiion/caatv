@@ -3,9 +3,7 @@ package app
 import (
 	"bufio"
 	"context"
-	"crypto/md5"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +20,6 @@ import (
 
 const (
 	nvaServiceType = "urn:app-bilibili-com:service:NirvanaControl:3"
-	nvaAppKey      = "4ebafd7c4951b366"
-	nvaAppSecret   = "8cb98205e9b2ad3669aad0fce12a4c13"
 	nvaSendCommand = byte(0xe0)
 	nvaReturn      = byte(0xc0)
 	nvaPing        = byte(0xe4)
@@ -31,6 +27,7 @@ const (
 )
 
 type bilibiliNVAPlayResult struct {
+	OfficialPage   bool
 	URL            string
 	Title          string
 	QualityCode    int
@@ -121,7 +118,10 @@ func (a *App) handleNVAControl(w http.ResponseWriter, r *http.Request) {
 	payload := ""
 	switch action {
 	case "GetAppInfo":
-		payload = "<PackageName>com.xiaodianshi.tv.yst</PackageName><AppKey>0000000000000000</AppKey><Signature>0000000000000000</Signature><CurrentSignedIn>1</CurrentSignedIn>"
+		payload = "<PackageName>caatv</PackageName><AppKey></AppKey><Signature></Signature><CurrentSignedIn>0</CurrentSignedIn>"
+	case "LoginWithCode":
+		writeSOAPFault(w, "CAATV 不提供 B 站账号登录")
+		return
 	case "PrepareForMirrorProjection":
 		payload = "<ScreenWidth>1920</ScreenWidth><ScreenHeight>1080</ScreenHeight><PushUrl></PushUrl>"
 	case "GetAccountInfo":
@@ -167,7 +167,7 @@ func (a *App) handleNVAProjection(w http.ResponseWriter, r *http.Request) {
 		"UUID: " + a.dlnaUUID,
 		"Date: " + time.Now().UTC().Format(http.TimeFormat),
 		"Content-Length: 0",
-		"Server: Linux/3.0.0 UPnP/1.0 Platinum/1.0.5.13",
+		"Server: CAATV/1.0 UPnP/1.0",
 		"",
 		"",
 	}, "\r\n")
@@ -182,6 +182,12 @@ func (a *App) handleNVAProjection(w http.ResponseWriter, r *http.Request) {
 	a.rememberDLNAHTTPRequest(r, "NVA "+r.Method)
 	a.logEvent("哔哩必连已连接：%s（%s）", firstNonEmpty(deviceID, "未知设备"), r.RemoteAddr)
 	session := &nvaSession{app: a, conn: conn, reader: buffered.Reader, sessionID: sessionID, deviceID: deviceID}
+	if r.Method != "SETUP" && sessionID != "" && deviceID != "" {
+		status := a.currentCastStatus()
+		if status.Active && status.nvaSessionID == sessionID && status.nvaDeviceID == deviceID {
+			session.ownedCastID = status.ID
+		}
+	}
 	go session.serve()
 }
 
@@ -195,6 +201,7 @@ type nvaSession struct {
 	counterMu     sync.Mutex
 	counter       uint32
 	playbackMu    sync.Mutex
+	ownedCastID   string
 	lastCastID    string
 	lastPlayState int
 	lastEndedID   string
@@ -261,8 +268,17 @@ func (s *nvaSession) pingLoop(done <-chan struct{}) {
 func (s *nvaSession) handleCommand(method string, params map[string]any) {
 	s.playbackMu.Lock()
 	defer s.playbackMu.Unlock()
+	// A sender may send Stop/Pause after the user hands playback to the official
+	// website. Only its media session may receive these late controls.
+	if method != "Play" && method != "PlayUrl" && method != "SetVolume" {
+		current := s.app.currentCastStatus()
+		if s.ownedCastID == "" || current.ID != s.ownedCastID || current.Source != "哔哩必连" {
+			return
+		}
+	}
 	switch method {
 	case "Play", "PlayUrl":
+		s.ownedCastID = ""
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 3})
 		effectiveParams := nvaEffectivePlayParams(params, method)
 		resolved, refresh, err := s.app.resolveNVAPlay(params, method)
@@ -272,11 +288,17 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 			_ = s.sendCommand("OnPlayState", map[string]any{"playState": 7})
 			return
 		}
+		mode := "media"
+		if resolved.OfficialPage {
+			mode = "page"
+		}
 		request := castStartRequest{
+			nvaSessionID: s.sessionID, nvaDeviceID: s.deviceID,
+			bilibili:      bilibiliVideoFromNVA(effectiveParams),
 			URL:           resolved.URL,
 			Title:         resolved.Title,
 			Source:        "哔哩必连",
-			Mode:          "media",
+			Mode:          mode,
 			StartTime:     nvaPositiveNumberPointer(effectiveParams["seekTs"]),
 			Speed:         nvaPlaybackSpeedPointer(effectiveParams["userDesireSpeed"]),
 			SourceRefresh: refresh,
@@ -288,8 +310,22 @@ func (s *nvaSession) handleCommand(method string, params map[string]any) {
 			return
 		}
 		_ = s.sendCommand("OnPlayState", map[string]any{"playState": 4})
+		if status.Source == "哔哩必连" && status.nvaSessionID == s.sessionID && status.nvaDeviceID == s.deviceID {
+			s.ownedCastID = status.ID
+		}
 		s.lastCastID, s.lastPlayState = status.ID, 4
 		_ = s.sendCommand("PLAY_SUCCESS", nil)
+	case "SendDanmaku":
+		if content, ok := params["content"].(string); ok {
+			_ = s.app.showBilibiliDanmaku(s.ownedCastID, content)
+		}
+	case "SwitchDanmaku":
+		switch params["open"] {
+		case true, "true":
+			s.app.switchBilibiliDanmaku(s.ownedCastID, true)
+		case false, "false":
+			s.app.switchBilibiliDanmaku(s.ownedCastID, false)
+		}
 	case "Pause":
 		_, _ = s.app.controlCast(context.Background(), castControlRequest{Action: "pause"})
 	case "Resume":
@@ -470,8 +506,23 @@ func (a *App) resolveNVAPlay(params map[string]any, method string) (bilibiliNVAP
 	}
 	direct := strings.TrimSpace(nvaString(params["url"]))
 	if direct != "" {
-		if normalized, _, err := normalizeCastURL(direct); err == nil {
-			direct = normalized
+		if _, u, err := normalizeCastURL(direct); err == nil {
+			fields := strings.Split(u.RawQuery, "&")
+			kept := fields[:0]
+			for _, field := range fields {
+				key, _, _ := strings.Cut(field, "=")
+				key, _ = url.QueryUnescape(key)
+				switch key {
+				case "nva_ext", "accessKey", "access_key", "mobile_access_key":
+				default:
+					kept = append(kept, field)
+				}
+			}
+			u.RawQuery = strings.Join(kept, "&")
+			if v := bilibiliVideoFromURL(u); v != nil {
+				return bilibiliNVAPlayResult{URL: u.String(), Title: title, OfficialPage: true}, nil, nil
+			}
+			direct = u.String()
 		} else {
 			direct = ""
 		}
@@ -482,14 +533,13 @@ func (a *App) resolveNVAPlay(params map[string]any, method string) (bilibiliNVAP
 		if direct != "" {
 			return bilibiliNVAPlayResult{URL: direct, Title: title}, nil, nil
 		}
-		if method == "PlayUrl" {
-			return bilibiliNVAPlayResult{Title: title}, nil, errors.New("PlayUrl 未携带可播放地址")
+		if v := bilibiliVideoFromNVA(effectiveParams); v != nil {
+			return bilibiliNVAPlayResult{Title: title, URL: v.playerURL(nvaNumber(effectiveParams["seekTs"])), OfficialPage: true}, nil, nil
 		}
+		return bilibiliNVAPlayResult{Title: title}, nil, errors.New("投屏未携带媒体地址或 B 站视频标识")
 	}
 	effectiveParams["userDesireQn"] = strconv.Itoa(nvaHighestQn)
-	if refresh != nil {
-		refresh.Params["userDesireQn"] = strconv.Itoa(nvaHighestQn)
-	}
+	refresh.Params["userDesireQn"] = strconv.Itoa(nvaHighestQn)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	result, err := a.fetchBilibiliNVAURL(ctx, effectiveParams, title)
@@ -497,17 +547,23 @@ func (a *App) resolveNVAPlay(params map[string]any, method string) (bilibiliNVAP
 		return bilibiliNVAPlayResult{URL: direct, Title: title}, refresh, nil
 	}
 	if err != nil {
-		return bilibiliNVAPlayResult{Title: title}, refresh, err
+		v := bilibiliVideoFromNVA(effectiveParams)
+		return bilibiliNVAPlayResult{Title: title, URL: v.playerURL(nvaNumber(effectiveParams["seekTs"])), OfficialPage: true}, nil, nil
 	}
 	applyBilibiliNVAQuality(refresh, result)
 	return result, refresh, nil
 }
 
 func nvaEffectivePlayParams(params map[string]any, method string) map[string]any {
-	effective := make(map[string]any, len(params)+8)
-	for key, value := range params {
-		effective[key] = value
+	effective := make(map[string]any)
+	copyPublic := func(fields map[string]any) {
+		for _, key := range []string{"aid", "oid", "bvid", "cid", "p", "page", "epId", "epid", "roomId", "room_id", "seekTs", "userDesireQn", "userDesireSpeed"} {
+			if value, ok := fields[key]; ok {
+				effective[key] = value
+			}
+		}
 	}
+	copyPublic(params)
 	if method != "PlayUrl" {
 		return effective
 	}
@@ -531,26 +587,18 @@ func nvaEffectivePlayParams(params map[string]any, method string) map[string]any
 			return effective
 		}
 	}
-	for key, value := range envelope.Content {
-		effective[key] = value
-	}
+	copyPublic(envelope.Content)
 	return effective
 }
 
 func newBilibiliNVARefreshSpec(params map[string]any) *castSourceRefreshSpec {
-	const maxParamLength = 4096
-	allowed := []string{"accessKey", "cid", "oid", "aid", "epId", "roomId", "userDesireQn"}
-	values := make(map[string]string, len(allowed))
-	for _, key := range allowed {
-		value := nvaString(params[key])
-		if value == "" || len(value) > maxParamLength || strings.ContainsAny(value, "\r\n\x00") {
-			continue
-		}
-		values[key] = value
-	}
-	objectID := firstNonEmpty(values["roomId"], values["epId"], values["oid"], values["aid"])
-	if objectID == "" || (values["cid"] == "" && values["roomId"] == "") {
+	video := bilibiliVideoFromNVA(params)
+	if video == nil || video.CID == "" || video.Episode != "" || video.Room != "" {
 		return nil
+	}
+	values := map[string]string{"cid": video.CID, "aid": video.AID, "bvid": video.BVID}
+	if qn := nvaQualityCode(params["userDesireQn"]); qn > 0 {
+		values["userDesireQn"] = strconv.Itoa(qn)
 	}
 	return &castSourceRefreshSpec{Kind: castSourceRefreshBilibiliNVA, Label: "Bilibili", Params: values}
 }
@@ -592,44 +640,21 @@ func (a *App) refreshCastSource(ctx context.Context, source *castSourceRefreshSp
 
 func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, title string) (bilibiliNVAPlayResult, error) {
 	empty := bilibiliNVAPlayResult{Title: title}
-	values := url.Values{}
-	accessKey := nvaString(params["accessKey"])
-	values.Set("access_key", accessKey)
-	values.Set("actionKey", "appkey")
-	values.Set("appkey", nvaAppKey)
-	values.Set("build", "36700100")
-	values.Set("cid", nvaString(params["cid"]))
-	values.Set("fourk", "1")
-	values.Set("is_proj", "1")
-	values.Set("mobile_access_key", accessKey)
-	oid := firstNonEmpty(nvaString(params["oid"]), nvaString(params["aid"]))
-	playURLType := "1"
-	if epID := nvaString(params["epId"]); epID != "" && epID != "0" {
-		oid = epID
-		playURLType = "2"
+	video := bilibiliVideoFromNVA(params)
+	if video == nil || video.CID == "" || video.Room != "" || video.Episode != "" {
+		return empty, errors.New("请在 B 站官方播放器中打开此视频")
 	}
-	if roomID := nvaString(params["roomId"]); roomID != "" && roomID != "0" {
-		oid = roomID
-		playURLType = "4"
+	values := url.Values{"cid": {video.CID}, "qn": {strconv.Itoa(nvaQualityCode(params["userDesireQn"]))}, "fnval": {"0"}}
+	if video.BVID != "" {
+		values.Set("bvid", video.BVID)
+	} else {
+		values.Set("avid", video.AID)
 	}
-	values.Set("object_id", oid)
-	values.Set("ogv_aid", nvaString(params["aid"]))
-	values.Set("platform", "ios")
-	values.Set("playurl_type", playURLType)
-	values.Set("protocol", "0")
-	values.Set("qn", firstNonEmpty(nvaString(params["userDesireQn"]), strconv.Itoa(nvaHighestQn)))
-	values.Set("ts", strconv.FormatInt(time.Now().Unix(), 10))
-	unsigned := values.Encode()
-	sum := md5.Sum([]byte(unsigned + nvaAppSecret))
-	values.Set("sign", hex.EncodeToString(sum[:]))
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.bilibili.com/x/tv/playurl?"+values.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.bilibili.com/x/player/playurl?"+values.Encode(), nil)
 	if err != nil {
 		return empty, err
 	}
 	req.Header.Set("User-Agent", "CAATV/0.1")
-	req.Header.Set("Referer", "https://www.bilibili.com/client")
-	req.Header.Set("Origin", "https://www.bilibili.com")
 	client := a.nvaHTTPClient
 	if client == nil {
 		client = http.DefaultClient
@@ -656,20 +681,6 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 			DURL              []struct {
 				URL string `json:"url"`
 			} `json:"durl"`
-			Dash struct {
-				Video []struct {
-					ID           int    `json:"id"`
-					Bandwidth    int    `json:"bandwidth"`
-					BaseURL      string `json:"base_url"`
-					BaseURLCamel string `json:"baseUrl"`
-				} `json:"video"`
-			} `json:"dash"`
-			LiveMobile struct {
-				Stream string `json:"stream"`
-			} `json:"live_mobile"`
-			LiveStream struct {
-				FLV []string `json:"flv"`
-			} `json:"live_stream"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&result); err != nil {
@@ -678,44 +689,21 @@ func (a *App) fetchBilibiliNVAURL(ctx context.Context, params map[string]any, ti
 	if result.Code != 0 {
 		return empty, fmt.Errorf("Bilibili 取流失败：%s (%d)", firstNonEmpty(result.Message, "未知错误"), result.Code)
 	}
-	candidates := []string{}
-	if len(result.Data.DURL) > 0 {
-		candidates = append(candidates, result.Data.DURL[0].URL)
+	// MPV and HTML5 expect one complete media URL. A video-only DASH track
+	// or the first of multiple segments would lose audio or truncate playback.
+	if len(result.Data.DURL) != 1 {
+		return empty, errors.New("Bilibili 未返回完整的单文件媒体")
 	}
-	for _, video := range result.Data.Dash.Video {
-		if result.Data.Quality == 0 || video.ID == result.Data.Quality {
-			candidates = append(candidates, firstNonEmpty(video.BaseURL, video.BaseURLCamel))
-		}
+	normalized, _, err := normalizeCastURL(result.Data.DURL[0].URL)
+	if err != nil {
+		return empty, err
 	}
-	for _, video := range result.Data.Dash.Video {
-		candidates = append(candidates, firstNonEmpty(video.BaseURL, video.BaseURLCamel))
-	}
-	candidates = append(candidates, result.Data.LiveMobile.Stream)
-	if len(result.Data.LiveStream.FLV) > 0 {
-		candidates = append(candidates, result.Data.LiveStream.FLV[0])
-	}
-	for _, candidate := range candidates {
-		if normalized, _, err := normalizeCastURL(candidate); err == nil {
-			qualityCode := result.Data.Quality
-			if qualityCode == 0 {
-				qualityCode = nvaQualityCode(params["userDesireQn"])
-			}
-			options := buildBilibiliNVAQualityOptions(
-				qualityCode,
-				result.Data.AcceptQuality,
-				result.Data.AcceptDescription,
-				result.Data.SupportFormats,
-			)
-			return bilibiliNVAPlayResult{
-				URL:            normalized,
-				Title:          title,
-				QualityCode:    qualityCode,
-				QualityLabel:   bilibiliNVAQualityLabel(qualityCode),
-				QualityOptions: options,
-			}, nil
-		}
-	}
-	return empty, errors.New("Bilibili 返回中没有可播放地址")
+	quality := result.Data.Quality
+	return bilibiliNVAPlayResult{
+		URL: normalized, Title: title, QualityCode: quality,
+		QualityLabel:   bilibiliNVAQualityLabel(quality),
+		QualityOptions: buildBilibiliNVAQualityOptions(quality, result.Data.AcceptQuality, result.Data.AcceptDescription, result.Data.SupportFormats),
+	}, nil
 }
 
 func buildBilibiliNVAQualityOptions(actual int, accepted []int, descriptions []string, formats []bilibiliNVASupportFormat) []CastQualityOption {
@@ -919,7 +907,6 @@ const nvaServiceSCPD = `<?xml version="1.0" encoding="UTF-8"?>
       <argument><name>Signature</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Signature</relatedStateVariable></argument>
       <argument><name>CurrentSignedIn</name><direction>out</direction><relatedStateVariable>SignedIn</relatedStateVariable></argument>
     </argumentList></action>
-    <action><name>LoginWithCode</name><argumentList><argument><name>Code</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_UnlimitedString</relatedStateVariable></argument></argumentList></action>
     <action><name>PrepareForMirrorProjection</name><argumentList>
       <argument><name>ScreenWidth</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ScreenResolution</relatedStateVariable></argument>
       <argument><name>ScreenHeight</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ScreenResolution</relatedStateVariable></argument>
@@ -934,11 +921,11 @@ const nvaServiceSCPD = `<?xml version="1.0" encoding="UTF-8"?>
   </actionList>
   <serviceStateTable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_UnlimitedString</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_PackageName</name><dataType>string</dataType><defaultValue>com.xiaodianshi.tv.yst</defaultValue></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_PackageName</name><dataType>string</dataType><defaultValue>caatv</defaultValue></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_AppKey</name><dataType>string</dataType><defaultValue>0000000000000000</defaultValue></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_Signature</name><dataType>string</dataType><defaultValue>0000000000000000</defaultValue></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_UnlimitedInt</name><dataType>i4</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_ScreenResolution</name><dataType>ui4</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>SignedIn</name><dataType>boolean</dataType><defaultValue>1</defaultValue></stateVariable>
+    <stateVariable sendEvents="no"><name>SignedIn</name><dataType>boolean</dataType><defaultValue>0</defaultValue></stateVariable>
   </serviceStateTable>
 </scpd>`

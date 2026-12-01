@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+
+	"github.com/skip2/go-qrcode"
 )
 
 func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
@@ -217,12 +219,17 @@ func (a *App) handleDesktopShell(w http.ResponseWriter, r *http.Request) {
 	if len(events) > 6 {
 		events = events[:6]
 	}
+	pairURL := a.pairURL()
+	// Serve the image through the scoped desktop snapshot. An image request
+	// from the WebView would otherwise cross origins without an Origin header.
+	pairQRPNG, _ := qrcode.Encode(pairURL, qrcode.Medium, 256)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, desktopShellResponse{
 		DeviceName:       a.deviceName,
 		Platform:         runtime.GOOS,
 		PairCode:         a.pairCodeValue(),
-		PairURL:          a.pairURL(),
+		PairURL:          pairURL,
+		PairQRPNG:        pairQRPNG,
 		PrimaryURL:       a.PrimaryRemoteURL(),
 		URLs:             a.ListenURLs(),
 		ActiveController: activeController,

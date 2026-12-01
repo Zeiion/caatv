@@ -41,7 +41,7 @@ func TestNVAServiceAndDirectPlayURL(t *testing.T) {
 	req.Header.Set("SOAPAction", `"urn:app-bilibili-com:service:NirvanaControl:3#GetAppInfo"`)
 	control := httptest.NewRecorder()
 	handler.ServeHTTP(control, req)
-	if control.Code != http.StatusOK || !strings.Contains(control.Body.String(), "com.xiaodianshi.tv.yst") || !strings.Contains(control.Body.String(), "<CurrentSignedIn>1</CurrentSignedIn>") {
+	if control.Code != http.StatusOK || !strings.Contains(control.Body.String(), "<PackageName>caatv</PackageName>") || !strings.Contains(control.Body.String(), "<CurrentSignedIn>0</CurrentSignedIn>") {
 		t.Fatalf("Nirvana GetAppInfo status=%d body=%s", control.Code, control.Body.String())
 	}
 
@@ -49,7 +49,7 @@ func TestNVAServiceAndDirectPlayURL(t *testing.T) {
 		"url":   "https://example.com/video.m3u8?nva_ext=test",
 		"title": "NVA sample",
 	}, "PlayUrl")
-	if err != nil || mediaURL != "https://example.com/video.m3u8?nva_ext=test" || title != "NVA sample" {
+	if err != nil || mediaURL != "https://example.com/video.m3u8" || title != "NVA sample" {
 		t.Fatalf("direct NVA URL=%q title=%q err=%v", mediaURL, title, err)
 	}
 }
@@ -62,7 +62,7 @@ func TestNVAPlayURLExtractsRefreshContextAndPlaybackPreferences(t *testing.T) {
 			"accessKey":       "secret-access-key",
 			"aid":             "1234",
 			"cid":             "5678",
-			"epId":            "9012",
+			"epId":            "0",
 			"userDesireQn":    "112",
 			"seekTs":          42.5,
 			"userDesireSpeed": 1.5,
@@ -80,7 +80,7 @@ func TestNVAPlayURLExtractsRefreshContextAndPlaybackPreferences(t *testing.T) {
 	if refresh == nil || refresh.Kind != castSourceRefreshBilibiliNVA || refresh.Label != "Bilibili" {
 		t.Fatalf("missing NVA refresh context: %+v", refresh)
 	}
-	if refresh.Params["accessKey"] != "secret-access-key" || refresh.Params["cid"] != "5678" || refresh.Params["epId"] != "9012" || refresh.Params["userDesireQn"] != "112" {
+	if refresh.Params["accessKey"] != "" || refresh.Params["cid"] != "5678" || refresh.Params["aid"] != "1234" || refresh.Params["userDesireQn"] != "112" {
 		t.Fatalf("unexpected NVA refresh parameters: %+v", refresh.Params)
 	}
 	seek := nvaPositiveNumberPointer(effective["seekTs"])
@@ -195,7 +195,7 @@ func TestBilibiliNVAPlaybackFailureRefreshesURLBeforeRetry(t *testing.T) {
 				"accessKey":    "secret-access-key",
 				"aid":          "1234",
 				"cid":          "5678",
-				"epId":         "9012",
+				"epId":         "0",
 				"userDesireQn": "112",
 			},
 		},
@@ -240,7 +240,7 @@ func TestBilibiliNVAPlaybackFailureRefreshesURLBeforeRetry(t *testing.T) {
 		t.Fatalf("duplicate retry should be rejected while refreshing: status=%d body=%s", busyRetry.Code, busyRetry.Body.String())
 	}
 
-	if query.Get("access_key") != "secret-access-key" || query.Get("cid") != "5678" || query.Get("object_id") != "9012" || query.Get("playurl_type") != "2" || query.Get("qn") != "112" || query.Get("sign") == "" {
+	if query.Has("access_key") || query.Has("appkey") || query.Get("cid") != "5678" || query.Get("avid") != "1234" || query.Get("qn") != "112" || query.Has("sign") {
 		t.Fatalf("unexpected Bilibili refresh query: %v", query)
 	}
 	releaseOnce.Do(func() { close(releaseRequest) })

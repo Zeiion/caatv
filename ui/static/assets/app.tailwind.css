@@ -1266,6 +1266,21 @@
     @apply relative min-h-screen overflow-hidden bg-caa-bg;
   }
 
+  .cast-danmaku {
+    position: absolute;
+    top: 14%;
+    left: 5%;
+    right: 5%;
+    z-index: 2;
+    color: white;
+    font-size: clamp(20px, 3vw, 48px);
+    font-weight: 700;
+    text-align: center;
+    text-shadow: 0 1px 4px black, 0 0 2px black;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
   .cast-player-frame {
     @apply absolute inset-0;
   }

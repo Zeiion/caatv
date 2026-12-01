@@ -26,7 +26,7 @@ let serviceState = "starting";
 let servicePID = "—";
 let serviceManaged = false;
 let restartTotal = 0;
-let healthMisses = 0;
+let supervisor = null;
 let serviceOperation = null;
 let pollTimer = 0;
 let toastTimer = 0;
@@ -59,80 +59,73 @@ function bindInteractions() {
   elements.fullscreenButton.addEventListener("click", toggleFullscreen);
   elements.settingsFullscreenButton.addEventListener("click", toggleFullscreen);
   elements.restartServiceButton.addEventListener("click", restartService);
+  elements.stopServiceButton.addEventListener("click", stopService);
   elements.autostartToggle.addEventListener("click", toggleAutostart);
   elements.pairCodeButton.addEventListener("click", () => copyText(snapshot?.pairCode || "", "配对码已复制"));
-  elements.copyPairLinkButton.addEventListener("click", () => copyText(snapshot?.pairURL || "", "手机连接已复制"));
+  elements.copyPairLinkButton.addEventListener("click", () => copyText(snapshot?.pairURL || "", "配对链接已复制"));
+  elements.pairQRCode.addEventListener("load", () => {
+    elements.pairQRCode.hidden = false;
+    elements.pairQRStatus.textContent = "";
+    elements.pairQRStatus.hidden = true;
+  });
+  elements.pairQRCode.addEventListener("error", () => renderPairQR("", "二维码加载失败，可复制配对链接。"));
   elements.copyDiagnosticsButton.addEventListener("click", () => copyText(buildDiagnostics(), "诊断信息已复制"));
   window.addEventListener("hashchange", () => setView(location.hash.replace(/^#/, "") || "overview", { updateHash: false }));
 }
 
 function bootstrap() {
   void hydrateAutostart().catch(() => {});
-  const startup = runServiceOperation(async () => {
-    await ensureLocalService();
-    await waitForService();
-  });
   startPolling();
-  return startup;
-}
-
-async function ensureLocalService() {
-  if (!invoke) {
-    return;
-  }
-  try {
-    const pid = await invoke("ensure_sidecar");
-    servicePID = String(pid || "—");
-    serviceManaged = true;
-  } catch (error) {
-    if (!(await isServiceReady())) throw error;
-    serviceManaged = false;
-    servicePID = "外部";
-  }
-}
-
-async function waitForService() {
-  const deadline = performance.now() + 20000;
-  let probe;
-  do {
-    probe = await probeService();
-    if (probe.ok) return markServiceReady(probe.data);
-    const exitReason = await getSidecarExitReason();
-    if (exitReason) throw new Error(exitReason);
-    await delay(500);
-  } while (performance.now() < deadline);
-  throw new Error(`本机服务启动超时。状态检查：${readableError(probe.error)}`);
+  return refreshStatus();
 }
 
 function startPolling() {
   if (pollTimer) return;
-  pollTimer = window.setInterval(refreshStatus, 5000);
+  pollTimer = window.setInterval(() => {
+    if (!document.hidden) return refreshStatus();
+  }, 5000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshStatus();
+  });
 }
 
 function refreshStatus() {
   return runServiceOperation(() => checkService());
 }
 
+async function readSupervisor() {
+  if (!invoke) return;
+  supervisor = await invoke("sidecar_status");
+  serviceManaged = Boolean(supervisor.pid);
+  servicePID = supervisor.pid || (["external", "secondary"].includes(supervisor.phase) ? "外部" : "—");
+  restartTotal = supervisor.restarts;
+}
+
 async function checkService(manual = false) {
+  await readSupervisor();
+  if (supervisor?.phase === "stopped") {
+    serviceReady = false;
+    serviceFault = "";
+    renderServiceState("stopped", supervisor.message);
+    return supervisor.message;
+  }
   const probe = await probeService();
   if (probe.ok) {
     markServiceReady(probe.data);
     return "状态已刷新";
   }
-  if (!invoke || await isServiceReady()) {
-    throw new Error(`无法读取本机服务状态：${readableError(probe.error)}`);
+  if (manual && !serviceManaged && ["external", "secondary", "backoff"].includes(supervisor?.phase)) {
+    await recoverService("正在重试本机服务", "retry_sidecar");
+    return "本机服务已恢复";
   }
-  if (!manual) {
-    if (serviceState === "error") return;
-    healthMisses += 1;
-    if (healthMisses < 2) {
-      serviceReady = false;
-      renderServiceState("starting", "正在确认服务状态");
-      return;
-    }
+  if (["starting", "backoff"].includes(supervisor?.phase)) {
+    const waiting = supervisor.phase === "backoff";
+    serviceReady = false;
+    serviceFault = supervisor.message || "";
+    renderServiceState(waiting ? "recovering" : "starting", serviceFault || "正在连接本机服务");
+    return serviceFault || "正在连接本机服务";
   }
-  await recoverService(manual ? "正在恢复本机服务" : "服务离线，正在自动恢复");
-  return "本机服务已恢复";
+  throw new Error(supervisor?.message || `无法读取本机服务状态：${readableError(probe.error)}`);
 }
 
 function runServiceOperation(action) {
@@ -165,25 +158,31 @@ async function probeService() {
 
 function markServiceReady(data) {
   snapshot = data;
-  healthMisses = 0;
   serviceReady = true;
   serviceFault = "";
   renderSnapshot(snapshot);
   renderServiceState("ready", "本机接收已就绪");
 }
 
-async function recoverService(message) {
+async function recoverService(message, command) {
   if (!invoke) throw new Error("仅桌面安装版支持重启服务。");
   serviceReady = false;
   serviceFault = "";
   serviceManaged = false;
   servicePID = "—";
-  restartTotal += 1;
   renderServiceState("recovering", message);
-  const pid = await invoke("restart_sidecar");
-  servicePID = String(pid || "—");
-  serviceManaged = true;
-  await waitForService();
+  const pid = await invoke(command);
+  const deadline = performance.now() + 20000;
+  do {
+    await readSupervisor();
+    if (supervisor.pid !== pid) {
+      throw new Error(supervisor.message || supervisor.lastExit || "受管服务已更换");
+    }
+    const probe = await probeService();
+    if (probe.ok) return markServiceReady(probe.data);
+    await delay(500);
+  } while (performance.now() < deadline);
+  throw new Error("本机服务启动超时");
 }
 
 function refreshNow() {
@@ -192,14 +191,27 @@ function refreshNow() {
 
 function restartService() {
   return manualServiceAction(elements.restartServiceButton, async () => {
-    await recoverService("正在重启本机服务");
-    return "本机服务已重启";
+    const stopped = supervisor?.phase === "stopped";
+    await recoverService(stopped ? "正在启动本机服务" : "正在重启本机服务", "restart_sidecar");
+    return stopped ? "本机服务已启动" : "本机服务已重启";
   });
 }
 
+function stopService() {
+  return manualServiceAction(elements.stopServiceButton, async () => {
+    await invoke("stop_sidecar");
+    return checkService();
+  });
+}
+
+function updateServiceControls() {
+  elements.stopServiceButton.disabled = !supervisor || ["stopped", "secondary", "external"].includes(supervisor.phase);
+  elements.restartServiceButton.textContent = supervisor?.phase === "stopped" ? "启动本机服务" : "重启本机服务";
+}
+
 async function manualServiceAction(button, action) {
-  const buttons = [elements.refreshButton, elements.restartServiceButton];
-  if (buttons.some((item) => item.disabled)) return;
+  const buttons = [elements.refreshButton, elements.restartServiceButton, elements.stopServiceButton];
+  if (elements.refreshButton.disabled || button.disabled) return;
   buttons.forEach((item) => { item.disabled = true; });
   button.setAttribute("aria-busy", "true");
   try {
@@ -208,6 +220,7 @@ async function manualServiceAction(button, action) {
     flash(message || serviceFault);
   } finally {
     buttons.forEach((item) => { item.disabled = false; });
+    updateServiceControls();
     button.removeAttribute("aria-busy");
   }
 }
@@ -215,9 +228,13 @@ async function manualServiceAction(button, action) {
 function renderServiceState(state, message) {
   serviceState = state;
   const ready = state === "ready";
-  const starting = state === "starting" || state === "recovering";
-  const title = ready ? "服务运行中" : starting ? (state === "recovering" ? "服务恢复中" : "服务启动中") : "服务异常";
-  const short = ready ? "已就绪" : starting ? (state === "recovering" ? "恢复中" : "启动中") : "需要处理";
+  const [title, short] = {
+    ready: ["服务运行中", "已就绪"],
+    starting: ["服务启动中", "启动中"],
+    recovering: ["服务恢复中", "恢复中"],
+    stopped: ["服务已停止", "已停止"],
+    error: ["服务异常", "需要处理"],
+  }[state];
 
   elements.railStatusTitle.textContent = title;
   elements.railStatusMeta.textContent = message || (ready ? "等待手机与播放器" : "请检查本机服务");
@@ -225,15 +242,16 @@ function renderServiceState(state, message) {
   elements.headerStatus.innerHTML = `<span class="status-dot ${dotClass(state)}"></span>${short}`;
   elements.serviceStatePill.innerHTML = `<span class="status-dot ${dotClass(state)}"></span>${short}`;
   elements.heroBadge.innerHTML = `<span class="status-dot ${dotClass(state)}"></span>${ready ? "本机接收已就绪" : title}`;
+  if (!elements.refreshButton.disabled) updateServiceControls();
   elements.servicePid.textContent = servicePID;
   elements.restartCount.textContent = String(restartTotal);
   routeButtons.forEach((button) => { button.disabled = !serviceReady; });
-  const refreshLabel = state === "error" ? "重试连接并恢复服务" : "刷新状态";
+  const refreshLabel = ["backoff", "external", "secondary"].includes(supervisor?.phase) && !ready ? "重试连接并恢复服务" : "刷新状态";
   elements.refreshButton.title = refreshLabel;
   elements.refreshButton.setAttribute("aria-label", refreshLabel);
   elements.pairCodeButton.disabled = !ready || !snapshot?.pairCode;
   elements.copyPairLinkButton.disabled = !ready || !snapshot?.pairURL;
-  if (!ready) elements.pairQRCode.removeAttribute("src");
+  if (!ready) renderPairQR("", state === "starting" ? "正在获取二维码…" : "二维码暂不可用，请刷新状态。");
   renderDiagnosticsPreview();
 }
 
@@ -261,8 +279,22 @@ function renderSnapshot(data) {
 
   elements.queueCount.textContent = `${numberOrZero(queue.count)} / ${numberOrZero(queue.max) || 24}`;
   elements.pairCodeButton.textContent = formatPairCode(data.pairCode);
-  elements.pairQRCode.src = `${localServiceURL}/api/pair/qr.png?t=${Date.now()}`;
+  renderPairQR(data.pairQRPNG, "二维码暂不可用，可复制配对链接。");
   renderDiagnosticsPreview();
+}
+
+function renderPairQR(png, fallback) {
+  const image = elements.pairQRCode;
+  const status = elements.pairQRStatus;
+  const src = png ? `data:image/png;base64,${png}` : "";
+  if (src && image.getAttribute("src") === src) return;
+
+  image.hidden = true;
+  status.hidden = false;
+  const message = src ? "正在获取二维码…" : fallback;
+  if (status.textContent !== message) status.textContent = message;
+  if (src) image.src = src;
+  else image.removeAttribute("src");
 }
 
 function renderCast(cast, queue) {
@@ -445,15 +477,6 @@ async function toggleFullscreen() {
   }
 }
 
-async function isServiceReady() {
-  try { return Boolean(await invoke("service_ready")); } catch { return false; }
-}
-
-async function getSidecarExitReason() {
-  if (!invoke) return "";
-  try { return String((await invoke("sidecar_exit_reason")) || ""); } catch { return ""; }
-}
-
 function buildDiagnostics() {
   const receiver = snapshot?.receiver || {};
   const cast = snapshot?.cast || {};
@@ -466,6 +489,8 @@ function buildDiagnostics() {
     `服务管理=${serviceManaged ? "desktop" : "external-or-unknown"}`,
     `PID=${servicePID}`,
     `重启次数=${restartTotal}`,
+    `最近受管退出=${supervisor?.lastExit || "-"}`,
+    `监督日志=${supervisor?.logPath || "-"}`,
     `启动错误=${serviceFault || "-"}`,
     `设备=${snapshot?.deviceName || "-"}`,
     `本机地址=${snapshot?.primaryURL || localServiceURL}`,

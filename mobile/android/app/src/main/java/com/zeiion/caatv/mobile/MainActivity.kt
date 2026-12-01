@@ -14,6 +14,8 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -22,6 +24,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -43,6 +46,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         private const val LAST_ID = "last-receiver-id"
         private const val LAST_NAME = "last-receiver-name"
         private const val LAST_URL = "last-receiver-url"
+        private const val FALLBACK_URL = "last-receiver-fallback-url"
         private const val FILE_CHOOSER_REQUEST = 4401
         private const val LOCAL_NETWORK_REQUEST = 4402
         private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -69,11 +73,19 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     @Volatile private var motionSensorRequested = false
     private var lastMotionDispatchNanos = 0L
     private var currentReceivers = emptyList<Receiver>()
+    private var loadedWebViewOnce = false
+    private var webGeneration = 0L
     private var currentURL = ""
     @Volatile private var loadedPageURL = ""
     private var allowDiscoveryAutoConnect = true
     private val reconnectPolicy = ReceiverReconnectPolicy()
-    private var pendingReceiverURL = ""
+    private var foreground = false
+    private var selectedTarget: Receiver? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var retryTask: Runnable? = null
+    private var pickerMessage = ""
+    private var discoveryMessage = "正在自动发现…"
+    private lateinit var stopRetryButton: Button
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val networkExecutor = Executors.newSingleThreadExecutor()
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
@@ -105,19 +117,20 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
         discovery = ReceiverDiscovery(this, this)
         requestLocalNetworkIfNeeded()
-        reconnectLastReceiver()
     }
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         discovery.refresh()
+        reconnectLastReceiver()
         webView.onResume()
         if (motionSensorRequested && webView.visibility == View.VISIBLE) startMotionSensor()
     }
 
     override fun onPause() {
-        reconnectPolicy.invalidate()
-        pendingReceiverURL = ""
+        foreground = false
+        cancelReconnect()
         stopMotionSensor(preserveRequest = true)
         webView.onPause()
         discovery.stop()
@@ -125,7 +138,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     override fun onDestroy() {
-        reconnectPolicy.invalidate()
+        cancelReconnect()
         stopMotionSensor(preserveRequest = false)
         discovery.stop()
         networkExecutor.shutdownNow()
@@ -139,16 +152,28 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     override fun onReceiversChanged(receivers: List<Receiver>) {
         currentReceivers = receivers
         renderReceivers()
-        if (picker.visibility == View.VISIBLE && !allowDiscoveryAutoConnect) return
+        if (!foreground || picker.visibility == View.VISIBLE) return
         val lastID = preferences.getString(LAST_ID, "").orEmpty()
         receivers.firstOrNull {
             ReceiverReconnectPolicy.shouldReconnect(lastID, currentURL,
                 allowDiscoveryAutoConnect, it.id, ensureRemotePath(it.remoteURL))
-        }?.let { reconnectDiscoveredReceiver(it) }
+        }?.let { probeAddresses(listOf(ensureRemotePath(it.remoteURL)), lastID, recovering = false) }
     }
 
     override fun onDiscoveryStatus(message: String) {
-        status.text = message
+        discoveryMessage = message
+        if (pickerMessage.isEmpty()) status.text = message
+    }
+
+    private fun setPickerMessage(message: String) {
+        pickerMessage = message
+        status.text = message.ifEmpty { discoveryMessage }
+    }
+
+    private fun cancelReconnect() {
+        reconnectPolicy.invalidate()
+        retryTask?.let(handler::removeCallbacks)
+        retryTask = null
     }
 
     private fun createPicker(): View {
@@ -166,6 +191,11 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             visibility = View.GONE
         }
         content.addView(returnButton, LinearLayout.LayoutParams(-2, -2))
+        stopRetryButton = makeButton("停止自动重连", false) { showPicker(false) }.apply {
+            visibility = View.GONE
+        }
+        content.addView(stopRetryButton, LinearLayout.LayoutParams(-2, -2))
+        content.isFocusableInTouchMode = true
         content.addView(TextView(this).apply {
             text = "CAATV"
             textSize = 17f
@@ -223,6 +253,9 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             setHintTextColor(0xFF71717A.toInt())
             setTextColor(TEXT)
             setSingleLine(true)
+            setOnFocusChangeListener { _, focused ->
+                if (focused && allowDiscoveryAutoConnect) showPicker(false)
+            }
             setPadding(dp(15), 0, dp(15), 0)
             background = rounded(SURFACE, 11, BORDER)
         }
@@ -230,9 +263,9 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         content.addView(makeButton("连接", true) {
             val url = normalizeManualURL(manualAddress.text.toString())
             if (url == null) {
-                status.text = "请输入有效的电脑 IP 或 URL"
+                setPickerMessage("请输入有效的电脑 IP 或 URL")
             } else {
-                connect(Receiver(url, url, "手动连接", Uri.parse(url).host.orEmpty(), Uri.parse(url).port, url))
+                selectReceiver(Receiver(url, url, "手动连接", Uri.parse(url).host.orEmpty(), Uri.parse(url).port, url))
             }
         }.apply {
             val params = LinearLayout.LayoutParams(-1, dp(50))
@@ -268,7 +301,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             receiverList.addView(makeButton(
                 receiver.name + "\n" + receiver.host + ":" + receiver.port + suffix,
                 false,
-            ) { connect(receiver) }.apply {
+            ) { selectReceiver(receiver) }.apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding(dp(16), 0, dp(16), 0)
                 isAllCaps = false
@@ -281,6 +314,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
 
     @Suppress("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
+        webGeneration++
         return WebView(this).apply {
             visibility = View.GONE
             setBackgroundColor(BG)
@@ -310,9 +344,9 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (currentURL.isBlank() || !sameOrigin(Uri.parse(url), Uri.parse(currentURL))) return
+                    if (view !== webView || currentURL.isBlank() || !sameOrigin(Uri.parse(url), Uri.parse(currentURL))) return
                     loadedPageURL = url
-                    status.text = "已连接"
+                    if (picker.visibility != View.VISIBLE) reconnectPolicy.resetDelay()
                 }
 
                 override fun onReceivedError(
@@ -320,13 +354,13 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame && currentURL.isNotBlank() &&
-                        sameOrigin(request.url, Uri.parse(currentURL))) {
-                        runOnUiThread {
-                            status.text = "电脑暂时无法连接，正在继续发现…"
-                            showPicker(allowAutoConnect = true)
-                        }
-                    }
+                    handlePageFailure(view, request)
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView, request: WebResourceRequest, response: WebResourceResponse,
+                ) {
+                    if (response.statusCode in 500..599) handlePageFailure(view, request)
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -352,76 +386,121 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         }
     }
 
+    private fun handlePageFailure(view: WebView, request: WebResourceRequest) {
+        if (view !== webView || !request.isForMainFrame || currentURL.isEmpty() ||
+            !sameOrigin(request.url, Uri.parse(currentURL))) return
+        val wasViewingRemote = picker.visibility != View.VISIBLE
+        currentURL = ""
+        loadedPageURL = ""
+        returnButton.visibility = View.GONE
+        MediaControlService.clear(this)
+        if (wasViewingRemote) {
+            showPicker(true)
+            scheduleRetry()
+        }
+    }
+
+    private fun selectReceiver(receiver: Receiver) {
+        cancelReconnect()
+        reconnectPolicy.resetDelay()
+        selectedTarget = receiver
+        allowDiscoveryAutoConnect = true
+        manualAddress.clearFocus()
+        reconnectLastReceiver()
+    }
+
     private fun connect(receiver: Receiver) {
-        val attempt = reconnectPolicy.beginAttempt()
-        pendingReceiverURL = ""
-        stopMotionSensor(preserveRequest = false)
-        val url = ensureRemotePath(receiver.remoteURL)
+        cancelReconnect()
+        val manualURL = selectedTarget?.takeIf { it.id == it.remoteURL }?.remoteURL
+        selectedTarget = null
         allowDiscoveryAutoConnect = false
-        if (currentURL.isNotEmpty() && currentURL != url) MediaControlService.clear(this)
-        currentURL = url
-        loadedPageURL = url
+        val url = ensureRemotePath(receiver.remoteURL)
+        val lastID = preferences.getString(LAST_ID, "")
+        val lastURL = preferences.getString(LAST_URL, "")
+        // Old installations only stored LAST_URL, which may be a manually entered address.
+        val fallback = when {
+            manualURL != null -> manualURL
+            lastID == receiver.id || (lastID == lastURL && lastURL == url) ->
+                preferences.getString(FALLBACK_URL, lastURL)
+            else -> null
+        }
         preferences.edit()
+            .putString(FALLBACK_URL, fallback)
             .putString(LAST_ID, receiver.id)
             .putString(LAST_NAME, receiver.name)
             .putString(LAST_URL, url)
             .apply()
+        // Returning to a verified, already open receiver preserves its page and history.
+        if (currentURL == url && lastID == receiver.id) {
+            returnToRemote()
+            return
+        }
+        stopMotionSensor(preserveRequest = false)
+        MediaControlService.clear(this)
+        if (loadedWebViewOnce) {
+            val previous = webView
+            webView = createWebView()
+            root.removeView(previous)
+            previous.removeJavascriptInterface("CAATVNative")
+            previous.destroy()
+            root.addView(webView, 0, FrameLayout.LayoutParams(-1, -1))
+        }
+        currentURL = url
+        loadedPageURL = url
         picker.visibility = View.GONE
         webView.visibility = View.VISIBLE
+        loadedWebViewOnce = true
         webView.loadUrl(url)
-        // Legacy/manual entries stored a URL as their ID. Learn the actual
-        // receiver identity only while this is still the selected connection.
-        if (receiver.id == receiver.remoteURL || receiver.id.startsWith("http")) {
-            networkExecutor.execute {
-                val identified = probeReceiver(url) ?: return@execute
-                runOnUiThread {
-                    if (!isDestroyed && reconnectPolicy.isCurrent(attempt) && currentURL == url) {
-                        preferences.edit().putString(LAST_ID, identified.id)
-                            .putString(LAST_NAME, identified.name).apply()
-                        onReceiversChanged(currentReceivers)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun reconnectDiscoveredReceiver(receiver: Receiver) {
-        val url = ensureRemotePath(receiver.remoteURL)
-        if (pendingReceiverURL == url) return
-        val expectedID = preferences.getString(LAST_ID, "").orEmpty()
-        val attempt = reconnectPolicy.beginAttempt()
-        pendingReceiverURL = url
-        networkExecutor.execute {
-            val identified = probeReceiver(url, expectedID)
-            runOnUiThread {
-                if (isDestroyed || !reconnectPolicy.isCurrent(attempt)) return@runOnUiThread
-                pendingReceiverURL = ""
-                if (identified != null) connect(identified)
-            }
-        }
     }
 
     private fun reconnectLastReceiver() {
-        val lastURL = preferences.getString(LAST_URL, "").orEmpty()
-        if (lastURL.isEmpty()) {
-            showPicker(allowAutoConnect = true)
-            return
+        if (!foreground || !allowDiscoveryAutoConnect || picker.visibility != View.VISIBLE ||
+            retryTask != null) return
+        val target = selectedTarget
+        val url = target?.remoteURL ?: preferences.getString(LAST_URL, "").orEmpty()
+        if (url.isEmpty()) return
+        val id = target?.id ?: preferences.getString(LAST_ID, "").orEmpty()
+        val discovered = currentReceivers.firstOrNull { it.id == id }
+        val fallback = if (target == null) preferences.getString(FALLBACK_URL, null) else null
+        val addresses = listOfNotNull(url, fallback, discovered?.remoteURL).filter { it.isNotEmpty() }.distinct()
+        stopRetryButton.visibility = View.VISIBLE
+        val name = when {
+            target == null -> preferences.getString(LAST_NAME, "上次的电脑")
+            target.id == target.remoteURL -> target.host
+            else -> target.name
         }
-        status.text = "正在重连 " + preferences.getString(LAST_NAME, "上次的电脑") + "…"
-        val expectedID = preferences.getString(LAST_ID, "").orEmpty()
-        val attempt = reconnectPolicy.beginAttempt()
+        setPickerMessage("正在连接 " + name + "…")
+        probeAddresses(addresses, id, recovering = true)
+    }
+
+    private fun probeAddresses(addresses: List<String>, expectedID: String, recovering: Boolean) {
+        val attempt = reconnectPolicy.beginProbe() ?: return
         networkExecutor.execute {
-            val identified = probeReceiver(lastURL, expectedID)
+            val receiver = addresses.firstNotNullOfOrNull { url ->
+                if (reconnectPolicy.isCurrent(attempt)) probeReceiver(url, expectedID) else null
+            }
             runOnUiThread {
-                if (isDestroyed || !reconnectPolicy.isCurrent(attempt)) return@runOnUiThread
-                if (identified != null && currentURL.isEmpty() && allowDiscoveryAutoConnect) {
-                    connect(identified)
-                } else if (currentURL.isEmpty()) {
-                    showPicker(allowAutoConnect = true)
-                    status.text = "上次的电脑不在线，正在发现附近设备…"
+                if (!reconnectPolicy.finishProbe(attempt) || !foreground || isFinishing || isDestroyed) return@runOnUiThread
+                if (receiver != null && (recovering || currentReceivers.any {
+                        it.id == expectedID && it.remoteURL == receiver.remoteURL
+                    })) {
+                    connect(receiver)
+                } else if (recovering) {
+                    scheduleRetry()
                 }
             }
         }
+    }
+
+    private fun scheduleRetry() {
+        if (!foreground || !allowDiscoveryAutoConnect || retryTask != null) return
+        val seconds = reconnectPolicy.nextRetrySeconds()
+        stopRetryButton.visibility = View.VISIBLE
+        setPickerMessage("电脑暂时无法连接，" + seconds + " 秒后自动重试")
+        retryTask = Runnable {
+            retryTask = null
+            reconnectLastReceiver()
+        }.also { handler.postDelayed(it, seconds * 1000L) }
     }
 
     private fun probeReceiver(remoteURL: String, expectedID: String = ""): Receiver? {
@@ -439,7 +518,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
                     if (responseCode !in 200..299) return null
                     val body = inputStream.bufferedReader().use { it.readText() }
                     val bootstrap = JSONObject(body)
-                    val id = bootstrap.optString("hostId").trim()
+                    val id = (bootstrap.opt("hostId") as? String)?.trim() ?: return null
                     if (!ReceiverReconnectPolicy.accepts(expectedID, id)) return null
                     Receiver(id, id, bootstrap.optString("deviceName", "CAATV"),
                         base.host, base.port.takeIf { it > 0 } ?: 4545, remoteURL)
@@ -451,23 +530,25 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
     }
 
     private fun showPicker(allowAutoConnect: Boolean) {
-        reconnectPolicy.invalidate()
-        pendingReceiverURL = ""
+        cancelReconnect()
+        selectedTarget = null
         stopMotionSensor(preserveRequest = !allowAutoConnect)
         allowDiscoveryAutoConnect = allowAutoConnect
-        if (allowAutoConnect) {
-            currentURL = ""
-            loadedPageURL = ""
-            MediaControlService.clear(this)
-        }
         returnButton.visibility = if (currentURL.isEmpty()) View.GONE else View.VISIBLE
+        stopRetryButton.visibility = View.GONE
+        setPickerMessage("")
         picker.visibility = View.VISIBLE
         webView.visibility = View.GONE
-        if (allowAutoConnect) discovery.refresh() else discovery.start()
+        if (foreground) {
+            if (allowAutoConnect) discovery.refresh() else discovery.start()
+        }
         renderReceivers()
     }
 
     private fun returnToRemote() {
+        cancelReconnect()
+        selectedTarget = null
+        allowDiscoveryAutoConnect = false
         picker.visibility = View.GONE
         webView.visibility = View.VISIBLE
         if (motionSensorRequested) startMotionSensor()
@@ -510,7 +591,7 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == LOCAL_NETWORK_REQUEST) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                discovery.refresh()
+                if (foreground) discovery.refresh()
             } else {
                 status.text = "未允许本地网络；可在系统设置开启，或尝试手动地址"
             }
@@ -537,14 +618,21 @@ class MainActivity : Activity(), ReceiverDiscovery.Callback {
             picker.visibility == View.VISIBLE && currentURL.isNotEmpty() -> returnToRemote()
             webView.visibility == View.VISIBLE && webView.canGoBack() -> webView.goBack()
             webView.visibility == View.VISIBLE -> showPicker(allowAutoConnect = false)
+            stopRetryButton.visibility == View.VISIBLE -> showPicker(false)
             else -> super.onBackPressed()
         }
     }
 
     inner class NativeBridge {
+        private val sourceGeneration = webGeneration
+
         @JavascriptInterface
         fun openDevicePicker() {
-            runOnUiThread { showPicker(allowAutoConnect = false) }
+            runOnUiThread {
+                if (sourceGeneration == webGeneration && webView.visibility == View.VISIBLE) {
+                    showPicker(allowAutoConnect = false)
+                }
+            }
         }
 
         @JavascriptInterface

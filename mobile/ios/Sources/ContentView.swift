@@ -8,13 +8,15 @@ struct ContentView: View {
     @AppStorage("lastReceiverID") private var lastReceiverID = ""
     @AppStorage("lastReceiverName") private var lastReceiverName = ""
     @AppStorage("lastReceiverURL") private var lastReceiverURL = ""
+    @AppStorage("lastReceiverFallbackURL") private var lastReceiverFallbackURL = ""
     @State private var connectedURL: URL?
     @State private var showingPicker = true
-    @State private var reconnectAttempted = false
+    @State private var foreground = false
     @State private var allowDiscoveryAutoConnect = true
     @State private var pickerMessage = ""
     @State private var reconnectPolicy = ReceiverReconnectPolicy()
-    @State private var pendingReceiverURL: URL?
+    @State private var selectedTarget: CAATVReceiver?
+    @State private var reconnectTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -24,13 +26,15 @@ struct ContentView: View {
                     url: connectedURL,
                     mediaController: nowPlaying,
                     openDevicePicker: {
+                        guard self.connectedURL == connectedURL, !showingPicker else { return }
                         showPicker(allowAutomatic: false)
                     },
-                    connectionFailed: {
-                        showPicker(allowAutomatic: true)
-                        pickerMessage = "电脑暂时无法连接，正在重新查找…"
+                    connectionFailed: { remoteFailed(connectedURL) },
+                    pageLoaded: {
+                        if self.connectedURL == connectedURL && !showingPicker { reconnectPolicy.resetDelay() }
                     }
                 )
+                .id(lastReceiverID + "|" + connectedURL.absoluteString)
                 .ignoresSafeArea()
                 .accessibilityHidden(showingPicker)
                 .allowsHitTesting(!showingPicker)
@@ -40,82 +44,101 @@ struct ContentView: View {
                     discovery: discovery,
                     message: pickerMessage,
                     lastReceiverID: lastReceiverID,
-                    returnToRemote: connectedURL == nil ? nil : { showingPicker = false },
-                    connect: connect,
+                    returnToRemote: connectedURL == nil ? nil : returnToRemote,
+                    stopRetry: allowDiscoveryAutoConnect && (selectedTarget != nil || !lastReceiverURL.isEmpty)
+                        ? { showPicker(allowAutomatic: false) } : nil,
+                    connect: selectReceiver,
                     connectManual: connectManual
                 )
             }
         }
-        .onAppear {
-            discovery.start()
-            reconnectLastReceiver()
-        }
+        .onAppear { setForeground(scenePhase == .active) }
+        .onDisappear { setForeground(false) }
         .onReceive(discovery.$receivers) { receivers in
-            reconnectDiscoveredReceiver(receivers)
+            guard foreground, !showingPicker, let receiver = receivers.first(where: {
+                ReceiverReconnectPolicy.shouldReconnect(
+                    expectedID: lastReceiverID, currentURL: connectedURL,
+                    allowAutomatic: false, candidateID: $0.id, candidateURL: $0.remoteURL)
+            }) else { return }
+            probeAddresses([receiver.remoteURL], expectedID: lastReceiverID, recovering: false)
         }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                discovery.refresh()
-            } else {
-                reconnectPolicy.invalidate()
-                pendingReceiverURL = nil
-                discovery.stop()
-            }
+        .onChange(of: scenePhase) { setForeground($0 == .active) }
+    }
+
+    private func setForeground(_ active: Bool) {
+        guard foreground != active else { return }
+        foreground = active
+        if active {
+            discovery.refresh()
+            reconnectLastReceiver()
+        } else {
+            cancelReconnect()
+            discovery.stop()
         }
+    }
+
+    private func cancelReconnect() {
+        reconnectPolicy.invalidate()
+        reconnectTask?.cancel()
+        reconnectTask = nil
     }
 
     private func showPicker(allowAutomatic: Bool) {
-        reconnectPolicy.invalidate()
-        pendingReceiverURL = nil
-        if allowAutomatic {
-            nowPlaying.clear()
-            connectedURL = nil
-        }
+        cancelReconnect()
+        selectedTarget = nil
         allowDiscoveryAutoConnect = allowAutomatic
         showingPicker = true
         pickerMessage = ""
-        if allowAutomatic { discovery.refresh() } else { discovery.start() }
+        if foreground {
+            if allowAutomatic { discovery.refresh() } else { discovery.start() }
+        }
     }
 
-    private func reconnectDiscoveredReceiver(_ receivers: [CAATVReceiver]) {
-        guard !showingPicker || allowDiscoveryAutoConnect else { return }
-        guard let receiver = receivers.first(where: {
-            ReceiverReconnectPolicy.shouldReconnect(
-                expectedID: lastReceiverID, currentURL: connectedURL,
-                allowAutomatic: allowDiscoveryAutoConnect,
-                candidateID: $0.id, candidateURL: $0.remoteURL)
-        }), pendingReceiverURL != receiver.remoteURL else { return }
-        let attempt = reconnectPolicy.beginAttempt()
-        let expectedID = lastReceiverID
-        pendingReceiverURL = receiver.remoteURL
-        Task {
-            let verified = await probeReceiver(receiver.remoteURL, expectedID: expectedID)
-            guard reconnectPolicy.isCurrent(attempt) else { return }
-            pendingReceiverURL = nil
-            if let verified { connect(verified) }
+    private func remoteFailed(_ url: URL) {
+        guard connectedURL == url else { return }
+        nowPlaying.clear()
+        connectedURL = nil
+        if !showingPicker {
+            showPicker(allowAutomatic: true)
+            scheduleRetry()
         }
+    }
+
+    private func returnToRemote() {
+        cancelReconnect()
+        selectedTarget = nil
+        allowDiscoveryAutoConnect = false
+        showingPicker = false
+    }
+
+    private func selectReceiver(_ receiver: CAATVReceiver) {
+        cancelReconnect()
+        reconnectPolicy.resetDelay()
+        selectedTarget = receiver
+        allowDiscoveryAutoConnect = true
+        reconnectLastReceiver()
     }
 
     private func connect(_ receiver: CAATVReceiver) {
-        let attempt = reconnectPolicy.beginAttempt()
-        pendingReceiverURL = nil
+        cancelReconnect()
+        if let target = selectedTarget, target.id == target.remoteURL.absoluteString {
+            lastReceiverFallbackURL = target.remoteURL.absoluteString
+        } else if lastReceiverID != receiver.id &&
+                    !(lastReceiverID == lastReceiverURL && lastReceiverURL == receiver.remoteURL.absoluteString) {
+            lastReceiverFallbackURL = ""
+        } else if lastReceiverFallbackURL.isEmpty {
+            // The old single-address preference may contain a manually entered address.
+            lastReceiverFallbackURL = lastReceiverURL
+        }
+        selectedTarget = nil
         allowDiscoveryAutoConnect = false
+        if connectedURL != receiver.remoteURL || lastReceiverID != receiver.id { nowPlaying.clear() }
         lastReceiverID = receiver.id
         lastReceiverName = receiver.name
         lastReceiverURL = receiver.remoteURL.absoluteString
-        if let connectedURL, connectedURL != receiver.remoteURL { nowPlaying.clear() }
         connectedURL = receiver.remoteURL
         showingPicker = false
         pickerMessage = ""
-        if receiver.id.hasPrefix("http://") || receiver.id.hasPrefix("https://") {
-            Task {
-                guard let identified = await probeReceiver(receiver.remoteURL),
-                      reconnectPolicy.isCurrent(attempt), connectedURL == receiver.remoteURL else { return }
-                lastReceiverID = identified.id
-                lastReceiverName = identified.name
-                reconnectDiscoveredReceiver(discovery.receivers)
-            }
-        }
     }
 
     private func connectManual(_ value: String) {
@@ -123,26 +146,55 @@ struct ContentView: View {
             pickerMessage = "请输入有效的电脑 IP 或 URL"
             return
         }
-        connect(CAATVReceiver(id: url.absoluteString, serviceName: url.absoluteString,
+        selectReceiver(CAATVReceiver(id: url.absoluteString, serviceName: url.absoluteString,
             name: "手动连接", host: url.host ?? "", port: url.port ?? 4545, remoteURL: url))
     }
 
     private func reconnectLastReceiver() {
-        guard !reconnectAttempted else { return }
-        reconnectAttempted = true
-        guard let url = URL(string: lastReceiverURL), !lastReceiverURL.isEmpty else { return }
-        pickerMessage = "正在重连 \(lastReceiverName.isEmpty ? "上次的电脑" : lastReceiverName)…"
-        let attempt = reconnectPolicy.beginAttempt()
-        let expectedID = lastReceiverID
-        Task {
-            let receiver = await probeReceiver(url, expectedID: expectedID)
-            guard reconnectPolicy.isCurrent(attempt), showingPicker,
-                  allowDiscoveryAutoConnect, connectedURL == nil else { return }
-            if let receiver {
-                connect(receiver)
-            } else {
-                pickerMessage = "上次的电脑不在线，正在发现附近设备…"
+        guard foreground, showingPicker, allowDiscoveryAutoConnect, reconnectTask == nil,
+              (selectedTarget != nil || !lastReceiverURL.isEmpty),
+              let url = selectedTarget?.remoteURL ?? URL(string: lastReceiverURL) else { return }
+        let expectedID = selectedTarget?.id ?? lastReceiverID
+        var addresses = [url]
+        if selectedTarget == nil, !lastReceiverFallbackURL.isEmpty,
+           let fallback = URL(string: lastReceiverFallbackURL), fallback != url { addresses.append(fallback) }
+        if let discovered = discovery.receivers.first(where: { $0.id == expectedID }),
+           !addresses.contains(discovered.remoteURL) { addresses.append(discovered.remoteURL) }
+        let name = selectedTarget.map { $0.id == $0.remoteURL.absoluteString ? $0.host : $0.name } ?? lastReceiverName
+        pickerMessage = "正在连接 \(name.isEmpty ? "上次的电脑" : name)…"
+        probeAddresses(addresses, expectedID: expectedID, recovering: true)
+    }
+
+    private func probeAddresses(_ addresses: [URL], expectedID: String, recovering: Bool) {
+        guard let attempt = reconnectPolicy.beginProbe() else { return }
+        reconnectTask = Task { @MainActor in
+            for url in addresses {
+                guard !Task.isCancelled else { return }
+                let receiver = await probeReceiver(url, expectedID: expectedID)
+                guard !Task.isCancelled, reconnectPolicy.isCurrent(attempt) else { return }
+                if let receiver, recovering || discovery.receivers.contains(where: {
+                    $0.id == expectedID && $0.remoteURL == receiver.remoteURL
+                }) {
+                    connect(receiver)
+                    return
+                }
             }
+            guard reconnectPolicy.finishProbe(attempt) else { return }
+            reconnectTask = nil
+            if recovering { scheduleRetry() }
+        }
+    }
+
+    private func scheduleRetry() {
+        guard foreground, showingPicker, allowDiscoveryAutoConnect, reconnectTask == nil else { return }
+        let seconds = reconnectPolicy.nextRetrySeconds()
+        pickerMessage = "电脑暂时无法连接，\(seconds) 秒后自动重试"
+        reconnectTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            reconnectTask = nil
+            reconnectLastReceiver()
         }
     }
 
@@ -193,9 +245,16 @@ private struct DevicePickerView: View {
     let message: String
     let lastReceiverID: String
     let returnToRemote: (() -> Void)?
+    let stopRetry: (() -> Void)?
     let connect: (CAATVReceiver) -> Void
     let connectManual: (String) -> Void
+    @FocusState private var editingAddress: Bool
     @State private var manualAddress = ""
+
+    private func submitAddress() {
+        editingAddress = false
+        connectManual(manualAddress)
+    }
 
     var body: some View {
         NavigationStack {
@@ -214,6 +273,9 @@ private struct DevicePickerView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(minHeight: 44)
+                    if let stopRetry {
+                        Button("停止自动重连", action: stopRetry)
+                    }
                 }
 
                 Section("附近设备") {
@@ -266,8 +328,10 @@ private struct DevicePickerView: View {
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .submitLabel(.go)
-                        .onSubmit { connectManual(manualAddress) }
-                    Button("连接") { connectManual(manualAddress) }
+                        .focused($editingAddress)
+                        .onChange(of: editingAddress) { if $0 { stopRetry?() } }
+                        .onSubmit { submitAddress() }
+                    Button("连接") { submitAddress() }
                         .disabled(manualAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
                     Text("手动连接")

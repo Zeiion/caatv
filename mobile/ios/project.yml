@@ -22,12 +22,14 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
-        CURRENT_PROJECT_VERSION: 4
-        MARKETING_VERSION: 0.2.2
+        CURRENT_PROJECT_VERSION: 5
+        MARKETING_VERSION: 0.2.3
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: CAATV
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

@@ -3,11 +3,11 @@
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
+    path::Path,
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tauri::{
     menu::MenuBuilder,
@@ -16,116 +16,46 @@ use tauri::{
 };
 
 mod sidecar;
+mod supervisor;
+
+use supervisor::{Status, Supervisor};
+type Service = Arc<Mutex<Supervisor>>;
 
 const MAIN_WINDOW: &str = "main";
 const SERVICE_ADDRESS: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     std::net::Ipv4Addr::LOCALHOST,
     4545,
 ));
-fn managed_sidecar() -> &'static Mutex<Option<Child>> {
-    SIDECAR_CHILD.get_or_init(|| Mutex::new(None))
-}
-
-fn stop_sidecar_impl() -> Result<(), String> {
-    let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    stop_managed_child(&mut guard)
-}
-
-fn stop_managed_child(slot: &mut Option<Child>) -> Result<(), String> {
-    if let Some(child) = slot.as_mut() {
-        if child.try_wait().map_err(to_message)?.is_none() {
-            if let Err(error) = child.kill() {
-                if child.try_wait().map_err(to_message)?.is_none() {
-                    return Err(format!("无法停止本机服务：{error}"));
-                }
-            }
-            child.wait().map_err(to_message)?;
-        }
-        *slot = None;
-    }
-    Ok(())
-}
-
-fn ensure_sidecar_impl() -> Result<u32, String> {
-    let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    ensure_managed_child(&mut guard)
-}
-
-fn ensure_managed_child(slot: &mut Option<Child>) -> Result<u32, String> {
-    if let Some(child) = slot.as_mut() {
-        match child.try_wait().map_err(to_message)? {
-            None => return Ok(child.id()),
-            Some(_) => {
-                *slot = None;
-            }
-        }
-    }
-
-    if TcpStream::connect_timeout(&SERVICE_ADDRESS, Duration::from_millis(750)).is_ok() {
-        return Err(
-            "127.0.0.1:4545 已被其他进程占用。请检查端口占用并释放后再点刷新。".to_string(),
-        );
-    }
-
-    let child = spawn_sidecar_impl()?;
-    let pid = child.id();
-    *slot = Some(child);
-    Ok(pid)
-}
-
-fn spawn_sidecar_impl() -> Result<Child, String> {
-    let sidecar_path = resolve_sidecar_path()?;
-    let work_dir = sidecar_path
-        .parent()
-        .ok_or_else(|| "找不到内置服务目录".to_string())?;
+fn spawn_sidecar_impl(directory: &Path, address: SocketAddr) -> Result<Child, String> {
+    let sidecar_path = sidecar::extract_embedded_sidecar(directory)?;
     let parent_pid = std::process::id().to_string();
     let mut command = Command::new(&sidecar_path);
     command
         .arg("--addr")
-        .arg(":4545")
+        .arg(format!(":{}", address.port()))
         .arg("--name")
         .arg("CAATV Desktop")
         .arg("--parent-pid")
         .arg(parent_pid)
-        .current_dir(work_dir)
+        .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    command
+    let mut child = command
         .spawn()
-        .map_err(|error| sidecar::sidecar_io_message("无法启动内置服务", error))
-}
-
-fn resolve_sidecar_path() -> Result<std::path::PathBuf, String> {
-    sidecar::extract_embedded_sidecar()
-}
-
-fn local_service_ready() -> bool {
-    let timeout = Duration::from_millis(750);
-    let mut stream = match TcpStream::connect_timeout(&SERVICE_ADDRESS, timeout) {
-        Ok(value) => value,
-        Err(_) => return false,
-    };
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    if stream
-        .write_all(
-            b"GET /api/desktop-shell HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
-        )
-        .is_err()
-    {
-        return false;
+        .map_err(|error| sidecar::sidecar_io_message("无法启动内置服务", error))?;
+    if let Some(stderr) = child.stderr.take() {
+        let path = directory.join("sidecar-stderr.log");
+        let pid = child.id();
+        std::thread::spawn(move || sidecar::capture_stderr(stderr, &path, pid));
     }
-    let status_prefix = b"HTTP/1.1 200 ";
-    let mut buffer = [0_u8; 13];
-    stream.read_exact(&mut buffer).is_ok() && &buffer == status_prefix
+    Ok(child)
 }
 
 #[cfg(windows)]
 const AUTOSTART_NAME: &str = "CAATV Desktop";
-static SIDECAR_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 
 fn main() {
     tauri::Builder::default()
@@ -133,9 +63,8 @@ fn main() {
             get_runtime_platform,
             get_autostart_enabled,
             set_autostart_enabled,
-            ensure_sidecar,
-            service_ready,
-            sidecar_exit_reason,
+            sidecar_status,
+            retry_sidecar,
             restart_sidecar,
             stop_sidecar,
             open_external_url,
@@ -145,14 +74,20 @@ fn main() {
         .setup(|app| {
             setup_main_window(app.handle());
             setup_tray(app)?;
-            setup_sidecar_on_startup();
+            let service = Arc::new(Mutex::new(Supervisor::new(
+                sidecar::data_dir().map_err(std::io::Error::other)?,
+                SERVICE_ADDRESS,
+                spawn_sidecar_impl,
+            )));
+            app.manage(service.clone());
+            std::thread::spawn(move || run_supervisor(service));
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("构建 CAATV 桌面壳失败")
-        .run(|_app_handle, event| match event {
+        .run(|app_handle, event| match event {
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                let _ = stop_sidecar_impl();
+                shutdown_sidecar(app_handle);
             }
             _ => {}
         });
@@ -162,20 +97,37 @@ fn setup_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let app_for_close = app.clone();
         window.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                let _ = stop_sidecar_impl();
-                app_for_close.exit(0);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = hide_main_window_impl(&app_for_close);
             }
         });
     }
 }
 
-fn setup_sidecar_on_startup() {
-    std::thread::spawn(|| {
-        if let Err(error) = ensure_sidecar_impl() {
-            eprintln!("[caatv] 启动内置服务失败: {error}");
+fn run_supervisor(service: Service) {
+    loop {
+        {
+            let Ok(mut supervisor) = service.lock() else {
+                return;
+            };
+            if supervisor.is_quitting() {
+                return;
+            }
+            supervisor.tick(Instant::now());
         }
-    });
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn shutdown_sidecar(app: &tauri::AppHandle) {
+    if let Some(service) = app.try_state::<Service>() {
+        if let Ok(mut supervisor) = service.lock() {
+            if let Err(err) = supervisor.stop(true) {
+                eprintln!("停止服务失败：{err}");
+            }
+        }
+    }
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -212,7 +164,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = hide_main_window_impl(app);
             }
             "quit" => {
-                let _ = stop_sidecar_impl();
+                shutdown_sidecar(app);
                 app.exit(0);
             }
             _ => {}
@@ -243,40 +195,23 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn ensure_sidecar() -> Result<u32, String> {
-    ensure_sidecar_impl()
+async fn sidecar_status(service: tauri::State<'_, Service>) -> Result<Status, String> {
+    Ok(service.lock().map_err(to_message)?.status())
 }
 
 #[tauri::command]
-async fn service_ready() -> bool {
-    local_service_ready()
+async fn retry_sidecar(service: tauri::State<'_, Service>) -> Result<u32, String> {
+    service.lock().map_err(to_message)?.retry_if_offline()
 }
 
 #[tauri::command]
-async fn sidecar_exit_reason() -> Result<Option<String>, String> {
-    let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    let Some(child) = guard.as_mut() else {
-        return Ok(None);
-    };
-    match child.try_wait().map_err(to_message)? {
-        Some(status) => Ok(Some(format!(
-            "内置服务启动后立即退出（{}）。详细记录：%LOCALAPPDATA%\\com.zeiion.caatv.desktop\\sidecar\\.caatv\\logs\\caatv.log",
-            status
-        ))),
-        None => Ok(None),
-    }
+async fn restart_sidecar(service: tauri::State<'_, Service>) -> Result<u32, String> {
+    service.lock().map_err(to_message)?.restart()
 }
 
 #[tauri::command]
-async fn restart_sidecar() -> Result<u32, String> {
-    let mut guard = managed_sidecar().lock().map_err(to_message)?;
-    stop_managed_child(&mut guard)?;
-    ensure_managed_child(&mut guard)
-}
-
-#[tauri::command]
-fn stop_sidecar() -> Result<(), String> {
-    stop_sidecar_impl()
+fn stop_sidecar(service: tauri::State<'_, Service>) -> Result<(), String> {
+    service.lock().map_err(to_message)?.stop(false)
 }
 
 #[tauri::command]

@@ -24,11 +24,31 @@ class ReceiverReconnectPolicyTest {
 
     @Test fun staleProbeCannotOverrideManualSelectionOrNewDiscovery() {
         val state = ReceiverReconnectPolicy()
-        val oldAddressProbe = state.beginAttempt()
-        val newlyDiscoveredAddress = state.beginAttempt()
+        val oldAddressProbe = state.beginProbe()!!
+        state.invalidate()
+        val newlyDiscoveredAddress = state.beginProbe()!!
         assertFalse(state.isCurrent(oldAddressProbe))
         assertTrue(state.isCurrent(newlyDiscoveredAddress))
         state.invalidate()
         assertFalse(state.isCurrent(newlyDiscoveredAddress))
+    }
+
+    @Test fun staleResultCannotReleaseAnotherProbe() {
+        val state = ReceiverReconnectPolicy()
+        val first = state.beginProbe()!!
+        assertNull(state.beginProbe())
+        state.invalidate()
+        val afterSelection = state.beginProbe()!!
+        assertFalse(state.finishProbe(first))
+        assertNull(state.beginProbe())
+        assertTrue(state.finishProbe(afterSelection))
+        assertFalse(state.finishProbe(afterSelection))
+    }
+
+    @Test fun retryDelayDoublesToCapAndResetsForNewConnection() {
+        val state = ReceiverReconnectPolicy()
+        assertEquals(listOf(2, 4, 8, 16, 30, 30, 30, 30), List(8) { state.nextRetrySeconds() })
+        state.resetDelay()
+        assertEquals(2, state.nextRetrySeconds())
     }
 }

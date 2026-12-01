@@ -491,6 +491,8 @@ button:active { opacity: .72; }
 .hold-confirm-dialog::backdrop { background: oklch(25% .012 85 / 0.18); backdrop-filter: blur(3px); }
 .hold-confirm-sheet { padding: 22px 18px max(18px,env(safe-area-inset-bottom)); display: grid; gap: 13px; }
 .hold-confirm-sheet > div:first-child { display: grid; gap: 5px; }
+#bilibiliLocalForm:not([hidden]) { display: grid; gap: 10px; }
+#bilibiliFeedback:empty, #bilibiliDialog [hidden] { display: none; }
 .hold-confirm-sheet small { color: var(--muted); }
 .hold-confirm-sheet > div > small { color: var(--red); font-size: 0.75rem; font-weight: 800; letter-spacing: .08em; }
 .hold-confirm-sheet h2, .hold-confirm-sheet p { margin: 0; }

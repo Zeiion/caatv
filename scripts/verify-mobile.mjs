@@ -42,7 +42,8 @@ includes("internal/control/windows.go", [
 includes("internal/app", [
 	'"/downloads/caatv-android.apk"',
 	"application/vnd.android.package-archive",
-	"androidAppFilename",
+	'"downloads/CAATV-Mobile-0.2.3-debug.apk"',
+	'"CAATV-Mobile-0.2.3-debug.apk"',
   "type MediaGroupState struct",
   'case "media_group":',
   'case "pause_all":',
@@ -181,8 +182,8 @@ includes("mobile/android/app/src/main/AndroidManifest.xml", [
   'android.hardware.sensor.accelerometer',
 ]);
 includes("mobile/android/app/build.gradle.kts", [
-  'versionCode = 4',
-  'versionName = "0.2.2"',
+  'versionCode = 5',
+  'versionName = "0.2.3"',
 ]);
 includes("mobile/android/app/src/main/java/com/zeiion/caatv/mobile/ReceiverDiscovery.kt", [
   'SERVICE_TYPE = "_caatv._tcp."',
@@ -232,8 +233,10 @@ includes("mobile/ios/project.yml", [
   "- _caatv._tcp",
   "NSAllowsLocalNetworking: true",
   "NSMotionUsageDescription",
-  "CURRENT_PROJECT_VERSION: 4",
-  "MARKETING_VERSION: 0.2.2",
+  "CURRENT_PROJECT_VERSION: 5",
+  "MARKETING_VERSION: 0.2.3",
+  "CFBundleShortVersionString: $(MARKETING_VERSION)",
+  "CFBundleVersion: $(CURRENT_PROJECT_VERSION)",
 ]);
 includes("mobile/ios/Sources/ReceiverDiscovery.swift", [
   'searchForServices(ofType: "_caatv._tcp."',
@@ -274,7 +277,9 @@ includes("mobile/ios/Sources/ContentView.swift", [
 ]);
 includes("ui/static/assets/remote-v2.js", [
 	'window.CAATVNative?.openDevicePicker !== "function"',
-	"0.2.2 测试版",
+	"0.2.3 测试版",
+	'download="CAATV-Mobile-0.2.3-debug.apk"',
+	'href="/assets/CAATV-Mobile-0.2.3-source.zip"',
   "window.CAATVNative?.openDevicePicker",
   "openNativePicker.call(window.CAATVNative)",
   "function iconSVG(name)",
@@ -553,15 +558,16 @@ includes("ui/static/index.html", [
   'id="castRecoveryStatus"',
 	'id="powerConfirmDialog"',
 	'id="powerConfirmHold"',
-	'remote-v2.css?v=131',
+	'remote-v2.css?v=133',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=132',
+	'remote-v2.js?v=133',
 ]);
 includes("ui/embed.go", [
 	"static/downloads/*",
 ]);
 includes("scripts/stage-mobile-download.ps1", [
-	"CAATV-Mobile-0.2.2-debug.apk",
+	"CAATV-Mobile-0.2.3-debug.apk",
+	"CAATV-Mobile-0.2.3-source.zip",
 	"Get-FileHash -Algorithm SHA256",
 ]);
 includes("ui/static/assets/desktop-v2.js", [
@@ -898,7 +904,7 @@ includes("ui/static/host.html", [
 	'data-host-power-schedule',
 	'id="hostPowerConfirmDialog"',
 	'data-host-panel-jump="hostPowerPanel"',
-	'app.css?v=126',
+	'app.css?v=133',
 	'hold-seek.js?v=116',
 	'host.js?v=130',
 ]);
@@ -980,19 +986,19 @@ includes("ui/static/assets/cast.js", [
   'reportReceiverState("error", true, code)',
 ]);
 includes("ui/static/cast.html", [
-	'app.css?v=126',
-	'cast.js?v=122',
+	'app.css?v=133',
+	'cast.js?v=133',
 ]);
 includes("ui/static/sw.js", [
-	'caatv-shell-v132',
-	'remote-v2.css?v=131',
+	'caatv-shell-v133',
+	'remote-v2.css?v=133',
 	'hold-seek.js?v=116',
-	'remote-v2.js?v=132',
-	'app.css?v=126',
+	'remote-v2.js?v=133',
+	'app.css?v=133',
 	'host.js?v=130',
 	'desktop-v2.css?v=120',
 	'desktop-v2.js?v=131',
-	'cast.js?v=122',
+	'cast.js?v=133',
 ]);
 includes("ui/static/manifest.webmanifest", [
   '"background_color": "#fcfcfc"',

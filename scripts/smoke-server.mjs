@@ -34,6 +34,17 @@ try {
  })()]);
  const host = await (await request("/api/host")).json();
  assert.ok(host.pairCode && host.browserHelperToken);
+ const shell = await request("/api/desktop-shell", {headers:{Origin:"http://tauri.localhost"}});
+ assert.equal(shell.status,200);
+ assert.equal(shell.headers.get("access-control-allow-origin"),"http://tauri.localhost");
+ const desktop = await shell.json();
+ const image = await request("/api/pair/qr.png");
+ assert.equal(image.status,200);
+ assert.equal(image.headers.get("content-type"),"image/png");
+ assert.equal(desktop.pairURL,host.pairURL);
+ assert.deepEqual(Buffer.from(desktop.pairQRPNG,"base64"),Buffer.from(await image.arrayBuffer()));
+ const crossSiteImage = await request("/api/pair/qr.png",{headers:{"Sec-Fetch-Site":"cross-site"}});
+ assert.equal(crossSiteImage.status,403);
  for(const path of ["/remote","/host","/desktop","/cast","/assets/remote-v2.js","/assets/host.js","/assets/design-system.css","/assets/remote-v2.css","/assets/desktop-v2.css","/assets/app.css","/sw.js"]){
   const response=await request(path);assert.equal(response.status,200,path);
   assert.ok((await response.text()).length>0,path);
@@ -47,7 +58,7 @@ try {
  const helper=await request("/api/cast/browser-source",{method:"POST",headers:{Origin:"https://video.example","Content-Type":"application/json","X-CAATV-Browser-Token":host.browserHelperToken},body:JSON.stringify({pageId:"smoke-page",url:"https://video.example/watch",title:"Smoke Video"})});
  assert.equal(helper.status,200);
  const state=JSON.parse(await readFile(join(data,"state.json"),"utf8"));assert.ok(state.pairedDevices.some(item=>item.token===device.token));
- console.log("Packaged server smoke passed: startup, embedded assets, pairing, persistence and scoped browser access.");
+ console.log("Packaged server smoke passed: startup, embedded assets, desktop QR, pairing, persistence and scoped browser access.");
 } finally {
  child.kill("SIGTERM");
  const force=setTimeout(()=>child.kill("SIGKILL"),8000);

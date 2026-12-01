@@ -11,6 +11,7 @@ const files = {
   js: await readFile(new URL("desktop/tauri-shell/ui/app.js", root), "utf8"),
   api: readGoPackage(fileURLToPath(new URL("internal/app", root))),
   rust: await readFile(new URL("desktop/tauri-shell/src-tauri/src/main.rs", root), "utf8"),
+  supervisor: await readFile(new URL("desktop/tauri-shell/src-tauri/src/supervisor.rs", root), "utf8"),
   sidecar: await readFile(new URL("desktop/tauri-shell/src-tauri/src/sidecar.rs", root), "utf8"),
 };
 
@@ -19,11 +20,12 @@ const checks = [
   ["没有旧网页路由标签栏", !/route-tabs|desktopFrame|setFrameRoute/.test(files.html + files.js)],
   ["具备总览、接收与设置三个桌面任务区", ["overview", "receiver", "settings"].every((view) => files.html.includes(`data-view="${view}"`) && files.html.includes(`data-view-panel="${view}"`))],
   ["网页功能只作为外部工具入口", ["remote", "desktop", "host", "cast"].every((route) => files.html.includes(`data-open-route="${route}"`)) && files.js.includes('invoke("open_external_url"')],
-  ["桌面专属服务与系统操作齐全", ["restartServiceButton", "autostartToggle", "hideToTrayButton", "copyDiagnosticsButton"].every((id) => files.html.includes(`id="${id}"`))],
+  ["桌面专属服务与系统操作齐全", ["stopServiceButton", "restartServiceButton", "autostartToggle", "hideToTrayButton", "copyDiagnosticsButton"].every((id) => files.html.includes(`id="${id}"`))],
   ["桌面壳使用紧凑本机状态接口", files.api.includes('"/api/desktop-shell"') && files.js.includes("/api/desktop-shell")],
-  ["Rust 健康检查不再轮询完整 Host 快照", files.rust.includes("GET /api/desktop-shell HTTP/1.1") && !files.rust.includes("GET /api/host HTTP/1.1")],
+  ["Rust 健康检查不再轮询完整 Host 快照", files.supervisor.includes("GET /api/healthz HTTP/1.1") && files.api.includes('"/api/healthz"')],
+  ["关闭主窗口会保留托盘监督，显式退出结束监督", /WindowEvent::CloseRequested[^}]*\} = event \{\s*api\.prevent_close\(\);\s*let _ = hide_main_window_impl/.test(files.rust) && /"quit" => \{\s*shutdown_sidecar\(app\)/.test(files.rust)],
   ["启动错误不会被 allSettled 吞掉", !files.js.includes("Promise.allSettled([hydrateAutostart(), ensureLocalService()])") && files.js.includes("serviceFault = readableError(error)")],
-  ["sidecar 被拦截或提前退出时提供具体诊断", files.sidecar.includes("Windows 安全防护已阻止内置服务") && files.rust.includes("sidecar_exit_reason") && files.js.includes('invoke("sidecar_exit_reason")')],
+  ["sidecar 被拦截或提前退出时提供具体诊断", files.sidecar.includes("Windows 安全防护已阻止内置服务") && files.rust.includes("sidecar_status") && files.js.includes("supervisor?.lastExit")],
   ["桌面品牌使用固定尺寸的 PNG 图标", files.html.includes('<img class="brand-mark" src="./icon.png" width="256" height="256" alt="">')],
   ["状态接口限制本机访问与 Tauri 来源", files.api.includes("isHostLocalRequest(r)") && files.api.includes('origin == "http://tauri.localhost"')],
   ["使用共享深浅色设计令牌", files.html.includes("./design-system.css") && files.tokens.includes("color-scheme: dark") && files.tokens.includes("color-scheme: light") && files.css.includes("--line: var(--border)")],

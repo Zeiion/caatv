@@ -35,9 +35,8 @@
       ? "cast"
       : (["home", "remote", "more"].includes(initialParams.get("panel")) ? initialParams.get("panel") : (readSetting(TAB_KEY) || "home")),
     mode: ["context", "dpad", "touchpad", "keyboard"].includes(savedMode) ? savedMode : "context",
-    online: true,
+    httpOnline: false,
     wasCasting: false,
-    ws: null,
     haptics: readSetting(HAPTIC_KEY) !== "off",
     refreshTimer: 0,
     initialIntentConsumed: false,
@@ -65,6 +64,20 @@
     keyboardSending: false,
     keyboardFeedback: "",
   };
+  const POLL_INTERVAL = 3500;
+  const BOOTSTRAP_TIMEOUT = 12000;
+  const PING_INTERVAL = 6000;
+  const SOCKET_TIMEOUT = 4000;
+  const FIRST_RETRY = 750;
+  const MAX_RETRY = 12000;
+  let session = null;
+  let retryTimer = 0;
+  let retryDelay = FIRST_RETRY;
+  let cancelBootstrap = null;
+  let transportActive = false;
+  let pageHidden = false;
+  let networkAvailable = navigator.onLine !== false;
+
   let powerConfirmResolve = null;
   let powerConfirmTimer = 0;
 
@@ -206,8 +219,8 @@
     $("#pairScreen").classList.remove("hidden");
     $("#pairReceiverName").textContent = data.deviceName || "附近的电脑";
     const params = new URLSearchParams(location.search);
-    const code = params.get("code") || data.pairCode || "";
-    if (code) $("#pairCodeInput").value = code;
+    const code = params.get("pairCode") || params.get("code") || data.pairCode || "";
+    if (code && !$("#pairCodeInput").value) $("#pairCodeInput").value = code;
     if (!$("#deviceLabelInput").value) {
       $("#deviceLabelInput").value = readSetting(LABEL_KEY) || defaultDeviceLabel();
     }
@@ -219,15 +232,28 @@
   }
 
   async function bootstrap({ quiet = false } = {}) {
+    if (!transportActive) return;
+    clearTimeout(state.refreshTimer);
+    cancelBootstrap?.();
     const sequence = ++state.bootstrapSeq;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    // Some WebViews cannot abort fetch. Settle the logical request even there.
+    const cancelled = new Promise((_, reject) => {
+      cancelBootstrap = () => {
+        controller?.abort();
+        reject(new Error("接收器状态请求已结束"));
+      };
+    });
+    const timeout = setTimeout(cancelBootstrap, BOOTSTRAP_TIMEOUT);
     try {
-      const headers = state.token ? { "X-CAATV-Token": state.token } : {};
-      const response = await fetch("/api/bootstrap", { headers, cache: "no-store" });
-      const data = await response.json();
+      const data = await Promise.race([
+        request("/api/bootstrap", controller ? { signal: controller.signal } : {}),
+        cancelled,
+      ]);
       if (sequence !== state.bootstrapSeq) return;
-      if (!response.ok) throw Object.assign(new Error(data.error || "连接失败"), { status: response.status });
-      state.online = true;
+      state.httpOnline = true;
       if (!data.paired) {
+        stopSocket();
         if (state.token) {
           state.token = "";
           writeSetting(TOKEN_KEY, null);
@@ -251,10 +277,17 @@
       consumeInitialIntent();
     } catch (error) {
       if (sequence !== state.bootstrapSeq) return;
-      state.online = false;
+      state.httpOnline = false;
       updateConnection();
       if (!quiet && !state.data) {
         $("#loadingScreen p").textContent = "暂时找不到接收器，请确认电脑端已启动";
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (sequence === state.bootstrapSeq) {
+        cancelBootstrap = null;
+        // Start the next poll after completion so a slow snapshot can still render.
+        state.refreshTimer = setTimeout(() => bootstrap({ quiet: true }), POLL_INTERVAL);
       }
     }
   }
@@ -314,7 +347,13 @@
   function updateConnection() {
     const dot = $("#connectionDot");
     if (!dot) return;
-    dot.classList.toggle("offline", !state.online);
+    const ready = Boolean(session?.ready);
+    const status = !networkAvailable ? "网络已断开"
+      : !ready ? "鼠标重连中"
+      : !state.httpOnline ? "状态待刷新" : "正在控制";
+    dot.classList.toggle("offline", !ready || !state.httpOnline);
+    const label = $("#connectionStatus");
+    if (label.textContent !== status) label.textContent = status;
     $("#receiverName").textContent = state.data?.deviceName || "CAATV";
   }
 
@@ -357,6 +396,8 @@
     const cast = state.data?.cast || {};
     const queue = state.data?.castQueue?.items || [];
     const recent = state.data?.castHistory || [];
+    const danmakuDialog = $("#bilibiliDialog");
+    if (danmakuDialog?.open && (!cast.active || danmakuDialog.dataset.castId !== cast.id)) danmakuDialog.close();
     if (cast.active) {
       const duration = Number(cast.durationSeconds) || 0;
       const position = Number(cast.positionSeconds) || 0;
@@ -375,6 +416,7 @@
           ${castRecoveryHTML(cast, queue)}
 		  ${qualitySelector}
           ${audioSelector}
+          ${cast.bilibili || (cast.source === "哔哩必连" && cast.mode === "media") ? '<button type="button" class="secondary wide" data-bilibili-open aria-haspopup="dialog" aria-controls="bilibiliDialog">B站弹幕</button>' : ""}
           ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
             <button class="media-button" data-cast-control="previous" aria-label="上一条">${iconSVG("previous")}</button>
@@ -430,6 +472,39 @@
 
   function statusLabel(value = "") {
     return ({ playing: "播放中", paused: "已暂停", loading: "正在加载", loaded: "已加载", error: "播放失败" })[value] || "已连接";
+  }
+
+  async function bilibiliAction(action, button) {
+    const dialog = $("#bilibiliDialog");
+    const id = dialog.dataset.castId;
+    const feedback = $("#bilibiliFeedback");
+    const text = action === "show" ? $("#bilibiliText").value.trim() : undefined;
+    if (action === "show" && (!text || [...text].length > 120)) {
+      feedback.textContent = "请输入 1 至 120 个字";
+      return;
+    }
+    button.disabled = true;
+    feedback.textContent = action === "phone" ? "正在定位当前分P…" : "";
+    try {
+      const result = await request("/api/cast/bilibili", { method: "POST", body: JSON.stringify({ action, id, text }) });
+      if (!dialog.open || dialog.dataset.castId !== id) return;
+      if (action === "phone") {
+        const url = new URL(result.url);
+        if (!["https://www.bilibili.com", "https://live.bilibili.com"].includes(url.origin)) throw new Error("无法打开 B 站页面");
+        location.assign(url.href);
+      } else if (action === "show") {
+        $("#bilibiliText").value = "";
+        feedback.textContent = "已投送到接收端";
+      } else {
+        dialog.close();
+        showToast("已在电脑打开 B 站播放器");
+        await bootstrap({ quiet: true });
+      }
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function castQualitySelectorHTML(cast = {}) {
@@ -1733,7 +1808,7 @@
       <section class="more-group"><h2>连接与偏好</h2><div class="settings-list">
         ${typeof navigator.vibrate === "function" ? `<button id="hapticToggle" class="setting-row" type="button" aria-pressed="${state.haptics ? "true" : "false"}"><span><strong>触感反馈</strong><small>按键时提供轻微震动</small></span><em>${state.haptics ? "已开启" : "已关闭"}</em></button>` : ""}
         <button id="shakeLocateToggle" class="setting-row" type="button" aria-pressed="${state.shakeLocate ? "true" : "false"}"><span><strong>摇晃找鼠标</strong><small>左右摇手机，电脑光标会来回摆动</small></span><em>${state.shakeLocate ? "已开启" : "开启"}</em></button>
-        ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.2-debug.apk" aria-label="下载 CAATV Android App 0.2.2 测试版"><span><strong>Android App</strong><small>动作传感器与自动发现 · 0.2.2 测试版</small></span><em>下载</em></a><a class="setting-row" href="/assets/CAATV-Mobile-0.2.2-source.zip" download><span><strong>Android App 对应源码</strong><small>GPL-3.0-only · 含构建脚本</small></span><em>下载</em></a>` : ""}
+        ${showAndroidDownload ? `<a class="setting-row" href="/downloads/caatv-android.apk" download="CAATV-Mobile-0.2.3-debug.apk" aria-label="下载 CAATV Android App 0.2.3 测试版"><span><strong>Android App</strong><small>断线自动重连 · 0.2.3 测试版</small></span><em>下载</em></a><a class="setting-row" href="/assets/CAATV-Mobile-0.2.3-source.zip" download><span><strong>Android App 对应源码</strong><small>GPL-3.0-only · 含构建脚本</small></span><em>下载</em></a>` : ""}
         <button id="forgetButton" class="setting-row danger"><span><strong>断开这台电脑</strong><small>下次需要重新配对</small></span><em>断开</em></button>
       </div></section>`;
     $$("[data-settings-section]", root).forEach((section) => { section.open = openSections.has(section.dataset.settingsSection); });
@@ -2265,31 +2340,126 @@
     renderQueueBatchDialog(dialog, items, notice ? `${notice.actor} 已更新队列` : "队列已经刷新");
   }
 
+  function stopSocket(reason = "") {
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    const old = session;
+    session = null;
+    cancelTouchpads();
+    if (!old) return;
+    clearTimeout(old.timer);
+    try { old.socket.close(1000, reason); } catch {}
+  }
+
+  function retrySocket() {
+    stopSocket("remote-retry");
+    updateConnection();
+    if (!transportActive || !state.data?.paired) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = 0;
+      connectWS();
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY);
+  }
+
   function connectWS() {
-    if ((!state.token && !state.data?.paired) || state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) return;
+    if (!transportActive || !state.data?.paired || session || retryTimer) return;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${location.host}/ws${state.token ? `?token=${encodeURIComponent(state.token)}` : ""}`);
-    state.ws = ws;
-    ws.addEventListener("open", () => { state.online = true; updateConnection(); });
-    ws.addEventListener("close", () => {
-      cancelTouchpads();
-      if (state.ws === ws) state.ws = null;
-      setTimeout(connectWS, 1800);
-    });
-    ws.addEventListener("message", (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "device_removed") {
-          writeSetting(TOKEN_KEY, null);
-          state.token = "";
-          bootstrap();
-        }
-      } catch {}
+    let socket;
+    try {
+      socket = new WebSocket(`${protocol}//${location.host}/ws${state.token ? `?token=${encodeURIComponent(state.token)}` : ""}`);
+    } catch {
+      retrySocket();
+      return;
+    }
+    const current = { socket, ready: false, waitingForPong: false, expires: 0, timer: 0 };
+    session = current;
+    const expire = () => { if (session === current) retrySocket(); };
+    function armDeadline() {
+      clearTimeout(current.timer);
+      current.expires = Date.now() + SOCKET_TIMEOUT;
+      current.timer = setTimeout(expire, SOCKET_TIMEOUT);
+    }
+    function ping() {
+      if (session !== current) return;
+      if (Date.now() >= current.expires) return expire();
+      current.waitingForPong = true;
+      armDeadline();
+      try { socket.send(JSON.stringify({ type: "ping" })); } catch { expire(); }
+    }
+    armDeadline();
+    socket.addEventListener("open", ping);
+    socket.addEventListener("error", expire);
+    socket.addEventListener("close", expire);
+    socket.addEventListener("message", (event) => {
+      if (session !== current) return;
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg?.type === "pong" && current.waitingForPong) {
+        if (Date.now() >= current.expires) return expire();
+        clearTimeout(current.timer);
+        current.ready = true;
+        current.waitingForPong = false;
+        current.expires = Date.now() + PING_INTERVAL + SOCKET_TIMEOUT;
+        current.timer = setTimeout(ping, PING_INTERVAL);
+        retryDelay = FIRST_RETRY;
+        updateConnection();
+      } else if (msg?.type === "device_removed") {
+        stopSocket();
+        writeSetting(TOKEN_KEY, null);
+        state.token = "";
+        state.data = null;
+        showPair();
+        bootstrap();
+      }
     });
   }
 
+  function pointerReady() {
+    if (!session?.ready || session.socket.readyState !== WebSocket.OPEN) return false;
+    if (Date.now() < session.expires) return true;
+    retrySocket();
+    return false;
+  }
+
   function wsSend(message) {
-    if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(message));
+    if (!pointerReady()) return false;
+    // Obsolete movement should not build up behind a congested connection.
+    if (session.socket.bufferedAmount > 0 &&
+        (message.type === "pointer.move" || message.type === "pointer.scroll")) return false;
+    try {
+      session.socket.send(JSON.stringify(message));
+      return true;
+    } catch {
+      retrySocket();
+      return false;
+    }
+  }
+
+  function syncTransport() {
+    const active = networkAvailable && !pageHidden && !document.hidden;
+    if (!state.data && !networkAvailable) {
+      $("#loadingScreen p").textContent = "网络已断开，请连接接收器所在的网络";
+    }
+    if (active === transportActive) return;
+    if (!active) {
+      // Release a held drag on its original socket if the transport still works.
+      cancelTouchpads();
+      transportActive = false;
+      stopSocket(networkAvailable ? "remote-hidden" : "remote-offline");
+      clearTimeout(state.refreshTimer);
+      state.bootstrapSeq++;
+      cancelBootstrap?.();
+      cancelBootstrap = null;
+      state.httpOnline = false;
+    } else {
+      transportActive = true;
+      if (!state.data) $("#loadingScreen p").textContent = "正在寻找 CAATV 接收器…";
+      retryDelay = FIRST_RETRY;
+      connectWS();
+      bootstrap();
+    }
+    updateConnection();
   }
 
   const touchpadCleanups = new Map();
@@ -2310,12 +2480,14 @@
     let moved = false;
     let downTimer = 0;
     let dragging = false;
+    let acceptContextMenu = false;
     let lastTapAt = 0;
     let singleTapTimer = 0;
     let gestureMaxPointers = 0;
     let gestureStartedAt = 0;
     const sensitivity = 1.55;
     const cancelGesture = () => {
+      acceptContextMenu = false;
       clearTimeout(downTimer);
       clearTimeout(singleTapTimer);
       if (dragging) wsSend({ type: "pointer.up", button: "left" });
@@ -2332,6 +2504,8 @@
     touchpadCleanups.set(element, cancelGesture);
 
     element.addEventListener("pointerdown", (event) => {
+      if (!pointerReady()) return;
+      acceptContextMenu = true;
       element.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       startPoint = { x: event.clientX, y: event.clientY, at: performance.now() };
@@ -2349,9 +2523,8 @@
       }
       if (pointers.size === 1) {
         downTimer = setTimeout(() => {
-          dragging = true;
-          wsSend({ type: "pointer.down", button: "left" });
-          vibrate(15);
+          dragging = wsSend({ type: "pointer.down", button: "left" });
+          if (dragging) vibrate(15);
         }, 520);
       }
     });
@@ -2396,7 +2569,7 @@
         vibrate([10, 28, 10]);
       } else if (!moved && pointers.size === 0 && gestureMaxPointers === 1 && point && startPoint && performance.now() - startPoint.at < 420) {
         const now = performance.now();
-        if (now - lastTapAt < 300) {
+        if (lastTapAt && now - lastTapAt < 300) {
           clearTimeout(singleTapTimer);
           lastTapAt = 0;
           wsSend({ type: "pointer.double_click", button: "left" });
@@ -2418,6 +2591,7 @@
     });
     element.addEventListener("contextmenu", (event) => {
       event.preventDefault();
+      if (!acceptContextMenu) return;
       cancelGesture();
       wsSend({ type: "pointer.click", button: "right" });
     });
@@ -2608,6 +2782,21 @@
       renderRemote();
       return renderMiniPlayer();
     }
+    if (event.target.closest("[data-bilibili-open]")) {
+      const cast = state.data.cast;
+      const dialog = $("#bilibiliDialog");
+      dialog.dataset.castId = cast.id;
+      $("#bilibiliText").value = "";
+      $("#bilibiliLocalForm").hidden = cast.mode !== "media";
+      dialog.querySelector('[data-bilibili-action="player"]').hidden = !cast.bilibili || cast.mode === "page";
+      dialog.querySelector('[data-bilibili-action="phone"]').hidden = !cast.bilibili;
+      $("#bilibiliFeedback").textContent = cast.bilibili ? "" : "本次投屏未提供 B 站视频编号。";
+      dialog.showModal();
+      return;
+    }
+    if (event.target.closest("[data-bilibili-close]")) return $("#bilibiliDialog").close();
+    const biliButton = event.target.closest("[data-bilibili-action]");
+    if (biliButton) return bilibiliAction(biliButton.dataset.bilibiliAction, biliButton);
     const castButton = event.target.closest("[data-cast-control]");
     if (castButton) return castControl(castButton.dataset.castControl, Number(castButton.dataset.castValue) || 0, castButton);
 	if (event.target.closest("[data-playback-mode-close]")) return $("#queuePlaybackModeDialog")?.close();
@@ -2704,7 +2893,7 @@
       document.cookie = "caatv_token=; Max-Age=0; Path=/; SameSite=Lax";
       state.data = null;
       state.token = "";
-      state.ws?.close();
+      stopSocket("remote-disconnect");
       bootstrap();
     }
   });
@@ -2935,6 +3124,10 @@
     } finally { $("#pairButton").disabled = false; }
   });
 
+  $("#bilibiliLocalForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    bilibiliAction("show", event.currentTarget.querySelector("button"));
+  });
   $("#castForm").addEventListener("submit", (event) => {
     event.preventDefault();
     startCast(castPayload());
@@ -2976,15 +3169,22 @@
   });
 
   window.addEventListener("blur", cancelTouchpads);
-  window.addEventListener("pagehide", cancelTouchpads);
+  window.addEventListener("pagehide", () => { pageHidden = true; syncTransport(); });
+  window.addEventListener("pageshow", () => {
+    pageHidden = false;
+    networkAvailable = navigator.onLine !== false;
+    syncTransport();
+  });
+  window.addEventListener("offline", () => { networkAvailable = false; syncTransport(); });
+  window.addEventListener("online", () => { networkAvailable = true; syncTransport(); });
   document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) networkAvailable = navigator.onLine !== false;
+    syncTransport();
     if (document.hidden) {
-      cancelTouchpads();
       stopNativeMotionSensor();
       return;
     }
     if (state.shakeLocate) startShakeLocateListener();
-    bootstrap({ quiet: true });
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   if (state.shakeLocate && !startShakeLocateListener()) {
@@ -2993,8 +3193,5 @@
   } else if (state.shakeLocate) {
     armShakeMotionProbe();
   }
-  state.refreshTimer = setInterval(() => {
-    if (!document.hidden) bootstrap({ quiet: true });
-  }, 3500);
-  bootstrap();
+  syncTransport();
 })();

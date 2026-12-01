@@ -28,6 +28,10 @@ jobs:
       - run: git diff --exit-code -- ui/static/assets/app.css desktop/tauri-shell/ui/design-system.css
       - run: npx playwright install --with-deps chromium
       - run: npm run test:ui
+      - name: Test phone and receiver danmaku together
+        run: go test ./internal/app -run '^TestBilibiliMobileViewport$' -count=1
+        env:
+          CAATV_BILIBILI_UI_TEST: '1'
       - run: go build -o artifacts/caatv ./cmd/caatv-server
       - run: node scripts/smoke-server.mjs artifacts/caatv
       - run: go build ./cmd/caatv-server

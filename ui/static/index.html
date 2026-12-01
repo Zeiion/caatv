@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/assets/design-system.css?v=130">
   <link rel="icon" href="/assets/icon.png?v=126" type="image/png">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=126">
-	<link rel="stylesheet" href="/assets/remote-v2.css?v=131">
+	<link rel="stylesheet" href="/assets/remote-v2.css?v=133">
 </head>
 <body>
   <a class="skip-link" href="#page">跳到主要内容</a>
@@ -46,7 +46,7 @@
       <header class="receiver-bar">
         <button id="receiverButton" class="receiver-chip" type="button" data-tab-target="more">
           <span id="connectionDot" class="status-dot"></span>
-          <span><small>正在控制</small><strong id="receiverName">CAATV</strong></span>
+          <span><small id="connectionStatus" role="status">正在连接</small><strong id="receiverName">CAATV</strong></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
         </button>
         <div class="receiver-actions">
@@ -117,6 +117,19 @@
       </nav>
     </section>
 
+    <dialog id="bilibiliDialog" class="hold-confirm-dialog" aria-labelledby="bilibiliTitle">
+      <div class="hold-confirm-sheet">
+        <h2 id="bilibiliTitle">B站弹幕</h2>
+        <form id="bilibiliLocalForm">
+          <label>接收屏弹幕<input id="bilibiliText" type="text" autocomplete="off" required placeholder="写给正在看这块屏幕的人"></label>
+          <button class="primary wide" type="submit">仅发送到接收屏</button>
+        </form>
+        <button class="secondary wide" type="button" data-bilibili-action="player">电脑打开 B 站官方播放器</button>
+        <button class="secondary wide" type="button" data-bilibili-action="phone">去手机 B 站发弹幕</button>
+        <p id="bilibiliFeedback" role="status" class="field-help"></p>
+        <button class="hold-confirm-cancel" type="button" data-bilibili-close>关闭</button>
+      </div>
+    </dialog>
     <dialog id="powerConfirmDialog" class="hold-confirm-dialog" aria-labelledby="powerConfirmTitle" aria-describedby="powerConfirmMessage">
       <div class="hold-confirm-sheet">
         <div><small>高风险操作</small><h2 id="powerConfirmTitle">确认操作</h2><p id="powerConfirmMessage"></p></div>
@@ -129,6 +142,6 @@
     <p id="castRecoveryStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
 	<script src="/assets/hold-seek.js?v=116" defer></script>
-	<script src="/assets/remote-v2.js?v=132" defer></script>
+	<script src="/assets/remote-v2.js?v=133" defer></script>
 </body>
 </html>

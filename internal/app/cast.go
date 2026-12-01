@@ -20,6 +20,12 @@ import (
 )
 
 type CastStatus struct {
+	Bilibili            *bilibiliVideo `json:"bilibili,omitempty"`
+	nvaSessionID        string
+	nvaDeviceID         string
+	danmakuHidden       bool
+	overlayText         string
+	overlayUntil        time.Time
 	suppressAutoNext    bool
 	Active              bool                `json:"active"`
 	ID                  string              `json:"id,omitempty"`
@@ -127,6 +133,7 @@ type CastQueueItem struct {
 	StartTime         float64   `json:"startTime,omitempty"`
 	AddedAt           time.Time `json:"addedAt"`
 	sourceRefresh     *castSourceRefreshSpec
+	bilibili          *bilibiliVideo
 }
 
 type CastQueueResponse struct {
@@ -161,19 +168,22 @@ type CastQueuePlayResponse struct {
 }
 
 type castStartRequest struct {
-	URL               string                 `json:"url"`
-	Title             string                 `json:"title"`
-	Source            string                 `json:"source"`
-	Mode              string                 `json:"mode"`
-	AudioDeviceID     string                 `json:"audioDeviceId"`
-	ReceiverDisplayID string                 `json:"receiverDisplayId"`
-	Container         string                 `json:"container,omitempty"`
-	Headers           map[string]string      `json:"headers,omitempty"`
-	StartTime         *float64               `json:"startTime,omitempty"`
-	QueuePosition     string                 `json:"queuePosition,omitempty"`
-	Volume            *float64               `json:"volume,omitempty"`
-	Speed             *float64               `json:"speed,omitempty"`
-	SourceRefresh     *castSourceRefreshSpec `json:"-"`
+	nvaSessionID, nvaDeviceID string
+	bilibili                  *bilibiliVideo
+	expectedID                string
+	URL                       string                 `json:"url"`
+	Title                     string                 `json:"title"`
+	Source                    string                 `json:"source"`
+	Mode                      string                 `json:"mode"`
+	AudioDeviceID             string                 `json:"audioDeviceId"`
+	ReceiverDisplayID         string                 `json:"receiverDisplayId"`
+	Container                 string                 `json:"container,omitempty"`
+	Headers                   map[string]string      `json:"headers,omitempty"`
+	StartTime                 *float64               `json:"startTime,omitempty"`
+	QueuePosition             string                 `json:"queuePosition,omitempty"`
+	Volume                    *float64               `json:"volume,omitempty"`
+	Speed                     *float64               `json:"speed,omitempty"`
+	SourceRefresh             *castSourceRefreshSpec `json:"-"`
 }
 
 type castQueueItemRequest struct {
@@ -236,6 +246,7 @@ type castActor struct {
 }
 
 type preparedCastStart struct {
+	bilibili          *bilibiliVideo
 	URL               string
 	Title             string
 	Source            string
@@ -276,7 +287,15 @@ func (a *App) handleCastStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未配对"})
 		return
 	}
-	writeJSON(w, http.StatusOK, a.currentCastStatus())
+	status := a.currentCastStatus()
+	var overlay *bilibiliOverlay
+	if remaining := time.Until(status.overlayUntil).Milliseconds(); status.Active && remaining > 0 && status.overlayText != "" {
+		overlay = &bilibiliOverlay{Text: status.overlayText, RemainingMS: remaining}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		CastStatus
+		Overlay *bilibiliOverlay `json:"bilibiliOverlay,omitempty"`
+	}{status, overlay})
 }
 
 func (a *App) handleCastStart(w http.ResponseWriter, r *http.Request) {
@@ -943,7 +962,12 @@ func (a *App) startCast(ctx context.Context, req castStartRequest, origin string
 
 	a.castMu.Lock()
 	before := a.castSession
+	if req.expectedID != "" && (!before.Active || before.ID != req.expectedID) {
+		a.castMu.Unlock()
+		return CastStatus{}, errBilibiliCastChanged
+	}
 	status := a.startCastPreparedLocked(prepared, now, true)
+	a.castSession.nvaSessionID, a.castSession.nvaDeviceID = req.nvaSessionID, req.nvaDeviceID
 	a.castMu.Unlock()
 	a.rememberCastProgress(before, false, true)
 	a.logEvent("投屏开始：%s -> %s（%s）", origin, status.Title, status.Source)
@@ -965,6 +989,14 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 		now = now.Add(time.Nanosecond)
 		sessionID = fmt.Sprintf("%d", now.UnixNano())
 	}
+	if prepared.bilibili == nil {
+		parsed, _ := url.Parse(prepared.URL)
+		prepared.bilibili = bilibiliVideoFromURL(parsed)
+		if prepared.bilibili != nil && prepared.Mode == "page" && prepared.StartTime == 0 {
+			t, _ := strconv.ParseUint(parsed.Query().Get("t"), 10, 32)
+			prepared.StartTime = clampSeconds(float64(t))
+		}
+	}
 	receiverDisplayID := a.castSession.ReceiverDisplayID
 	receiverDisplayName := a.castSession.ReceiverDisplayName
 	if rememberPrevious {
@@ -972,6 +1004,7 @@ func (a *App) startCastPreparedLocked(prepared preparedCastStart, now time.Time,
 	}
 	qualityCode, qualityLabel, qualityOptions := castQualityStateFromRefresh(prepared.SourceRefresh)
 	a.castSession = CastStatus{
+		Bilibili:            prepared.bilibili,
 		Active:              true,
 		ID:                  sessionID,
 		URL:                 prepared.URL,
@@ -1015,6 +1048,7 @@ func (a *App) pushPreviousCastLocked(status CastStatus, now time.Time) {
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		StartTime:         status.PositionSeconds,
 		AddedAt:           now,
+		bilibili:          status.Bilibili,
 		sourceRefresh:     a.sourceRefreshForStatusLocked(status),
 	}
 	filtered := a.castBackStack[:0]
@@ -1285,15 +1319,7 @@ func (a *App) previousCast(ctx context.Context, origin string) (CastStatus, erro
 	a.castBackStack = a.castBackStack[:last]
 	before := a.castSession
 	now := time.Now()
-	prepared := preparedCastStart{
-		URL:               item.URL,
-		Title:             item.Title,
-		Source:            item.Source,
-		Mode:              item.Mode,
-		AudioDeviceID:     item.AudioDeviceID,
-		ReceiverDisplayID: item.ReceiverDisplayID,
-		StartTime:         item.StartTime,
-	}
+	prepared := preparedCastFromQueueItem(item)
 	status := a.startCastPreparedLocked(prepared, now, false)
 	a.castMu.Unlock()
 	a.rememberCastProgress(before, false, true)
@@ -1374,6 +1400,9 @@ func (a *App) openExternalCastTarget(ctx context.Context, status CastStatus) err
 // report success even though the TV had no usable picture.
 func (a *App) launchCastTargetIfNeeded(ctx context.Context, before CastStatus, now time.Time, status CastStatus, prepared preparedCastStart) {
 	if !strings.EqualFold(status.Mode, "media") {
+		if before.Backend == "mpv" && a.mpv != nil {
+			a.mpv.stopSession(before.ID)
+		}
 		if err := a.openExternalCastTarget(ctx, status); err != nil {
 			a.logger.Printf("cast page launch failed: %v", err)
 			a.setCastPlaybackFailure(status.ID, "无法打开投屏网页："+err.Error(), true)
@@ -2149,6 +2178,7 @@ func (a *App) completeAutomaticCastTransition(transition castAutomaticTransition
 
 func preparedCastFromStatus(status CastStatus, startTime float64) preparedCastStart {
 	return preparedCastStart{
+		bilibili:          status.Bilibili,
 		URL:               status.URL,
 		Title:             status.Title,
 		Source:            status.Source,
@@ -2175,6 +2205,7 @@ func (a *App) preparedCastFromCurrentLocked(status CastStatus, startTime float64
 
 func preparedCastFromQueueItem(item CastQueueItem) preparedCastStart {
 	return preparedCastStart{
+		bilibili:          item.bilibili,
 		URL:               item.URL,
 		Title:             item.Title,
 		Source:            item.Source,
@@ -2212,6 +2243,7 @@ func (a *App) appendFinishedCastForLoopLocked(status CastStatus, nextURL string,
 		AudioDeviceID:     status.AudioDeviceID,
 		ReceiverDisplayID: status.ReceiverDisplayID,
 		AddedAt:           now,
+		bilibili:          status.Bilibili,
 		sourceRefresh:     a.sourceRefreshForStatusLocked(status),
 	})
 }
@@ -2317,6 +2349,7 @@ func (a *App) queueCast(req castStartRequest, origin string) (CastQueueResponse,
 		ReceiverDisplayID: prepared.ReceiverDisplayID,
 		StartTime:         prepared.StartTime,
 		AddedAt:           now,
+		bilibili:          prepared.bilibili,
 		sourceRefresh:     cloneCastSourceRefresh(prepared.SourceRefresh),
 	}
 
@@ -2669,15 +2702,7 @@ func (a *App) playQueuedCast(ctx context.Context, id string, origin string) (Cas
 		a.appendFinishedCastForLoopLocked(before, item.URL, now)
 	}
 	a.recordCastQueueChangeLocked(beforeQueue, origin, "开始播放", firstNonEmpty(item.Title, item.URL), false)
-	prepared := preparedCastStart{
-		URL:               item.URL,
-		Title:             item.Title,
-		Source:            item.Source,
-		Mode:              item.Mode,
-		AudioDeviceID:     item.AudioDeviceID,
-		ReceiverDisplayID: item.ReceiverDisplayID,
-		StartTime:         item.StartTime,
-	}
+	prepared := preparedCastFromQueueItem(item)
 	status := a.startCastPreparedLocked(prepared, now, true)
 	queue := a.castQueueResponseLocked()
 	a.castMu.Unlock()
@@ -3143,6 +3168,7 @@ func prepareCastStart(req castStartRequest, fallbackSource string) (preparedCast
 		return preparedCastStart{}, errors.New("指定扬声器仅支持直链媒体和本地文件；网页内容请在“应用声音”中为浏览器选择扬声器")
 	}
 	return preparedCastStart{
+		bilibili:          req.bilibili,
 		URL:               normalizedURL,
 		Title:             title,
 		Source:            source,

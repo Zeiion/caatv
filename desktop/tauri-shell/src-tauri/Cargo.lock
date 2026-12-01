@@ -192,8 +192,9 @@ dependencies = [
 
 [[package]]
 name = "caatv-desktop-shell"
-version = "0.1.46"
+version = "0.1.48"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-build",
 ]

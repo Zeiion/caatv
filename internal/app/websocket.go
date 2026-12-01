@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/gorilla/websocket"
 	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +153,16 @@ func describeWSClose(err error) string {
 	if errors.As(err, &closeErr) {
 		switch closeErr.Code {
 		case websocket.CloseNormalClosure:
+			switch closeErr.Text {
+			case "remote-retry":
+				return "手机正在重新建立遥控通道"
+			case "remote-hidden":
+				return "遥控页进入后台或已离开"
+			case "remote-offline":
+				return "手机网络已离线"
+			case "remote-disconnect":
+				return "用户主动断开"
+			}
 			return "客户端正常关闭"
 		case websocket.CloseGoingAway:
 			return "客户端离开页面或网络切换"

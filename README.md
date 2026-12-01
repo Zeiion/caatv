@@ -25,10 +25,11 @@ Paired devices can control the PC. Use a trusted network and keep the service po
 | --- | --- |
 | Windows remote control | Switch between directional controls, touchpad gestures, keyboard input, and controls for the active playback source. Multiple paired phones can share control. |
 | Casting and queues | Play a media URL or upload a local audio or video file. Queue the next item, revisit history or favorites, and adjust position, volume, or speed when the source supports it. |
+| Bilibili danmaku | Send a short message to the receiver screen during a supported cast. To watch the video with its Bilibili comments, open the official player on the computer. Open the same video on your phone to post with your account. |
 | Windows media and audio | Control individual media sessions, adjust per-app volume, select audio outputs, and restore previous volume levels after audio focus ends. |
 | PC and display management | Identify displays, move windows between them, launch apps, run macros, schedule power actions, transfer files, and use Wake-on-LAN. |
 | Receiver protocols | Receive content through CAATV Cast, DLNA/UPnP, FCast, or CAATV's DIAL application endpoint. [Protocol and site compatibility](docs/USAGE.md) |
-| Native apps | The Tauri desktop app manages the local service, system tray, and Windows startup. The Android and iOS projects add LAN discovery, a WebView remote, and system media controls. |
+| Native apps | Closing the desktop window keeps the receiver in the tray. If its service exits unexpectedly, the app restarts it with increasing delays. The Android and iOS projects add LAN discovery, a WebView remote, and system media controls. |
 
 The phone interface has four tabs: **首页 (Home)**, **遥控 (Remote)**, **投屏 (Cast)**, and **更多 (More)**. More opens the host tools for advanced settings. Small screens and landscape layouts use the same remote.
 

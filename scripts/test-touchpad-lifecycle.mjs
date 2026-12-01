@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const source=readFileSync(new URL('../ui/static/assets/remote-v2.js',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('  const touchpadCleanups ='),source.indexOf('  let shakeWebMotionListening'));
 const messages=[];
-const scope=vm.createContext({Map,performance,setTimeout,clearTimeout,wsSend:m=>messages.push(m),vibrate:()=>{}});
+const scope=vm.createContext({Map,performance,setTimeout,clearTimeout,pointerReady:()=>true,wsSend:m=>{messages.push(m);return true},vibrate:()=>{}});
 vm.runInContext(code,scope);
 class Pad {
  isConnected=true; events={}; captures=new Set();

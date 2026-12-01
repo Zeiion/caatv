@@ -8,11 +8,13 @@ struct ReceiverWebView: UIViewRepresentable {
     let mediaController: MobileNowPlayingController
     let openDevicePicker: () -> Void
     let connectionFailed: () -> Void
+    let pageLoaded: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             mediaController: mediaController,
             openDevicePicker: openDevicePicker,
+            pageLoaded: pageLoaded,
             connectionFailed: connectionFailed
         )
     }
@@ -80,6 +82,7 @@ struct ReceiverWebView: UIViewRepresentable {
         coordinator.stopMotionSensor()
         coordinator.mediaController.clear()
         webView.navigationDelegate = nil
+        coordinator.webView = nil
     }
 
     @MainActor
@@ -89,15 +92,18 @@ struct ReceiverWebView: UIViewRepresentable {
         let mediaController: MobileNowPlayingController
         private let motionManager = CMMotionManager()
         private let openDevicePicker: () -> Void
+        private let pageLoaded: () -> Void
         private let connectionFailed: () -> Void
 
         init(
             mediaController: MobileNowPlayingController,
             openDevicePicker: @escaping () -> Void,
+            pageLoaded: @escaping () -> Void,
             connectionFailed: @escaping () -> Void
         ) {
             self.mediaController = mediaController
             self.openDevicePicker = openDevicePicker
+            self.pageLoaded = pageLoaded
             self.connectionFailed = connectionFailed
         }
 
@@ -172,6 +178,53 @@ struct ReceiverWebView: UIViewRepresentable {
             )
         }
 
+        nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor [weak self] in
+                if webView === self?.webView { self?.pageLoaded() }
+            }
+        }
+
+        nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            Task { @MainActor [weak self] in
+                guard let self, webView === self.webView else {
+                    decisionHandler(.cancel)
+                    return
+                }
+                if navigationAction.targetFrame?.isMainFrame == true,
+                   navigationAction.sourceFrame.isMainFrame,
+                   let receiver = self.loadedURL,
+                   Self.sameOrigin(navigationAction.sourceFrame.securityOrigin, receiver),
+                   let url = navigationAction.request.url, url.scheme == "https",
+                   url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+                   ["www.bilibili.com", "live.bilibili.com"].contains(url.host?.lowercased() ?? "") {
+                    decisionHandler(.cancel)
+                    UIApplication.shared.open(url)
+                } else {
+                    decisionHandler(.allow)
+                }
+            }
+        }
+
+        nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            Task { @MainActor [weak self] in
+                guard let self, webView === self.webView else {
+                    decisionHandler(.cancel)
+                    return
+                }
+                if navigationResponse.isForMainFrame,
+                   let response = navigationResponse.response as? HTTPURLResponse,
+                   (500...599).contains(response.statusCode), let url = response.url,
+                   let loadedURL = self.loadedURL, Self.sameOrigin(url, loadedURL) {
+                    decisionHandler(.cancel)
+                    self.connectionFailed()
+                } else {
+                    decisionHandler(.allow)
+                }
+            }
+        }
+
         nonisolated func webView(
             _ webView: WKWebView,
             didFailProvisionalNavigation navigation: WKNavigation?,
@@ -199,15 +252,18 @@ struct ReceiverWebView: UIViewRepresentable {
             let failingURL = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL
                 ?? (failure.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
             if let failingURL {
-                let expectedPort = loadedURL.port ?? (loadedURL.scheme == "https" ? 443 : 80)
-                let failedPort = failingURL.port ?? (failingURL.scheme == "https" ? 443 : 80)
-                guard failingURL.scheme?.lowercased() == loadedURL.scheme?.lowercased(),
-                      failingURL.host?.lowercased() == loadedURL.host?.lowercased(),
-                      failedPort == expectedPort else { return }
+                guard Self.sameOrigin(failingURL, loadedURL) else { return }
             }
             stopMotionSensor()
             mediaController.clear()
             connectionFailed()
+        }
+
+        private static func sameOrigin(_ left: URL, _ right: URL) -> Bool {
+            let leftPort = left.port ?? (left.scheme == "https" ? 443 : 80)
+            let rightPort = right.port ?? (right.scheme == "https" ? 443 : 80)
+            return left.scheme?.lowercased() == right.scheme?.lowercased()
+                && left.host?.lowercased() == right.host?.lowercased() && leftPort == rightPort
         }
 
         private static func sameOrigin(_ origin: WKSecurityOrigin, _ url: URL) -> Bool {

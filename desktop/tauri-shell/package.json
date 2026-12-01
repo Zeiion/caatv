@@ -1,9 +1,9 @@
 {
   "name": "caatv-tauri-shell",
   "private": true,
-  "license": "GPL-3.0-only",
-	"version": "0.1.46",
+  "version": "0.1.48",
   "type": "module",
+  "license": "GPL-3.0-only",
   "scripts": {
     "prepare:sidecar": "node ./scripts/prepare-sidecar.mjs",
     "tauri:dev": "npm run prepare:sidecar && tauri dev",

@@ -280,7 +280,16 @@ function formatDuration(seconds) {
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
+let danmakuTimer;
 function renderCastStatus(status) {
+  const overlay = document.getElementById("castDanmaku");
+  if (overlay) {
+    clearTimeout(danmakuTimer);
+    const message = status.active && status.mode === "media" && status.bilibiliOverlay;
+    overlay.textContent = message?.text || "";
+    overlay.hidden = !message?.text;
+    if (!overlay.hidden) danmakuTimer = setTimeout(() => { overlay.hidden = true; overlay.textContent = ""; }, message.remainingMs);
+  }
   castStatus = status;
   if (!status.active) {
     castUI.idle.classList.remove("hidden");

@@ -379,6 +379,10 @@ func (m *mpvBackend) propertyBool(name string) (bool, bool) {
 func (m *mpvBackend) request(command []any) (any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.requestLocked(command)
+}
+
+func (m *mpvBackend) requestLocked(command []any) (any, error) {
 	if m.conn == nil || m.reader == nil {
 		return nil, errors.New("mpv IPC 尚未连接")
 	}
@@ -504,6 +508,25 @@ func mpvProcessReceiverUpdate(sessionID string, err error) castReceiverUpdateReq
 		ID:     sessionID,
 		Status: "error",
 		Error:  "mpv 播放进程异常退出：" + err.Error(),
+	}
+}
+
+func (m *mpvBackend) showDanmaku(sessionID, content string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessionID != sessionID || m.stopping {
+		return errBilibiliCastChanged
+	}
+	// JSON IPC argument arrays are literal (no input.conf property expansion).
+	_, err := m.requestLocked([]any{"show-text", content, 4000, 0})
+	return err
+}
+
+func (m *mpvBackend) stopSession(sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessionID == sessionID {
+		m.stopLocked(true)
 	}
 }
 
