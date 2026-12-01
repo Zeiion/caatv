@@ -102,14 +102,20 @@ mod tests {
     struct TestDir(PathBuf);
     impl TestDir {
         fn new() -> Self {
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            Self(
-                std::env::temp_dir()
-                    .join(format!("caatv-sidecar-test-{}-{nonce}", std::process::id())),
-            )
+            let root = std::env::temp_dir();
+            let pid = std::process::id();
+            for suffix in 0u64.. {
+                let path = root.join(format!("caatv-sidecar-test-{pid}-{suffix}"));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!(
+                        "could not create test directory {}: {error}",
+                        path.display()
+                    ),
+                }
+            }
+            unreachable!("exhausted test directory names")
         }
     }
     impl Drop for TestDir {
