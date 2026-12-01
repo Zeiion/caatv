@@ -4,7 +4,7 @@ CAATV 的 GPL-3.0-only 许可证仅覆盖项目自身代码，依赖保留各自
 
 CAATV 由 Zeiion 维护。项目版权归 Zeiion 和 CAATV 贡献者，见 [GPLv3 许可证](LICENSE)。
 
-主要组件包括 Go 标准库、go-winio、Gorilla WebSocket、go-qrcode、golang.org/x/sys、Tailwind CSS、Playwright 和 Tauri。Android / iOS 工程还使用各自平台 SDK 与构建依赖。
+主要组件包括 Go 标准库、go-winio、Gorilla WebSocket、lumberjack、go-qrcode、golang.org/x/sys、Tailwind CSS、Playwright 和 Tauri。Android / iOS 工程还使用各自平台 SDK 与构建依赖。
 
 - Go 标准库及服务模块的许可位于 `licenses/go/`。
 - 页面附带的样式由 Tailwind CSS 3.4.17 生成，其 MIT 文本位于 `licenses/tailwindcss-3.4.17/LICENSE`。浏览器测试使用 Playwright（Apache-2.0）。

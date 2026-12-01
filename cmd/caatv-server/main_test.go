@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"io"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,4 +60,55 @@ type blockingWriter struct {
 func (w *blockingWriter) Write(p []byte) (int, error) {
 	<-w.release
 	return len(p), nil
+}
+
+func TestLoggerRotatesExistingLargeFileAndKeepsRecentDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	logDir := filepath.Join(dir, "logs")
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(logDir, "caatv.log")
+	if err := os.WriteFile(path, []byte("previous failure\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, 9<<20); err != nil {
+		t.Fatal(err)
+	}
+	logger, closeLog := newLogger(dir)
+	logger.Print("service recovered")
+	closeLog()
+	active, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(active, []byte("service recovered")) || len(active) > 1024 {
+		t.Fatalf("active log: bytes=%d, err=%v", len(active), err)
+	}
+	// Compression runs in the background. The original disappears only after the
+	// compressed backup is complete.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		backups, _ := filepath.Glob(filepath.Join(logDir, "caatv-*.log.gz"))
+		if len(backups) == 1 {
+			if _, err := os.Stat(strings.TrimSuffix(backups[0], ".gz")); os.IsNotExist(err) {
+				file, err := os.Open(backups[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				z, err := gzip.NewReader(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer z.Close()
+				header := make([]byte, len("previous failure\n"))
+				if _, err := io.ReadFull(z, header); err != nil || string(header) != "previous failure\n" {
+					t.Fatalf("archived line: %q, %v", header, err)
+				}
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for rotated log")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

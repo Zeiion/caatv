@@ -79,6 +79,8 @@ Windows 协议排查脚本包括 `scripts/dlna-diagnose.ps1`、`scripts/dlna-fie
 
 桌面壳内嵌服务的数据目录与源码开发目录不同。Windows 默认位置为 `%LOCALAPPDATA%\com.zeiion.caatv.desktop\sidecar\.caatv\`，日志在其 `logs\caatv.log`。排查时使用实际启动方式对应的日志；不要同时启动桌面壳和占用相同端口的独立服务。Host 配置导出不等同于整个目录备份，个人媒体及其他文件需要自行备份。
 
+手机提示断开时，在电脑上打开 `http://127.0.0.1:4545/host`。控制台仍能打开时，记下手机断开的时间，在服务日志里搜索 `ws disconnected`，核对其后是否又出现“控制设备连接”。如果连本机控制台也打不开，按相同时间检查 `listen:`、`panic:` 和下一条 `log-file=` 启动记录。当前日志达到 8 MiB 时会轮换，同目录最多保留三份压缩历史日志（30 天内）。
+
 独立服务脚本管理的进程可用 `npm run status`、`npm run logs`、`npm run stop` 检查与停止。独立运行包直接执行包内 `caatv.ps1` / `caatv.sh` 的同名模式；这些命令针对脚本管理的进程，不代替桌面壳托盘中的退出。直接运行 Go 或二进制的前台进程使用 Ctrl+C。
 
 Tauri 会释放并运行自身内嵌的 sidecar。仅更新仓库中的 Go 二进制不会更新已安装桌面壳；重新构建并重启完整桌面应用后再检查版本与接口。Windows 安全软件阻止程序时，核对安装来源和保护历史中的具体文件，勿通过关闭全局防护来排障。

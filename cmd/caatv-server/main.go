@@ -20,6 +20,8 @@ import (
 	"caatv/internal/control"
 	"caatv/internal/store"
 	"caatv/ui"
+
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 func main() {
@@ -131,33 +133,14 @@ func fatalf(logger *log.Logger, format string, args ...any) {
 }
 
 func newLogger(dataDir string) (*log.Logger, func()) {
-	writers := []io.Writer{}
-	cleanup := func() {}
 	logPath := filepath.Join(dataDir, "logs", "caatv.log")
-	var logFileErr error
-
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		logFileErr = err
-	} else {
-		file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			logFileErr = err
-		} else {
-			writers = append(writers, file)
-			cleanup = func() {
-				_ = file.Close()
-			}
-		}
+	file := &lumberjack.Logger{Filename: logPath, MaxSize: 8, MaxBackups: 3, MaxAge: 30, Compress: true}
+	stdout := newNonBlockingWriter(os.Stdout, 256)
+	logger := log.New(io.MultiWriter(stdout, file), "[caatv] ", log.LstdFlags|log.Lmsgprefix)
+	if err := logger.Output(1, "log-file="+logPath); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "[caatv] log-file unavailable: %v\n", err)
 	}
-
-	writers = append(writers, newNonBlockingWriter(os.Stdout, 256))
-	logger := log.New(io.MultiWriter(writers...), "[caatv] ", log.LstdFlags|log.Lmsgprefix)
-	if logFileErr != nil {
-		logger.Printf("log-file unavailable: %v", logFileErr)
-	} else {
-		logger.Printf("log-file=%s", logPath)
-	}
-	return logger, cleanup
+	return logger, func() { _ = file.Close() }
 }
 
 type nonBlockingWriter struct {
