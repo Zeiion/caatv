@@ -1,4 +1,4 @@
-const CACHE_NAME = "caatv-shell-v133";
+const CACHE_NAME = "caatv-shell-v134";
 const STATIC_ASSETS = [
   "/assets/press-controls.js?v=130",
   "/assets/theme.js?v=126",
@@ -11,7 +11,7 @@ const STATIC_ASSETS = [
   "/manifest.webmanifest",
 	"/assets/remote-v2.css?v=133",
 	"/assets/hold-seek.js?v=116",
-	"/assets/remote-v2.js?v=133",
+	"/assets/remote-v2.js?v=134",
 	"/assets/app.css?v=133",
 	"/assets/host.js?v=130",
 	"/assets/desktop-v2.css?v=120",

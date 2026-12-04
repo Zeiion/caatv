@@ -62,6 +62,8 @@ type BrowserRuleApplication struct {
 }
 
 type BrowserPlayerState struct {
+	GainAvailable     bool    `json:"gainAvailable,omitempty"`
+	AudioGain         float64 `json:"audioGain,omitempty"`
 	Present           bool    `json:"present"`
 	Status            string  `json:"status,omitempty"`
 	PositionSeconds   float64 `json:"positionSeconds,omitempty"`
@@ -781,6 +783,10 @@ func sanitizeBrowserPlayerState(input *BrowserPlayerState, base string) *Browser
 	if volume > 1 {
 		volume = 1
 	}
+	var gain float64
+	if input.GainAvailable {
+		gain = min(2, max(1, input.AudioGain))
+	}
 	poster := resolveBrowserSourceURL(base, input.Poster)
 	element := strings.ToLower(trimBrowserSourceText(input.Element, 16))
 	if element != "video" && element != "audio" {
@@ -793,6 +799,8 @@ func sanitizeBrowserPlayerState(input *BrowserPlayerState, base string) *Browser
 		DurationSeconds:   duration,
 		Muted:             input.Muted,
 		Volume:            volume,
+		GainAvailable:     input.GainAvailable,
+		AudioGain:         gain,
 		PlaybackRate:      clampBrowserPlaybackRate(input.PlaybackRate),
 		CaptionsAvailable: input.CaptionsAvailable,
 		CaptionsEnabled:   input.CaptionsAvailable && input.CaptionsEnabled,
@@ -852,7 +860,7 @@ func resolveBrowserSourceURL(base string, raw string) string {
 
 func isBrowserSourceCommandAction(action string) bool {
 	switch action {
-	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_back_30", "seek_forward", "seek_forward_30", "prev_episode", "next_episode", "select_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "volume_up", "volume_down":
+	case "play_pause", "pause", "resume", "restart", "seek", "seek_back", "seek_back_30", "seek_forward", "seek_forward_30", "prev_episode", "next_episode", "select_episode", "quality_menu", "captions_toggle", "speed_down", "speed_reset", "speed_up", "fullscreen", "mute", "set_volume", "set_gain", "volume_up", "volume_down":
 		return true
 	default:
 		return false
@@ -863,6 +871,8 @@ func normalizeBrowserCommandValue(action string, value float64) float64 {
 	switch action {
 	case "seek", "select_chapter":
 		return clampSeconds(value)
+	case "set_gain":
+		return min(2, max(1, value))
 	case "set_volume":
 		return clampUnit(value)
 	default:

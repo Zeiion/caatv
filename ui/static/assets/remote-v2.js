@@ -416,6 +416,7 @@
           ${castRecoveryHTML(cast, queue)}
 		  ${qualitySelector}
           ${audioSelector}
+          ${cast.backend === "mpv" ? audioGainHTML("cast", cast.id, cast.audioGain) : ""}
           ${cast.bilibili || (cast.source === "哔哩必连" && cast.mode === "media") ? '<button type="button" class="secondary wide" data-bilibili-open aria-haspopup="dialog" aria-controls="bilibiliDialog">B站弹幕</button>' : ""}
           ${duration ? `<label class="cast-timeline"><span><output data-cast-position-output>${formatTime(position)} / ${formatTime(duration)}</output><em>拖动快进</em></span><input type="range" min="0" max="${Math.floor(duration)}" step="1" value="${Math.floor(position)}" data-cast-position data-current-position="${Math.floor(position)}" aria-label="电脑播放器进度"></label>` : `<div class="progress"><span style="width:${progress}%"></span></div><div class="time-row"><span>${formatTime(position)}</span><span>直播 / 未知</span></div>`}
           <div class="transport">
@@ -701,7 +702,7 @@
       prev_episode: "已触发上一项", next_episode: "已触发下一项", select_episode: "已切换选集", select_chapter: "已跳转章节", fullscreen: "已触发播放器全屏",
       speed_down: "播放速度已降低", speed_reset: "播放速度已恢复", speed_up: "播放速度已提高",
       captions_toggle: "字幕状态已切换", quality_menu: "清晰度菜单已打开", mute: "静音状态已切换",
-      set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
+      set_gain: "网页声音放大已更新", set_volume: "网页音量已更新", volume_up: "网页音量已提高", volume_down: "网页音量已降低",
     })[action] || "网页动作已执行";
   }
 
@@ -851,7 +852,7 @@
     const target = escapeHTML(source.pageId);
     const captions = player.captionsAvailable ? `<button data-action-type="video" data-action="video_captions_toggle" data-target-id="${target}" data-refresh="true">${player.captionsEnabled ? "关闭字幕" : "开启字幕"}</button>` : "";
     const quality = player.qualityAvailable ? `<button data-action-type="video" data-action="video_quality_menu" data-target-id="${target}">清晰度${player.qualityLabel ? ` · ${escapeHTML(player.qualityLabel)}` : ""}</button>` : "";
-    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${playbackRuleSessionHTML(source)}${playbackAutomaticActionsHTML(source)}${playbackRuleEditorHTML(source)}</details>`;
+    return `<details class="playback-settings" ${state.playbackSettingsOpen ? "open" : ""}><summary><span>播放设置</span><em>${escapeHTML(meta || "网页播放器")}</em></summary><div class="context-actions playback-setting-actions"><button data-action-type="video" data-action="video_speed_down" data-target-id="${target}" data-refresh="true">速度 −</button><button data-action-type="video" data-action="video_speed_reset" data-target-id="${target}" data-refresh="true">恢复 1×</button><button data-action-type="video" data-action="video_speed_up" data-target-id="${target}" data-refresh="true">速度 +</button>${captions}${quality}</div>${sourceVolumeHTML("browser", source.pageId, player.volume, player.muted, "当前网页音量")}${player.gainAvailable ? audioGainHTML("browser", source.pageId, player.audioGain) : ""}${playbackRuleSessionHTML(source)}${playbackAutomaticActionsHTML(source)}${playbackRuleEditorHTML(source)}</details>`;
   }
 
   async function savePlaybackRule(form) {
@@ -937,6 +938,14 @@
     const display = String(application.displayName || "").trim();
     if (display && !/^(package:|@\{|\{)/i.test(display)) return display;
     return process || `进程 ${application.processId}`;
+  }
+
+  function audioGainHTML(kind, targetId, gain = 1) {
+    const value = Number(gain) || 1;
+    const options = [1, 1.25, 1.5, 2].map(level =>
+      '<option value="' + level + '"' + (level === value ? ' selected' : '') + '>' + Math.round(level * 100) + '%</option>'
+    ).join("");
+    return '<label class="now-output now-audio-output"><span><strong>声音放大</strong></span><select data-audio-gain="' + kind + '" data-gain-target="' + escapeHTML(targetId) + '" data-current-gain="' + value + '">' + options + '</select></label>';
   }
 
   function volumePercent(value) {
@@ -1402,7 +1411,7 @@
       const seekControls = `<div class="seek-control-row" aria-label="时间跳转">${seekControlHTML(-1, 30, `data-cast-control="seek" data-cast-value="${Math.max(0, position - 30)}"`)}${seekControlHTML(-1, 10, `data-cast-control="seek_back" ${holdSeekAttributes("cast", -1, position, duration)}`)}${seekControlHTML(1, 10, `data-cast-control="seek_forward" ${holdSeekAttributes("cast", 1, position, duration)}`)}${seekControlHTML(1, 30, `data-cast-control="seek" data-cast-value="${duration ? Math.min(duration, position + 30) : position + 30}"`)}</div>`;
       const transport = `<div class="playback-transport-row" aria-label="播放控制">${playbackTransportControlHTML("previous", "上一集", 'data-cast-control="previous"')}${playbackTransportControlHTML(paused || failed ? "play" : "pause", recoveryBusy ? "正在恢复播放" : failed ? "等待处理" : paused ? "播放" : "暂停", `data-cast-control="${paused ? "resume" : "pause"}" ${failed ? 'disabled aria-busy="true"' : ""}`, true)}${playbackTransportControlHTML("next", "下一集", 'data-cast-control="queue_next"')}</div>`;
       const secondary = `<div class="icon-action-grid">${iconLabelControlHTML("speed", "1×", 'data-cast-control="set_speed" data-cast-value="1"')}${iconLabelControlHTML("speed", "1.5×", 'data-cast-control="set_speed" data-cast-value="1.5"')}${iconLabelControlHTML("volume-down", "音量减", 'data-cast-control="volume_down"')}${iconLabelControlHTML("volume-up", "音量加", 'data-cast-control="volume_up"')}</div>`;
-      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-control-stack">${transport}${seekControls}${secondary}</div></article>`;
+      return `<article class="context-card"><h2>${escapeHTML(state.data.cast.title || "正在播放")}</h2><p>电脑播放器 · ${escapeHTML(statusLabel(state.data.cast.status))}</p>${castRecoveryHTML(state.data.cast, state.data?.castQueue?.items || [])}<div class="context-control-stack">${transport}${seekControls}${secondary}${state.data.cast.backend === "mpv" ? audioGainHTML("cast", state.data.cast.id, state.data.cast.audioGain) : ""}</div></article>`;
     }
     if (kind === "video") {
       const video = context.video || foregroundVideoContext() || { site: "视频", title: "当前播放" };
@@ -1883,14 +1892,14 @@
     }
   }
 
-  async function castControl(action, value = 0, button = null) {
+  async function castControl(action, value = 0, button = null, targetId = undefined) {
     vibrate();
     if (button) {
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
     }
     try {
-      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action, value }) });
+      await request("/api/cast/control", { method: "POST", body: JSON.stringify({ action, value, targetId }) });
       await bootstrap({ quiet: true });
       return true;
     } catch (error) {
@@ -2936,6 +2945,21 @@
   });
 
   document.addEventListener("change", async (event) => {
+    const gain = event.target.closest?.("[data-audio-gain]");
+    if (gain) {
+      const targetId = gain.dataset.gainTarget;
+      const value = Number(gain.value);
+      gain.disabled = true;
+      try {
+        const ok = gain.dataset.audioGain === "cast"
+          ? await castControl("set_gain", value, null, targetId)
+          : await performAction({ type: "video", action: "video_set_gain", targetId, value }, { success: "已发送，等待网页确认", refresh: true });
+        if (!ok) gain.value = gain.dataset.currentGain;
+      } finally {
+        gain.disabled = false;
+      }
+      return;
+    }
     const defaultAudio = event.target.closest?.("[data-default-audio-device]");
     if (defaultAudio) {
       const previous = defaultAudio.dataset.currentDeviceId || "";

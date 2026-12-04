@@ -20,6 +20,7 @@ import (
 )
 
 type CastStatus struct {
+	AudioGain           float64        `json:"audioGain,omitempty"`
 	Bilibili            *bilibiliVideo `json:"bilibili,omitempty"`
 	nvaSessionID        string
 	nvaDeviceID         string
@@ -1111,6 +1112,19 @@ func (a *App) controlCast(ctx context.Context, req castControlRequest) (CastStat
 			return CastStatus{}, errors.New("播放扬声器无效")
 		}
 		return a.switchCastAudioDevice(ctx, deviceID, firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))
+	}
+	if action == "set_gain" {
+		a.castMu.Lock()
+		defer a.castMu.Unlock()
+		session := &a.castSession
+		if !session.Active || session.Backend != "mpv" || session.ID != req.TargetID || a.mpv == nil {
+			return CastStatus{}, errors.New("当前投屏播放器已切换，请刷新后重试")
+		}
+		if err := a.mpv.setGain(session.ID, req.Value); err != nil {
+			return CastStatus{}, err
+		}
+		session.AudioGain = req.Value
+		return a.castStatusResponseLocked(), nil
 	}
 	if action == "set_quality" {
 		return a.switchBilibiliCastQuality(ctx, int(req.Value), firstNonEmpty(strings.TrimSpace(req.Actor), "控制设备"))

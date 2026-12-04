@@ -129,6 +129,8 @@ func browserCommandForVideoAction(action string) string {
 		return "quality_menu"
 	case "video_page_mute":
 		return "mute"
+	case "video_set_gain":
+		return "set_gain"
 	case "video_set_volume":
 		return "set_volume"
 	case "video_helper_fullscreen":
@@ -140,7 +142,7 @@ func browserCommandForVideoAction(action string) string {
 
 func browserCommandRequiredForVideoAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "video_seek", "video_pause", "video_stop", "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_helper_fullscreen":
+	case "video_seek", "video_pause", "video_stop", "video_speed_down", "video_speed_reset", "video_speed_up", "video_captions_toggle", "video_quality_menu", "video_page_mute", "video_set_volume", "video_set_gain", "video_helper_fullscreen":
 		return true
 	default:
 		return false

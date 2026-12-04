@@ -26,6 +26,9 @@
   }
   window.CAATVCastHelperStop = () => timers.splice(0).forEach((timer) => window.clearInterval(timer));
 
+  // A media element can have only one Web Audio source, even after helper reloads.
+  const audioGraphs = window.CAATVAudioGraphs ||= new WeakMap();
+
   const seen = new Set();
   const candidates = [];
   const episodeSeen = new Set();
@@ -324,6 +327,8 @@
       status: playerStatus(element),
       positionSeconds: duration ? Math.min(position, duration) : position,
       durationSeconds: duration,
+      gainAvailable: canAmplify(element),
+      audioGain: audioGraphs.get(element)?.gain.value ?? 1,
       muted: Boolean(element.muted),
       volume: finiteVolume(element.volume),
       playbackRate: finitePlaybackRate(element.playbackRate),
@@ -436,6 +441,46 @@
     } catch {
       return cleanText(cue?.text || cue?.id || "");
     }
+  }
+
+  function canAmplify(element) {
+    if (!window.AudioContext || element.mediaKeys || !element.currentSrc) return false;
+    if (element.sinkId && element.sinkId !== "default") return false;
+    const url = new URL(element.currentSrc, location.href);
+    return url.origin === location.origin || element.crossOrigin != null;
+  }
+
+  async function setAudioGain(element, value) {
+    if (!(value >= 1 && value <= 2)) throw new Error("声音放大范围为 100% 到 200%");
+    let node = audioGraphs.get(element);
+    if (value === 1 && !node) return;
+    if (!canAmplify(element)) throw new Error("当前媒体不允许网页处理音频");
+    const src = element.currentSrc;
+    const context = window.CAATVAudioContext ||= new window.AudioContext();
+    if (context.state !== "running") {
+      // resume() may stay pending indefinitely before a local user gesture.
+      void context.resume().catch(() => {});
+      if (context.state !== "running") {
+        await new Promise(resolve => window.setTimeout(resolve, 150));
+      }
+      if (context.state !== "running") throw new Error("请先在电脑网页点一下播放，再设置声音放大");
+    }
+    if (element !== bestMediaElement() || element.currentSrc !== src) throw new Error("播放器已切换，请重试");
+    node = audioGraphs.get(element);
+    if (!node) {
+      node = context.createGain();
+      node.connect(context.destination);
+      try {
+        context.createMediaElementSource(element).connect(node);
+      } catch {
+        node.disconnect();
+        throw new Error("网页播放器已接管音频，无法设置声音放大");
+      }
+      audioGraphs.set(element, node);
+      element.addEventListener("emptied", () => { node.gain.value = 1; });
+      element.addEventListener("loadstart", () => { node.gain.value = 1; });
+    }
+    node.gain.value = value;
   }
 
   function finiteVolume(value) {
@@ -580,6 +625,15 @@
         break;
       case "mute":
         element.muted = !element.muted;
+        break;
+      case "set_gain":
+        try {
+          await setAudioGain(element, Number(command.value));
+          resultMessage = "声音放大 " + Math.round(command.value * 100) + "%";
+        } catch (error) {
+          resultStatus = "failed";
+          resultMessage = error.message;
+        }
         break;
       case "set_volume":
         element.volume = Math.max(0, Math.min(1, Number(command.value || 0)));
@@ -1172,7 +1226,10 @@
   }
 
   function collectYouTubePlaylistCandidates() {
-    const seen = new Set();
+    // A media element can have only one Web Audio source, even after helper reloads.
+  const audioGraphs = window.CAATVAudioGraphs ||= new WeakMap();
+
+  const seen = new Set();
     const currentVideoID = youtubeVideoID(new URL(location.href));
     const scope = document.querySelector("ytd-playlist-panel-renderer, ytd-playlist-video-list-renderer, #playlist, #contents") || document;
     scope.querySelectorAll('a[href*="/watch"],a[href*="youtu.be/"]').forEach((element) => {
@@ -1265,7 +1322,10 @@
     if (!isGenericVideoHost(host) || host.endsWith("bilibili.com") || host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com")) {
       return;
     }
-    const seen = new Set();
+    // A media element can have only one Web Audio source, even after helper reloads.
+  const audioGraphs = window.CAATVAudioGraphs ||= new WeakMap();
+
+  const seen = new Set();
     document.querySelectorAll("a[href]").forEach((element) => {
       let parsed;
       try {

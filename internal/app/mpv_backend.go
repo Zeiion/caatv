@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -410,6 +411,23 @@ func (m *mpvBackend) requestLocked(command []any) (any, error) {
 		}
 		return response.Data, nil
 	}
+}
+
+// Gain is an amplitude multiplier in the remote and dB in mpv.
+func (m *mpvBackend) setGain(sessionID string, gain float64) error {
+	if !(gain >= 1 && gain <= 2) {
+		return errors.New("声音放大范围为 100% 到 200%")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessionID != sessionID {
+		return errors.New("投屏播放器已切换")
+	}
+	_, err := m.requestLocked([]any{"set_property", "volume-gain", 20 * math.Log10(gain)})
+	if err != nil {
+		return fmt.Errorf("播放器无法设置声音放大：%w", err)
+	}
+	return nil
 }
 
 func (m *mpvBackend) Control(action string, value float64) bool {
