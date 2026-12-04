@@ -19,6 +19,58 @@ try {
  await context.addInitScript(()=>localStorage.setItem('caatv.theme','light'));
  page=await context.newPage();
  page.on('pageerror',e=>errors.push(e.message));
+ await check('Browser media stays at the same control position across pause, refresh and resume',async()=>{
+  const chrome={id:'Chrome',appId:'Chrome',audioProcess:'chrome',title:'浏览器视频',active:true,status:'playing',canPause:true};
+  data={...structuredClone(base),foregroundWindow:{process:'chrome.exe',title:'示例网页'},mediaSessions:[chrome]};
+  await open('/remote?panel=remote');
+  const card=page.locator('#remoteStage > article:first-child');
+  const toggle=card.locator('[data-action="play_pause"][data-target-id="Chrome"]');
+  const offset=()=>toggle.evaluate(el=>el.getBoundingClientRect().top-document.querySelector('#remoteStage').getBoundingClientRect().top);
+  const initial=await offset();
+  async function toggleAndRefresh(status) {
+   const sent=page.waitForRequest(r=>r.url().endsWith('/api/action') && r.postDataJSON().targetId==='Chrome');
+   await toggle.click(); await sent;
+   Object.assign(chrome,{status,canPlay:status==='paused',canPause:status==='playing'});
+   await page.locator('#refreshButton').click();
+   await card.getByRole('button',{name:status==='paused'?'播放':'暂停',exact:true}).waitFor({timeout:3500});
+   assert.equal(await offset(),initial);
+  }
+  await toggleAndRefresh('paused');
+  const other={id:'music',title:'另一播放器',status:'playing',canPause:true};
+  data.mediaSessions=[other,chrome];
+  await page.locator('#refreshButton').click();
+  await page.locator('[data-media-session-select="music"]').waitFor();
+  assert.equal(await offset(),initial);
+  await toggleAndRefresh('playing');
+  await page.locator('[data-media-session-select="music"]').click();
+  assert.equal(await card.locator('h2').innerText(),'另一播放器');
+  data.mediaSessions=[{...chrome,status:'paused',canPlay:true}];
+  await open('/remote?panel=remote');
+  await toggle.waitFor();
+  await page.locator('#remoteStage .common-controls [data-action="browser_new_tab"]').waitFor();
+  data.mediaSessions=[];
+  await page.locator('#refreshButton').click();
+  await card.locator('[data-action="browser_new_tab"]').waitFor();
+  data=structuredClone(base);
+ });
+ await check('Pausing a connected web player keeps its tab selected when another source starts',async()=>{
+  const source={pageId:'watch',url:'https://example.com/watch',title:'已连接视频',updatedAt:new Date().toISOString(),player:{present:true,status:'playing'}};
+  data={...structuredClone(base),browserSources:[source]};
+  await open('/remote?panel=remote');
+  const card=page.locator('#remoteStage > article:first-child');
+  const toggle=card.locator('[data-action="space"][data-target-id="watch"]');
+  await toggle.click();
+  source.player.status='paused';
+  data.mediaSessions=[{id:'music',title:'音乐',status:'playing',canPause:true}];
+  await page.locator('#refreshButton').click();
+  await card.getByRole('button',{name:'播放',exact:true}).waitFor();
+  assert.equal(await toggle.getAttribute('aria-label'),'播放');
+  await page.locator('[data-media-session-select="music"]').click();
+  await card.getByRole('button',{name:'暂停',exact:true}).waitFor();
+  await page.locator('[data-browser-source-select="watch"]').click();
+  await toggle.waitFor();
+  data=structuredClone(base);
+ });
  await check('Portrait touchpad instructions stay above fixed navigation',async()=>{
   for(const [width,height] of [[360,640],[375,812],[390,844]]){
    await page.setViewportSize({width,height});await open('/remote?panel=remote');

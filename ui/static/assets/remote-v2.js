@@ -1143,6 +1143,12 @@
     return null;
   }
 
+  function foregroundBrowserProcess() {
+    const win = state.data?.foregroundWindow || {};
+    const process = String(win.processName || win.process || "").toLowerCase().replace(/\.exe$/, "");
+    return /chrome|edge|firefox|browser|brave|vivaldi|opera|^arc$/.test(process) ? process : "";
+  }
+
   function contextKind() {
     const explicit = explicitPlaybackContext();
     if (explicit) return explicit;
@@ -1154,7 +1160,11 @@
     if (playing) return { kind: "media_session", label: mediaSessionLabel(playing), session: playing };
     const browserSource = selectedBrowserSource();
     if (browserSource) return { kind: "browser_player", label: browserSourceSite(browserSource).label, browserSource };
-    if (/chrome|edge|firefox|browser/.test(text)) return { kind: "browser", label: "浏览器" };
+    const browser = foregroundBrowserProcess();
+    const foregroundSession = browser && (state.data?.mediaSessions || []).find(session =>
+      mediaSessionAudioKey(session) === browser && session.status === "paused");
+    if (foregroundSession) return { kind: "media_session", label: mediaSessionLabel(foregroundSession), session: foregroundSession };
+    if (browser || /chrome|edge|firefox|browser/.test(text)) return { kind: "browser", label: "浏览器" };
     const session = selectedMediaSession();
     if (session) return { kind: "media_session", label: mediaSessionLabel(session), session };
     return { kind: "desktop", label: "电脑" };
@@ -1361,16 +1371,15 @@
     if (ok) await bootstrap({ quiet: true });
   }
 
+  function selectPlaybackSource(kind, id) {
+    state.browserSourcePageId = kind === "browser" ? id : "";
+    state.mediaSessionId = kind === "media" ? id : "";
+  }
+
   function openMiniPlayer(kind, targetId = "") {
     vibrate();
     if (kind === "cast") return setTab("home");
-    if (kind === "browser") {
-      state.browserSourcePageId = targetId;
-      state.mediaSessionId = "";
-    } else if (kind === "media") {
-      state.mediaSessionId = targetId;
-      state.browserSourcePageId = "";
-    }
+    if (kind === "browser" || kind === "media") selectPlaybackSource(kind, targetId);
     state.mode = "context";
     writeSetting(MODE_KEY, state.mode);
     setTab("remote");
@@ -1383,7 +1392,7 @@
       : kind === "video" ? 'data-action-type="video" data-action="video_player_fullscreen"'
       : 'disabled';
     const foreground = state.data?.foregroundWindow || {};
-    const foregroundIsBrowser = /chrome|edge|firefox|browser/i.test(foreground.processName || foreground.process || "");
+    const foregroundIsBrowser = Boolean(foregroundBrowserProcess());
     const sourceTitle = String(context.browserSource?.title || "").toLowerCase();
     const foregroundTitle = String(foreground.title || "").toLowerCase();
     const selectedPageIsForeground = sourceTitle && foregroundTitle && (foregroundTitle.includes(sourceTitle) || sourceTitle.includes(foregroundTitle));
@@ -1464,11 +1473,11 @@
     const sessions = state.data?.mediaSessions || [];
     const selectedPlaybackContext = explicitPlaybackContext() || contextKind();
     const activeSession = selectedPlaybackContext.kind === "media_session" ? selectedPlaybackContext.session : null;
-    const sessionSection = sessions.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div>${mediaGroupActionsHTML(sessions, activeSession)}<div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}" aria-pressed="${activeSession?.id === session.id ? "true" : "false"}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
+    const sessionSection = sessions.length > 1 || (sessions.length === 1 && kind === "browser_player") ? `<section class="remote-control-group"><div class="remote-group-head"><h3>播放来源</h3><span>${sessions.length} 个会话</span></div>${mediaGroupActionsHTML(sessions, activeSession)}<div class="session-source-grid">${sessions.map((session) => `<button class="session-source ${activeSession?.id === session.id ? "active" : ""}" data-media-session-select="${escapeHTML(session.id)}" aria-pressed="${activeSession?.id === session.id ? "true" : "false"}"><span><strong>${escapeHTML(mediaSessionLabel(session))}</strong><small>${escapeHTML(session.title || session.artist || "等待媒体信息")}</small></span><em>${session.status === "playing" ? "播放中" : "已暂停"}${session.volumeAvailable ? ` · ${session.muted ? "静音" : `${volumePercent(session.volume)}%`}` : ""}</em></button>`).join("")}</div></section>` : "";
     const browserSources = freshBrowserSources();
     const activeBrowserSource = selectedPlaybackContext.kind === "browser_player" ? selectedPlaybackContext.browserSource : null;
-    const browserSourceSection = browserSources.length > 1 ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}" aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
-    const browserSection = kind === "video" || kind === "browser_player" ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button></div></section>` : "";
+    const browserSourceSection = browserSources.length > 1 || (browserSources.length === 1 && kind === "media_session") ? `<section class="remote-control-group"><div class="remote-group-head"><h3>网页来源</h3><span>${browserSources.length} 个标签</span></div><div class="session-source-grid">${browserSources.map((source) => `<button class="session-source ${activeBrowserSource?.pageId === source.pageId ? "active" : ""}" data-browser-source-select="${escapeHTML(source.pageId)}" aria-pressed="${activeBrowserSource?.pageId === source.pageId ? "true" : "false"}"><span><strong>${escapeHTML(browserSourceSite(source).label)}</strong><small>${escapeHTML(source.title || shortURL(source.url))}</small></span><em>${source.player?.status === "playing" ? "播放中" : "已暂停"}</em></button>`).join("")}</div></section>` : "";
+    const browserSection = kind === "video" || kind === "browser_player" || (kind === "media_session" && foregroundBrowserProcess()) ? `<section class="remote-control-group"><div class="remote-group-head"><h3>浏览器</h3><span>标签与页面</span></div><div class="control-grid media-control-grid"><button data-action-type="shortcut" data-action="browser_prev_tab">上个标签</button><button data-action-type="shortcut" data-action="browser_new_tab">新标签</button><button data-action-type="shortcut" data-action="browser_next_tab">下个标签</button><button data-action-type="shortcut" data-action="browser_back">后退</button><button data-action-type="shortcut" data-action="browser_refresh">刷新</button><button data-action-type="shortcut" data-action="browser_forward">前进</button><button data-action-type="shortcut" data-action="browser_close_tab">关闭标签</button><button data-action-type="shortcut" data-action="browser_reopen_tab">恢复标签</button></div></section>` : "";
     const hasTargetedPlayback = ["player", "video", "browser_player", "media_session"].includes(kind);
     const mediaTitle = hasTargetedPlayback ? "电脑音量" : "媒体播放";
     const mediaSection = `<section class="remote-control-group"><div class="remote-group-head"><h3>${mediaTitle}</h3><span>系统范围</span></div>${hasTargetedPlayback ? "" : `<div class="playback-transport-row" aria-label="通用媒体播放控制">${playbackTransportControlHTML("previous", "上一项", 'data-action-type="media" data-action="previous"')}${playbackTransportControlHTML("play-pause", "播放 / 暂停", 'data-action-type="media" data-action="play_pause"', true)}${playbackTransportControlHTML("next", "下一项", 'data-action-type="media" data-action="next"')}</div>`}<div class="media-volume-icons" aria-label="系统音量">${playbackTransportControlHTML("volume-down", "降低音量", 'data-action-type="media" data-action="volume_down"')}${playbackTransportControlHTML("volume-off", "切换静音", 'data-action-type="media" data-action="mute"')}${playbackTransportControlHTML("volume-up", "提高音量", 'data-action-type="media" data-action="volume_up"')}</div></section>`;
@@ -1870,6 +1879,12 @@
   }
 
   async function performAction(payload, options = {}) {
+    // A transport tap chooses its target before a refreshed snapshot can reorder sources.
+    if (payload.targetId && payload.type === "media_session" && payload.action === "play_pause") {
+      selectPlaybackSource("media", payload.targetId);
+    } else if (payload.targetId && payload.type === "video" && payload.action === "space") {
+      selectPlaybackSource("browser", payload.targetId);
+    }
     vibrate();
     const button = options.button;
     if (button) {
@@ -2817,8 +2832,7 @@
 	if (queueShuffleButton) return shuffleQueue(queueShuffleButton);
     const mediaSessionButton = event.target.closest("[data-media-session-select]");
     if (mediaSessionButton) {
-      state.mediaSessionId = mediaSessionButton.dataset.mediaSessionSelect;
-      state.browserSourcePageId = "";
+      selectPlaybackSource("media", mediaSessionButton.dataset.mediaSessionSelect);
       vibrate();
       const session = (state.data?.mediaSessions || []).find((item) => item.id === state.mediaSessionId);
       renderPlaybackSelectionSurfaces();
@@ -2826,8 +2840,7 @@
     }
     const browserSourceButton = event.target.closest("[data-browser-source-select]");
     if (browserSourceButton) {
-      state.browserSourcePageId = browserSourceButton.dataset.browserSourceSelect;
-      state.mediaSessionId = "";
+      selectPlaybackSource("browser", browserSourceButton.dataset.browserSourceSelect);
       vibrate();
       const source = freshBrowserSources().find((item) => item.pageId === state.browserSourcePageId);
       renderPlaybackSelectionSurfaces();

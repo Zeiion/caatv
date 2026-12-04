@@ -1,6 +1,6 @@
 [package]
 name = "caatv-desktop-shell"
-version = "0.1.49"
+version = "0.1.50"
 edition = "2021"
 authors = ["Zeiion"]
 license = "GPL-3.0-only"
